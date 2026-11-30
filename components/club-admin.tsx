@@ -190,7 +190,7 @@ export function ClubAdmin({
               {error}
             </p>
           )}
-          <p>保留已有成績，由裁判確認以下桌次；尚未輸入的牌將取消，不計入有效成績。</p>
+          <p>保留已有成績，由裁判確認以下桌次；尚未輸入的牌將記為取消，計入有效成績。</p>
           <table className="club-force-table" aria-label="強制結算待處理桌次">
             <thead>
               <tr>
