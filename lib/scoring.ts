@@ -1,5 +1,5 @@
 import { adjustedImps, adjustedMatchpoints, matchAward, neubergMatchpoints } from './adjusted-score';
-import { isImpKnockout, knockoutExemptAssignments } from './knockout-status';
+import { isImpKnockout } from './knockout-status';
 import { bamBoardPoints, type TeamScoring } from './team-method';
 import {
   BridgeEvent,
@@ -12,7 +12,7 @@ import {
   Vulnerability,
   resultKey,
 } from './model';
-import { normalizeResults, teamBoardReceived } from './result-status';
+import { expectedResultCount, normalizeResults, teamBoardReceived } from './result-status';
 import { teamByes } from './team-movement';
 // Assigned scores remain in NS coordinates; the side selects the awarded contract.
 export function awardedResult(result: Result | undefined, side: 'ns' | 'ew'): Result | undefined {
@@ -289,13 +289,12 @@ export function project(e: ProjectionInput): Projection {
     total: 0,
   }));
   const byId = Object.fromEntries(standing.map((s) => [s.id, s]));
-  const exempt = knockoutExemptAssignments(e);
   const projection: Projection = {
     standings: standing,
     matches: [],
     pairScores: {},
     received: Object.keys(e.results).length,
-    expected: e.assignments.reduce((n, a) => n + (exempt.has(a.id) ? a.boards.filter((b) => !!e.results[resultKey(a.id, b)]).length : a.boards.length), 0),
+    expected: expectedResultCount(e),
   };
   for (const a of e.assignments) for (const id of [a.ns, a.ew]) byId[id].total += a.boards.length;
   if (e.kind === 'teams') {
