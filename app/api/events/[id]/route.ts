@@ -1,8 +1,7 @@
 import { canMutate } from '@/lib/mutation-permissions';
 import { publicSnapshot } from '@/lib/read-models/public-event';
 import { NextResponse } from 'next/server';
-import { scoreboardVersion } from '@/lib/storage/projection';
-import { readScoreboard } from '@/lib/storage/normalized';
+import { mutationResponse, readMutationCompetition, readScoreboard } from '@/lib/storage/normalized';
 import { mutateEvent, normalizedSql } from '@/lib/store';
 import { getAccessibleEvent as getEvent } from '@/lib/event-access';
 import { mutationSchema } from '@/lib/model';
@@ -27,18 +26,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   try {
     await requireAdmin(request);
     const command = mutationSchema.parse(await readJson(request));
-    if (!canMutate(await isDirector() ? 'director' : 'admin', command))
+    const director = await isDirector();
+    if (!canMutate(director ? 'director' : 'admin', command))
       throw new DomainError('此操作需要裁判權限，俱樂部操作請使用專屬入口', 403);
     const id = (await params).id;
     const sql = normalizedSql();
-    if (sql) {
-      await scoreboardVersion(sql, id, await isDirector());
-    } else await getEvent(id);
+    const competition = sql ? await readMutationCompetition(sql, id, director) : (await getEvent(id)).event.competition;
     const stored = await mutateEvent(id, command);
-    return NextResponse.json(
-      { revision: stored.event.revision },
-      { headers: { 'Cache-Control': 'no-store' } },
-    );
+    return mutationResponse(stored, director, competition);
   } catch (e) {
     return errorResponse(e);
   }

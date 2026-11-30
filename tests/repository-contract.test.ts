@@ -15,6 +15,7 @@ import { createDemoRepository } from '../lib/storage/demo';
 import { createLocalRepository } from '../lib/storage/local';
 import { seedResultWrites } from '../lib/storage/cell-write';
 import { createNeonRepository } from '../lib/storage/neon';
+import { mutationResponse } from '../lib/storage/normalized';
 import { saveStage } from '../lib/storage/rows';
 import type { EventRepository } from '../lib/storage/repository';
 import { createTestDb } from './helpers/sql';
@@ -75,6 +76,23 @@ for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
     const { repo, seedStored, close } = await harness(kind);
     try {
+      await t.test('PATCH snapshot matches the admin read after a penalty', async () => {
+        const e = stage();
+        await repo.insertEvent(e);
+        const before = await repo.getEvent(e.id);
+        const saved = await repo.mutateEvent(e.id, command({}, before.event.revision));
+        const response = mutationResponse(saved, true, before.event.competition);
+        const snapshot = await response.json();
+        const after = await repo.getEvent(e.id);
+        assert.equal(response.headers.get('Cache-Control'), 'no-store');
+        assert.equal(snapshot.id, e.id);
+        assert.equal(snapshot.revision, after.event.revision);
+        assert.equal(snapshot.stageRevision, 'stageRevision' in after ? after.stageRevision : after.event.revision);
+        assert.equal(snapshot.canDirect, true);
+        assert.deepEqual(snapshot.projection, plain(after.projection));
+        assert.deepEqual(snapshot.competition, plain(after.event.competition));
+        assert.ok(!('audit' in snapshot));
+      });
       await t.test('stage archive persists in indexes, hides only the selected stage and restores without data loss', async () => {
         const root = await repo.insertCompetition(createCompetition({name:'Stage archive test',venue:'Hall'}));
         const e = stage();

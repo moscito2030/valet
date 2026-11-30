@@ -19,7 +19,7 @@ export function AdminPanel({
   onDeleted,
 }: {
   eventId: string;
-  onSaved: (s: string) => Promise<void>;
+  onSaved: (reload?: Promise<void>) => void;
   onDeleted: () => Promise<void>;
 }) {
   const [event, setEvent] = useState<AdminEvent | null>(null),
@@ -38,7 +38,7 @@ export function AdminPanel({
   const [deleteName, setDeleteName] = useState('');
   const load = useCallback(async () => {
     const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache' });
-    setEvent(e);
+    setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
     return e;
   }, [eventId]);
   useEffect(() => {
@@ -70,8 +70,9 @@ export function AdminPanel({
     if (!event) return;
     setBusy(true);
     setError('');
+    let updated: AdminEvent;
     try {
-      await api(`/api/events/${eventId}`, {
+      updated = await api<AdminEvent>(`/api/events/${eventId}`, {
         method: 'PATCH',
         body: JSON.stringify({
           ...payload,
@@ -80,7 +81,13 @@ export function AdminPanel({
           reason: payload.reason ?? reason,
         }),
       });
-      const updated = await load();
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+    function applySelection(updated: AdminEvent) {
       if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
         const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
         if (first) {
@@ -89,14 +96,15 @@ export function AdminPanel({
           setBoard(first.boards[0]);
         }
       }
-      await onSaved('已儲存並重新計分。觀眾頁面每 30 秒自動更新，也可手動更新。');
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
     }
+    if (updated?.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
+      setEvent(updated);
+      applySelection(updated);
+      onSaved();
+    } else {
+      onSaved(load().then(applySelection));
+    }
+    return true;
   }
   if (!event) return <section className="panel empty">{error || '載入賽事資料中…'}</section>;
   return (

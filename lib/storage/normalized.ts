@@ -242,7 +242,7 @@ export function createNormalizedRepository(query: Sql) {
       if (!loaded) throw new DomainError('找不到賽事', 404);
       const stored = materializeStoredPublication(loaded.stored);
       agent?.validate(stored);
-      if (stored.requests.includes(command.requestId)) return stored;
+      if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
       const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true);
       try {
@@ -261,9 +261,10 @@ export function createNormalizedRepository(query: Sql) {
         queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
-        next.event.revision = Number(batches.find(rows => rows[0]?.data_version)?.[0].data_version);
+        const version = batches.find(rows => rows[0]?.data_version)![0];
+        next.event.revision = Number(version.data_version);
         next.event.audit.at(-1)!.revision = next.event.revision;
-        return next;
+        return Object.assign(next, { stageRevision: Number(version.stage_revision) });
       } catch (error) {
         if (agent && (error as { code?: string }).code === '23505') throw error;
         if (!isConflict(error) || attempt === 5)
@@ -375,6 +376,17 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
   return Response.json({ ...snapshot, competition, venue: stageVenue(competition.venue, snapshot.venueOverride) }, { headers });
 }
 
+export async function readMutationCompetition(sql: Sql, id: string, director: boolean) {
+  const [row] = await sql`SELECT sw.mode, sw.per_table_at, s.id, s.archived OR c.archived AS archived,
+      c.document AS competition, c.revision, o.document->>'name' AS organizer
+    FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
+    LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+    LEFT JOIN bridge_organizers o ON o.id = c.organizer_id WHERE sw.id = 1`.catch(missingStorage);
+  checkStage(row, director);
+  if (!row.competition) return undefined;
+  return { ...row.competition as CompetitionInfo, revision: Number(row.revision), organizerName: row.organizer as string | undefined };
+}
+
 export function adminResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, validator: string | null) {
   const { audit, ...event } = stored.event;
   if ((event.stageArchived || event.competition?.archived) && !director) throw new DomainError('找不到賽事', 404);
@@ -382,6 +394,17 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
   return Response.json({ ...event, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
+}
+
+export function mutationResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, competition?: CompetitionInfo) {
+  if (!stored.event.competition && !competition)
+    return Response.json({ revision: stored.event.revision }, { headers: { 'Cache-Control': 'no-store' } });
+  const snapshot = stored.event.competition || !competition ? stored : {
+    ...inheritCompetition(stored, competition, competition.organizerName), stageRevision: stored.stageRevision,
+  };
+  const response = adminResponse(snapshot, director, null);
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
 }
 
 export async function readAdmin(sql: Sql, id: string, validator: string | null, director: boolean) {
