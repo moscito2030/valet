@@ -2,6 +2,14 @@ import type { Result } from './model';
 export function isCancelled(result?: Pick<Result, 'status'>) {
   return result?.status === 'cancelled' || result?.status === 'average';
 }
+
+export function dashboardResultCounts(receivedResults: readonly Pick<Result, 'status'>[]) {
+  return {
+    validResults: receivedResults.length,
+    cancelledResults: receivedResults.filter(isCancelled).length,
+  };
+}
+
 export function teamBoardReceived(open: Pick<Result, 'status'> | undefined, closed: Pick<Result, 'status'> | undefined, pending: boolean) {
   return !!(open && closed) || (!pending && (isCancelled(open) || isCancelled(closed)));
 }

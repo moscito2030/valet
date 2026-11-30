@@ -7,6 +7,7 @@ import { awardRangeDescription } from '@/lib/awards';
 import { AppVersion } from './app-version';
 
 import { dateRangeLabel } from '@/lib/date-range';
+import { dashboardResultCounts } from '@/lib/result-status';
 import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
 import { roundLabel } from '@/lib/team-movement';
 import {
@@ -283,8 +284,7 @@ export default function Scoreboard() {
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
   const receivedResults = Object.values(event?.results ?? {});
-  const cancelledResults = receivedResults.filter((result) => result.status === 'cancelled').length;
-  const validResults = receivedResults.length - cancelledResults;
+  const { validResults, cancelledResults } = dashboardResultCounts(receivedResults);
   const roundOnBreak =
     event?.roundPhase === 'break' ||
     (!event?.clubEnabled &&
@@ -622,7 +622,7 @@ export default function Scoreboard() {
                         <strong>全賽事收分統計</strong>
                         <div>已收成績：{receivedResults.length} 筆</div>
                         <div>有效成績：{validResults} 筆</div>
-                        <div>已取消：{cancelledResults} 筆（不計入有效成績）</div>
+                        <div>已取消：{cancelledResults} 筆（已計入有效成績）</div>
                       </>
                     ) : !currentProgress?.round ? (
                       '尚未指定目前圈數'
