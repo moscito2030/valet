@@ -283,8 +283,7 @@ export default function Scoreboard() {
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
-  const receivedResults = Object.values(event?.results ?? {});
-  const { validResults, cancelledResults } = dashboardResultCounts(receivedResults);
+  const { validResults, cancelledResults, expectedResults } = dashboardResultCounts(event ?? { assignments: [], results: {} });
   const roundOnBreak =
     event?.roundPhase === 'break' ||
     (!event?.clubEnabled &&
@@ -539,9 +538,9 @@ export default function Scoreboard() {
                       detail={`每圈 ${event.boardsPerRound} 牌`}
                     />
                     <Stat
-                      label={competitionComplete ? '有效成績 / 已收成績' : '本圈已收成績'}
+                      label={competitionComplete ? '有效成績 / 全部應打牌數' : '本圈已收成績'}
                       value={competitionComplete ? validResults : (currentProgress?.received ?? 0)}
-                      suffix={` / ${competitionComplete ? receivedResults.length : (currentProgress?.expected ?? 0)} 筆`}
+                      suffix={` / ${competitionComplete ? expectedResults : (currentProgress?.expected ?? 0)} 筆`}
                       progress={
                         competitionComplete
                           ? undefined
@@ -620,7 +619,7 @@ export default function Scoreboard() {
                     {competitionComplete ? (
                       <>
                         <strong>全賽事收分統計</strong>
-                        <div>已收成績：{receivedResults.length} 筆</div>
+                        <div>全部應打牌數：{expectedResults} 筆</div>
                         <div>有效成績：{validResults} 筆</div>
                         <div>已取消：{cancelledResults} 筆（已計入有效成績）</div>
                       </>

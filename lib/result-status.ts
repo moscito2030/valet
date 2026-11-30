@@ -1,11 +1,27 @@
-import type { Result } from './model';
+import { knockoutExemptAssignments } from './knockout-status';
+import { resultKey, type BridgeEvent, type Result } from './model';
+
 export function isCancelled(result?: Pick<Result, 'status'>) {
   return result?.status === 'cancelled' || result?.status === 'average';
 }
 
-export function dashboardResultCounts(receivedResults: readonly Pick<Result, 'status'>[]) {
+type ResultCountEvent = Pick<BridgeEvent, 'knockout'> & {
+  assignments: Pick<BridgeEvent['assignments'][number], 'id' | 'matchId' | 'boards'>[];
+  results: Record<string, Pick<Result, 'status'>>;
+};
+
+export function expectedResultCount(event: ResultCountEvent) {
+  const exempt = knockoutExemptAssignments(event);
+  return event.assignments.reduce((total, assignment) => total + (exempt.has(assignment.id)
+    ? assignment.boards.filter((board) => !!event.results[resultKey(assignment.id, board)]).length
+    : assignment.boards.length), 0);
+}
+
+export function dashboardResultCounts(event: ResultCountEvent) {
+  const receivedResults = Object.values(event.results);
   return {
     validResults: receivedResults.length,
+    expectedResults: expectedResultCount(event),
     cancelledResults: receivedResults.filter(isCancelled).length,
   };
 }
