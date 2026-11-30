@@ -238,7 +238,7 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
   if (command)
     sql`SELECT set_config('valet.data_version', greatest(revision,
       (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
-      (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id}))::text, true) AS data_version
+      (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id}))::text, true) AS data_version, revision AS stage_revision
       FROM bridge_stages WHERE id = ${event.id}`;
   for (const audit of event.audit.slice(before?.audit.length ?? 0))
     if (prior)

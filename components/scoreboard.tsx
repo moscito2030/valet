@@ -729,9 +729,12 @@ export default function Scoreboard() {
                     <AdminPanel
                       key={id}
                       eventId={id}
-                      onSaved={async (message) => {
+                      onSaved={(reload) => {
+                        const message = '已儲存並重新計分。';
                         setNotice(message);
-                        await refresh();
+                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
+                          setNotice(message + '重新載入失敗，請手動更新。');
+                        });
                       }}
                       onDeleted={async () => {
                         requestGeneration.current++;
