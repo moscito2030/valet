@@ -414,6 +414,51 @@ test('director polling opens the review dialog after final table settlement; onl
   });
 });
 
+test('director polling opens review and enables the manual button when tablet settlement leaves status live', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
+    const label = '公開全部成績與牌型';
+    await click('圈次與裝置收分');
+    assert.equal(button(label), undefined);
+    assert.equal(dialog(), null);
+    await click('比賽資訊');
+
+    s.complete(3);
+    // The normalized tablet path settles separately and leaves the stored status live.
+    s.state.event.status = 'live';
+    await poll();
+    assert.ok(dialog());
+    assert.deepEqual(writes, []);
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+    await click('暫不公開');
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.ok(button('完成覆核並結束賽段'));
+    await click(label);
+    const prompt = dialog();
+    assert.ok(prompt);
+    assert.deepEqual(writes, []);
+
+    await click(label, prompt);
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes.map(({ action }) => action), ['review-publication']);
+    assert.ok(s.state.event.boards.every((board) => board.published));
+  });
+});
+
+test('a finished stage with private boards has neither the review dialog nor the bulk publication button', async (t) => {
+  const s = beforeFinalSettlement('table');
+  s.complete(3);
+  s.apply({ action: 'settings', status: 'finished' });
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, writes }) => {
+    assert.equal(dialog(), null);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+    assert.deepEqual(writes, []);
+  });
+});
+
 test('review opens on entry; skipping or closing only allows a new prompt when the board group list changes', async (t) => {
   const s = beforeFinalSettlement();
   s.complete(3);

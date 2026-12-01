@@ -3,6 +3,7 @@
 import { reviewBoardGroups } from '@/lib/board-publication-ready';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewPublication } from '@/lib/model';
+import { isInReview } from '@/lib/round-progress';
 import type { AdminEvent } from '../scoreboard-shared';
 import { BoardPublicationDialog } from './BoardPublicationDialog';
 
@@ -79,7 +80,7 @@ export function useReviewPublicationDialog(
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>,
 ) {
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const groups = useMemo(() => event?.canDirect && event.status === 'review'
+  const groups = useMemo(() => event?.canDirect && isInReview(event)
     ? reviewBoardGroups(event).map((group) => group.map((board) => board.number))
     : [], [event]);
   const key = event && groups.length ? reviewKey(event.id, groups) : null;

@@ -4,7 +4,7 @@ import { knockoutExemptAssignments } from '../knockout-status';
 import type { BridgeEvent, Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
 import { normalizeResults } from '../result-status';
-import { allRoundsComplete, eventProgress } from '../round-progress';
+import { eventProgress, isInReview } from '../round-progress';
 import { project, teamMatchScores } from '../scoring';
 export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const { club } = event;
@@ -135,7 +135,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     currentRound: event.currentRound,
     roundPhase: event.roundPhase,
     roundTimes: event.roundTimes,
-    status: event.status === 'live' && allRoundsComplete(event) ? 'review' as const : event.status,
+    status: isInReview(event) ? 'review' as const : event.status,
     pairMethod: event.pairMethod,
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,

@@ -10,16 +10,22 @@ import { createCompetition } from '../lib/competition-record';
 import { DomainError } from '../lib/domain-error';
 import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { publicSnapshot } from '../lib/read-models/public-event';
+import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey, type StoredEvent } from '../lib/model';
+import { buildMovement } from '../lib/movement-plans';
+import { isInReview } from '../lib/round-progress';
 import { project } from '../lib/scoring';
+import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { createDemoRepository } from '../lib/storage/demo';
 import { createLocalRepository } from '../lib/storage/local';
 import { seedResultWrites } from '../lib/storage/cell-write';
+import { readClubStatus } from '../lib/storage/club-status';
 import { createNeonRepository } from '../lib/storage/neon';
 import { mutationResponse, readScoreboard } from '../lib/storage/normalized';
 import { saveStage } from '../lib/storage/rows';
 import type { EventRepository } from '../lib/storage/repository';
+import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { createTestDb } from './helpers/sql';
 
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -382,6 +388,99 @@ for (const kind of ['local', 'normalized'] as const)
       await close();
     }
   });
+
+test('normalized tablet settlement allows explicit review publication while stored status is live', async (t) => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNeonRepository(sql);
+  const event = createEvent({
+    name: 'Tablet review publication',
+    kind: 'pairs',
+    names: ['A', 'B', 'C', 'D', 'E', 'F'],
+    date: '2026-11-16',
+    venue: '',
+    rounds: 5,
+    boardsPerRound: 1,
+  });
+  const movement = buildMovement(event, 'howell-3-5');
+  event.assignments = movement.assignments;
+  event.boards = Array.from({ length: movement.boardCount }, (_, index) => ({
+    ...makeBoard(index + 1), published: false,
+  }));
+  event.club = {
+    enabled: true,
+    mode: 'table',
+    tokens: Object.fromEntries(tableDevices(event).map(({ key }, index) => [key, String(index + 1).repeat(64)])),
+    confirmations: {},
+    finalized: [],
+  };
+  const { id } = event;
+  const publishGroups = event.boards.map((board) => board.number);
+  const publish = (revision: number) => command({ action: 'review-publication', publishGroups }, revision);
+  let { event: saved } = await repo.insertEvent(event);
+  let stageRevisionBeforeLastConfirmation: number | undefined;
+  const last = event.assignments.filter((a) => a.round === event.rounds).at(-1)!;
+  for (let round = 1; round <= event.rounds; round++) {
+    ({ event: saved } = await repo.mutateEvent(id, command({ action: 'round-control', round, phase: 'playing' }, saved.revision)));
+    for (const assignment of event.assignments.filter((a) => a.round === round)) {
+      const tokenHash = event.club.tokens[tableDeviceKey(event, assignment)];
+      const play = { action: 'club-play' as const, revision: 0, reason: '平板收分', round, tokenHash };
+      for (const board of assignment.boards)
+        await submitTablet(sql, id, {
+          ...play, requestId: randomUUID(), confirm: false,
+          result: { assignmentId: assignment.id, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
+        }, false);
+      const card = await pollTablet(sql, id, tokenHash, null, false);
+      assert.ok('reviewVersion' in card && card.reviewVersion);
+      if (assignment.id === last.id) {
+        const before = (await repo.getEvent(id)).event;
+        assert.equal(before.status, 'live');
+        assert.equal(before.roundPhase, 'playing');
+        assert.equal(isInReview(before), false);
+        await assert.rejects(repo.mutateEvent(id, publish(before.revision)), {
+          status: 409, code: 'review-publication-changed',
+        });
+        stageRevisionBeforeLastConfirmation = (await (await readClubStatus(sql, id, null)).json()).stageRevision;
+      }
+      await submitTablet(sql, id, {
+        ...play, requestId: randomUUID(), confirm: true, reviewVersion: card.reviewVersion,
+      }, false);
+    }
+    ({ event: saved } = await repo.getEvent(id));
+  }
+
+  assert.equal(saved.status, 'live');
+  assert.deepEqual(saved.club?.finalized, [1, 2, 3, 4, 5]);
+  assert.equal(saved.roundPhase, 'break');
+  assert.equal(isInReview(saved), true);
+  const latest = await (await readClubStatus(sql, id, null)).json();
+  assert.equal(latest.status, 'live');
+  assert.ok(stageRevisionBeforeLastConfirmation !== undefined);
+  assert.ok(latest.stageRevision > stageRevisionBeforeLastConfirmation);
+
+  const enter = command({ action: 'settings', status: 'review' }, saved.revision);
+  await assert.rejects(
+    repo.mutateEvent(id, { ...enter, reviewPublication: 'prompt' }),
+    (error) => error instanceof ReviewPublicationRequired && error.groups.length === publishGroups.length,
+  );
+  const beforePublish = await repo.getEvent(id);
+  assert.equal(beforePublish.event.revision, saved.revision);
+  assert.equal(beforePublish.event.status, 'live');
+  assert.ok(beforePublish.event.boards.every((board) => board.published === false));
+  const hidden = await (await readScoreboard(sql, id, null, false)).json();
+  assert.equal(hidden.status, 'review');
+  assert.deepEqual(hidden.results, {});
+  assert.ok(hidden.boards.every((board: object) => !('deal' in board)));
+
+  await repo.mutateEvent(id, publish(saved.revision));
+  const after = (await repo.getEvent(id)).event;
+  assert.equal(after.status, 'review');
+  assert.ok(after.boards.every((board) => board.published === true));
+  const audience = await (await readScoreboard(sql, id, null, false)).json();
+  assert.equal(audience.status, 'review');
+  assert.deepEqual(audience.results, after.results);
+  assert.deepEqual(audience.boards.map((board: { deal: unknown }) => board.deal), event.boards.map((board) => board.deal));
+});
 
 test('demo repository remains read-only', async () => {
   const repo = createDemoRepository(),

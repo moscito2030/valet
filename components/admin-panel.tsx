@@ -82,7 +82,9 @@ export function AdminPanel({
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
         if (next.stageRevision !== stageRevision) {
-          if (section === 'club' || next.status === 'review' || status === 'review') await load(signal);
+          // Tablet settlement updates the stage revision even when its stored status stays live.
+          // The full admin event has the schedule and results needed to determine review.
+          await load(signal);
         } else if (section === 'club') {
           setClubStatus(next);
         }

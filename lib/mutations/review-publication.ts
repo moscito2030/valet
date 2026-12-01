@@ -3,6 +3,7 @@ import { reviewBoardGroups } from '../board-publication-ready';
 import { effectivePublicTiming } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, InteractiveMutation } from '../model';
+import { isInReview } from '../round-progress';
 
 export class ReviewPublicationRequired extends DomainError {
   constructor(public groups: number[][]) {
@@ -20,7 +21,7 @@ export function applyReviewPublication(
   const standalone = command.action === 'review-publication';
   const enteringReview = before.status === 'live' && event.status === 'review';
   if (!standalone && (choice === undefined || (choice === 'prompt' && !enteringReview))) return;
-  if (standalone ? before.status !== 'review' : !enteringReview)
+  if (standalone ? !isInReview(before) : !enteringReview)
     throw new DomainError('賽段覆核狀態已變更，請重新載入後核對。', 409, 'review-publication-changed');
 
   const groups = reviewBoardGroups(event);
