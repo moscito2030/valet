@@ -151,6 +151,7 @@ test('per-table storage', async t => {
     const { event: saved } = await repo.insertEvent(e);
     const first = await readClubStatus(sql, e.id, null);
     const body = await first.json();
+    assert.equal(body.status, e.status);
     assert.deepEqual([body.currentRound, body.finalized, body.stageRevision], [4, [3], saved.revision]);
     assert.deepEqual(Object.keys(body.assignments).sort(), e.assignments.filter(a => a.round <= 4 && a.round !== 3).map(a => a.id).sort());
     assert.deepEqual(body.assignments[early.id], { version: saved.revision, boards: early.boards, confirmed: true, accepted: true });

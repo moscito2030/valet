@@ -1,4 +1,4 @@
-import { resultKey, seats, type Board, type BridgeEvent } from './model';
+import { resultKey, seats, type Assignment, type Board, type BridgeEvent, type Result, type Seat } from './model';
 import { isPlayed } from './result-status';
 
 const suitLetters: Record<string, string> = {
@@ -6,12 +6,14 @@ const suitLetters: Record<string, string> = {
 };
 const tableOrder = new Intl.Collator('zh-TW', { numeric: true });
 
-function normalizeLead(lead?: string) {
-  const card = lead?.trim().toUpperCase()
+function normalizeLead(lead: string) {
+  const card = lead.normalize('NFKC').toUpperCase()
     .replace(/[\uFE0E\uFE0F]/g, '')
-    .replace(/^[♠♤♥♡♦♢♣♧]/, (suit) => suitLetters[suit])
-    .replace(/10$/, 'T');
-  return card && /^[SHDC][AKQJT2-9]$/.test(card) ? card : undefined;
+    .replace(/[♠♤♥♡♦♢♣♧]/g, (suit) => suitLetters[suit])
+    .replace('10', 'T')
+    .trim();
+  const suitFirst = card.replace(/^([AKQJT2-9])([SHDC])$/, '$2$1');
+  return /^[SHDC][AKQJT2-9]$/.test(suitFirst) ? suitFirst : undefined;
 }
 
 export function hasLeadComparisonDeal(deal?: Board['deal']): deal is Board['deal'] {
@@ -22,23 +24,31 @@ type LeadComparison = Pick<BridgeEvent, 'assignments' | 'results'> & {
   boards: { number: number; deal?: Board['deal'] }[];
 };
 
-export function openingLeadMismatches({ assignments, results, boards }: LeadComparison) {
+type LeadComparisonIssue = { assignment: Assignment; result: Result; leader: Seat } & (
+  | { kind: 'mismatch'; lead: string }
+  | { kind: 'unparsed'; lead: string }
+);
+
+export function openingLeadMismatches({ assignments, results, boards }: LeadComparison): LeadComparisonIssue[] {
   const deals = new Map<number, Board['deal']>();
   for (const { number, deal } of boards) {
     if (hasLeadComparisonDeal(deal)) deals.set(number, deal);
   }
 
-  const mismatches = [];
+  const mismatches: LeadComparisonIssue[] = [];
   for (const assignment of assignments) {
     for (const board of assignment.boards) {
       const deal = deals.get(board);
       const result = results[resultKey(assignment.id, board)];
-      if (!deal || !isPlayed(result) || result.level <= 0) continue;
-      const lead = normalizeLead(result.lead);
-      if (!lead) continue;
+      if (!deal || !isPlayed(result) || result.level <= 0 || !result.lead?.trim()) continue;
 
       const leader = seats[(seats.indexOf(result.declarer) + 1) % seats.length];
-      if (!deal[leader].includes(lead)) mismatches.push({ assignment, result, lead, leader });
+      const lead = normalizeLead(result.lead);
+      if (!lead) {
+        mismatches.push({ kind: 'unparsed', assignment, result, lead: result.lead, leader });
+      } else if (!deal[leader].includes(lead)) {
+        mismatches.push({ kind: 'mismatch', assignment, result, lead, leader });
+      }
     }
   }
   return mismatches.sort((a, b) =>

@@ -1,5 +1,5 @@
 import { DomainError } from '../domain-error';
-import { resultKey, type BridgeEvent, type Mutation, type StoredEvent } from '../model';
+import { resultKey, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
 import { applyMutation } from '../mutations/apply';
 
 export function isAdjustedScoreWrite(command: Mutation) {
@@ -59,7 +59,7 @@ export function trackResultWrites(
 
 export function commitDocumentMutation(
   stored: StoredEvent,
-  command: Mutation,
+  command: InteractiveMutation,
   writes?: ResultWrites,
   durableRequests = false,
 ): { stored: StoredEvent; writes: ResultWrites } {
@@ -78,6 +78,7 @@ export function commitDocumentMutation(
       stored,
       command.revision === revision ? command : { ...command, revision },
       durableRequests,
+      command.revision,
     );
     return { stored: next, writes: trackResultWrites(stored, next, known) };
   }

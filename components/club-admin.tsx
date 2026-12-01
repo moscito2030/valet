@@ -7,10 +7,11 @@ import { roundLabel } from '@/lib/team-movement';
 import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
+import { useReviewPublication } from './admin/use-review-publication';
 import type { ClubStatus } from '@/lib/storage/club-status';
 import { resultKey, type Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
-import { Contract, seatNames, type AdminEvent } from './scoreboard-shared';
+import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
 import { clubRoles, clubAccepted } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
@@ -18,22 +19,27 @@ import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsB
 
 export function ClubAdmin({
   event,
+  status,
   reload,
   save,
   disabled = false,
+  onOpenReviewPublication,
   onBusyChange,
+  onPublished,
 }: {
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
+  status?: ClubStatus | null;
   reload: () => Promise<unknown>;
   disabled?: boolean;
+  onOpenReviewPublication?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onPublished?: () => void;
 }) {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
-  const [status, setStatus] = useState<ClubStatus | null>(null);
   const stageRevision = event.stageRevision ?? event.revision;
-  const live = status?.stageRevision === stageRevision && status.revision > event.revision ? status : null;
+  const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
   const entered = enteredBoardCounts(event);
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
   const hasBoard = (a: Assignment, b: number) =>
@@ -52,6 +58,7 @@ export function ClubAdmin({
   const [forceRound, setForceRound] = useState<number | null>(null);
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
+  const reviewPublication = useReviewPublication(event.id);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -63,33 +70,13 @@ export function ClubAdmin({
     () => hasLeadDeals ? openingLeadMismatches({ assignments: schedule, boards, results }) : [],
     [hasLeadDeals, schedule, boards, results],
   );
+  const emptyLeadList = canDirect && (
+    <p className="footnote">{hasLeadDeals ? '沒有首引不符的成績' : '尚未上傳牌型，無法比對首引。'}</p>
+  );
   useEffect(() => {
     setBase(location.origin);
   }, []);
-  useEffect(() => {
-    if (event.status === 'finished') return;
-    const controller = new AbortController();
-    let revision = event.revision;
-    async function poll() {
-      const response = await fetch(`/api/admin/club/${event.id}/status`, {
-        headers: { 'If-None-Match': `"${revision}"` }, cache: 'no-store', signal: controller.signal,
-      });
-      if (response.status === 304) return;
-      if (!response.ok) throw new Error((await response.json()).error);
-      const next: ClubStatus = await response.json();
-      if (controller.signal.aborted || next.revision <= revision) return;
-      if (next.stageRevision === stageRevision) setStatus(next);
-      // Per-table edits can change the lead without changing stageRevision or receipt counts.
-      if (next.stageRevision !== stageRevision || hasLeadDeals) {
-        await reload();
-      }
-      revision = next.revision;
-    }
-    const timer = setInterval(() => void poll().catch(e => {
-      if (!controller.signal.aborted) setError(e.message);
-    }), 10000);
-    return () => { clearInterval(timer); controller.abort(); };
-  }, [reload, event.id, event.status, event.revision, stageRevision, hasLeadDeals]);
+
   async function openReview(assignmentId: string) {
     if (live && live.assignments[assignmentId]?.version > event.revision) {
       try {
@@ -101,19 +88,27 @@ export function ClubAdmin({
     }
     setReviewId(assignmentId);
   }
+
   async function act(body: Record<string, unknown>) {
     setBusy(true);
     onBusyChange?.(true);
     setError('');
     setNotice('');
     try {
-      const response = await fetch(`/api/admin/club/${event.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, revision: live?.revision ?? event.revision }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
+      const revision = live?.revision ?? event.revision;
+      let published = false;
+      const result = await reviewPublication.request(
+        event.canDirect === true && event.status === 'live',
+        (choice) => {
+          published = typeof choice === 'object' && choice.publishGroups.length > 0;
+          return api<{ path?: string }>(`/api/admin/club/${event.id}`, {
+            method: 'POST',
+            body: JSON.stringify({ ...body, revision, reviewPublication: choice }),
+          });
+        },
+      );
+      if (!result) return;
+      if (published) onPublished?.();
       if (result.path) {
         const url = new URL(base);
         if (!['http:', 'https:'].includes(url.protocol))
@@ -160,16 +155,18 @@ export function ClubAdmin({
       <>
         {save && <RoundControlPanel busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
-        {canDirect && <p className="footnote">沒有首引不符的成績</p>}
+        {emptyLeadList}
       </>
     );
   return (
     <div className="club-admin">
+      {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
           busy={busy}
           event={event}
           save={save}
+          onOpenReviewPublication={onOpenReviewPublication}
           entered={entered}
           roundActive={live && assignments.length ? assignments.some(a => {
             const table = live.assignments[a.id];
@@ -417,7 +414,7 @@ export function ClubAdmin({
           )}
         </>
       )}
-      {canDirect && (leadMismatches.length ? (
+      {leadMismatches.length ? (
         <section>
           <h4>首引不符</h4>
           <div className="table-scroll">
@@ -433,7 +430,7 @@ export function ClubAdmin({
                 </tr>
               </thead>
               <tbody>
-                {leadMismatches.map(({ assignment, result, lead, leader }) => {
+                {leadMismatches.map(({ assignment, result, lead, leader, kind }) => {
                   const round = roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
@@ -453,7 +450,11 @@ export function ClubAdmin({
                         </button>
                       </td>
                       <td><Contract result={result} /></td>
-                      <td><SuitSymbol suit={lead[0]} />{lead[1] === 'T' ? '10' : lead[1]}</td>
+                      <td>
+                        {kind === 'unparsed' ? `${lead}（無法比對）` : (
+                          <><SuitSymbol suit={lead[0]} />{lead[1] === 'T' ? '10' : lead[1]}</>
+                        )}
+                      </td>
                       <td>{seatNames[leader]}</td>
                     </tr>
                   );
@@ -463,7 +464,7 @@ export function ClubAdmin({
           </div>
           <p className="footnote">未上傳牌型不比對。換莊家後，首引若在新首攻人手上就不列。</p>
         </section>
-      ) : <p className="footnote">沒有首引不符的成績</p>)}
+      ) : emptyLeadList}
       <>
         {!save && <button
           type="button"

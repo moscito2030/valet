@@ -1,8 +1,10 @@
 'use client';
 import { isPlayed } from '@/lib/result-status';
+import { hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import type { BridgeEvent } from '@/lib/model';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
+import type { ClubStatus } from '@/lib/storage/club-status';
 import { useCallback, useEffect, useState } from 'react';
 import { AuditPanel } from './admin/AuditPanel';
 import { ImportPanel } from './admin/ImportPanel';
@@ -10,6 +12,7 @@ import { KnockoutPanel } from './knockout-panel';
 import { PenaltyPanel } from './admin/PenaltyPanel';
 import { PublicationPanel } from './admin/PublicationPanel';
 import { ScorePanel } from './admin/ScorePanel';
+import { useReviewPublication, useReviewPublicationDialog } from './admin/use-review-publication';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -36,9 +39,12 @@ export function AdminPanel({
     [text, setText] = useState(''),
     [preview, setPreview] = useState('');
   const [deleteName, setDeleteName] = useState('');
-  const load = useCallback(async () => {
-    const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache' });
-    setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
+  const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
+  const reviewPublication = useReviewPublication(eventId);
+  const reviewDialog = useReviewPublicationDialog(event, busy, save);
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache', signal });
+    if (!signal?.aborted) setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
     return e;
   }, [eventId]);
   useEffect(() => {
@@ -57,6 +63,44 @@ export function AdminPanel({
       alive = false;
     };
   }, [load]);
+  const revision = event?.revision;
+  const stageRevision = event?.stageRevision ?? revision;
+  const canDirect = event?.canDirect;
+  const hasLeadDeals = !!event?.canDirect && event.boards.some(({ deal }) => hasLeadComparisonDeal(deal));
+  const status = event?.status;
+  useEffect(() => {
+    if (!canDirect || revision === undefined || status === 'finished') return;
+    const controller = new AbortController();
+    let seenRevision = revision;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      const { signal } = controller;
+      try {
+        const response = await fetch(`/api/admin/club/${eventId}/status`, {
+          headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
+        });
+        if (response.status === 304) return;
+        if (!response.ok) throw new Error((await response.json()).error);
+        const next: ClubStatus = await response.json();
+        if (signal.aborted || next.revision <= seenRevision) return;
+        if (next.stageRevision === stageRevision && section === 'club') {
+          setClubStatus(next);
+        }
+        // Settlement changes the stage revision. A table can edit its opening lead
+        // without changing the stage revision or receipt counts.
+        if (next.stageRevision !== stageRevision || hasLeadDeals) {
+          await load(signal);
+        }
+        seenRevision = next.revision;
+      } catch (e) {
+        if (!signal.aborted) setError((e as Error).message);
+      } finally {
+        if (!signal.aborted) timer = setTimeout(poll, 10000);
+      }
+    }
+    timer = setTimeout(poll, 10000);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [canDirect, eventId, hasLeadDeals, load, revision, section, stageRevision, status]);
   useEffect(() => {
     const r = event?.results[resultKey(assignment, board)];
     setInput(
@@ -70,23 +114,29 @@ export function AdminPanel({
     if (!event) return;
     setBusy(true);
     setError('');
-    let updated: AdminEvent;
+    let updated: AdminEvent | undefined;
     try {
-      updated = await api<AdminEvent>(`/api/events/${eventId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          ...payload,
-          revision: event.revision,
-          requestId: crypto.randomUUID(),
-          reason: payload.reason ?? reason,
-        }),
-      });
+      const body = {
+        ...payload,
+        revision: event.revision,
+        requestId: crypto.randomUUID(),
+        reason: payload.reason ?? reason,
+      };
+      updated = await reviewPublication.request(
+        event.canDirect === true && event.status === 'live',
+        (choice) =>
+          api<AdminEvent>(`/api/events/${eventId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ ...body, reviewPublication: choice }),
+          }),
+      );
     } catch (e) {
       setError((e as Error).message);
       return false;
     } finally {
       setBusy(false);
     }
+    if (!updated) return;
     function applySelection(updated: AdminEvent) {
       if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
         const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
@@ -98,7 +148,7 @@ export function AdminPanel({
       }
     }
     if (updated?.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
-      setEvent(updated);
+      setEvent(current => current && current.id === updated.id && current.revision > updated.revision ? current : updated);
       applySelection(updated);
       onSaved();
     } else {
@@ -142,6 +192,8 @@ export function AdminPanel({
         ))}
       </div>
       <div className="admin-content">
+        {reviewPublication.dialog}
+        {reviewDialog.dialog}
         {error && (
           <div className="alert error" role="alert">
             {error}
@@ -160,10 +212,13 @@ export function AdminPanel({
           <>
             <ClubAdmin
               event={event}
+              status={clubStatus}
               save={save}
               reload={load}
               disabled={busy}
+              onOpenReviewPublication={reviewDialog.open}
               onBusyChange={setBusy}
+              onPublished={() => onSaved()}
             />
           </>
         )}

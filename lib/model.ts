@@ -249,6 +249,16 @@ export const createSchema = z
     if (v.kind === 'pairs' && v.names.length > 0 && v.names.length < 4)
       ctx.addIssue({ code: 'custom', message: '雙人賽至少四對' });
   });
+const publishGroupsSchema = z.array(z.number().int().positive()).max(MAX_PLAYER_BOARDS);
+const reviewPublicationSchema = z.union([
+  z.literal('prompt'),
+  z.object({ publishGroups: publishGroupsSchema }).strict(),
+]);
+export const reviewPublicationRequestSchema = z.looseObject({
+  reviewPublication: reviewPublicationSchema.optional(),
+});
+export type ReviewPublication = z.infer<typeof reviewPublicationSchema>;
+
 export const mutationSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('adjusted-score'),
@@ -542,7 +552,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
       reason: z.string().trim().min(2).max(200),
       round: z.number().int().min(0).max(MAX_PLAYER_BOARDS),
       phase: z.enum(['playing', 'break']),
-      publishGroups: z.array(z.number().int().positive()).max(MAX_PLAYER_BOARDS).optional(),
+      publishGroups: publishGroupsSchema.optional(),
     })
     .strict(),
   z
@@ -565,6 +575,15 @@ export const mutationSchema = z.discriminatedUnion('action', [
       board: z.number().int().min(1),
       published: z.boolean(),
       item: z.enum(['vp', 'contract', 'hands']).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('review-publication'),
+      revision: z.number().int().min(1),
+      requestId: z.string().uuid(),
+      reason: z.string().trim().min(2).max(200),
+      publishGroups: publishGroupsSchema.min(1),
     })
     .strict(),
   z
@@ -714,6 +733,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
     .strict(),
 ]);
 export type Mutation = z.infer<typeof mutationSchema>;
+export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {
   group?: 'NS' | 'EW';

@@ -3,10 +3,15 @@ import type { Assignment } from '@/lib/model';
 import { clubAccepted } from '@/lib/club-confirmation';
 import { collectionScoreLabel } from '@/lib/collection-score';
 import { displayedBoardNumber } from '@/lib/board-navigation';
+import { openingLeadMismatches } from '@/lib/lead-mismatches';
 import { Contract, type AdminEvent } from './scoreboard-shared';
 
 export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; assignment: Assignment }) {
   const name = (id: string) => event.participants.find(p => p.id === id)?.name ?? id;
+  const unparsedLeadBoards = new Set(event.canDirect
+    ? openingLeadMismatches({ ...event, assignments: [a] })
+      .flatMap(({ kind, result }) => kind === 'unparsed' ? [result.board] : [])
+    : []);
   return <div className="table-score-review">
     <div className="table-score-review-names">
       <span>NS</span><span>：</span><span className="table-score-review-name">{name(a.ns)}</span>
@@ -20,7 +25,7 @@ export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; 
         <strong>第 {displayedBoardNumber(board, event)} 副</strong>
         <div><Contract result={r} />{played && <>
           <p className="table-score-review-scores">{collectionScoreLabel(r, 'NS')} / {collectionScoreLabel(r, 'EW')}</p>
-          <small>首引：{r.lead || '未記錄'}</small>
+          <small>首引：{r.lead?.trim() ? r.lead : '未記錄'}{unparsedLeadBoards.has(board) && '（無法比對）'}</small>
           {r.hcp && <p className="footnote">大牌點：{(['N','E','S','W'] as const).map(s => `${s} ${r.hcp?.[s] ?? '—'}`).join(' / ')}</p>}
           {r.split && <div className="footnote">不平衡合約：<br />NS <Contract result={{...r.split.ns, updatedAt:r.updatedAt}} /><br />EW <Contract result={{...r.split.ew, updatedAt:r.updatedAt}} /></div>}
         </>}</div>

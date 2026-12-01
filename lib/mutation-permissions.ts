@@ -1,4 +1,4 @@
-import type { Mutation } from './model';
+import type { InteractiveMutation, Mutation } from './model';
 import type { SessionRole } from './session-token';
 // Every mutation must declare its role requirement; new actions fail type checking until classified.
 const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
@@ -31,6 +31,7 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   'round-control': 'director',
   'round-timing': 'director',
   'board-publication': 'director',
+  'review-publication': 'director',
   'public-timing': 'director',
   'split-contract': 'director',
   'clear-result': 'staff',
@@ -41,9 +42,10 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   pbn: 'director',
   movement: 'director',
 };
-export function canMutate(role: SessionRole | null, command: Mutation) {
+export function canMutate(role: SessionRole | null, command: InteractiveMutation) {
   if (!role || access[command.action] === 'club') return false;
-  if (access[command.action] === 'director') return role === 'director';
+  if (access[command.action] === 'director' || command.reviewPublication !== undefined)
+    return role === 'director';
   if (
     command.action === 'settings' &&
     (command.status === 'finished' ||

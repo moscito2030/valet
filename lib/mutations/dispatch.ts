@@ -14,6 +14,8 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     return;
   }
   switch (command.action) {
+    case 'review-publication':
+      return; // Validated and applied after the review status is determined.
     case 'knockout-adjust':
     case 'knockout-overtime':
     case 'knockout-forfeit':
