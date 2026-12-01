@@ -153,6 +153,7 @@ for (const kind of ['pairs', 'teams'] as const)
     assert.equal('club' in audienceEvent(s.e), false);
     assert.equal(clubView(s.e, s.key(a)).tableGuide?.kind, 'table');
     if (kind === 'teams') assert.equal(clubView(s.e, s.key(a)).departures, undefined);
+    assert.equal(clubView(s.e, s.key(a)).boardPassing, undefined);
     assert.throws(
       () => s.apply({ action: 'club-config', enabled: true, mode: 'pair' }),
       /切換|隊制/,
@@ -373,6 +374,7 @@ test('normalized tablet poll returns destinations and settlement state without h
   await repo.insertEvent(s.e);
   const entered = await poll();
   assert.equal(entered.departures, undefined);
+  assert.equal(entered.boardPassing, undefined);
   await submitTablet(sql, id, {
     action: 'club-play', requestId: randomUUID(), revision: 0, reason: '確認本桌',
     confirm: true, round: 1, tokenHash: hash, reviewVersion: entered.reviewVersion,
@@ -386,6 +388,10 @@ test('normalized tablet poll returns destinations and settlement state without h
     { side: 'ns', name: '甲/乙', kind: 'stay', direction: 'NS', opponentName: '丙／丁', boards: [3, 4] },
     { side: 'ew', name: '戊/己', kind: 'move', table: 3, direction: 'EW', opponentName: '庚/辛', boards: [13, 14] },
   ]);
+  assert.deepEqual(body.boardPassing, {
+    send: { boards: [1, 2], to: { kind: 'table', table: '4' } },
+    receive: { boards: [3, 4], from: { kind: 'relay', relay: '乙' } },
+  });
   assert.ok(s.e.boards.some((board) => board.deal.N.length > 0));
   assert.ok(s.e.results[resultKey(other.id, other.boards[0])]);
   const json = JSON.stringify(body);
@@ -418,7 +424,7 @@ test('normalized tablet poll returns destinations and settlement state without h
   assert.equal(advanced.assignment?.id, 'r3t1');
 });
 
-test('tablet page shows separate departure blocks and only signals movement once settled', async (t) => {
+test('tablet page shows departures and board passing together after confirmation', async (t) => {
   const { s, tables: [a, other, third, fourth] } = howell();
   const key = s.key(a);
   const tableView = () => clubView(s.e, key);
@@ -436,6 +442,7 @@ test('tablet page shows separate departure blocks and only signals movement once
   const container = window.document.getElementById('root')!;
   const root = createRoot(container);
   const departures = () => container.querySelector('[aria-label="離席指示"]');
+  const passing = () => container.querySelector('[aria-label="傳牌指引"]');
   const tableGuide = () => container.querySelector('[aria-label="本桌下一圈安排"]');
   const poll = async (next = tableView()) => {
     view = next;
@@ -465,9 +472,11 @@ test('tablet page shows separate departure blocks and only signals movement once
   try {
     await act(async () => { root.render(createElement(ClubPage)); });
     assert.equal(departures(), null);
+    assert.equal(passing(), null);
     s.enter(a);
     await poll();
     assert.equal(departures(), null);
+    assert.equal(passing(), null);
     assert.equal(tableGuide(), null);
 
     s.apply({ action: 'round-control', round: 1, phase: 'break' });
@@ -476,11 +485,18 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.equal(view.finalized, false);
     assert.ok(tableGuide());
     assert.equal(departures(), null);
+    assert.equal(passing(), null);
     s.apply({ action: 'round-control', round: 1, phase: 'playing' });
     s.confirm(a);
     await poll();
     assert.equal(view.phase, 'playing');
-    assert.equal(departures()?.nextElementSibling, tableGuide());
+    assert.equal(departures()?.nextElementSibling, passing());
+    assert.equal(passing()?.nextElementSibling, tableGuide());
+    assert.equal(passing()?.querySelector('h2')?.textContent, '傳牌');
+    assert.deepEqual([...passing()!.querySelectorAll('p')].map((p) => p.textContent), [
+      '本桌牌組送往：第 4 桌（牌號 1–2）',
+      '下一圈牌組來自：中繼乙（牌號 3–4）',
+    ]);
     assert.equal(departures()?.querySelector('h2')?.textContent, '本圈打完後請移動');
     assert.deepEqual(departureRows(), [
       ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4'],
@@ -493,6 +509,7 @@ test('tablet page shows separate departure blocks and only signals movement once
     await poll();
     assert.equal(view.phase, 'break');
     assert.equal(view.finalized, false);
+    assert.ok(passing());
     assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
     s.apply({ action: 'round-control', round: 1, phase: 'playing' });
     for (const row of [other, third, fourth]) {
@@ -510,6 +527,7 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.equal(view.round, 1);
     assert.equal(view.phase, 'break');
     assert.equal(view.finalized, true);
+    assert.ok(passing());
     assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
     assert.deepEqual(view.boards.map((board) => board.result?.assignmentId), [a.id, a.id]);
     assert.doesNotMatch(departures()!.innerHTML, /<details|<summary|3NT|原始分/);
@@ -521,6 +539,7 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.deepEqual(departureRows()[0], ['南北 丙 · 丁', '第 2 圈輪空，請依裁判指示休息。']);
     const assignments = odd.e.assignments.filter((row) => row.round !== 2);
     await poll(clubView({ ...odd.e, assignments }, odd.key(byeTable)));
+    assert.equal(passing(), null);
     assert.deepEqual(departureRows(), [
       ['南北 丙 · 丁', '等待裁判公布下一圈安排'],
       ['東西 辰 · 巳', '等待裁判公布下一圈安排'],
@@ -529,6 +548,7 @@ test('tablet page shows separate departure blocks and only signals movement once
     s.apply({ action: 'round-control', round: 2, phase: 'playing' });
     await poll();
     assert.equal(departures(), null);
+    assert.equal(passing(), null);
     assert.equal(tableGuide(), null);
     assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
     assert.equal(view.assignment?.id, 'r2t1');
@@ -544,6 +564,7 @@ test('tablet page shows separate departure blocks and only signals movement once
     for (const final of [last, { ...s.e, status: 'finished' as const }]) {
       await poll(clubView(final, key));
       assert.equal(departures(), null);
+      assert.equal(passing(), null);
       assert.equal(tableGuide()?.querySelector('h2')?.textContent, '沒有下一圈');
       assert.equal(tableGuide()?.querySelector('p')?.textContent, '請依裁判指示結束。');
     }
@@ -563,6 +584,7 @@ test('pair mode keeps its existing guide and never gets table departures', () =>
   assert.equal(clubView(event, a.ns).guide, null);
   const view = clubView({ ...event, roundPhase: 'break' }, a.ns);
   assert.equal(view.departures, undefined);
+  assert.equal(view.boardPassing, undefined);
   assert.equal(view.tableGuide, null);
   assert.deepEqual(view.guide, { kind: 'table', round: 2, table: 1, direction: 'NS', opponentId: 'p2', opponentName: '丙／丁', boards: [3, 4] });
 });

@@ -1,4 +1,5 @@
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
+import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
@@ -50,6 +51,7 @@ function tableDepartures(
 export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
+  passingAssignments?: BoardPassingAssignment[];
 }) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
@@ -70,6 +72,15 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const nextTables = event.assignments.filter((a) => a.round === nextRound);
   const scheduledPairs = new Set(nextTables.flatMap((a) => [a.ns, a.ew]));
   const complete = event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds);
+  const boardPassing =
+    event.kind === 'pairs' && tableMode && accepted && assignment && next && !complete &&
+    nextRound === round + 1 && !roundStartProblem(event, nextRound)
+      ? boardPassingGuides({
+          assignments: device?.passingAssignments ?? event.assignments,
+          rounds: event.rounds,
+          participants: event.participants,
+        })?.get(round)?.get(String(assignment.table))
+      : undefined;
   // A missing seat is only a bye when the entire odd-pair round is scheduled.
   // An absent or partially prepared future round must remain pending.
   const isNextBye = (id: string) =>
@@ -107,6 +118,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     ...(event.kind === 'pairs' && tableMode && accepted && assignment && !complete
       ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye) }
       : {}),
+    ...(boardPassing ? { boardPassing } : {}),
     deviceLabel: tableMode
       ? device?.label ?? (tableDevices(event).find((d) => d.key === pair)?.label ?? '桌次收分')
       : null,
