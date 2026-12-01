@@ -1,4 +1,4 @@
-import { clubConfirmationKey } from '../club-confirmation';
+import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
 import { knockoutLegs, knockoutMatchId } from '../knockout';
 import { resultUpdatedAt, staleClubResult } from '../club-submit';
 import { clubView, type ClubView } from '../club-view';
@@ -132,13 +132,23 @@ export async function pollTablet(
           : a.ns === head.pair || a.ew === head.pair)
       );
     });
-    return (
-      settings.club?.mode === 'table' && seats.length !== 1 ? undefined : seats[0]?.document
-    ) as Assignment | undefined;
+    return settings.club?.mode === 'table' && seats.length !== 1 ? undefined : seats[0];
   };
-  const assignment = mine(round),
-    next = mine(nextRound);
-  const { scores, boards } = await tableCards(sql, id, assignment);
+  const current = mine(round);
+  const assignment = current?.document as Assignment | undefined;
+  const next = mine(nextRound)?.document as Assignment | undefined;
+  // A relay route depends on the whole stage, but needs only table and board labels.
+  const needsPassingSchedule =
+    settings.kind === 'pairs' && settings.club?.mode === 'table' && assignment && next &&
+    settings.status !== 'finished' && nextRound === round + 1 && nextRound <= settings.rounds &&
+    (current?.confirmation || clubAssignmentFinalized(settings, assignment));
+  const [{ scores, boards }, passingRows] = await Promise.all([
+    tableCards(sql, id, assignment),
+    needsPassingSchedule
+      ? sql`SELECT round, table_label, document -> 'boards' AS boards FROM bridge_assignments
+        WHERE event_id = ${id}`
+      : [],
+  ]);
   if ((await tabletHead(sql, id, hash, director)).v !== head.v)
     return pollTablet(sql, id, hash, v, director);
   const event = tabletEvent(settings, rows, scores);
@@ -154,6 +164,11 @@ export async function pollTablet(
       nextLabel: label,
       roundLabel: roundLabel(event, round, size),
       nextRoundLabel: roundLabel(event, nextRound, size),
+      passingAssignments: passingRows.map((row) => ({
+        round: Number(row.round),
+        table: String(row.table_label),
+        boards: row.boards as number[],
+      })),
     }),
     v: head.v,
   };
