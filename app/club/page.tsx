@@ -121,6 +121,15 @@ export default function ClubPage() {
   const scoreSide = data ? collectionScoreSide(data, !!reviewing) : 'NS';
   const inputIsEW = !!data?.assignment && data.roles?.inputPair === data.assignment.ew;
   const missing = data?.boards.filter(b => !b.result).length ?? 0;
+  const departures = data?.departures;
+  const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
+  const departureNote = allDeparturesPending
+    ? data?.finalized
+      ? '本圈已結束，請留在本桌等候。'
+      : '本圈尚未結束，請等待裁判指示。'
+    : data?.finalized
+      ? '本圈已結束，請依上面的指示移動。'
+      : '本圈尚未結束，請等待裁判指示後再移動。';
   const roleName = (id?: string) => id === data?.assignment?.ns
     ? data?.names?.ns || id
     : id === data?.assignment?.ew ? data?.names?.ew || id : id ?? '—';
@@ -141,23 +150,19 @@ export default function ClubPage() {
     {notice && <div className="alert success" role="status">{notice}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號，輸入完成後交給對方確認。</p>}
-      {data.departures && <section className="panel club-section club-departures" aria-label="離席指示">
-        <h2>本圈打完後請移動</h2>
-        {data.departures.map((departure) => <div className="club-departure" key={departure.side}>
+      {departures && <section className="panel club-section club-departures" aria-label="離席指示">
+        <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
+        {departures.map((departure) => <div className="club-departure" key={departure.side}>
           <p><strong>{departure.side === 'ns' ? '南北' : '東西'} <PairDisplayName name={departure.name} /></strong></p>
-          <p>{departureInstruction(departure)}</p>
+          {!allDeparturesPending && <p>{departureInstruction(departure)}</p>}
           {'boards' in departure && <>
             <p>對手：<PairDisplayName name={departure.opponentName} /></p>
             <p>牌號：{boardRange(departure.boards.map(displayBoardNumber), { compact: true })}</p>
           </>}
         </div>)}
-        <p>{!data.finalized
-          ? '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。'
-          : data.departures.every((departure) => departure.kind === 'pending')
-            ? '本圈已結束，請留在本桌等候。裝置留在本桌。'
-            : '本圈已結束，請依上面的指示移動。裝置留在本桌。'}</p>
+        <p>{departureNote}裝置留在本桌。</p>
       </section>}
-      {data.tableGuide && <section className="panel club-section" aria-label="本桌下一圈安排">
+      {data.tableGuide && !(allDeparturesPending && data.tableGuide.kind === 'pending') && <section className="panel club-section" aria-label="本桌下一圈安排">
         {data.tableGuide.kind === 'table' ? <>
           <h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2>
           <p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p>

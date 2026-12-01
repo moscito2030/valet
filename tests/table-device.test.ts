@@ -437,6 +437,8 @@ test('tablet page shows separate departure blocks and only signals movement once
   const root = createRoot(container);
   const departures = () => container.querySelector('[aria-label="離席指示"]');
   const tableGuide = () => container.querySelector('[aria-label="本桌下一圈安排"]');
+  const nextRoundCardTitles = () => [...container.querySelectorAll('section[aria-label="離席指示"], section[aria-label="本桌下一圈安排"]')]
+    .map((card) => card.querySelector('h2')?.textContent);
   const poll = async (next = tableView()) => {
     view = next;
     await act(async () => { t.mock.timers.tick(10_000); });
@@ -517,11 +519,21 @@ test('tablet page shows separate departure blocks and only signals movement once
     const unpublished = { ...s.e, assignments: s.e.assignments.filter((row) => row.round !== 2) };
     await poll(clubView(unpublished, key));
     assert.equal(view.finalized, true);
-    assert.deepEqual(departureRows(), [
-      ['南北 甲 · 乙', '等待裁判公布下一圈安排'],
-      ['東西 戊 · 己', '等待裁判公布下一圈安排'],
-    ]);
+    assert.equal(view.tableGuide?.kind, 'pending');
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排']);
+    assert.deepEqual(departureRows(), [['南北 甲 · 乙'], ['東西 戊 · 己']]);
     assert.equal(timing(), '本圈已結束，請留在本桌等候。裝置留在本桌。');
+
+    const noCurrentMatch = { ...unpublished, assignments: unpublished.assignments.filter((row) => row.id !== a.id) };
+    const noMatchView = clubView(noCurrentMatch, key);
+    assert.equal(noMatchView.assignment, undefined);
+    await poll(noMatchView);
+    assert.deepEqual(nextRoundCardTitles(), ['等待本桌下一圈安排']);
+    assert.equal(tableGuide()?.lastElementChild?.textContent, '尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。');
+
+    const nextAtTable = s.e.assignments.find((row) => row.id === 'r2t1')!;
+    await poll(clubView({ ...unpublished, assignments: [...unpublished.assignments, nextAtTable] }, key));
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排', '下一圈 · 第 2 圈']);
 
     const assignmentsWithGap = s.e.assignments.map((row) =>
       row.id === 'r2t1' ? { ...row, boards: [3, 4, 7] } : row,
@@ -531,6 +543,7 @@ test('tablet page shows separate departure blocks and only signals movement once
       assignments: assignmentsWithGap.map((row) => row.id === 'r2t2' ? { ...row, ns: a.ew } : row),
     };
     await poll(clubView(ambiguous, key));
+    assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '下一圈 · 第 2 圈']);
     assert.deepEqual(departureRows(), [
       ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4、7'],
       ['東西 戊 · 己', '等待裁判公布下一圈安排'],
@@ -538,10 +551,22 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3–4、7');
     assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
 
+    const duplicateTable = { ...s.e, assignments: [...s.e.assignments, { ...nextAtTable, id: 'duplicate-table' }] };
+    await poll(clubView(duplicateTable, key));
+    assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '等待本桌下一圈安排']);
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '等待裁判公布下一圈安排'],
+      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13–14'],
+    ]);
+    assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
+    assert.equal(tableGuide()?.lastElementChild?.textContent, '尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。');
+
     const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
+    const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
     await poll(clubView(pairEvent, a.ns));
-    const pairGuide = container.querySelector('[aria-label="下一圈 Guide card"]');
-    assert.equal(pairGuide?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
+    assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
+    await poll(clubView(pairEvent, fourth.ns));
+    assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：1, 2');
 
     const { s: odd, tables: [, byeTable] } = howell(7);
     odd.enter(byeTable);
@@ -550,11 +575,11 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.deepEqual(departureRows()[0], ['南北 丙 · 丁', '第 2 圈輪空，請依裁判指示休息。']);
     const assignments = odd.e.assignments.filter((row) => row.round !== 2);
     await poll(clubView({ ...odd.e, assignments }, odd.key(byeTable)));
-    assert.deepEqual(departureRows(), [
-      ['南北 丙 · 丁', '等待裁判公布下一圈安排'],
-      ['東西 辰 · 巳', '等待裁判公布下一圈安排'],
-    ]);
-    assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
+    assert.equal(view.finalized, false);
+    assert.equal(view.tableGuide?.kind, 'pending');
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排']);
+    assert.deepEqual(departureRows(), [['南北 丙 · 丁'], ['東西 辰 · 巳']]);
+    assert.equal(timing(), '本圈尚未結束，請等待裁判指示。裝置留在本桌。');
 
     s.apply({ action: 'round-control', round: 2, phase: 'playing' });
     await poll();
