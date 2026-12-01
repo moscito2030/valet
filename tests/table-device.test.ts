@@ -486,6 +486,7 @@ test('tablet page shows departures and board passing together after confirmation
     await poll();
     assert.equal(view.phase, 'break');
     assert.equal(view.finalized, false);
+    assert.equal(container.querySelector('.club-round-start'), null);
     assert.ok(tableGuide());
     assert.equal(departures(), null);
     assert.equal(passing(), null);
@@ -582,6 +583,9 @@ test('tablet page shows departures and board passing together after confirmation
 
     const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
+    await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
+    assert.equal(container.querySelector('.club-round-start'), null);
+    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['NS', 'EW']);
     await poll(clubView(pairEvent, a.ns));
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
     await poll(clubView(pairEvent, fourth.ns));
@@ -608,7 +612,13 @@ test('tablet page shows departures and board passing together after confirmation
     assert.equal(tableGuide(), null);
     assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
     assert.equal(view.assignment?.id, 'r2t1');
-    assert.match(container.querySelector('.club-matchup')!.textContent!, /丙 · 丁/);
+    const matchup = container.querySelector('.club-round-start .club-matchup')!;
+    assert.match(matchup.textContent!, /丙 · 丁/);
+    assert.deepEqual([...matchup.querySelectorAll('.club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
+    const boardRows = matchup.nextElementSibling!;
+    assert.ok(boardRows.classList.contains('club-board-list'));
+    assert.deepEqual([...boardRows.querySelectorAll('strong')].map((board) => board.textContent), ['牌 3', '牌 4']);
+    assert.deepEqual([...boardRows.querySelectorAll('button')].map((button) => button.textContent), ['輸入', '輸入']);
 
     const lastTable = view.assignment!;
     s.enter(lastTable);

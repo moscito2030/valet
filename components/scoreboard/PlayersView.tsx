@@ -27,7 +27,7 @@ type Props = {
   setPerson: React.Dispatch<React.SetStateAction<string>>;
   setPlayerRound: React.Dispatch<React.SetStateAction<number>>;
   setPlayerSort: React.Dispatch<React.SetStateAction<'board' | 'round' | 'opponent'>>;
-  setRound: React.Dispatch<React.SetStateAction<number>>;
+  setRound: (round: number) => void;
   setSelectedResult: React.Dispatch<React.SetStateAction<string>>;
   setTab: React.Dispatch<React.SetStateAction<Tab>>;
   setTravellerSide: React.Dispatch<React.SetStateAction<'ns' | 'ew'>>;
