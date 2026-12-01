@@ -5,13 +5,13 @@ import { resultKey, type BridgeEvent, type ResultInput } from './model';
 export type ClubConfirmationFailure = {
   at: string;
   round: number | null;
-  tokenHash: string | null;
+  tokenHash: string;
   reason: string;
 };
 
 export async function recordClubConfirmationFailure(
   body: unknown,
-  tokenHash: string | null,
+  tokenHash: string,
   error: unknown,
   append: (failure: ClubConfirmationFailure) => Promise<void>,
 ) {

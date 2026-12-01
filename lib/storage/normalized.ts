@@ -315,7 +315,7 @@ export function createNormalizedRepository(query: Sql) {
         'detail', concat('第 ', coalesce(${round}::text, '?'), ' 圈 · ',
           coalesce(CASE WHEN s.table_mode THEN t.device_label ELSE seat.label END, '桌次未能辨識')))
       FROM stage s
-      LEFT JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${tokenHash}
+      JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${tokenHash}
       LEFT JOIN LATERAL (
         SELECT concat('第 ', a.table_label, ' 桌') AS label FROM bridge_assignments a
         WHERE NOT s.table_mode AND a.event_id = s.id AND a.round = ${round}::bigint

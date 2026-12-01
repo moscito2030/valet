@@ -74,9 +74,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     throw new DomainError('請重試', 409);
   } catch (e) {
-    const body = await (readingBody ?? readJson(request)).catch(() => null);
-    await recordClubConfirmationFailure(body, tokenHash, e, async (failure) =>
-      appendClubConfirmationFailure((await params).id, failure));
+    if (tokenHash && readingBody) {
+      const body = await readingBody.catch(() => null);
+      await recordClubConfirmationFailure(body, tokenHash, e, async (failure) =>
+        appendClubConfirmationFailure((await params).id, failure));
+    }
     return errorResponse(e);
   }
 }

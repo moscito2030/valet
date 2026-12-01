@@ -74,9 +74,10 @@ test('confirmation audit failure leaves the original response reason available a
   const log = t.mock.method(console, 'error', () => {});
   const append = t.mock.fn(async () => { throw new Error('Failed to write'); });
   const error = new DomainError('連結無效或收分模式未開啟', 403);
-  await recordClubConfirmationFailure({ confirm: false, round: 1 }, null, error, append);
+  const tokenHash = 'a'.repeat(64);
+  await recordClubConfirmationFailure({ confirm: false, round: 1 }, tokenHash, error, append);
   assert.equal(append.mock.callCount(), 0);
-  await recordClubConfirmationFailure({ confirm: true, round: 1 }, null, error, append);
+  await recordClubConfirmationFailure({ confirm: true, round: 1 }, tokenHash, error, append);
   assert.equal(append.mock.callCount(), 1);
   assert.equal(log.mock.callCount(), 1);
   assert.equal(error.status, 403);

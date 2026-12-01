@@ -155,6 +155,7 @@ export function createLocalRepository(directory: string): EventRepository {
       const { event } = stored;
       const { at, round, tokenHash, reason } = failure;
       const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
+      if (!device) return;
       const pairSeat = event.club?.mode === 'table' ? undefined
         : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
       const table = event.club?.mode === 'table'

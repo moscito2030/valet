@@ -492,7 +492,6 @@ test('failed tablet confirmations reach the admin audit without changing polling
   assert.deepEqual(failures.map(({ detail, reason }) => [detail, reason]), [
     ['第 1 圈 · 第 1 桌', '本桌成績或分工已更新，請重新檢查後確認'],
     ['第 1 圈 · 第 1 桌', '目前不開放此圈輸入'],
-    ['第 1 圈 · 桌次未能辨識', '連結已失效或收分模式未開啟'],
     ['第 1 圈 · 第 1 桌', '尚有未輸入的牌，請完成後確認'],
   ]);
   assert.ok(!JSON.stringify(failures).includes(hash) && !JSON.stringify(failures).includes(unknownHash));
