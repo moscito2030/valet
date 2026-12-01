@@ -3,6 +3,7 @@ import { adjustedLabel } from '@/lib/adjusted-score';
 import { isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
+import { Modal } from '@/components/event-dialogs';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
@@ -44,16 +45,16 @@ export default function ClubPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [correctingAssignment, setCorrectingAssignment] = useState<string>();
-  const [confirmingVersion, setConfirmingVersion] = useState('');
+  const [dialogReviewVersion, setDialogReviewVersion] = useState<string | null>(null);
   const [confirmationError, setConfirmationError] = useState('');
   const confirmationAlert = useRef<HTMLDivElement>(null);
-  const lockButton = useRef<HTMLButtonElement>(null);
   const context = useRef({ id: '', token: '' });
   const submitting = useRef(false);
   const preview = useRef(false);
   const finished = useRef(false);
   const autoFollow = useRef(createClubAutoFollow((key, value) => localStorage.setItem(key, value)));
   const version = useRef('');
+  const latestReviewVersion = useRef('');
   const requested = useRef(0);
   const applied = useRef(0);
   async function read() {
@@ -65,18 +66,23 @@ export default function ClubPage() {
     if (body.unchanged) return;
     // A slow poll must not replace a newer view (e.g. bring back last round's departures).
     if (request < applied.current) return;
+    const view = body as ClubView;
     applied.current = request;
     version.current = body.v ?? '';
-    autoFollow.current(body as ClubView);
-    finished.current = body.status === 'finished';
-    setData(body);
-    return body as ClubView;
+    // Block an old dialog even before React renders the poll response.
+    latestReviewVersion.current = view.reviewVersion;
+    autoFollow.current(view);
+    finished.current = view.status === 'finished';
+    setData(view);
+    return view;
   }
   useEffect(() => {
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).get('preview') === 'minibridge') {
       preview.current = true;
       void import('@/lib/mini-club-preview').then(({miniClubPreview}) => {
-        const view = miniClubPreview(new URLSearchParams(location.search).get('mode') === 'pair'); setData(view); setDraftRound(view.round);
+        const view = miniClubPreview(new URLSearchParams(location.search).get('mode') === 'pair');
+        latestReviewVersion.current = view.reviewVersion;
+        setData(view); setDraftRound(view.round);
         const first = view.boards[0].result!; setDraft({ ...scoreFormFromResult(first), miniBridge: true });
       });
       return;
@@ -91,9 +97,6 @@ export default function ClubPage() {
   useEffect(() => {
     if (confirmationError) confirmationAlert.current?.focus();
   }, [confirmationError]);
-  useEffect(() => {
-    if (confirmingVersion) lockButton.current?.focus();
-  }, [confirmingVersion]);
   function edit(number: number) {
     if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || data.locked) return;
     const r = data.boards.find(b => b.number === number)?.result;
@@ -105,10 +108,11 @@ export default function ClubPage() {
   }
   async function submit(confirm: boolean) {
     if (!data || submitting.current) return;
+    if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
     const result = draft ? parsedResult(draft) : null;
     if (!confirm && !result) return;
     if (preview.current) {
-      setConfirmingVersion('');
+      setDialogReviewVersion(null);
       setCorrectingAssignment(undefined);
       if (confirm) { setData({...data, accepted:true, locked:true}); setNotice('預覽：本圈已確認，未寫入賽事。'); }
       else if (result) { setData({...data, boards:data.boards.map(b => b.number === result.board ? {...b,result:{...result,nsScore:contractScore(result,'None',data.gameMode === 'minibridge'),updatedAt:new Date().toISOString()}} : b)}); setDraft(null); }
@@ -116,12 +120,12 @@ export default function ClubPage() {
     }
     submitting.current = true; setBusy(true); setError(''); setNotice('');
     setConfirmationError('');
-    if (confirm) setConfirmingVersion('');
     try {
       const response = await fetch(`/api/club/${encodeURIComponent(context.current.id)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${context.current.token}` },
         body: JSON.stringify({ requestId: crypto.randomUUID(), round: confirm ? data.round : draftRound, confirm, ...(!confirm ? { result, baseUpdatedAt: data.boards.find((b) => b.number === draft?.board)?.result?.updatedAt ?? '' } : { reviewVersion: data.reviewVersion }) }),
       });
+      if (confirm) setDialogReviewVersion(null);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         const message = typeof body?.error === 'string' ? body.error.trim() : '';
@@ -139,8 +143,10 @@ export default function ClubPage() {
       setCorrectingAssignment(undefined);
       setNotice(confirm ? '本桌本圈成績已認可，雙方均已鎖定。' : '成績已儲存。');
     } catch (e) {
-      if (confirm) setConfirmationError('確認失敗。請檢查連線後重試，仍失敗請找裁判。');
-      else setError((e as Error).message);
+      if (confirm) {
+        setDialogReviewVersion(null);
+        setConfirmationError('確認失敗。請檢查連線後重試，仍失敗請找裁判。');
+      } else setError((e as Error).message);
       await read().catch(() => {});
     }
     finally { submitting.current = false; setBusy(false); }
@@ -151,9 +157,14 @@ export default function ClubPage() {
   const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
   const reviewing = sharedReady && !correcting;
   const showConfirmation = !!data?.assignment && (data.role === 'confirm' || reviewing);
-  const confirming = active && !!confirmingVersion && confirmingVersion === data?.reviewVersion;
-  const confirmationMessage = confirmationError ||
-    (showConfirmation && active && confirmingVersion && !confirming ? reviewChanged : '');
+  const canConfirm = showConfirmation && active && missing === 0;
+  const dialogOutdated = dialogReviewVersion !== null && dialogReviewVersion !== data?.reviewVersion;
+  const confirmationOpen = canConfirm && dialogReviewVersion !== null && !dialogOutdated;
+  useEffect(() => {
+    if (dialogReviewVersion === null || confirmationOpen) return;
+    setDialogReviewVersion(null);
+    if (dialogOutdated) setConfirmationError(reviewChanged);
+  }, [dialogReviewVersion, confirmationOpen, dialogOutdated]);
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const tableRoundActive = data?.mode === 'table' && active;
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
@@ -280,27 +291,27 @@ export default function ClubPage() {
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
         {showConfirmation && (reviewing
           ? <p>請交給 <PairDisplayName name={roleName(data.roles?.confirmPair)} /> 核對上方全部成績。</p>
-          : <><h3>本圈確認</h3><p>請核對上方全部成績。確認後本桌成績獲認可，雙方均無法再修改。</p></>)}
+          : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
         {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
-        {confirmationMessage && <div className="alert error" ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationMessage}</div>}
-        {showConfirmation && <>
-          {confirming && reviewing && <p>鎖定後請找裁判更正。</p>}
-          <div className="button-row">
-            {confirming ? <>
-              <button className="button primary" ref={lockButton} disabled={busy || missing > 0} onClick={() => void submit(true)}>確定鎖定</button>
-              <button className="button subtle" onClick={() => setConfirmingVersion('')}>取消</button>
-            </> : <button className="button primary" disabled={!active || busy || missing > 0} onClick={() => {
-              setConfirmationError('');
-              setConfirmingVersion(data.reviewVersion);
-            }}>確認本桌本圈成績</button>}
-            {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
-              setConfirmingVersion('');
-              setConfirmationError('');
-              setCorrectingAssignment(data.assignment?.id);
-            }}>有誤，返回更正</button>}
-          </div>
-        </>}
+        {confirmationError && <div className="alert error" ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</div>}
+        {showConfirmation && <div className="button-row">
+          <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
+            setConfirmationError('');
+            setDialogReviewVersion(data.reviewVersion);
+          }}>確認並鎖定</button>
+          {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
+            setConfirmationError('');
+            setCorrectingAssignment(data.assignment?.id);
+          }}>有誤，返回更正</button>}
+        </div>}
       </section>}
+      {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
+        <p>鎖定後，只有裁判能修改本桌本圈成績。</p>
+        <div className="button-row">
+          <button type="button" className="button round-console-play" disabled={busy} onClick={() => void submit(true)}>確認並鎖定</button>
+          <button type="button" className="button subtle" onClick={() => setDialogReviewVersion(null)}>取消</button>
+        </div>
+      </Modal>}
     </>}
   </main>;
 }

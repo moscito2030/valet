@@ -513,6 +513,10 @@ test('the shared scorecard opens review after the last save and keeps it after a
   save(a.boards[0], 9);
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
   const { window } = dom;
+  // JSDOM exposes <dialog> without implementing showModal().
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement) { this.open = true; },
+  });
   const globals = { window, document: window.document, location: window.location,
     localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -523,7 +527,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
   const nativeConfirm = t.mock.method(window, 'confirm', () => false);
   const versions: string[] = [];
   let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | undefined;
-  t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
+  const clubFetch = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
     if (options?.method !== 'POST') return Response.json(view());
     const { baseUpdatedAt: _base, ...body } = JSON.parse(options.body as string);
     if (body.confirm) {
@@ -544,20 +548,34 @@ test('the shared scorecard opens review after the last save and keeps it after a
 
   const container = window.document.getElementById('root')!;
   let root = createRoot(container);
-  const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent === label);
-  const click = async (label: string) => {
-    const control = button(label);
+  const button = (label: string, scope: Element = container) =>
+    [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
+  const click = async (label: string, scope?: Element) => {
+    const control = button(label, scope);
     assert.ok(control && !control.disabled, label);
     await act(async () => { control.click(); });
   };
-  const confirmationLabel = '確認本桌本圈成績';
-  const alert = () => container.querySelector('[aria-label="本圈確認"] [role="alert"]');
+  const confirmationLabel = '確認並鎖定';
+  const confirmationSection = () => container.querySelector('[aria-label="本圈確認"]');
+  const alert = () => confirmationSection()?.querySelector('[role="alert"]');
+  const dialog = () => container.querySelector('dialog');
+  const openConfirmation = async () => {
+    const before = clubFetch.mock.callCount();
+    const section = confirmationSection();
+    assert.ok(section);
+    await click(confirmationLabel, section);
+    assert.equal(clubFetch.mock.callCount(), before);
+    const opened = dialog();
+    assert.ok(opened?.open);
+    assert.equal(opened.querySelector('h2')?.textContent, '鎖定本桌本圈成績？');
+    assert.equal(opened.querySelector('p')?.textContent, '鎖定後，只有裁判能修改本桌本圈成績。');
+    return opened;
+  };
   const confirm = async () => {
     const before = versions.length;
-    await click(confirmationLabel);
-    assert.equal(versions.length, before);
-    assert.equal(window.document.activeElement, button('確定鎖定'));
-    await click('確定鎖定');
+    await click(confirmationLabel, await openConfirmation());
+    assert.equal(versions.length, before + 1);
+    assert.equal(dialog(), null);
   };
   const render = () => act(async () => { root.render(createElement(ClubPage)); });
   const reload = async () => {
@@ -601,13 +619,22 @@ test('the shared scorecard opens review after the last save and keeps it after a
     await reload();
     assert.equal(button(confirmationLabel)?.disabled, false);
 
-    await click(confirmationLabel);
+    for (const dismiss of ['取消', '關閉']) {
+      const before = clubFetch.mock.callCount();
+      await click(dismiss, await openConfirmation());
+      assert.equal(dialog(), null);
+      assert.equal(clubFetch.mock.callCount(), before);
+    }
+
+    await openConfirmation();
     const versionBeforePoll = view().reviewVersion;
     s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
     await act(async () => { t.mock.timers.tick(10_000); });
     const versionBeforeConflict = view().reviewVersion;
     assert.notEqual(versionBeforeConflict, versionBeforePoll);
-    assert.equal(button('確定鎖定'), undefined);
+    assert.equal(dialog(), null);
+    assert.deepEqual(versions, []);
+    assert.equal(alert()?.textContent, '成績剛有變動，請再核對一次後確認。');
     assert.equal(button(confirmationLabel)?.disabled, false);
 
     failure = 'conflict';
