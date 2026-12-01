@@ -13,14 +13,18 @@ export function boardGroups<T extends Pick<Board, 'number' | 'group'>>(boards: T
   return [...groups.values()];
 }
 
-export function boardRange(numbers: number[]) {
+export function boardRange(numbers: number[], { compact = false } = {}) {
   const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+  const minRunLength = compact ? 2 : 3;
+  const separator = compact ? '–' : '-';
   const parts: string[] = [];
   for (let i = 0; i < sorted.length; i++) {
     const start = i;
     while (i + 1 < sorted.length && sorted[i + 1] === sorted[i] + 1) i++;
     parts.push(
-      i - start >= 2 ? `${sorted[start]}-${sorted[i]}` : sorted.slice(start, i + 1).join(', '),
+      i - start + 1 >= minRunLength
+        ? `${sorted[start]}${separator}${sorted[i]}`
+        : sorted.slice(start, i + 1).join(', '),
     );
   }
   return parts.join(', ');

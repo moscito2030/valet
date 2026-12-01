@@ -4,7 +4,7 @@ import { isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import type { ResultInput } from '@/lib/model';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
@@ -18,6 +18,23 @@ import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
 const describeContract = (r: ResultInput) => r.level === 0 ? 'Pass' : `${r.level}${{ C: '♣', D: '♦', H: '♥', S: '♠', NT: 'NT' }[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''} ${r.declarer} · ${r.tricks} 墩${r.lead ? ` · 首引 ${r.lead.replace(/^[CDHS]/, suit => ({ C: '♣', D: '♦', H: '♥', S: '♠' })[suit as 'C'|'D'|'H'|'S']).replace(/T$/, '10')}` : ''}`;
+
+function DeparturePairName({ name }: { name: string }) {
+  const players = name.split(/[/／]/).map((part) => part.trim()).filter(Boolean);
+  return <>{players.map((player, index) => <Fragment key={index}>
+    {index > 0 && '/'}<PairDisplayName name={player} />
+  </Fragment>)}</>;
+}
+
+function departureInstruction(departure: NonNullable<ClubView['departures']>[number]) {
+  switch (departure.kind) {
+    case 'stay': return '不動';
+    case 'turn': return `本桌改坐${departure.direction === 'NS' ? '南北' : '東西'}`;
+    case 'move': return `前往第 ${departure.table} 桌${departure.direction === 'NS' ? '南北' : '東西'}`;
+    case 'bye': return `第 ${departure.round} 圈輪空，請依裁判指示休息。`;
+    case 'pending': return '等待裁判公布下一圈安排';
+  }
+}
 
 export default function ClubPage() {
   const [data, setData] = useState<ClubView | null>(null);
@@ -125,6 +142,19 @@ export default function ClubPage() {
     {notice && <div className="alert success" role="status">{notice}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號，輸入完成後交給對方確認。</p>}
+      {data.departures && <section className="panel club-section club-departures" aria-label="離席指示">
+        <h2>本圈打完後請移動</h2>
+        {data.departures.map((departure) => <p key={departure.side}>
+          <strong>{departure.side === 'ns' ? '南北' : '東西'} <DeparturePairName name={departure.name} />：{departureInstruction(departure)}</strong>
+          {'boards' in departure && <>
+            <br />對手：<DeparturePairName name={departure.opponentName} />
+            <br />牌號：{boardRange(departure.boards.map(displayBoardNumber), { compact: true })}
+          </>}
+        </p>)}
+        <p>{data.phase === 'break' || data.finalized
+          ? '本圈已結束，請依上面的指示移動。裝置留在本桌。'
+          : '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。'}</p>
+      </section>}
       {data.tableGuide && <section className="panel club-section" aria-label="本桌下一圈安排">
         {data.tableGuide.kind === 'table' ? <><h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2><p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p><p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber))}</p><p>裝置留在本桌，等待裁判開放下一圈。</p></> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
       </section>}

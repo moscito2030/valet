@@ -8,6 +8,8 @@
 .club-page h2 { font-size: 20px; margin: 0 0 12px; }
 .club-section { padding: 20px; margin-bottom: 16px; }
 .club-section p { line-height: 1.7; }
+.club-departures { overflow-wrap: anywhere; }
+.club-departures p + p { margin-top: 8px; }
 .club-board-list { display: grid; gap: 10px; margin: 16px 0; }
 .club-board-list > button { display: flex; justify-content: space-between; flex-wrap: wrap; min-height: 52px; }
 .club-page .field select, .club-page .field input { min-height: 48px; font-size: 16px; }
