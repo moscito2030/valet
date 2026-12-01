@@ -169,14 +169,10 @@ export default function ClubPage() {
       </section>}
       {data.boardPassing && <section className="panel club-section" aria-label="傳牌指引">
         <h2>傳牌</h2>
-        <p>
-          本桌牌組送往：<strong>{passingLocationLabel(data.boardPassing.send.to)}</strong>
-          （牌號 {boardRange(data.boardPassing.send.boards.map(displayBoardNumber), { compact: true })}）
-        </p>
-        <p>
-          下一圈牌組來自：<strong>{passingLocationLabel(data.boardPassing.receive.from)}</strong>
-          （牌號 {boardRange(data.boardPassing.receive.boards.map(displayBoardNumber), { compact: true })}）
-        </p>
+        <div className="club-departure-grid">
+          <p>本桌牌組送往：<strong>{passingLocationLabel(data.boardPassing.send.to)}</strong>（牌號 {boardRange(data.boardPassing.send.boards.map(displayBoardNumber))}）</p>
+          <p>下一圈牌組來自：<strong>{passingLocationLabel(data.boardPassing.receive.from)}</strong>（牌號 {boardRange(data.boardPassing.receive.boards.map(displayBoardNumber))}）</p>
+        </div>
       </section>}
       {data.tableGuide && !(allDeparturesPending && data.tableGuide.kind === 'pending') && <section className="panel club-section" aria-label="本桌下一圈安排">
         {data.tableGuide.kind === 'table' ? <>

@@ -497,8 +497,8 @@ test('tablet page shows departures and board passing together after confirmation
     assert.equal(passing()?.nextElementSibling, tableGuide());
     assert.equal(passing()?.querySelector('h2')?.textContent, '傳牌');
     assert.deepEqual([...passing()!.querySelectorAll('p')].map((p) => p.textContent), [
-      '本桌牌組送往：第 4 桌（牌號 1–2）',
-      '下一圈牌組來自：中繼乙（牌號 3–4）',
+      '本桌牌組送往：第 4 桌（牌號 1, 2）',
+      '下一圈牌組來自：中繼乙（牌號 3, 4）',
     ]);
     assert.equal(departures()?.querySelector('h2')?.textContent, '本圈打完後請移動');
     assert.deepEqual(departureRows(), [
