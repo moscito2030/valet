@@ -16,27 +16,30 @@ function tableDepartures(
   isNextBye: (id: string) => boolean,
 ) {
   const names = new Map(event.participants.map(({ id, name }) => [id, name]));
+  const playableTables = nextTables.filter(({ ns, ew }) => ns !== ew && names.has(ns) && names.has(ew));
+  const tableCount = new Set(playableTables.map(({ table }) => String(table))).size;
   // A partial round does not establish destinations, even for a pair already listed.
-  const ready = nextTables.length >= Math.floor(names.size / 2) && !roundStartProblem(event, nextRound);
-  const knownSeats = nextTables.every(({ ns, ew }) => names.has(ns) && names.has(ew));
+  const ready = tableCount >= Math.floor(names.size / 2) && !roundStartProblem(event, nextRound);
 
   return (['ns', 'ew'] as const).map((side) => {
     const id = assignment[side];
     const pair = { side, name: names.get(id) ?? id };
-    if (!ready) return { ...pair, kind: 'pending' as const };
+    const pending = { ...pair, kind: 'pending' as const };
+    if (!ready) return pending;
 
     const seats = nextTables.filter(({ ns, ew }) => ns === id || ew === id);
     const [seat] = seats;
-    if (seats.length !== 1 || seat.ns === seat.ew) {
-      return knownSeats && isNextBye(id)
-        ? { ...pair, kind: 'bye' as const, round: nextRound }
-        : { ...pair, kind: 'pending' as const };
-    }
+    if (seats.length === 0 && playableTables.length === nextTables.length && isNextBye(id))
+      return { ...pair, kind: 'bye' as const, round: nextRound };
+    if (seats.length !== 1 || seat.ns === seat.ew) return pending;
 
     const direction = seat.ns === id ? 'NS' as const : 'EW' as const;
-    const opponent = direction === 'NS' ? seat.ew : seat.ns;
-    const details = { ...pair, direction, opponentName: names.get(opponent) ?? opponent, boards: [...seat.boards] };
-    if (String(seat.table) !== String(assignment.table)) {
+    const opponentName = names.get(direction === 'NS' ? seat.ew : seat.ns);
+    const nextTable = String(seat.table);
+    if (opponentName === undefined || nextTables.some((row) => row !== seat && String(row.table) === nextTable))
+      return pending;
+    const details = { ...pair, direction, opponentName, boards: [...seat.boards] };
+    if (nextTable !== String(assignment.table)) {
       return { ...details, kind: 'move' as const, table: seat.table };
     }
     const kind = side === (direction === 'NS' ? 'ns' : 'ew') ? 'stay' as const : 'turn' as const;
@@ -101,7 +104,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
               : { kind: 'pending' as const };
   return {
     mode: tableMode ? ('table' as const) : ('pair' as const),
-    ...(event.kind === 'pairs' && tableMode && showGuide && assignment && !complete
+    ...(event.kind === 'pairs' && tableMode && accepted && assignment && !complete
       ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye) }
       : {}),
     deviceLabel: tableMode
