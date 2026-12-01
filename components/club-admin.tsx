@@ -17,24 +17,27 @@ import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/
 
 export function ClubAdmin({
   event,
+  status,
   reload,
   save,
   disabled = false,
+  onOpenReviewPublication,
   onBusyChange,
   onPublished,
 }: {
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
+  status?: ClubStatus | null;
   reload: () => Promise<unknown>;
   disabled?: boolean;
+  onOpenReviewPublication?: () => void;
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
-  const [status, setStatus] = useState<ClubStatus | null>(null);
   const stageRevision = event.stageRevision ?? event.revision;
-  const live = status?.stageRevision === stageRevision && status.revision > event.revision ? status : null;
+  const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
   const entered = enteredBoardCounts(event);
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
   const hasBoard = (a: Assignment, b: number) =>
@@ -53,7 +56,7 @@ export function ClubAdmin({
   const [forceRound, setForceRound] = useState<number | null>(null);
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
-  const reviewPublication = useReviewPublication();
+  const reviewPublication = useReviewPublication(event.id);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -62,30 +65,6 @@ export function ClubAdmin({
   useEffect(() => {
     setBase(location.origin);
   }, []);
-  useEffect(() => {
-    if (event.status === 'finished') return;
-    const controller = new AbortController();
-    let revision = event.revision;
-    async function poll() {
-      const response = await fetch(`/api/admin/club/${event.id}/status`, {
-        headers: { 'If-None-Match': `"${revision}"` }, cache: 'no-store', signal: controller.signal,
-      });
-      if (response.status === 304) return;
-      if (!response.ok) throw new Error((await response.json()).error);
-      const next: ClubStatus = await response.json();
-      if (controller.signal.aborted || next.revision <= revision) return;
-      if (next.stageRevision !== stageRevision) {
-        await reload();
-      } else {
-        setStatus(next);
-      }
-      revision = next.revision;
-    }
-    const timer = setInterval(() => void poll().catch(e => {
-      if (!controller.signal.aborted) setError(e.message);
-    }), 10000);
-    return () => { clearInterval(timer); controller.abort(); };
-  }, [reload, event.id, event.status, event.revision, stageRevision]);
   async function act(body: Record<string, unknown>) {
     setBusy(true);
     onBusyChange?.(true);
@@ -162,6 +141,7 @@ export function ClubAdmin({
           busy={busy}
           event={event}
           save={save}
+          onOpenReviewPublication={onOpenReviewPublication}
           entered={entered}
           roundActive={live && assignments.length ? assignments.some(a => {
             const table = live.assignments[a.id];

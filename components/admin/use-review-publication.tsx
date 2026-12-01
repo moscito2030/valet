@@ -1,10 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { reviewBoardGroups } from '@/lib/board-publication-ready';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReviewPublication } from '@/lib/model';
+import type { AdminEvent } from '../scoreboard-shared';
 import { BoardPublicationDialog } from './BoardPublicationDialog';
 
-export function useReviewPublication() {
+// Keep the prompts seen in this page across admin tab changes. A page reload resets them.
+const promptedReviews = new Set<string>();
+
+function reviewKey(eventId: string, groups: number[][]) {
+  return JSON.stringify([eventId, groups]);
+}
+
+export function useReviewPublication(eventId: string) {
   const mounted = useRef(false);
   const cancel = useRef<(() => void) | null>(null);
   const [pending, setPending] = useState<{
@@ -36,7 +45,9 @@ export function useReviewPublication() {
       });
       cancel.current = null;
       if (publishGroups === null) return;
-      return send({ publishGroups });
+      const result = await send({ publishGroups });
+      if (!publishGroups.length) promptedReviews.add(reviewKey(eventId, groups));
+      return result;
     }
   }
 
@@ -55,6 +66,53 @@ export function useReviewPublication() {
         onPublish={() => choose(pending.groups.map((group) => group[0]))}
         onSkip={() => choose([])}
         onClose={() => choose(null)}
+      />
+    ),
+  };
+}
+
+export const reviewPublicationLabel = '公開全部成績與牌型';
+
+export function useReviewPublicationDialog(
+  event: AdminEvent | null,
+  busy: boolean,
+  save: (payload: Record<string, unknown>) => Promise<boolean | undefined>,
+) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const groups = useMemo(() => event?.canDirect && event.status === 'review'
+    ? reviewBoardGroups(event).map((group) => group.map((board) => board.number))
+    : [], [event]);
+  const key = event && groups.length ? reviewKey(event.id, groups) : null;
+
+  useEffect(() => {
+    if (key && !busy && !promptedReviews.has(key)) {
+      promptedReviews.add(key);
+      setOpenKey(key);
+    } else {
+      setOpenKey((current) => current === key ? current : null);
+    }
+  }, [key, busy]);
+
+  function close() {
+    setOpenKey((current) => current === key ? null : current);
+  }
+
+  return {
+    open: key ? () => {
+      promptedReviews.add(key);
+      setOpenKey(key);
+    } : undefined,
+    dialog: key && openKey === key && (
+      <BoardPublicationDialog
+        mode="review"
+        groups={groups}
+        disabled={busy}
+        onPublish={async () => {
+          await save({ action: 'review-publication', publishGroups: groups.map((group) => group[0]), reason: reviewPublicationLabel });
+          close();
+        }}
+        onSkip={close}
+        onClose={close}
       />
     ),
   };

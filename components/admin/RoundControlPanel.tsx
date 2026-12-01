@@ -3,12 +3,11 @@ import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { roundLabel } from '@/lib/team-movement';
 import { StartRoundButton } from './StartRoundButton';
-import { BoardPublicationDialog } from './BoardPublicationDialog';
-import { reviewBoardGroups } from '@/lib/board-publication-ready';
-import { useState } from 'react';
+import { reviewPublicationLabel } from './use-review-publication';
 import { SkipBack, SkipForward, Play, Pause, ListChecks, SlidersHorizontal } from 'lucide-react';
 type Props = {
   onOpenSettings?: () => void;
+  onOpenReviewPublication?: () => void;
   collection?: {
     pending: number;
     total: number;
@@ -21,7 +20,7 @@ type Props = {
   event: AdminEvent;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
-export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, entered, roundActive }: Props) {
+export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, onOpenReviewPublication, entered, roundActive }: Props) {
   const round = event.club?.enabled ? (event.currentRound ?? 0) : roundProgress(event, entered).round;
   const progress = roundProgress({ ...event, currentRound: round }, entered);
   const settled = event.club?.enabled
@@ -146,8 +145,10 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
         </>
       )}
       <div className="button-row round-workflow-actions">
-        {event.canDirect && event.status === 'review' && (
-          <ReviewPublicationButton busy={busy} event={event} save={save} />
+        {event.canDirect && event.status === 'review' && onOpenReviewPublication && (
+          <button type="button" className="button primary" disabled={busy} aria-haspopup="dialog" onClick={onOpenReviewPublication}>
+            {reviewPublicationLabel}
+          </button>
         )}
         {!finished && reviewing ? (
           <button
@@ -221,32 +222,5 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
         </p>
       )}
     </section>
-  );
-}
-
-function ReviewPublicationButton({ busy, event, save }: Pick<Props, 'busy' | 'event' | 'save'>) {
-  const [open, setOpen] = useState(false);
-  const groups = reviewBoardGroups(event);
-  if (!groups.length) return null;
-  const label = '公開全部成績與牌型';
-  return (
-    <>
-      <button type="button" className="button primary" disabled={busy} aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        {label}
-      </button>
-      {open && (
-        <BoardPublicationDialog
-          mode="review"
-          groups={groups.map((group) => group.map((board) => board.number))}
-          disabled={busy}
-          onPublish={async () => {
-            await save({ action: 'review-publication', publishGroups: groups.map((group) => group[0].number), reason: label });
-            setOpen(false);
-          }}
-          onSkip={() => setOpen(false)}
-          onClose={() => setOpen(false)}
-        />
-      )}
-    </>
   );
 }

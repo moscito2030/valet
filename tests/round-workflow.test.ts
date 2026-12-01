@@ -1,8 +1,10 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
 import { mutationSchema, reviewPublicationRequestSchema, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
@@ -12,10 +14,12 @@ import { clubReviewVersion } from '../lib/club-confirmation';
 import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
+import { localClubStatus } from '../lib/storage/club-status';
+import { AdminPanel } from '../components/admin-panel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
 
-function setup() {
+function setup(mode: 'pair' | 'table' = 'pair') {
   const event = createEvent({
     name: 'Round workflow',
     kind: 'pairs',
@@ -44,8 +48,8 @@ function setup() {
     });
     return state;
   };
-  apply({ action: 'club-config', enabled: true });
-  event.participants.forEach((p, i) =>
+  apply({ action: 'club-config', enabled: true, mode });
+  if (mode === 'pair') event.participants.forEach((p, i) =>
     apply({
       action: 'club-config',
       enabled: true,
@@ -228,8 +232,8 @@ test('skip publication still starts next round and preserves private deals', () 
   assert.ok(audienceEvent(s.state.event).boards.every((b) => !('deal' in b)));
 });
 
-function beforeFinalSettlement() {
-  const s = setup();
+function beforeFinalSettlement(mode?: 'pair' | 'table') {
+  const s = setup(mode);
   for (const round of [1, 2]) {
     s.start(round);
     s.complete(round);
@@ -292,15 +296,197 @@ test('last device confirmation enters review privately and the director can publ
   assert.equal(s.state.event.status, 'review');
   assert.ok(s.state.event.boards.every((board) => board.published === false));
   assert.deepEqual(audienceEvent(s.state.event).results, {});
-  const render = (canDirect: boolean) => renderToStaticMarkup(createElement(RoundControlPanel, {
-    event: { ...audienceEvent(s.state.event), ...s.state.event, canDirect }, busy: false, save: async () => true,
-  }));
-  assert.match(render(true), /公開全部成績與牌型/);
-  assert.doesNotMatch(render(false), /公開全部成績與牌型/);
   s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
   assert.equal(s.state.event.status, 'review');
   assert.ok(s.state.event.boards.every((board) => board.published === true));
-  assert.doesNotMatch(render(true), /公開全部成績與牌型/);
+});
+
+async function withReviewAdmin(
+  t: TestContext,
+  s: ReturnType<typeof setup>,
+  canDirect: boolean,
+  run: (view: {
+    dialog: () => HTMLDialogElement | null;
+    button: (label: string, scope?: ParentNode) => HTMLButtonElement | undefined;
+    click: (label: string, scope?: ParentNode) => Promise<void>;
+    render: (mounted: boolean) => Promise<void>;
+    poll: () => Promise<void>;
+    writes: Record<string, unknown>[];
+  }) => Promise<void>,
+) {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const { window } = dom;
+  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  // jsdom does not yet implement the native modal API.
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement) { this.open = true; },
+  });
+  const writes: Record<string, unknown>[] = [];
+  const eventId = s.state.event.id;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === `/api/admin/club/${eventId}/status`) {
+      assert.equal(canDirect, true);
+      const status = localClubStatus(s.state.event);
+      return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
+        ? new Response(null, { status: 304 })
+        : Response.json(status);
+    }
+    if (options?.method === 'PATCH') {
+      assert.equal(url, `/api/events/${eventId}`);
+      const payload = JSON.parse(String(options.body));
+      writes.push(payload);
+      s.apply(payload);
+      return Response.json({ revision: s.state.event.revision });
+    }
+    if (options?.method === 'POST') {
+      assert.equal(url, `/api/admin/club/${eventId}`);
+      const { action, ...payload } = JSON.parse(String(options.body));
+      try {
+        s.apply({ ...payload, action: `club-${action}` });
+      } catch (error) {
+        if (!(error instanceof ReviewPublicationRequired)) throw error;
+        return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
+      }
+      writes.push({ ...payload, action });
+      return Response.json({ ok: true });
+    }
+    assert.equal(url, `/api/admin/events/${eventId}`);
+    return Response.json({ ...s.state.event, projection: s.state.projection, canDirect });
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const container = window.document.getElementById('root')!;
+  const root = createRoot(container);
+  const render = async (mounted: boolean) => {
+    await act(async () => {
+      root.render(mounted ? createElement(AdminPanel, { eventId, onSaved() {}, async onDeleted() {} }) : null);
+    });
+  };
+  const button = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label || item.getAttribute('aria-label') === label);
+  try {
+    await render(true);
+    await run({
+      dialog: () => container.querySelector('dialog[open]'),
+      button,
+      click: async (label, scope) => {
+        const item = button(label, scope);
+        assert.ok(item, `Missing button ${label}`);
+        await act(async () => { item.click(); });
+      },
+      render,
+      poll: async () => { await act(async () => { t.mock.timers.tick(10000); }); },
+      writes,
+    });
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
+test('director polling opens the review dialog after final table settlement; only confirmation publishes', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, click, poll, writes }) => {
+    assert.equal(s.state.event.status, 'live');
+    assert.equal(dialog(), null);
+    s.complete(3);
+    assert.equal(s.state.event.status, 'review');
+    await poll();
+    const prompt = dialog();
+    assert.ok(prompt);
+    assert.match(prompt.textContent!, /公開已完成牌組的成績與牌型/);
+    assert.equal(writes.length, 0);
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+
+    await click('公開全部成績與牌型', prompt);
+    assert.equal(dialog(), null);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].action, 'review-publication');
+    assert.deepEqual(writes[0].publishGroups, [1, 3, 5]);
+    assert.ok(s.state.event.boards.every((board) => board.published));
+  });
+});
+
+test('review opens on entry; skipping or closing only allows a new prompt when the board group list changes', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  await withReviewAdmin(t, s, true, async ({ dialog, click, render, poll, writes }) => {
+    assert.ok(dialog());
+    const revision = s.state.event.revision;
+    await click('暫不公開');
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes, []);
+    assert.equal(s.state.event.revision, revision);
+
+    await render(false);
+    await render(true);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    await click('公開全部成績與牌型');
+    assert.ok(dialog());
+    await click('關閉');
+    s.apply({ action: 'settings', status: 'review', showScoreCandles: true });
+    await poll();
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes, []);
+
+    s.apply({ action: 'board-publication', board: 1, published: true });
+    await poll();
+    assert.deepEqual([...dialog()!.querySelectorAll('li')].map((row) => row.textContent), ['牌 3, 4', '牌 5, 6']);
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('director review without any eligible board groups has no publication dialog or manual button', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click }) => {
+    assert.equal(dialog(), null);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+  });
+});
+
+test('staff never sees the review publication dialog even with eligible board groups', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  await withReviewAdmin(t, s, false, async ({ dialog, button, poll, writes }) => {
+    await poll();
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('explicitly skipping publication while entering review does not immediately prompt again', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    const acknowledgment = dialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(acknowledgment);
+    await act(async () => { acknowledgment.click(); });
+    await click('確認結算並進入覆核');
+    assert.ok(button('公開並進入覆核'));
+    assert.equal(s.state.event.status, 'live');
+    await click('暫不公開');
+    assert.equal(s.state.event.status, 'review');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].reviewPublication, { publishGroups: [] });
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+    await poll();
+    assert.equal(dialog(), null);
+    assert.ok(button('公開全部成績與牌型'));
+  });
 });
 
 test('review confirmation and publication require director permissions and an unchanged revision', () => {
