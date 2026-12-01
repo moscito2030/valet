@@ -1,25 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation } from '../lib/events';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { JSDOM } from 'jsdom';
+import ClubPage from '../app/club/page';
+import { createEvent, applyMutation, makeBoard } from '../lib/events';
 import { project } from '../lib/scoring';
-import { clubView, audienceEvent } from '../lib/club-view';
+import { clubView, audienceEvent, type ClubView } from '../lib/club-view';
 import { clubAccepted } from '../lib/club-confirmation';
 import { tableDevices, tableDeviceKey, deviceAssignment } from '../lib/table-device';
 import { interleavedAssignments } from '../lib/team-movement';
-import { mutationSchema, type StoredEvent, type Kind, type Assignment } from '../lib/model';
+import { mutationSchema, resultKey, type StoredEvent, type Kind, type Assignment } from '../lib/model';
+import { buildMovement } from '../lib/movement-plans';
+import { createNormalizedRepository } from '../lib/storage/normalized';
+import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { swissPreview } from '../lib/swiss';
+import { createTestDb } from './helpers/sql';
 
-function setup(kind: Kind, count = 4, interleaved = false) {
+function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom }: { howell?: boolean; phantom?: number } = {}) {
   const e = createEvent({
     name: 'Table device QA',
     kind,
-    names: Array.from({ length: count }, (_, i) => `Participant ${i + 1}`),
+    names: howell ? ['戊/己', '丙／丁', '庚/辛', '寅/卯', '壬/癸', '子/丑', '辰/巳', '甲/乙'].slice(0, count)
+      : Array.from({ length: count }, (_, i) => `Participant ${i + 1}`),
     date: '2026-10-17',
     venue: '',
-    rounds: 2,
-    boardsPerRound: 1,
+    rounds: howell ? 7 : 2,
+    boardsPerRound: howell ? 2 : 1,
   });
+  if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, undefined, { phantom }).assignments;
   if (interleaved) {
     e.assignments = interleavedAssignments(e, 3);
     e.teamMovement = 'interleaved';
@@ -46,9 +56,9 @@ function setup(kind: Kind, count = 4, interleaved = false) {
   );
   const key = (a: Assignment) => tableDeviceKey(state.event, a);
   const hash = (a: Assignment) => state.event.club!.tokens[key(a)];
-  const result = (a: Assignment) => ({
+  const result = (a: Assignment, board = a.boards[0]) => ({
     assignmentId: a.id,
-    board: a.boards[0],
+    board,
     level: 3,
     strain: 'NT',
     declarer: 'N',
@@ -56,14 +66,17 @@ function setup(kind: Kind, count = 4, interleaved = false) {
     tricks: 9,
     lead: '',
   });
-  const enter = (a: Assignment) =>
-    apply({
-      action: 'club-play',
-      tokenHash: hash(a),
-      round: a.round,
-      confirm: false,
-      result: result(a),
-    });
+  const enter = (a: Assignment) => {
+    for (const board of a.boards) {
+      apply({
+        action: 'club-play',
+        tokenHash: hash(a),
+        round: a.round,
+        confirm: false,
+        result: result(a, board),
+      });
+    }
+  };
   const confirm = (a: Assignment) =>
     apply({
       action: 'club-play',
@@ -139,6 +152,7 @@ for (const kind of ['pairs', 'teams'] as const)
     assert.equal(Object.keys(audienceEvent(s.e).results).length, 0);
     assert.equal('club' in audienceEvent(s.e), false);
     assert.equal(clubView(s.e, s.key(a)).tableGuide?.kind, 'table');
+    if (kind === 'teams') assert.equal(clubView(s.e, s.key(a)).departures, undefined);
     assert.throws(
       () => s.apply({ action: 'club-config', enabled: true, mode: 'pair' }),
       /切換|隊制/,
@@ -147,6 +161,7 @@ for (const kind of ['pairs', 'teams'] as const)
     assert.equal(s.e.currentRound, 2);
     const next = deviceAssignment(s.e, s.key(a), 2)!;
     assert.equal(clubView(s.e, s.key(a)).assignment!.id, next.id);
+    assert.equal(clubView(s.e, s.key(a)).departures, undefined);
     assert.throws(() => s.enter(a), /不開放/);
     assert.throws(
       () =>
@@ -244,7 +259,368 @@ test('Swiss collection waits for both rooms approval and force-finalize never op
   assert.equal(s.e.currentRound, 1);
   assert.equal(s.e.roundPhase, 'break');
   assert.equal(clubView(s.e, s.key(s.e.assignments[0])).tableGuide?.kind, 'pending');
+  assert.equal(clubView(s.e, s.key(s.e.assignments[0])).departures, undefined);
   assert.equal(swissPreview(s.e, 2, false).pairs.length, 2);
+});
+
+function howell(count = 8, phantom?: number) {
+  const s = setup('pairs', count, false, { howell: true, phantom });
+  s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+  return { s, tables: s.e.assignments.filter((a) => a.round === 1) };
+}
+
+test('Howell departures stay, move, and turn even when table number types differ', () => {
+  const { s, tables: [first, , , fourth] } = howell();
+  for (const a of [first, fourth]) {
+    s.enter(a);
+    s.confirm(a);
+  }
+  const assignments = s.e.assignments.map((row) =>
+    row.id === 'r2t1' || row.id === fourth.id ? { ...row, table: String(row.table) } : row,
+  );
+  const event = { ...s.e, assignments };
+  assert.deepEqual(clubView(event, s.key(first)).departures, [
+    { side: 'ns', name: '甲/乙', kind: 'stay', direction: 'NS', opponentName: '丙／丁', boards: [3, 4] },
+    { side: 'ew', name: '戊/己', kind: 'move', table: 3, direction: 'EW', opponentName: '庚/辛', boards: [13, 14] },
+  ]);
+  assert.deepEqual(clubView(event, s.key(fourth)).departures, [
+    { side: 'ns', name: '壬/癸', kind: 'turn', direction: 'EW', opponentName: '子/丑', boards: [1, 2] },
+    { side: 'ew', name: '寅/卯', kind: 'move', table: 2, direction: 'EW', opponentName: '辰/巳', boards: [9, 10] },
+  ]);
+});
+
+test('unpublished or partially arranged pairs rounds wait even if a seat is listed', () => {
+  const { s, tables: [a] } = howell();
+  s.enter(a);
+  s.confirm(a);
+  const key = s.key(a);
+  const pending = [
+    { side: 'ns', name: '甲/乙', kind: 'pending' },
+    { side: 'ew', name: '戊/己', kind: 'pending' },
+  ];
+  const next = s.e.assignments.filter((row) => row.round === 2);
+  const current = s.e.assignments.filter((row) => row.round === 1);
+  assert.deepEqual(clubView({ ...s.e, assignments: current }, key).departures, pending);
+  assert.deepEqual(clubView({ ...s.e, assignments: [...current, next[0]] }, key).departures, pending);
+});
+
+test('duplicate or missing seats wait independently of the other pair', () => {
+  const { s, tables: [a] } = howell();
+  s.enter(a);
+  s.confirm(a);
+  const row = s.e.assignments.find((row) => row.round === 2 && row.table === 2)!;
+  const other = s.e.assignments.find((seat) => seat.round === 1 && seat.ew === row.ns)!;
+  s.enter(other);
+  s.confirm(other);
+  // Replacing p7 with p1 leaves p1 in two seats and p7 without a seat.
+  const assignments = s.e.assignments.map((seat) => seat.id === row.id ? { ...seat, ns: a.ew } : seat);
+  const event = { ...s.e, assignments };
+  assert.deepEqual(clubView(event, s.key(a)).departures?.map(({ kind }) => kind), ['stay', 'pending']);
+  assert.deepEqual(clubView(event, s.key(other)).departures?.[1], { side: 'ew', name: '辰/巳', kind: 'pending' });
+});
+
+test('duplicate table labels and phantom seats cannot fill out an incomplete round', () => {
+  const { s, tables: [a] } = howell();
+  s.enter(a);
+  s.confirm(a);
+  const key = s.key(a);
+  const next = s.e.assignments.filter((row) => row.round === 2);
+  const duplicate = { ...next[1], table: String(next[0].table) };
+  const phantom = { ...next[1], ew: 'phantom' };
+  for (const invalid of [duplicate, phantom]) {
+    const assignments = s.e.assignments.map((row) => row.id === invalid.id ? invalid : row);
+    assert.deepEqual(clubView({ ...s.e, assignments }, key).departures?.map(({ kind }) => kind), ['pending', 'pending']);
+  }
+
+  const assignments = [...s.e.assignments, { ...duplicate, id: 'duplicate-table' }];
+  assert.deepEqual(clubView({ ...s.e, assignments }, key).departures?.map(({ kind }) => kind), ['pending', 'move']);
+});
+
+test('only a complete odd Howell round establishes a bye by participant id', () => {
+  const { s, tables: [, a] } = howell(7);
+  s.enter(a);
+  s.confirm(a);
+  const key = s.key(a);
+  assert.deepEqual(clubView(s.e, key).departures?.[0], { side: 'ns', name: '丙／丁', kind: 'bye', round: 2 });
+  const partial = { ...s.e, assignments: s.e.assignments.filter((row) => row.round !== 2 || row.table === 2) };
+  assert.deepEqual(clubView(partial, key).departures?.[0], { side: 'ns', name: '丙／丁', kind: 'pending' });
+});
+
+test('a phantom table retains the next table guide without departures', () => {
+  const { s } = howell(7, 1);
+  const a = s.e.assignments.find((row) => row.round === 2 && row.table === 1)!;
+  const next = clubView(s.e, s.key(a));
+  assert.equal(next.assignment, undefined);
+  assert.equal(next.departures, undefined);
+  assert.equal(next.tableGuide?.kind, 'table');
+});
+
+test('normalized tablet poll returns destinations and settlement state without hands or other tables’ scores', async (t) => {
+  const { s, tables: [a, other] } = howell();
+  s.enter(a);
+  s.enter(other);
+  s.e.boards = s.e.boards.map((board) => ({ ...board, deal: makeBoard(board.number).deal }));
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const id = s.e.id;
+  const hash = s.hash(a);
+  const poll = async (v: string | null = null) => {
+    const response = await pollTablet(sql, id, hash, v, false);
+    assert.ok('v' in response);
+    return response;
+  };
+  await repo.insertEvent(s.e);
+  const entered = await poll();
+  assert.equal(entered.departures, undefined);
+  await submitTablet(sql, id, {
+    action: 'club-play', requestId: randomUUID(), revision: 0, reason: '確認本桌',
+    confirm: true, round: 1, tokenHash: hash, reviewVersion: entered.reviewVersion,
+  }, false);
+  s.confirm(a);
+  const { v, ...body } = await poll(entered.v);
+  assert.deepEqual(body, clubView(s.e, s.key(a)));
+  assert.equal(body.phase, 'playing');
+  assert.equal(body.finalized, false);
+  assert.deepEqual(body.departures, [
+    { side: 'ns', name: '甲/乙', kind: 'stay', direction: 'NS', opponentName: '丙／丁', boards: [3, 4] },
+    { side: 'ew', name: '戊/己', kind: 'move', table: 3, direction: 'EW', opponentName: '庚/辛', boards: [13, 14] },
+  ]);
+  assert.ok(s.e.boards.some((board) => board.deal.N.length > 0));
+  assert.ok(s.e.results[resultKey(other.id, other.boards[0])]);
+  const json = JSON.stringify(body);
+  assert.doesNotMatch(json, /"deal"/);
+  assert.ok(body.boards.every((board) => board.result?.assignmentId === a.id));
+  assert.ok(!json.includes(other.id));
+  assert.deepEqual(await pollTablet(sql, id, hash, v, false), { unchanged: true });
+
+  const { event } = await repo.getEvent(id);
+  const finalize = (round: number, advance: boolean, revision: number) => repo.mutateEvent(id, {
+    action: 'club-finalize', requestId: randomUUID(), revision, reason: '結算測試', round, force: true, advance,
+  });
+  const { event: settledEvent } = await finalize(1, false, event.revision);
+  const settled = await poll(v);
+  assert.equal(settled.round, 1);
+  assert.equal(settled.phase, 'break');
+  assert.equal(settled.finalized, true);
+  assert.deepEqual(settled.departures, body.departures);
+
+  const { event: nextEvent } = await repo.mutateEvent(id, {
+    action: 'round-control', requestId: randomUUID(), revision: settledEvent.revision,
+    reason: '開始下一圈', round: 2, phase: 'playing',
+  });
+  await finalize(2, true, nextEvent.revision);
+  const advanced = await poll(settled.v);
+  assert.equal(advanced.round, 3);
+  assert.equal(advanced.phase, 'playing');
+  assert.equal(advanced.finalized, false);
+  assert.equal(advanced.departures, undefined);
+  assert.equal(advanced.assignment?.id, 'r3t1');
+});
+
+test('tablet page shows separate departure blocks and only signals movement once settled', async (t) => {
+  const { s, tables: [a, other, third, fourth] } = howell();
+  const key = s.key(a);
+  const tableView = () => clubView(s.e, key);
+  let view = tableView();
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
+  const { window } = dom;
+  const globals = { window, document: window.document, location: window.location,
+    localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(view));
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const container = window.document.getElementById('root')!;
+  const root = createRoot(container);
+  const departures = () => container.querySelector('[aria-label="離席指示"]');
+  const tableGuide = () => container.querySelector('[aria-label="本桌下一圈安排"]');
+  const nextRoundCardTitles = () => [...container.querySelectorAll('section[aria-label="離席指示"], section[aria-label="本桌下一圈安排"]')]
+    .map((card) => card.querySelector('h2')?.textContent);
+  const poll = async (next = tableView()) => {
+    view = next;
+    await act(async () => { t.mock.timers.tick(10_000); });
+  };
+  const timing = () => departures()?.lastElementChild?.textContent;
+  const departureRows = () => {
+    const section = departures();
+    assert.ok(section);
+    assert.deepEqual([...section.children].map((child) => child.className || child.tagName), ['H2', 'club-departure-grid', 'P']);
+    assert.doesNotMatch(section.textContent!, /北[南]/);
+    // 南北 is the first grid column (left on tablets, top on phones).
+    const blocks = [...section.querySelectorAll(':scope > .club-departure-grid > .club-departure')];
+    assert.equal(blocks.length, 2);
+    return blocks.map((block) => {
+      const rows = [...block.children];
+      const names = block.querySelectorAll('strong');
+      assert.equal(names.length, 1);
+      assert.equal(names[0].parentElement, rows[0]);
+      assert.equal(names[0].textContent, rows[0].textContent);
+      return rows.map((row) => {
+        assert.equal(row.tagName, 'P');
+        return row.textContent;
+      });
+    });
+  };
+
+  try {
+    await act(async () => { root.render(createElement(ClubPage)); });
+    assert.equal(departures(), null);
+    s.enter(a);
+    await poll();
+    assert.equal(departures(), null);
+    assert.equal(tableGuide(), null);
+
+    s.apply({ action: 'round-control', round: 1, phase: 'break' });
+    await poll();
+    assert.equal(view.phase, 'break');
+    assert.equal(view.finalized, false);
+    assert.ok(tableGuide());
+    assert.equal(departures(), null);
+    s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+    s.confirm(a);
+    await poll();
+    assert.equal(view.phase, 'playing');
+    assert.equal(departures()?.nextElementSibling, tableGuide());
+    assert.equal(departures()?.querySelector('h2')?.textContent, '本圈打完後請移動');
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3, 4'],
+      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13, 14'],
+    ]);
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3, 4');
+    assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
+
+    s.apply({ action: 'round-control', round: 1, phase: 'break' });
+    await poll();
+    assert.equal(view.phase, 'break');
+    assert.equal(view.finalized, false);
+    assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
+    s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+    for (const row of [other, third, fourth]) {
+      s.enter(row);
+      s.confirm(row);
+    }
+    await poll({ ...clubView(s.e, s.key(fourth)), maxBoardNumber: 8 });
+    assert.deepEqual(departureRows(), [
+      ['南北 壬 · 癸', '本桌改坐東西', '對手：子 · 丑', '牌號：1, 2'],
+      ['東西 寅 · 卯', '前往第 2 桌東西', '對手：辰 · 巳', '牌號：1, 2'],
+    ]);
+    await poll(clubView(s.e, s.key(other)));
+    assert.equal(departureRows()[1][1], '前往第 3 桌南北');
+    await poll();
+    assert.equal(view.round, 1);
+    assert.equal(view.phase, 'break');
+    assert.equal(view.finalized, true);
+    assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
+    assert.deepEqual(view.boards.map((board) => board.result?.assignmentId), [a.id, a.id]);
+    assert.doesNotMatch(departures()!.innerHTML, /<details|<summary|3NT|原始分/);
+
+    const unpublished = { ...s.e, assignments: s.e.assignments.filter((row) => row.round !== 2) };
+    await poll(clubView(unpublished, key));
+    assert.equal(view.finalized, true);
+    assert.equal(view.tableGuide?.kind, 'pending');
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排']);
+    assert.deepEqual(departureRows(), [['南北 甲 · 乙'], ['東西 戊 · 己']]);
+    assert.equal(timing(), '本圈已結束，請留在本桌等候。裝置留在本桌。');
+
+    const noCurrentMatch = { ...unpublished, assignments: unpublished.assignments.filter((row) => row.id !== a.id) };
+    const noMatchView = clubView(noCurrentMatch, key);
+    assert.equal(noMatchView.assignment, undefined);
+    await poll(noMatchView);
+    assert.deepEqual(nextRoundCardTitles(), ['等待本桌下一圈安排']);
+    assert.equal(tableGuide()?.lastElementChild?.textContent, '尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。');
+
+    const nextAtTable = s.e.assignments.find((row) => row.id === 'r2t1')!;
+    await poll(clubView({ ...unpublished, assignments: [...unpublished.assignments, nextAtTable] }, key));
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排', '下一圈 · 第 2 圈']);
+
+    const assignmentsWithGap = s.e.assignments.map((row) =>
+      row.id === 'r2t1' ? { ...row, boards: [3, 4, 7] } : row,
+    );
+    const ambiguous = {
+      ...s.e,
+      assignments: assignmentsWithGap.map((row) => row.id === 'r2t2' ? { ...row, ns: a.ew } : row),
+    };
+    await poll(clubView(ambiguous, key));
+    assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '下一圈 · 第 2 圈']);
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3, 4, 7'],
+      ['東西 戊 · 己', '等待裁判公布下一圈安排'],
+    ]);
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3, 4, 7');
+    assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
+
+    const duplicateTable = { ...s.e, assignments: [...s.e.assignments, { ...nextAtTable, id: 'duplicate-table' }] };
+    await poll(clubView(duplicateTable, key));
+    assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '等待本桌下一圈安排']);
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '等待裁判公布下一圈安排'],
+      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13, 14'],
+    ]);
+    assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
+    assert.equal(tableGuide()?.lastElementChild?.textContent, '尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。');
+
+    const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
+    const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
+    await poll(clubView(pairEvent, a.ns));
+    assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
+    await poll(clubView(pairEvent, fourth.ns));
+    assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：1, 2');
+
+    const { s: odd, tables: [, byeTable] } = howell(7);
+    odd.enter(byeTable);
+    odd.confirm(byeTable);
+    await poll(clubView(odd.e, odd.key(byeTable)));
+    assert.deepEqual(departureRows()[0], ['南北 丙 · 丁', '第 2 圈輪空，請依裁判指示休息。']);
+    const assignments = odd.e.assignments.filter((row) => row.round !== 2);
+    await poll(clubView({ ...odd.e, assignments }, odd.key(byeTable)));
+    assert.equal(view.finalized, false);
+    assert.equal(view.tableGuide?.kind, 'pending');
+    assert.deepEqual(nextRoundCardTitles(), ['等待下一圈安排']);
+    assert.deepEqual(departureRows(), [['南北 丙 · 丁'], ['東西 辰 · 巳']]);
+    assert.equal(timing(), '本圈尚未結束，請等待裁判指示。裝置留在本桌。');
+
+    s.apply({ action: 'round-control', round: 2, phase: 'playing' });
+    await poll();
+    assert.equal(departures(), null);
+    assert.equal(tableGuide(), null);
+    assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
+    assert.equal(view.assignment?.id, 'r2t1');
+    assert.match(container.querySelector('.club-matchup')!.textContent!, /丙 · 丁/);
+
+    const lastTable = view.assignment!;
+    s.enter(lastTable);
+    await poll(clubView({ ...s.e, rounds: 2 }, key));
+    assert.equal(tableGuide(), null);
+    s.confirm(lastTable);
+    assert.equal(s.e.roundPhase, 'playing');
+    const last = { ...s.e, rounds: 2 };
+    for (const final of [last, { ...s.e, status: 'finished' as const }]) {
+      await poll(clubView(final, key));
+      assert.equal(departures(), null);
+      assert.equal(tableGuide()?.querySelector('h2')?.textContent, '沒有下一圈');
+      assert.equal(tableGuide()?.querySelector('p')?.textContent, '請依裁判指示結束。');
+    }
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('pair mode keeps its existing guide and never gets table departures', () => {
+  const { s, tables: [a] } = howell();
+  const event = { ...s.e, club: { ...s.e.club!, mode: 'pair' as const } };
+  assert.equal(clubView(event, a.ns).guide, null);
+  const view = clubView({ ...event, roundPhase: 'break' }, a.ns);
+  assert.equal(view.departures, undefined);
+  assert.equal(view.tableGuide, null);
+  assert.deepEqual(view.guide, { kind: 'table', round: 2, table: 1, direction: 'NS', opponentId: 'p2', opponentName: '丙／丁', boards: [3, 4] });
 });
 
 test('switching binding before scores revokes previous tokens and ambiguous table schedules fail closed', () => {

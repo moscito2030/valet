@@ -1,4 +1,4 @@
-import { nextScheduledRound } from './round-workflow';
+import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { knockoutExemptAssignments } from './knockout-status';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
@@ -7,6 +7,45 @@ import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
 import { roundLabel } from './team-movement';
 export { audienceEvent } from './read-models/public-event';
+
+function tableDepartures(
+  event: BridgeEvent,
+  assignment: Assignment,
+  nextRound: number,
+  nextTables: Assignment[],
+  isNextBye: (id: string) => boolean,
+) {
+  const names = new Map(event.participants.map(({ id, name }) => [id, name]));
+  const playableTables = nextTables.filter(({ ns, ew }) => ns !== ew && names.has(ns) && names.has(ew));
+  const tableCount = new Set(playableTables.map(({ table }) => String(table))).size;
+  // A partial round does not establish destinations, even for a pair already listed.
+  const ready = tableCount >= Math.floor(names.size / 2) && !roundStartProblem(event, nextRound);
+
+  return (['ns', 'ew'] as const).map((side) => {
+    const id = assignment[side];
+    const pair = { side, name: names.get(id) ?? id };
+    const pending = { ...pair, kind: 'pending' as const };
+    if (!ready) return pending;
+
+    const seats = nextTables.filter(({ ns, ew }) => ns === id || ew === id);
+    const [seat] = seats;
+    if (seats.length === 0 && playableTables.length === nextTables.length && isNextBye(id))
+      return { ...pair, kind: 'bye' as const, round: nextRound };
+    if (seats.length !== 1 || seat.ns === seat.ew) return pending;
+
+    const direction = seat.ns === id ? 'NS' as const : 'EW' as const;
+    const opponentName = names.get(direction === 'NS' ? seat.ew : seat.ns);
+    const nextTable = String(seat.table);
+    if (opponentName === undefined || nextTables.some((row) => row !== seat && String(row.table) === nextTable))
+      return pending;
+    const details = { ...pair, direction, opponentName, boards: [...seat.boards] };
+    if (nextTable !== String(assignment.table)) {
+      return { ...details, kind: 'move' as const, table: seat.table };
+    }
+    const kind = side === (direction === 'NS' ? 'ns' : 'ew') ? 'stay' as const : 'turn' as const;
+    return { ...details, kind };
+  });
+}
 
 export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
@@ -30,21 +69,22 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     : event.assignments.find((a) => a.round === nextRound && (a.ns === pair || a.ew === pair));
   const nextTables = event.assignments.filter((a) => a.round === nextRound);
   const scheduledPairs = new Set(nextTables.flatMap((a) => [a.ns, a.ew]));
+  const complete = event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds);
   // A missing seat is only a bye when the entire odd-pair round is scheduled.
   // An absent or partially prepared future round must remain pending.
-  const nextBye =
+  const isNextBye = (id: string) =>
     event.kind === 'pairs' &&
     event.participants.length % 2 === 1 &&
     nextTables.length === Math.floor(event.participants.length / 2) &&
     scheduledPairs.size === event.participants.length - 1 &&
-    event.participants.some((p) => p.id === pair) &&
+    event.participants.some((p) => p.id === id) &&
     !event.knockout &&
-    !scheduledPairs.has(pair);
+    !scheduledPairs.has(id);
   const opponentId = next ? (next.ns === pair ? next.ew : next.ns) : null;
   const guide =
     tableMode || !showGuide
       ? null
-      : event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds)
+      : complete
         ? { kind: 'complete' as const }
         : event.rounds === 0
           ? { kind: 'pending' as const }
@@ -59,18 +99,21 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
                   event.participants.find((p) => p.id === opponentId)?.name ?? opponentId!,
                 boards: [...next.boards],
               }
-            : nextBye
+            : isNextBye(pair)
               ? { kind: 'bye' as const, round: nextRound }
               : { kind: 'pending' as const };
   return {
     mode: tableMode ? ('table' as const) : ('pair' as const),
+    ...(event.kind === 'pairs' && tableMode && accepted && assignment && !complete
+      ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye) }
+      : {}),
     deviceLabel: tableMode
       ? device?.label ?? (tableDevices(event).find((d) => d.key === pair)?.label ?? '桌次收分')
       : null,
     tableGuide:
       !tableMode || !showGuide
         ? null
-        : event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds)
+        : complete
           ? { kind: 'complete' as const }
           : next
             ? {
