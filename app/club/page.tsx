@@ -157,14 +157,14 @@ export default function ClubPage() {
       {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號，輸入完成後交給對方確認。</p>}
       {departures && <section className="panel club-section club-departures" aria-label="離席指示">
         <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
-        {departures.map((departure) => <div className="club-departure" key={departure.side}>
+        <div className="club-departure-grid">{departures.map((departure) => <div className="club-departure" key={departure.side}>
           <p><strong>{departure.side === 'ns' ? '南北' : '東西'} <PairDisplayName name={departure.name} /></strong></p>
           {!allDeparturesPending && <p>{departureInstruction(departure)}</p>}
           {'boards' in departure && <>
             <p>對手：<PairDisplayName name={departure.opponentName} /></p>
-            <p>牌號：{boardRange(departure.boards.map(displayBoardNumber), { compact: true })}</p>
+            <p>牌號：{boardRange(departure.boards.map(displayBoardNumber))}</p>
           </>}
-        </div>)}
+        </div>)}</div>
         <p>{departureNote}裝置留在本桌。</p>
       </section>}
       {data.boardPassing && <section className="panel club-section" aria-label="傳牌指引">
@@ -182,7 +182,7 @@ export default function ClubPage() {
         {data.tableGuide.kind === 'table' ? <>
           <h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2>
           <p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p>
-          <p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber), { compact: true })}</p>
+          <p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber))}</p>
           <p>裝置留在本桌，等待裁判開放下一圈。</p>
         </> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
       </section>}

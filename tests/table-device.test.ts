@@ -454,9 +454,10 @@ test('tablet page shows departures and board passing together after confirmation
   const departureRows = () => {
     const section = departures();
     assert.ok(section);
-    assert.deepEqual([...section.children].map((child) => child.tagName), ['H2', 'DIV', 'DIV', 'P']);
+    assert.deepEqual([...section.children].map((child) => child.className || child.tagName), ['H2', 'club-departure-grid', 'P']);
     assert.doesNotMatch(section.textContent!, /北[南]/);
-    const blocks = [...section.querySelectorAll(':scope > .club-departure')];
+    // 南北 is the first grid column (left on tablets, top on phones).
+    const blocks = [...section.querySelectorAll(':scope > .club-departure-grid > .club-departure')];
     assert.equal(blocks.length, 2);
     return blocks.map((block) => {
       const rows = [...block.children];
@@ -501,10 +502,10 @@ test('tablet page shows departures and board passing together after confirmation
     ]);
     assert.equal(departures()?.querySelector('h2')?.textContent, '本圈打完後請移動');
     assert.deepEqual(departureRows(), [
-      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4'],
-      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13–14'],
+      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3, 4'],
+      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13, 14'],
     ]);
-    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3–4');
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3, 4');
     assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
 
     s.apply({ action: 'round-control', round: 1, phase: 'break' });
@@ -520,8 +521,8 @@ test('tablet page shows departures and board passing together after confirmation
     }
     await poll({ ...clubView(s.e, s.key(fourth)), maxBoardNumber: 8 });
     assert.deepEqual(departureRows(), [
-      ['南北 壬 · 癸', '本桌改坐東西', '對手：子 · 丑', '牌號：1–2'],
-      ['東西 寅 · 卯', '前往第 2 桌東西', '對手：辰 · 巳', '牌號：1–2'],
+      ['南北 壬 · 癸', '本桌改坐東西', '對手：子 · 丑', '牌號：1, 2'],
+      ['東西 寅 · 卯', '前往第 2 桌東西', '對手：辰 · 巳', '牌號：1, 2'],
     ]);
     await poll(clubView(s.e, s.key(other)));
     assert.equal(departureRows()[1][1], '前往第 3 桌南北');
@@ -563,10 +564,10 @@ test('tablet page shows departures and board passing together after confirmation
     await poll(clubView(ambiguous, key));
     assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '下一圈 · 第 2 圈']);
     assert.deepEqual(departureRows(), [
-      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4、7'],
+      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3, 4, 7'],
       ['東西 戊 · 己', '等待裁判公布下一圈安排'],
     ]);
-    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3–4、7');
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3, 4, 7');
     assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
 
     const duplicateTable = { ...s.e, assignments: [...s.e.assignments, { ...nextAtTable, id: 'duplicate-table' }] };
@@ -574,7 +575,7 @@ test('tablet page shows departures and board passing together after confirmation
     assert.deepEqual(nextRoundCardTitles(), ['本圈打完後請移動', '等待本桌下一圈安排']);
     assert.deepEqual(departureRows(), [
       ['南北 甲 · 乙', '等待裁判公布下一圈安排'],
-      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13–14'],
+      ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13, 14'],
     ]);
     assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
     assert.equal(tableGuide()?.lastElementChild?.textContent, '尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。');
