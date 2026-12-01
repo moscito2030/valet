@@ -1,6 +1,9 @@
+import { canonical } from '../canonical-json';
 import { DomainError } from '../domain-error';
 import { resultKey, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
 import { applyMutation } from '../mutations/apply';
+
+export { canonical } from '../canonical-json';
 
 export function isAdjustedScoreWrite(command: Mutation) {
   return command.action === 'adjusted-score' ||
@@ -84,16 +87,4 @@ export function commitDocumentMutation(
   }
   const next = applyMutation(stored, command, durableRequests);
   return { stored: next, writes: trackResultWrites(stored, next, known) };
-}
-
-export function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(value) ?? 'null';
 }

@@ -2,7 +2,6 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
@@ -309,10 +308,12 @@ async function withReviewAdmin(
     dialog: () => HTMLDialogElement | null;
     button: (label: string, scope?: ParentNode) => HTMLButtonElement | undefined;
     click: (label: string, scope?: ParentNode) => Promise<void>;
+    container: HTMLElement;
     render: (mounted: boolean) => Promise<void>;
     poll: () => Promise<void>;
     writes: Record<string, unknown>[];
   }) => Promise<void>,
+  fixedStageRevision?: number,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
   const { window } = dom;
@@ -331,6 +332,7 @@ async function withReviewAdmin(
     if (url === `/api/admin/club/${eventId}/status`) {
       assert.equal(canDirect, true);
       const status = localClubStatus(s.state.event);
+      status.stageRevision = fixedStageRevision ?? status.revision;
       return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })
         : Response.json(status);
@@ -355,10 +357,12 @@ async function withReviewAdmin(
       return Response.json({ ok: true });
     }
     assert.equal(url, `/api/admin/events/${eventId}`);
-    return Response.json({ ...s.state.event, projection: s.state.projection, canDirect });
+    return Response.json({ ...s.state.event, stageRevision: fixedStageRevision ?? s.state.event.revision, projection: s.state.projection, canDirect });
   });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const container = window.document.getElementById('root')!;
+  // Initialize React DOM with jsdom present so it registers native text input events.
+  const { createRoot } = await import('react-dom/client');
   const root = createRoot(container);
   const render = async (mounted: boolean) => {
     await act(async () => {
@@ -372,6 +376,7 @@ async function withReviewAdmin(
     await run({
       dialog: () => container.querySelector('dialog[open]'),
       button,
+      container,
       click: async (label, scope) => {
         const item = button(label, scope);
         assert.ok(item, `Missing button ${label}`);
@@ -390,6 +395,89 @@ async function withReviewAdmin(
     }
   }
 }
+
+test('director correction keeps a draft through tablet updates and resets on reload, board selection and save', async (t) => {
+  const s = setup();
+  s.start(1);
+  const [selected, other] = s.state.event.assignments;
+  const submitFromTablet = (assignment: typeof selected, lead: string) => s.apply({
+    action: 'club-play', round: 1, confirm: false, tokenHash: s.state.event.club!.tokens[assignment.ns],
+    result: { assignmentId: assignment.id, board: assignment.boards[0], level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead },
+  });
+  submitFromTablet(selected, 'SA');
+  const stageRevision = s.state.event.revision;
+
+  await withReviewAdmin(t, s, true, async ({ button, click, container, poll, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    const window = container.ownerDocument.defaultView!;
+    const lead = () => form.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
+    const reason = () => form.querySelector<HTMLInputElement>('input[maxlength="200"]')!;
+    const alert = () => form.querySelector('[role="alert"]');
+    const type = async (field: HTMLInputElement, value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(field, value);
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+    };
+    const assertDraft = (openingLead: string, correctionReason: string) => {
+      assert.equal(lead().value, openingLead);
+      assert.equal(reason().value, correctionReason);
+    };
+
+    assertDraft('SA', '');
+    await type(lead(), 's2');
+    await type(reason(), '核對原始紀錄');
+    await click('紅心', form);
+    assertDraft('S2', '核對原始紀錄');
+
+    submitFromTablet(other, 'D2');
+    await poll();
+    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${s.state.event.revision}`);
+    assertDraft('S2', '核對原始紀錄');
+    assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
+    assert.equal(alert(), null);
+
+    submitFromTablet(selected, 'H2');
+    await poll();
+    assert.match(alert()?.textContent ?? '', /這副成績剛被其他裝置更新/);
+    assertDraft('S2', '核對原始紀錄');
+    assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
+
+    submitFromTablet(selected, 'H3');
+    await click('重新載入此副成績', form);
+    assertDraft('H3', '');
+    assert.equal(button('無將', form)?.getAttribute('aria-checked'), 'true');
+    assert.equal(alert(), null);
+    assert.deepEqual(writes, []);
+
+    submitFromTablet(selected, 'H4');
+    await poll();
+    assertDraft('H4', '');
+    assert.equal(alert(), null);
+
+    await type(reason(), '換牌時清除');
+    const board = [...form.querySelectorAll('label')].find(label => label.textContent?.startsWith('牌號'))!.querySelector('select')!;
+    const selectBoard = async (number: number) => {
+      await act(async () => {
+        board.value = String(number);
+        board.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+    };
+    await selectBoard(selected.boards[1]);
+    assertDraft('', '');
+    await selectBoard(selected.boards[0]);
+    assertDraft('H4', '');
+
+    await type(lead(), 'C3');
+    await type(reason(), '儲存更正草稿');
+    await click('儲存更正並重算', form);
+    assert.deepEqual(writes.map(({ action, reason }) => ({ action, reason })), [{ action: 'results', reason: '儲存更正草稿' }]);
+    assertDraft('C3', '');
+    assert.equal(alert(), null);
+  }, stageRevision);
+});
 
 test('director polling opens the review dialog after final table settlement; only confirmation publishes', async (t) => {
   const s = beforeFinalSettlement('table');

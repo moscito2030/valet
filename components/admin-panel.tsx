@@ -1,11 +1,13 @@
 'use client';
+import { canonical } from '@/lib/canonical-json';
+import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
 import { hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import type { BridgeEvent } from '@/lib/model';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuditPanel } from './admin/AuditPanel';
 import { ImportPanel } from './admin/ImportPanel';
 import { KnockoutPanel } from './knockout-panel';
@@ -15,6 +17,36 @@ import { ScorePanel } from './admin/ScorePanel';
 import { useReviewPublication, useReviewPublicationDialog } from './admin/use-review-publication';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
+
+type CorrectionDraft = {
+  key: string;
+  baselineInput: ScoreFormState;
+  baselineFingerprint: string;
+  latestFingerprint: string;
+  input: ScoreFormState;
+  reason: string;
+  version: number;
+};
+
+type CorrectionReset = {
+  key: string;
+  revision: number;
+  cause: Extract<CorrectionDraftUpdate, 'saved' | 'reload'>;
+};
+
+function newCorrectionDraft(key: string, input: ScoreFormState, fingerprint: string, version: number): CorrectionDraft {
+  return {
+    key,
+    baselineInput: input,
+    baselineFingerprint: fingerprint,
+    latestFingerprint: fingerprint,
+    input,
+    reason: '',
+    version,
+  };
+}
+
+type SaveResponse = AdminEvent | Pick<AdminEvent, 'revision'>;
 
 export function AdminPanel({
   eventId,
@@ -31,9 +63,9 @@ export function AdminPanel({
     [section, setSection] = useState('publish');
   const [assignment, setAssignment] = useState(''),
     [board, setBoard] = useState(1),
-    [round, setRound] = useState(1),
-    [reason, setReason] = useState('');
-  const [input, setInput] = useState<ScoreFormState>(emptyScoreForm('', 1));
+    [round, setRound] = useState(1);
+  const [draft, setDraft] = useState(() => newCorrectionDraft('', emptyScoreForm('', 1), canonical(undefined), 0));
+  const [correctionReset, setCorrectionReset] = useState<CorrectionReset | null>(null);
   const [importType, setImportType] = useState('results'),
     [importReason, setImportReason] = useState(''),
     [text, setText] = useState(''),
@@ -101,31 +133,60 @@ export function AdminPanel({
     timer = setTimeout(poll, 10000);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [canDirect, eventId, hasLeadDeals, load, revision, section, stageRevision, status]);
-  useEffect(() => {
-    const r = event?.results[resultKey(assignment, board)];
-    setInput(
-      isPlayed(r)
-        ? { ...scoreFormFromResult(r), miniBridge: event?.gameMode === 'minibridge' }
-        : emptyScoreForm(assignment, board, event?.gameMode === 'minibridge'),
+  const selectedKey = resultKey(assignment, board);
+  const draftKey = `${eventId}:${selectedKey}`;
+  const selectedResult = event?.results[selectedKey];
+  const fingerprint = useMemo(() => canonical(selectedResult), [selectedResult]);
+  const selectionChanged = draft.key !== draftKey;
+  const resetReady = correctionReset?.key === draftKey && revision !== undefined && revision >= correctionReset.revision;
+  if (correctionReset && (correctionReset.key !== draftKey || resetReady)) setCorrectionReset(null);
+  // Reconcile before rendering so switching boards never shows the previous board's draft.
+  if (event && (selectionChanged || resetReady || draft.latestFingerprint !== fingerprint)) {
+    const action = correctionDraftAction(
+      draft.baselineFingerprint,
+      fingerprint,
+      draft.reason !== '' || canonical(draft.input.choice) !== canonical(draft.baselineInput.choice) ||
+        canonical(draft.input.hcp) !== canonical(draft.baselineInput.hcp),
+      selectionChanged ? 'selection' : resetReady ? correctionReset.cause : 'refresh',
     );
-    setReason('');
-  }, [assignment, board, event?.revision]);
+    if (action === 'reset') {
+      const miniBridge = event.gameMode === 'minibridge';
+      const input = isPlayed(selectedResult)
+        ? { ...scoreFormFromResult(selectedResult), miniBridge }
+        : emptyScoreForm(assignment, board, miniBridge);
+      setDraft(newCorrectionDraft(draftKey, input, fingerprint, draft.version + 1));
+    } else {
+      setDraft({ ...draft, latestFingerprint: fingerprint });
+    }
+  }
+  async function reloadCorrection() {
+    setBusy(true);
+    setError('');
+    try {
+      const fresh = await load();
+      setCorrectionReset({ key: draftKey, revision: fresh.revision, cause: 'reload' });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function save(payload: Record<string, unknown>) {
     if (!event) return;
     setBusy(true);
     setError('');
-    let updated: AdminEvent | undefined;
+    let updated: SaveResponse | undefined;
     try {
       const body = {
         ...payload,
         revision: event.revision,
         requestId: crypto.randomUUID(),
-        reason: payload.reason ?? reason,
+        reason: payload.reason ?? draft.reason,
       };
       updated = await reviewPublication.request(
         event.canDirect === true && event.status === 'live',
         (choice) =>
-          api<AdminEvent>(`/api/events/${eventId}`, {
+          api<SaveResponse>(`/api/events/${eventId}`, {
             method: 'PATCH',
             body: JSON.stringify({ ...body, reviewPublication: choice }),
           }),
@@ -137,6 +198,10 @@ export function AdminPanel({
       setBusy(false);
     }
     if (!updated) return;
+    if (['results', 'ruling', 'clear-result', 'adjusted-score', 'split-contract'].some(action => action === payload.action)) {
+      // Some saves return only a revision. Wait until a snapshot includes the write.
+      setCorrectionReset({ key: draftKey, revision: updated.revision, cause: 'saved' });
+    }
     function applySelection(updated: AdminEvent) {
       if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
         const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
@@ -147,7 +212,7 @@ export function AdminPanel({
         }
       }
     }
-    if (updated?.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
+    if ('id' in updated && updated.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
       setEvent(current => current && current.id === updated.id && current.revision > updated.revision ? current : updated);
       applySelection(updated);
       onSaved();
@@ -232,15 +297,18 @@ export function AdminPanel({
             assignment={assignment}
             board={board}
             busy={busy}
+            correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
+            correctionVersion={draft.version}
             event={event}
-            input={input}
-            reason={reason}
+            input={draft.input}
+            reason={draft.reason}
+            reloadCorrection={reloadCorrection}
             round={round}
             save={save}
             setAssignment={setAssignment}
             setBoard={setBoard}
-            setInput={setInput}
-            setReason={setReason}
+            setInput={(input) => setDraft(current => ({ ...current, input }))}
+            setReason={(reason) => setDraft(current => ({ ...current, reason }))}
             setRound={setRound}
           />
         )}
