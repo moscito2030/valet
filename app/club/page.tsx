@@ -43,12 +43,18 @@ export default function ClubPage() {
   const finished = useRef(false);
   const autoFollow = useRef(createClubAutoFollow((key, value) => localStorage.setItem(key, value)));
   const version = useRef('');
+  const requested = useRef(0);
+  const applied = useRef(0);
   async function read() {
     const { id, token } = context.current;
+    const request = ++requested.current;
     const response = await fetch(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error);
     if (body.unchanged) return;
+    // A slow poll must not replace a newer view (e.g. bring back last round's departures).
+    if (request < applied.current) return;
+    applied.current = request;
     version.current = body.v ?? '';
     autoFollow.current(body as ClubView);
     finished.current = body.status === 'finished';
