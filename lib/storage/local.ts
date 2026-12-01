@@ -15,12 +15,14 @@ import {
   type StoredDocument,
 } from '../competition-record';
 import { materializeStoredPublication } from '../board-publication';
+import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
 import { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { commitDocumentMutation, isAdjustedScoreWrite, type ResultWrites } from './cell-write';
 import { project } from '../scoring';
+import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import type { EventRepository } from './repository';
 
@@ -146,6 +148,25 @@ export function createLocalRepository(directory: string): EventRepository {
       return present(next.stored);
     });
   }
+  async function appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure) {
+    return localLock(async () => {
+      const data = await localRead();
+      const stored = data.find((item) => isStage(item) && item.event.id === id);
+      if (!stored || !isStage(stored)) return;
+      const { event } = stored;
+      const { at, round, tokenHash, reason } = failure;
+      const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
+      if (!device) return;
+      const pairSeat = event.club?.mode === 'table' ? undefined
+        : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
+      const table = event.club?.mode === 'table'
+        ? tableDevices(event).find(({ key }) => key === device)?.label
+        : pairSeat && `第 ${pairSeat.table} 桌`;
+      event.audit.push({ at, action: '收分卡確認失敗', reason, revision: event.revision,
+        detail: `第 ${round ?? '?'} 圈 · ${table ?? '桌次未能辨識'}` });
+      await localSave(data);
+    });
+  }
   async function listCompetitionRecords(): Promise<StoredCompetition[]> {
     return (await localRead()).filter((d): d is StoredCompetition => !isStage(d));
   }
@@ -196,6 +217,7 @@ export function createLocalRepository(directory: string): EventRepository {
     deleteCompetitions,
     insertEvent,
     mutateEvent,
+    appendClubConfirmationFailure,
     listCompetitionRecords,
     getCompetition,
     insertCompetition,
