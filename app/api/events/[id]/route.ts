@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server';
 import { mutationResponse, readMutationCompetition, readScoreboard } from '@/lib/storage/normalized';
 import { mutateEvent, normalizedSql } from '@/lib/store';
 import { getAccessibleEvent as getEvent } from '@/lib/event-access';
-import { mutationSchema } from '@/lib/model';
+import { mutationSchema, reviewPublicationRequestSchema } from '@/lib/model';
 import { errorResponse, readJson, requireAdmin } from '@/lib/http';
 import { isDirector } from '@/lib/auth';
 import { DomainError } from '@/lib/domain-error';
@@ -25,7 +25,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAdmin(request);
-    const command = mutationSchema.parse(await readJson(request));
+    const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(await readJson(request));
+    const command = { ...mutationSchema.parse(payload), reviewPublication };
     const director = await isDirector();
     if (!canMutate(director ? 'director' : 'admin', command))
       throw new DomainError('此操作需要裁判權限，俱樂部操作請使用專屬入口', 403);

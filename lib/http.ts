@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { DomainError } from './domain-error';
 import { isAdmin } from './auth';
 import { LoginRateLimitError } from './storage/login-limit';
+import { ReviewPublicationRequired } from './mutations/review-publication';
 export async function requireAdmin(request: Request) {
   checkOrigin(request);
   if (!(await isAdmin())) throw new DomainError('請先登入裁判/賽務後台', 401);
@@ -31,7 +32,11 @@ export function errorResponse(error: unknown) {
     );
   if (error instanceof DomainError)
     return NextResponse.json(
-      { error: error.message, ...(error.code ? { code: error.code } : {}) },
+      {
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error instanceof ReviewPublicationRequired ? { reviewPublicationGroups: error.groups } : {}),
+      },
       {
         status: error.status,
         headers: {

@@ -16,7 +16,7 @@ import {
 import { materializeStoredPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import { eventIndex, type EventIndex } from '../event-index';
-import type { BridgeEvent, Mutation, StoredEvent } from '../model';
+import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { storedWithProjection } from '../scoring';
 import { applyMutation } from '../mutations/apply';
 import { canonical, seedResultWrites } from './cell-write';
@@ -227,7 +227,7 @@ export function createNormalizedRepository(query: Sql) {
     );
     return (await loadStage(sql(), event.id))!.stored;
   }
-  async function mutateEvent(id: string, command: Mutation, agent?: AgentWrite): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation, agent?: AgentWrite): Promise<StoredEvent> {
     if (command.action === 'competition-settings' && !agent) {
       await mutateCompetition(id, {
         name: command.name,
@@ -244,7 +244,7 @@ export function createNormalizedRepository(query: Sql) {
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
-      const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true);
+      const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true, command.revision);
       try {
         const raw = loaded.stored.event;
         const persisted = { ...next.event, results: { ...next.event.results } };

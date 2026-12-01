@@ -4,10 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { mutationSchema, type StoredEvent } from '../lib/model';
+import { mutationSchema, reviewPublicationRequestSchema, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { readyBoardGroups } from '../lib/board-publication-ready';
+import { clubReviewVersion } from '../lib/club-confirmation';
+import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
+import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
@@ -29,15 +32,16 @@ function setup() {
   }));
   let state: StoredEvent = { event, projection: project(event), requests: [] };
   const apply = (body: object) => {
-    state = applyMutation(
-      state,
-      mutationSchema.parse({
+    const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(body);
+    state = applyMutation(state, {
+      ...mutationSchema.parse({
         revision: state.event.revision,
         requestId: randomUUID(),
         reason: '圈次流程測試',
-        ...body,
+        ...payload,
       }),
-    );
+      reviewPublication,
+    });
     return state;
   };
   apply({ action: 'club-config', enabled: true });
@@ -222,6 +226,102 @@ test('skip publication still starts next round and preserves private deals', () 
   s.start(2);
   assert.ok(s.state.event.boards.every((b) => !b.published));
   assert.ok(audienceEvent(s.state.event).boards.every((b) => !('deal' in b)));
+});
+
+function beforeFinalSettlement() {
+  const s = setup();
+  for (const round of [1, 2]) {
+    s.start(round);
+    s.complete(round);
+  }
+  s.start(3);
+  return s;
+}
+
+const settleFinal = { action: 'club-finalize', round: 3, force: true, advance: false };
+
+test('final settlement prompts before writing and publishes every completed group in one revision', () => {
+  const s = beforeFinalSettlement();
+  const before = structuredClone(s.state);
+  assert.throws(
+    () => s.apply({ ...settleFinal, reviewPublication: 'prompt' }),
+    (error) => {
+      assert.ok(error instanceof ReviewPublicationRequired);
+      assert.deepEqual(error.groups, [[1, 2], [3, 4], [5, 6]]);
+      return true;
+    },
+  );
+  assert.throws(() => s.apply({ ...settleFinal, reviewPublication: { publishGroups: [1, 3] } }), /牌組已變更/);
+  assert.deepEqual(s.state, before);
+  s.apply({ ...settleFinal, reviewPublication: { publishGroups: [1, 3, 5] } });
+  assert.equal(s.state.event.status, 'review');
+  assert.equal(s.state.event.revision, before.event.revision + 1);
+  assert.deepEqual(s.state.event.club!.finalized, [1, 2, 3]);
+  assert.ok(s.state.event.boards.every((board) => board.published === true));
+  assert.match(s.state.event.audit.at(-1)!.detail!, /進入成績覆核中.*公開成績與牌型 1-6/);
+  const audience = audienceEvent(s.state.event);
+  assert.deepEqual(audience.results, s.state.event.results);
+  assert.ok(audience.boards.every((board) => 'deal' in board));
+});
+
+test('skipping publication enters review with the existing flags; no eligible groups save without a prompt', () => {
+  const s = beforeFinalSettlement();
+  s.apply({ action: 'board-publication', board: 1, published: true });
+  const flags = s.state.event.boards.map((board) => board.published);
+  s.apply({ ...settleFinal, reviewPublication: { publishGroups: [] } });
+  assert.equal(s.state.event.status, 'review');
+  assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
+  const allPublished = beforeFinalSettlement();
+  for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true });
+  allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
+  assert.equal(allPublished.state.event.status, 'review');
+  assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
+});
+
+test('last device confirmation enters review privately and the director can publish later', () => {
+  const s = beforeFinalSettlement();
+  const [first, last] = s.state.event.assignments.filter((a) => a.round === 3);
+  s.apply({ action: 'club-complete-table', round: 3, assignmentId: first.id, reviewPublication: 'prompt' });
+  assert.equal(s.state.event.status, 'live');
+  for (const board of last.boards) {
+    s.apply({ action: 'club-play', round: 3, confirm: false, tokenHash: s.state.event.club!.tokens[last.ns],
+      result: { assignmentId: last.id, board, level: 0, strain: 'NT', doubled: 1, declarer: 'N', tricks: 0, lead: '' } });
+  }
+  s.apply({ action: 'club-play', round: 3, confirm: true, tokenHash: s.state.event.club!.tokens[last.ew],
+    reviewVersion: clubReviewVersion(s.state.event, last) });
+  assert.equal(s.state.event.status, 'review');
+  assert.ok(s.state.event.boards.every((board) => board.published === false));
+  assert.deepEqual(audienceEvent(s.state.event).results, {});
+  const render = (canDirect: boolean) => renderToStaticMarkup(createElement(RoundControlPanel, {
+    event: { ...audienceEvent(s.state.event), ...s.state.event, canDirect }, busy: false, save: async () => true,
+  }));
+  assert.match(render(true), /公開全部成績與牌型/);
+  assert.doesNotMatch(render(false), /公開全部成績與牌型/);
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  assert.equal(s.state.event.status, 'review');
+  assert.ok(s.state.event.boards.every((board) => board.published === true));
+  assert.doesNotMatch(render(true), /公開全部成績與牌型/);
+});
+
+test('review confirmation and publication require director permissions and an unchanged revision', () => {
+  const s = beforeFinalSettlement();
+  const meta = { reason: '覆核公開測試', requestId: randomUUID(), revision: s.state.event.revision };
+  const score = mutationSchema.parse({ ...meta, action: 'settings', status: 'review' });
+  const choice = { ...score, reviewPublication: { publishGroups: [1, 3, 5] } };
+  const publish = mutationSchema.parse({ ...meta, action: 'review-publication', publishGroups: [1, 3, 5] });
+  assert.equal(canMutate('admin', score), true);
+  for (const command of [choice, publish]) {
+    assert.equal(canMutate(null, command), false);
+    assert.equal(canMutate('admin', command), false);
+    assert.equal(canMutate('director', command), true);
+  }
+  assert.throws(() => s.apply(publish), /覆核狀態已變更/);
+  assert.throws(
+    () => s.apply({ ...settleFinal, reviewPublication: choice.reviewPublication, revision: meta.revision - 1 }),
+    /版本已更新/,
+  );
+  assert.equal(s.state.event.status, 'live');
+  assert.ok(s.state.event.boards.every((board) => board.published === false));
 });
 
 test('director interface shows one next step, hides device setup, and has no phase dropdown', () => {

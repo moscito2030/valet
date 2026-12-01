@@ -18,7 +18,7 @@ import { materializeStoredPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
-import { BridgeEvent, Mutation, StoredEvent } from '../model';
+import { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { commitDocumentMutation, isAdjustedScoreWrite, type ResultWrites } from './cell-write';
 import { project } from '../scoring';
 import { hydrateEvent } from './hydrate-event';
@@ -114,7 +114,7 @@ export function createLocalRepository(directory: string): EventRepository {
       return stored;
     });
   }
-  async function mutateEvent(id: string, command: Mutation): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent> {
     if (command.action === 'competition-settings') {
       await mutateCompetition(id, {
         name: command.name,
@@ -130,7 +130,8 @@ export function createLocalRepository(directory: string): EventRepository {
       if (index < 0) throw new DomainError('找不到賽事', 404);
       const current = data[index] as StoredEvent & { resultWrites?: ResultWrites };
       const next = commitDocumentMutation(present(current), command, current.resultWrites);
-      const saved = isAdjustedScoreWrite(command)
+      const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
+      const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
             ...next.stored,
             event: {

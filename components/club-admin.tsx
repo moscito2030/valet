@@ -6,10 +6,11 @@ import { roundLabel } from '@/lib/team-movement';
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
+import { useReviewPublication } from './admin/use-review-publication';
 import type { ClubStatus } from '@/lib/storage/club-status';
 import type { Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
-import type { AdminEvent } from './scoreboard-shared';
+import { api, type AdminEvent } from './scoreboard-shared';
 import { clubRoles, clubAccepted } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
@@ -20,12 +21,14 @@ export function ClubAdmin({
   save,
   disabled = false,
   onBusyChange,
+  onPublished,
 }: {
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
   reload: () => Promise<unknown>;
   disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
+  onPublished?: () => void;
 }) {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
@@ -50,6 +53,7 @@ export function ClubAdmin({
   const [forceRound, setForceRound] = useState<number | null>(null);
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
+  const reviewPublication = useReviewPublication();
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -88,13 +92,20 @@ export function ClubAdmin({
     setError('');
     setNotice('');
     try {
-      const response = await fetch(`/api/admin/club/${event.id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, revision: live?.revision ?? event.revision }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error);
+      const revision = live?.revision ?? event.revision;
+      let published = false;
+      const result = await reviewPublication.request(
+        event.canDirect === true && event.status === 'live',
+        (choice) => {
+          published = typeof choice === 'object' && choice.publishGroups.length > 0;
+          return api<{ path?: string }>(`/api/admin/club/${event.id}`, {
+            method: 'POST',
+            body: JSON.stringify({ ...body, revision, reviewPublication: choice }),
+          });
+        },
+      );
+      if (!result) return;
+      if (published) onPublished?.();
       if (result.path) {
         const url = new URL(base);
         if (!['http:', 'https:'].includes(url.protocol))
@@ -145,6 +156,7 @@ export function ClubAdmin({
     );
   return (
     <div className="club-admin">
+      {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
           busy={busy}

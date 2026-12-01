@@ -8,6 +8,8 @@ import { competitionCatalog } from '../lib/competitions';
 import { canMutate } from '../lib/mutation-permissions';
 import { createCompetition } from '../lib/competition-record';
 import { DomainError } from '../lib/domain-error';
+import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
+import { publicSnapshot } from '../lib/read-models/public-event';
 import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
@@ -15,7 +17,7 @@ import { createDemoRepository } from '../lib/storage/demo';
 import { createLocalRepository } from '../lib/storage/local';
 import { seedResultWrites } from '../lib/storage/cell-write';
 import { createNeonRepository } from '../lib/storage/neon';
-import { mutationResponse } from '../lib/storage/normalized';
+import { mutationResponse, readScoreboard } from '../lib/storage/normalized';
 import { saveStage } from '../lib/storage/rows';
 import type { EventRepository } from '../lib/storage/repository';
 import { createTestDb } from './helpers/sql';
@@ -46,14 +48,17 @@ async function harness(
 ): Promise<{
   repo: EventRepository;
   seedStored: (stored: StoredEvent) => Promise<void>;
+  readPublic: (id: string) => Promise<ReturnType<typeof publicSnapshot>>;
   close: () => Promise<void>;
 }> {
   if (kind === 'local') {
     const directory = await mkdtemp(path.join(tmpdir(), 'valet-repository-')),
       file = path.join(directory, 'events.json');
     await writeFile(file, '[]');
+    const repo = createLocalRepository(directory);
     return {
-      repo: createLocalRepository(directory),
+      repo,
+      readPublic: async (id) => publicSnapshot((await repo.getEvent(id)).event),
       seedStored: async (stored) => {
         const docs = JSON.parse(await readFile(file, 'utf8'));
         docs.push(stored);
@@ -65,6 +70,7 @@ async function harness(
   const db = await createTestDb();
   return {
     repo: createNeonRepository(db.sql),
+    readPublic: async (id) => (await readScoreboard(db.sql, id, null, false)).json(),
     seedStored: async (stored) => {
       await saveStage(db.sql, stored, seedResultWrites(stored.event));
     },
@@ -74,7 +80,7 @@ async function harness(
 
 for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
-    const { repo, seedStored, close } = await harness(kind);
+    const { repo, seedStored, readPublic, close } = await harness(kind);
     try {
       await t.test('PATCH snapshot matches the admin read after a penalty', async () => {
         const e = stage();
@@ -92,6 +98,42 @@ for (const kind of ['local', 'normalized'] as const)
         assert.deepEqual(snapshot.projection, plain(after.projection));
         assert.deepEqual(snapshot.competition, plain(after.event.competition));
         assert.ok(!('audit' in snapshot));
+      });
+      await t.test('a final score publishes only after confirmation at the inspected revision', async () => {
+        const e = stage();
+        e.boards[0].published = true;
+        e.boards[0].publishedVp = false;
+        e.boards[0].publishedContract = false;
+        const initial = await repo.insertEvent(e);
+        const scores = e.assignments.flatMap((a) => a.boards.map((board) => ({
+          assignmentId: a.id, board, level: 3, strain: 'NT', doubled: 1,
+          declarer: 'N', tricks: 9, lead: '',
+        })));
+        const last = scores.pop()!;
+        const before = await repo.mutateEvent(e.id, command({ action: 'results', results: scores }, initial.event.revision));
+        const finalScore = command({ action: 'results', results: [last] }, before.event.revision);
+        await assert.rejects(
+          repo.mutateEvent(e.id, { ...finalScore, reviewPublication: 'prompt' }),
+          (error) => error instanceof ReviewPublicationRequired && error.groups.length === 2,
+        );
+        assert.equal((await repo.getEvent(e.id)).event.revision, before.event.revision);
+        const penalty = await repo.mutateEvent(e.id, command({}, before.event.revision));
+        const confirm = { ...finalScore, reviewPublication: { publishGroups: [1, 3] } };
+        await assert.rejects(repo.mutateEvent(e.id, confirm), conflict);
+        const stillLive = (await repo.getEvent(e.id)).event;
+        assert.equal(stillLive.status, 'live');
+        assert.equal(stillLive.results[resultKey(last.assignmentId, last.board)], undefined);
+        assert.equal(stillLive.boards[0].publishedContract, false);
+        await repo.mutateEvent(e.id, { ...confirm, revision: penalty.event.revision });
+        const saved = (await repo.getEvent(e.id)).event;
+        assert.equal(saved.status, 'review');
+        assert.ok(saved.boards.every((board) => board.published));
+        assert.equal(saved.boards[0].publishedVp, true);
+        assert.equal(saved.boards[0].publishedContract, true);
+        const audience = await readPublic(e.id);
+        assert.equal(audience.status, 'review');
+        assert.deepEqual(audience.results, saved.results);
+        assert.equal(audience.projection.received, Object.keys(saved.results).length);
       });
       await t.test('stage archive persists in indexes, hides only the selected stage and restores without data loss', async () => {
         const root = await repo.insertCompetition(createCompetition({name:'Stage archive test',venue:'Hall'}));

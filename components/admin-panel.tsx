@@ -10,6 +10,7 @@ import { KnockoutPanel } from './knockout-panel';
 import { PenaltyPanel } from './admin/PenaltyPanel';
 import { PublicationPanel } from './admin/PublicationPanel';
 import { ScorePanel } from './admin/ScorePanel';
+import { useReviewPublication } from './admin/use-review-publication';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -36,6 +37,7 @@ export function AdminPanel({
     [text, setText] = useState(''),
     [preview, setPreview] = useState('');
   const [deleteName, setDeleteName] = useState('');
+  const reviewPublication = useReviewPublication();
   const load = useCallback(async () => {
     const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache' });
     setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
@@ -70,23 +72,29 @@ export function AdminPanel({
     if (!event) return;
     setBusy(true);
     setError('');
-    let updated: AdminEvent;
+    let updated: AdminEvent | undefined;
     try {
-      updated = await api<AdminEvent>(`/api/events/${eventId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          ...payload,
-          revision: event.revision,
-          requestId: crypto.randomUUID(),
-          reason: payload.reason ?? reason,
-        }),
-      });
+      const body = {
+        ...payload,
+        revision: event.revision,
+        requestId: crypto.randomUUID(),
+        reason: payload.reason ?? reason,
+      };
+      updated = await reviewPublication.request(
+        event.canDirect === true && event.status === 'live',
+        (choice) =>
+          api<AdminEvent>(`/api/events/${eventId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ ...body, reviewPublication: choice }),
+          }),
+      );
     } catch (e) {
       setError((e as Error).message);
       return false;
     } finally {
       setBusy(false);
     }
+    if (!updated) return;
     function applySelection(updated: AdminEvent) {
       if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
         const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
@@ -142,6 +150,7 @@ export function AdminPanel({
         ))}
       </div>
       <div className="admin-content">
+        {reviewPublication.dialog}
         {error && (
           <div className="alert error" role="alert">
             {error}
@@ -164,6 +173,7 @@ export function AdminPanel({
               reload={load}
               disabled={busy}
               onBusyChange={setBusy}
+              onPublished={() => onSaved()}
             />
           </>
         )}
