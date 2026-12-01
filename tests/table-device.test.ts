@@ -486,7 +486,7 @@ test('tablet page shows separate departure blocks and only signals movement once
       ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4'],
       ['東西 戊 · 己', '前往第 3 桌東西', '對手：庚 · 辛', '牌號：13–14'],
     ]);
-    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3, 4');
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3–4');
     assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
 
     s.apply({ action: 'round-control', round: 1, phase: 'break' });
@@ -514,6 +514,35 @@ test('tablet page shows separate departure blocks and only signals movement once
     assert.deepEqual(view.boards.map((board) => board.result?.assignmentId), [a.id, a.id]);
     assert.doesNotMatch(departures()!.innerHTML, /<details|<summary|3NT|原始分/);
 
+    const unpublished = { ...s.e, assignments: s.e.assignments.filter((row) => row.round !== 2) };
+    await poll(clubView(unpublished, key));
+    assert.equal(view.finalized, true);
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '等待裁判公布下一圈安排'],
+      ['東西 戊 · 己', '等待裁判公布下一圈安排'],
+    ]);
+    assert.equal(timing(), '本圈已結束，請留在本桌等候。裝置留在本桌。');
+
+    const assignmentsWithGap = s.e.assignments.map((row) =>
+      row.id === 'r2t1' ? { ...row, boards: [3, 4, 7] } : row,
+    );
+    const ambiguous = {
+      ...s.e,
+      assignments: assignmentsWithGap.map((row) => row.id === 'r2t2' ? { ...row, ns: a.ew } : row),
+    };
+    await poll(clubView(ambiguous, key));
+    assert.deepEqual(departureRows(), [
+      ['南北 甲 · 乙', '不動', '對手：丙 · 丁', '牌號：3–4、7'],
+      ['東西 戊 · 己', '等待裁判公布下一圈安排'],
+    ]);
+    assert.equal(tableGuide()?.querySelectorAll('p')[1]?.textContent, '牌號：3–4、7');
+    assert.equal(timing(), '本圈已結束，請依上面的指示移動。裝置留在本桌。');
+
+    const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
+    await poll(clubView(pairEvent, a.ns));
+    const pairGuide = container.querySelector('[aria-label="下一圈 Guide card"]');
+    assert.equal(pairGuide?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
+
     const { s: odd, tables: [, byeTable] } = howell(7);
     odd.enter(byeTable);
     odd.confirm(byeTable);
@@ -525,6 +554,7 @@ test('tablet page shows separate departure blocks and only signals movement once
       ['南北 丙 · 丁', '等待裁判公布下一圈安排'],
       ['東西 辰 · 巳', '等待裁判公布下一圈安排'],
     ]);
+    assert.equal(timing(), '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。');
 
     s.apply({ action: 'round-control', round: 2, phase: 'playing' });
     await poll();

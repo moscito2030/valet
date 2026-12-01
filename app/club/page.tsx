@@ -151,12 +151,19 @@ export default function ClubPage() {
             <p>牌號：{boardRange(departure.boards.map(displayBoardNumber), { compact: true })}</p>
           </>}
         </div>)}
-        <p>{data.finalized
-          ? '本圈已結束，請依上面的指示移動。裝置留在本桌。'
-          : '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。'}</p>
+        <p>{!data.finalized
+          ? '本圈尚未結束，請等待裁判指示後再移動。裝置留在本桌。'
+          : data.departures.every((departure) => departure.kind === 'pending')
+            ? '本圈已結束，請留在本桌等候。裝置留在本桌。'
+            : '本圈已結束，請依上面的指示移動。裝置留在本桌。'}</p>
       </section>}
       {data.tableGuide && <section className="panel club-section" aria-label="本桌下一圈安排">
-        {data.tableGuide.kind === 'table' ? <><h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2><p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p><p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber))}</p><p>裝置留在本桌，等待裁判開放下一圈。</p></> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
+        {data.tableGuide.kind === 'table' ? <>
+          <h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2>
+          <p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p>
+          <p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber), { compact: true })}</p>
+          <p>裝置留在本桌，等待裁判開放下一圈。</p>
+        </> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
       </section>}
       {data.guide && <section className="panel club-section" aria-label="下一圈 Guide card">
         <span className="eyebrow">GUIDE CARD</span>

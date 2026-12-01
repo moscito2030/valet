@@ -171,6 +171,22 @@ test('explicit PBN groups can span nonconsecutive boards and stay separate from 
   assert.equal(boardRange([18, 16, 17, 13, 14, 22]), '13, 14, 16-18, 22');
 });
 
+test('board ranges keep the default grouping and punctuation', () => {
+  assert.equal(boardRange([1, 2]), '1, 2');
+  assert.equal(boardRange([1, 2, 3]), '1-3');
+  assert.equal(boardRange([1, 2, 3, 5]), '1-3, 5');
+  assert.equal(boardRange([1, 3]), '1, 3');
+});
+
+test('compact board ranges merge two-board runs and use en dashes and ideographic commas', () => {
+  const compact = { compact: true };
+  assert.equal(boardRange([1, 2], compact), '1–2');
+  assert.equal(boardRange([1, 2, 5], compact), '1–2、5');
+  assert.equal(boardRange([1, 2, 3, 7, 8], compact), '1–3、7–8');
+  assert.equal(boardRange([5], compact), '5');
+  assert.equal(boardRange([1, 3], compact), '1、3');
+});
+
 test('award settings preserve scores and zero disables awards', () => {
   const s = setup();
   const before = s.stored.projection;
