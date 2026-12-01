@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { isStageRevisionConflict, resultUpdatedAt, staleClubResult } from '../lib/club-submit';
+import { isStageRevisionConflict, recordClubConfirmationFailure, resultUpdatedAt, staleClubResult } from '../lib/club-submit';
 import { DomainError } from '../lib/domain-error';
 import { createEvent } from '../lib/domain/event-factory';
 import { applyMutation } from '../lib/mutations/apply';
@@ -68,4 +68,17 @@ test('a stale section revision is retryable and a settled-table rejection is not
   const settled = new DomainError('本桌已結算，不開放裝置輸入', 409);
   assert.equal(isStageRevisionConflict(settled), false);
   assert.equal(isStageRevisionConflict(new DomainError('賽段版本已更新，請重新載入後再提交。', 409)), false);
+});
+
+test('confirmation audit failure leaves the original response reason available and skips score submissions', async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const append = t.mock.fn(async () => { throw new Error('Failed to write'); });
+  const error = new DomainError('連結無效或收分模式未開啟', 403);
+  await recordClubConfirmationFailure({ confirm: false, round: 1 }, null, error, append);
+  assert.equal(append.mock.callCount(), 0);
+  await recordClubConfirmationFailure({ confirm: true, round: 1 }, null, error, append);
+  assert.equal(append.mock.callCount(), 1);
+  assert.equal(log.mock.callCount(), 1);
+  assert.equal(error.status, 403);
+  assert.equal(error.message, '連結無效或收分模式未開啟');
 });

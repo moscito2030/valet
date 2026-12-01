@@ -126,7 +126,7 @@ export function applyCollectionCommand(
       if (a.boards.some((b) => !e.results[resultKey(a.id, b)]))
         throw new DomainError('尚有未輸入的牌，請完成後確認');
       if (command.reviewVersion !== clubReviewVersion(e, a))
-        throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409);
+        throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
       club.confirmations[confirmation] = {
         at,
         forced: false,

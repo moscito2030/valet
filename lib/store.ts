@@ -44,6 +44,8 @@ export const insertEvent: EventRepository['insertEvent'] = (...args) =>
   repository().insertEvent(...args);
 export const mutateEvent: EventRepository['mutateEvent'] = (...args) =>
   repository().mutateEvent(...args);
+export const appendClubConfirmationFailure: EventRepository['appendClubConfirmationFailure'] = (...args) =>
+  repository().appendClubConfirmationFailure(...args);
 export const listCompetitionRecords: EventRepository['listCompetitionRecords'] = (...args) =>
   repository().listCompetitionRecords(...args);
 export const getCompetition: EventRepository['getCompetition'] = (...args) =>
