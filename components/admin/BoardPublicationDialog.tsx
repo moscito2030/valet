@@ -36,7 +36,7 @@ export function BoardPublicationDialog({
           : '公開後可查看各桌成績與已匯入的牌型，並計入排名。已下載的牌型無法收回。'}
       </p>
       <div className="button-row round-workflow-actions">
-        <button type="button" className="button primary" disabled={disabled || !groups.length} onClick={onPublish}>
+        <button type="button" className="button round-console-play" disabled={disabled || !groups.length} onClick={onPublish}>
           {nextRound ? '公開並進入下一圈' : mode === 'enter-review' ? '公開並進入覆核' : '公開全部成績與牌型'}
         </button>
         <button type="button" className="button subtle" disabled={disabled} onClick={onSkip}>
