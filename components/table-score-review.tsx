@@ -2,6 +2,7 @@ import { isPlayed } from '@/lib/result-status';
 import type { Assignment } from '@/lib/model';
 import { clubAccepted } from '@/lib/club-confirmation';
 import { collectionScoreLabel } from '@/lib/collection-score';
+import { displayedBoardNumber } from '@/lib/board-navigation';
 import { Contract, type AdminEvent } from './scoreboard-shared';
 
 export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; assignment: Assignment }) {
@@ -16,7 +17,7 @@ export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; 
       const r = event.results[`${a.id}:${board}`];
       const played = isPlayed(r);
       return <article className="table-score-review-board" key={board}>
-        <strong>第 {board} 副</strong>
+        <strong>第 {displayedBoardNumber(board, event)} 副</strong>
         <div><Contract result={r} />{played && <>
           <p className="table-score-review-scores">{collectionScoreLabel(r, 'NS')} / {collectionScoreLabel(r, 'EW')}</p>
           <small>首引：{r.lead || '未記錄'}</small>

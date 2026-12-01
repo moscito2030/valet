@@ -33,6 +33,9 @@
 .club-force-table thead th { color: var(--muted); font-size: 13px; }
 .club-force-table tr > :first-child { width: 1%; text-align: center; white-space: nowrap; }
 .club-force-table td { overflow-wrap: anywhere; }
+.lead-mismatch-table { margin: 0; }
+.lead-mismatch-table th, .lead-mismatch-table td { padding: 6px 8px; font-size: 13px; }
+.lead-mismatch-table .contract, .lead-mismatch-table .contract small { font-size: inherit; }
 @media (max-width: 600px) {
   .round-workflow { padding: 16px 0; }
   .round-workflow-actions { align-items: stretch; flex-direction: column; }

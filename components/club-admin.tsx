@@ -1,18 +1,20 @@
 'use client';
-import { nextScheduledRound } from '@/lib/round-workflow';
+import { displayedBoardNumber } from '@/lib/board-navigation';
+import { hasLeadComparisonDeal, openingLeadMismatches } from '@/lib/lead-mismatches';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import type { ClubStatus } from '@/lib/storage/club-status';
-import type { Assignment } from '@/lib/model';
+import { resultKey, type Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
-import type { AdminEvent } from './scoreboard-shared';
+import { Contract, seatNames, type AdminEvent } from './scoreboard-shared';
+import { SuitSymbol } from './suit-symbol';
 import { clubRoles, clubAccepted } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
-import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
+import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 
 export function ClubAdmin({
   event,
@@ -55,6 +57,12 @@ export function ClubAdmin({
   );
   const tableMode = (event.club?.enabled ? event.club.mode : mode) === 'table';
   const devices = tableDevices(event);
+  const { assignments: schedule, boards, canDirect, results } = event;
+  const hasLeadDeals = !!canDirect && boards.some(({ deal }) => hasLeadComparisonDeal(deal));
+  const leadMismatches = useMemo(
+    () => hasLeadDeals ? openingLeadMismatches({ assignments: schedule, boards, results }) : [],
+    [hasLeadDeals, schedule, boards, results],
+  );
   useEffect(() => {
     setBase(location.origin);
   }, []);
@@ -70,10 +78,10 @@ export function ClubAdmin({
       if (!response.ok) throw new Error((await response.json()).error);
       const next: ClubStatus = await response.json();
       if (controller.signal.aborted || next.revision <= revision) return;
-      if (next.stageRevision !== stageRevision) {
+      if (next.stageRevision === stageRevision) setStatus(next);
+      // Per-table edits can change the lead without changing stageRevision or receipt counts.
+      if (next.stageRevision !== stageRevision || hasLeadDeals) {
         await reload();
-      } else {
-        setStatus(next);
       }
       revision = next.revision;
     }
@@ -81,7 +89,18 @@ export function ClubAdmin({
       if (!controller.signal.aborted) setError(e.message);
     }), 10000);
     return () => { clearInterval(timer); controller.abort(); };
-  }, [reload, event.id, event.status, event.revision, stageRevision]);
+  }, [reload, event.id, event.status, event.revision, stageRevision, hasLeadDeals]);
+  async function openReview(assignmentId: string) {
+    if (live && live.assignments[assignmentId]?.version > event.revision) {
+      try {
+        await reload();
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      }
+    }
+    setReviewId(assignmentId);
+  }
   async function act(body: Record<string, unknown>) {
     setBusy(true);
     onBusyChange?.(true);
@@ -141,6 +160,7 @@ export function ClubAdmin({
       <>
         {save && <RoundControlPanel busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
+        {canDirect && <p className="footnote">沒有首引不符的成績</p>}
       </>
     );
   return (
@@ -323,12 +343,7 @@ export function ClubAdmin({
                         className="club-progress-info club-progress-trigger"
                         aria-haspopup="dialog"
                         aria-label={`${tableDeviceLabel(event, a)} 成績核對`}
-                        onClick={async () => {
-                          if (live && live.assignments[a.id]?.version > event.revision) {
-                            try { await reload(); } catch (e) { setError((e as Error).message); return; }
-                          }
-                          setReviewId(a.id);
-                        }}
+                        onClick={() => void openReview(a.id)}
                       >
                         <div className="club-progress-heading">
                           <strong>{tableDeviceLabel(event, a)}</strong>
@@ -402,6 +417,53 @@ export function ClubAdmin({
           )}
         </>
       )}
+      {canDirect && (leadMismatches.length ? (
+        <section>
+          <h4>首引不符</h4>
+          <div className="table-scroll">
+            <table className="club-force-table lead-mismatch-table" aria-label="首引不符">
+              <thead>
+                <tr>
+                  <th scope="col">圈</th>
+                  <th scope="col">桌</th>
+                  <th scope="col">牌號</th>
+                  <th scope="col">合約</th>
+                  <th scope="col">首引</th>
+                  <th scope="col">應首攻</th>
+                </tr>
+              </thead>
+              <tbody>
+                {leadMismatches.map(({ assignment, result, lead, leader }) => {
+                  const round = roundLabel(event, assignment.round);
+                  const table = tableDeviceLabel(event, assignment);
+                  const board = displayedBoardNumber(result.board, event);
+                  return (
+                    <tr key={resultKey(assignment.id, result.board)}>
+                      <td>{round}</td>
+                      <td>{table}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="club-progress-trigger"
+                          aria-haspopup="dialog"
+                          aria-label={`第 ${round} 圈 · ${table} · 第 ${board} 副成績核對`}
+                          onClick={() => void openReview(assignment.id)}
+                        >
+                          <strong>{board}</strong>
+                        </button>
+                      </td>
+                      <td><Contract result={result} /></td>
+                      <td><SuitSymbol suit={lead[0]} />{lead[1] === 'T' ? '10' : lead[1]}</td>
+                      <td>{seatNames[leader]}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="footnote">未上傳牌型不比對。換莊家後，首引若在新首攻人手上就不列。</p>
+        </section>
+      ) : <p className="footnote">沒有首引不符的成績</p>)}
       <>
         {!save && <button
           type="button"
