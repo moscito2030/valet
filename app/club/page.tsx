@@ -277,8 +277,8 @@ export default function ClubPage() {
           : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
         {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
         {confirmationError && <div className="alert error" ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</div>}
-        {showConfirmation && <div className="button-row club-confirm-actions">
-          <button type="button" className="button primary" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
+        {showConfirmation && <div className="button-row">
+          <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
             setConfirmationError('');
             setDialogReviewVersion(data.reviewVersion);
           }}>確認並鎖定</button>
@@ -290,8 +290,8 @@ export default function ClubPage() {
       </section>}
       {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
         <p>鎖定後，只有裁判能修改本桌本圈成績。</p>
-        <div className="button-row club-confirm-actions">
-          <button type="button" className="button primary" disabled={busy} onClick={() => void submit(true)}>確認並鎖定</button>
+        <div className="button-row">
+          <button type="button" className="button round-console-play" disabled={busy} onClick={() => void submit(true)}>確認並鎖定</button>
           <button type="button" className="button subtle" onClick={() => setDialogReviewVersion(null)}>取消</button>
         </div>
       </Modal>}
