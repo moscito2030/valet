@@ -19,6 +19,8 @@ import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
 const describeContract = (r: ResultInput) => r.level === 0 ? 'Pass' : `${r.level}${{ C: '♣', D: '♦', H: '♥', S: '♠', NT: 'NT' }[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''} ${r.declarer} · ${r.tricks} 墩${r.lead ? ` · 首引 ${r.lead.replace(/^[CDHS]/, suit => ({ C: '♣', D: '♦', H: '♥', S: '♠' })[suit as 'C'|'D'|'H'|'S']).replace(/T$/, '10')}` : ''}`;
+const reviewChanged = '成績剛有變動，請再核對一次後確認。';
+const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
 
 function departureInstruction(departure: NonNullable<ClubView['departures']>[number]) {
   switch (departure.kind) {
@@ -41,7 +43,11 @@ export default function ClubPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [reviewing, setReviewing] = useState('');
+  const [correctingAssignment, setCorrectingAssignment] = useState<string>();
+  const [confirmingVersion, setConfirmingVersion] = useState('');
+  const [confirmationError, setConfirmationError] = useState('');
+  const confirmationAlert = useRef<HTMLDivElement>(null);
+  const lockButton = useRef<HTMLButtonElement>(null);
   const context = useRef({ id: '', token: '' });
   const submitting = useRef(false);
   const preview = useRef(false);
@@ -82,50 +88,80 @@ export default function ClubPage() {
   }, []);
   useEffect(() => { if (data && draftRound !== data.round) setDraft(null); }, [data?.round, draftRound]);
   useEffect(() => { if ((data?.role !== 'input' && data?.role !== 'shared') || data?.locked || data?.finalized || draft && draft.assignmentId !== data?.assignment?.id) setDraft(null); }, [data?.role, data?.locked, data?.finalized, data?.assignment?.id, draft]);
-  useEffect(() => { if (reviewing && reviewing !== data?.reviewVersion) setReviewing(''); }, [data?.reviewVersion, reviewing]);
+  useEffect(() => {
+    if (confirmationError) confirmationAlert.current?.focus();
+  }, [confirmationError]);
+  useEffect(() => {
+    if (confirmingVersion) lockButton.current?.focus();
+  }, [confirmingVersion]);
   function edit(number: number) {
     if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || data.locked) return;
-    setReviewing('');
     const r = data.boards.find(b => b.number === number)?.result;
     const miniBridge = data.gameMode === 'minibridge';
     setDraft(r ? { ...scoreFormFromResult(r), miniBridge } : emptyScoreForm(data.assignment.id, number, miniBridge));
     setDraftRound(data.round);
     setNotice('');
+    setConfirmationError('');
   }
   async function submit(confirm: boolean) {
     if (!data || submitting.current) return;
     const result = draft ? parsedResult(draft) : null;
     if (!confirm && !result) return;
     if (preview.current) {
+      setConfirmingVersion('');
+      setCorrectingAssignment(undefined);
       if (confirm) { setData({...data, accepted:true, locked:true}); setNotice('預覽：本圈已確認，未寫入賽事。'); }
       else if (result) { setData({...data, boards:data.boards.map(b => b.number === result.board ? {...b,result:{...result,nsScore:contractScore(result,'None',data.gameMode === 'minibridge'),updatedAt:new Date().toISOString()}} : b)}); setDraft(null); }
       return;
     }
     submitting.current = true; setBusy(true); setError(''); setNotice('');
+    setConfirmationError('');
+    if (confirm) setConfirmingVersion('');
     try {
       const response = await fetch(`/api/club/${encodeURIComponent(context.current.id)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${context.current.token}` },
-        body: JSON.stringify({ requestId: crypto.randomUUID(), round: confirm ? data.round : draftRound, confirm, ...(!confirm ? { result, baseUpdatedAt: data.boards.find((b) => b.number === draft?.board)?.result?.updatedAt ?? '' } : { reviewVersion: data.mode === 'table' ? reviewing : data.reviewVersion }) }),
+        body: JSON.stringify({ requestId: crypto.randomUUID(), round: confirm ? data.round : draftRound, confirm, ...(!confirm ? { result, baseUpdatedAt: data.boards.find((b) => b.number === draft?.board)?.result?.updatedAt ?? '' } : { reviewVersion: data.reviewVersion }) }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        const message = typeof body?.error === 'string' ? body.error.trim() : '';
+        if (confirm) {
+          setConfirmationError(body?.code === 'club-review-version' ? reviewChanged
+            : message || `${confirmationFailed}（HTTP ${response.status}）`);
+        } else {
+          setError(message || `成績儲存失敗，請重試。（HTTP ${response.status}）`);
+        }
+        await read().catch(() => {});
+        return;
+      }
+      await read().catch(() => setError('無法更新收分卡，請重新整理。'));
       setDraft(null);
-      setReviewing('');
+      setCorrectingAssignment(undefined);
       setNotice(confirm ? '本桌本圈成績已認可，雙方均已鎖定。' : '成績已儲存。');
-      await read();
-    } catch (e) { setError((e as Error).message); await read().catch(() => {}); }
+    } catch (e) {
+      if (confirm) setConfirmationError('確認失敗。請檢查連線後重試，仍失敗請找裁判。');
+      else setError((e as Error).message);
+      await read().catch(() => {});
+    }
     finally { submitting.current = false; setBusy(false); }
   }
   const active = !!data && data.status === 'live' && !data.locked && !data.finalized && data.phase !== 'break' && data.round > 0;
+  const missing = data?.boards.filter(b => !b.result).length ?? 0;
+  const sharedReady = active && !!data?.assignment && data.role === 'shared' && missing === 0 && !draft;
+  const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
+  const reviewing = sharedReady && !correcting;
+  const showConfirmation = !!data?.assignment && (data.role === 'confirm' || reviewing);
+  const confirming = active && !!confirmingVersion && confirmingVersion === data?.reviewVersion;
+  const confirmationMessage = confirmationError ||
+    (showConfirmation && active && confirmingVersion && !confirming ? reviewChanged : '');
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
   const board = data?.boards.find(b => b.number === draft?.board);
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
   const scored = draft && fields ? asResult(fields, draft) : null;
   const savable = draft ? parsedResult(draft) : null;
-  const scoreSide = data ? collectionScoreSide(data, !!reviewing) : 'NS';
+  const scoreSide = data ? collectionScoreSide(data, reviewing) : 'NS';
   const inputIsEW = !!data?.assignment && data.roles?.inputPair === data.assignment.ew;
-  const missing = data?.boards.filter(b => !b.result).length ?? 0;
   const departures = data?.departures;
   const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
   const departureNote = allDeparturesPending
@@ -154,7 +190,7 @@ export default function ClubPage() {
     {error && <div className="alert error" role="alert">{error}</div>}
     {notice && <div className="alert success" role="status">{notice}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
-      {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號，輸入完成後交給對方確認。</p>}
+      {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號。</p>}
       {departures && <section className="panel club-section club-departures" aria-label="離席指示">
         <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
         <div className="club-departure-grid">{departures.map((departure) => <div className="club-departure" key={departure.side}>
@@ -205,7 +241,7 @@ export default function ClubPage() {
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}
           </div>
-          <p className="club-entry-hint">{data.status === 'finished' ? '賽段已結束，成績已定案。' : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。' : data.finalized ? '本圈已結算' : data.accepted ? '本桌成績已認可。若需更正，請聯絡裁判。' : data.phase === 'break' ? '圈間休息，暫停輸入與確認' : data.role === 'shared' ? reviewing ? '請由確認方核對上方全部成績，再確認鎖定。' : '請由指定方輸入，完成後將本裝置交給對方核對。' : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。' : '你是確認方，請核對全部成績；有誤請告知輸入方更正。'}</p>
+          {!reviewing && <p className="club-entry-hint">{data.status === 'finished' ? '賽段已結束，成績已定案。' : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。' : data.finalized ? '本圈已結算' : data.accepted ? '本桌成績已認可。若需更正，請聯絡裁判。' : data.phase === 'break' ? '圈間休息，暫停輸入與確認' : data.role === 'shared' ? '請由指定方輸入本圈成績。' : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。' : '你是確認方，請核對全部成績；有誤請告知輸入方更正。'}</p>}
           <div className="club-board-list">{data.boards.map(b => <div key={b.number} className="club-board-result">
             <strong>牌 {displayBoardNumber(b.number)}</strong><span>{!b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
             {isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
@@ -213,6 +249,7 @@ export default function ClubPage() {
             {(data.role === 'input' || data.role === 'shared') && <button className="button subtle" disabled={!editable || busy || (b.result && !isPlayed(b.result)) || !!b.result?.split} title={draft?.board === b.number ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined} aria-expanded={draft?.board === b.number} aria-controls={draft?.board === b.number ? 'club-score-editor' : undefined} onClick={() => draft?.board === b.number ? setDraft(null) : edit(b.number)}>{draft?.board === b.number ? '關閉' : b.result ? '更正' : '輸入'}</button>}
           </div>)}</div>
           <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {data.accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
+          {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
       {draft && editable && <form id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
@@ -223,11 +260,29 @@ export default function ClubPage() {
         <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
-      {data.assignment && data.role === 'shared' && active && !reviewing && <section className="panel club-section"><h3>交給對方確認</h3><p>請交給 <PairDisplayName name={roleName(data.roles?.confirmPair)} /> 核對。此步驟是共用裝置上的交接，不是獨立登入驗證。</p><button className="button primary" disabled={busy || missing > 0 || !!draft} onClick={() => setReviewing(data.reviewVersion)}>全部輸入完成，交給對方核對</button></section>}
-      {data.assignment && (data.role === 'confirm' || data.role === 'shared' && !!reviewing) && <section className="panel club-section"><h3>本圈確認</h3><p>請核對上方全部成績。確認後本桌成績獲認可，雙方均無法再修改。</p>
-        {missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
-        <button className="button primary" disabled={!active || busy || missing > 0} onClick={() => { if (window.confirm('已核對全部成績，確認並鎖定本桌本圈？')) void submit(true); }}>確認本桌本圈成績</button>
-        {data.role === 'shared' && <button className="button subtle" disabled={busy} onClick={() => setReviewing('')}>有誤，返回更正</button>}
+      {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
+        {showConfirmation && (reviewing
+          ? <p>請交給 <PairDisplayName name={roleName(data.roles?.confirmPair)} /> 核對上方全部成績。</p>
+          : <><h3>本圈確認</h3><p>請核對上方全部成績。確認後本桌成績獲認可，雙方均無法再修改。</p></>)}
+        {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
+        {confirmationMessage && <div className="alert error" ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationMessage}</div>}
+        {showConfirmation && <>
+          {confirming && reviewing && <p>鎖定後請找裁判更正。</p>}
+          <div className="button-row">
+            {confirming ? <>
+              <button className="button primary" ref={lockButton} disabled={busy || missing > 0} onClick={() => void submit(true)}>確定鎖定</button>
+              <button className="button subtle" onClick={() => setConfirmingVersion('')}>取消</button>
+            </> : <button className="button primary" disabled={!active || busy || missing > 0} onClick={() => {
+              setConfirmationError('');
+              setConfirmingVersion(data.reviewVersion);
+            }}>確認本桌本圈成績</button>}
+            {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
+              setConfirmingVersion('');
+              setConfirmationError('');
+              setCorrectingAssignment(data.assignment?.id);
+            }}>有誤，返回更正</button>}
+          </div>
+        </>}
       </section>}
     </>}
   </main>;

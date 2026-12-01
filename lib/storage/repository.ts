@@ -3,6 +3,7 @@ import type { CompetitionDeletion } from '../competition-deletion';
 import type { StoredCompetition, competitionUpdateSchema } from '../competition-record';
 import type { EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
+import type { ClubConfirmationFailure } from '../club-submit';
 
 import type { Sql } from './neon';
 
@@ -21,6 +22,7 @@ export interface EventRepository {
   deleteCompetitions(input: CompetitionDeletion): Promise<number>;
   insertEvent(event: BridgeEvent): Promise<StoredEvent>;
   mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent>;
+  appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure): Promise<void>;
   listCompetitionRecords(): Promise<StoredCompetition[]>;
   getCompetition(id: string): Promise<StoredCompetition>;
   insertCompetition(stored: StoredCompetition): Promise<StoredCompetition>;
