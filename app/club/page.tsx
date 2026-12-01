@@ -9,6 +9,7 @@ import { guideCardNote, type ClubView } from '@/lib/club-view';
 import type { ResultInput } from '@/lib/model';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
+import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '@/components/contract-entry';
@@ -27,6 +28,10 @@ function departureInstruction(departure: NonNullable<ClubView['departures']>[num
     case 'bye': return `第 ${departure.round} 圈輪空，請依裁判指示休息。`;
     case 'pending': return '等待裁判公布下一圈安排';
   }
+}
+
+function passingLocationLabel(location: BoardPassingLocation) {
+  return location.kind === 'table' ? `第 ${location.table} 桌` : `中繼${location.relay}`;
 }
 
 export default function ClubPage() {
@@ -161,6 +166,13 @@ export default function ClubPage() {
           </>}
         </div>)}</div>
         <p>{departureNote}裝置留在本桌。</p>
+      </section>}
+      {data.boardPassing && <section className="panel club-section" aria-label="傳牌指引">
+        <h2>傳牌</h2>
+        <div className="club-departure-grid">
+          <p>本桌牌組送往：<strong>{passingLocationLabel(data.boardPassing.send.to)}</strong>（牌號 {boardRange(data.boardPassing.send.boards.map(displayBoardNumber))}）</p>
+          <p>下一圈牌組來自：<strong>{passingLocationLabel(data.boardPassing.receive.from)}</strong>（牌號 {boardRange(data.boardPassing.receive.boards.map(displayBoardNumber))}）</p>
+        </div>
       </section>}
       {data.tableGuide && !(allDeparturesPending && data.tableGuide.kind === 'pending') && <section className="panel club-section" aria-label="本桌下一圈安排">
         {data.tableGuide.kind === 'table' ? <>
