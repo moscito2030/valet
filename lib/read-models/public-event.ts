@@ -1,7 +1,7 @@
 import { boardPublicationFlag, effectivePublicTiming } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { knockoutExemptAssignments } from '../knockout-status';
-import type { BridgeEvent, Projection } from '../model';
+import type { Board, BridgeEvent, Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
 import { normalizeResults } from '../result-status';
 import { allRoundsComplete, eventProgress } from '../round-progress';
@@ -38,28 +38,42 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   return publicScoring;
 }
 
-function timedTeamSnapshot(event: BridgeEvent) {
+function teamPublication(event: BridgeEvent) {
   const timing = effectivePublicTiming(event);
-  const modes = Object.values(timing);
-  const waiting = modes.includes('round') ? boardsStillInPlay(event) : undefined;
-  const incomparable = modes.includes('board')
-    ? boardsStillInPlay({ ...event, club: undefined }) : undefined;
+  let waiting: Set<number> | undefined;
+  let incomparable: Set<number> | undefined;
+  return (board: Board, item: keyof typeof timing) => {
+    if (timing[item] === 'round') return !(waiting ??= boardsStillInPlay(event)).has(board.number);
+    if (timing[item] === 'board')
+      return !(incomparable ??= boardsStillInPlay({ ...event, club: undefined })).has(board.number);
+    return (board[boardPublicationFlag[item]] ?? board.published) === true;
+  };
+}
+
+function teamPublicBoards(event: BridgeEvent, published = teamPublication(event)) {
+  return publicBoards({ ...event, boards: event.boards.map(board => ({
+    ...board,
+    published: published(board, 'hands'),
+  })) });
+}
+
+export function publicBoardsForExport(event: BridgeEvent) {
+  if (event.kind !== 'teams') return presentBoards(event);
+  // A team board can be comparable before collection is complete.
+  const waiting = boardsStillInPlay(event);
+  return teamPublicBoards(event).filter(board => !waiting.has(board.number));
+}
+
+function timedTeamSnapshot(event: BridgeEvent) {
+  const published = teamPublication(event);
   const results = Object.entries(normalizeResults(event.results));
   const filterResults = (item: 'vp' | 'contract') => {
-    const eligible = new Set(event.boards.filter(board => {
-      if (timing[item] === 'manual') return (board[boardPublicationFlag[item]] ?? board.published) === true;
-      if (timing[item] === 'round') return !waiting!.has(board.number);
-      return !incomparable!.has(board.number);
-    }).map(board => board.number));
+    const eligible = new Set(event.boards.filter(board => published(board, item)).map(board => board.number));
     return Object.fromEntries(results.filter(([, result]) => eligible.has(result.board)));
   };
   return {
     results: filterResults('contract'),
-    boards: publicBoards({ ...event, boards: event.boards.map(board => ({
-      ...board,
-      published: timing.hands === 'manual' ? board.published === true
-        : !(timing.hands === 'round' ? waiting! : incomparable!).has(board.number),
-    })) }),
+    boards: teamPublicBoards(event, published),
     projection: project({ ...event, results: filterResults('vp') }),
   };
 }
