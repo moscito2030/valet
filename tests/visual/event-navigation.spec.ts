@@ -40,7 +40,7 @@ test('event deep links and the lazy board view remain usable', async ({ page }) 
   expect(check.status()).toBe(200);
   expect(check.headers()['cache-control']).toContain('no-store');
   await expect(dialog.locator('.board-share-options > .button')).toHaveText([
-    '下載此副 PBN', '輸出至 Valet Review', '下載已公開全部 PBN',
+    '下載此副 PBN', '下載已公開全部 PBN', '輸出至 Valet Review',
   ]);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
   const download = page.waitForEvent('download');

@@ -71,7 +71,6 @@ export function BoardShareActions({
             <ArrowDownToLine size={15} />
             下載此副 PBN
           </button>
-          <ReviewExport board={board} event={event} selectedAssignmentId={selectedAssignmentId} />
           {downloadableEvent === event && (
             <a
               className="button subtle"
@@ -82,6 +81,7 @@ export function BoardShareActions({
               下載已公開全部 PBN
             </a>
           )}
+          <ReviewExport board={board} event={event} selectedAssignmentId={selectedAssignmentId} />
         </div>
       </dialog>
     </>
