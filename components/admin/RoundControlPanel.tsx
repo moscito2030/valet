@@ -1,11 +1,13 @@
 import { AdminEvent } from '../scoreboard-shared';
-import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
+import { allRoundsComplete, isInReview, roundProgress } from '@/lib/round-progress';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { roundLabel } from '@/lib/team-movement';
 import { StartRoundButton } from './StartRoundButton';
+import { reviewPublicationLabel } from './use-review-publication';
 import { SkipBack, SkipForward, Play, Pause, ListChecks, SlidersHorizontal } from 'lucide-react';
 type Props = {
   onOpenSettings?: () => void;
+  onOpenReviewPublication?: () => void;
   collection?: {
     pending: number;
     total: number;
@@ -18,14 +20,14 @@ type Props = {
   event: AdminEvent;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
-export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, entered, roundActive }: Props) {
+export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, onOpenReviewPublication, entered, roundActive }: Props) {
   const round = event.club?.enabled ? (event.currentRound ?? 0) : roundProgress(event, entered).round;
   const progress = roundProgress({ ...event, currentRound: round }, entered);
   const settled = event.club?.enabled
     ? event.club.finalized.includes(round)
     : progress.received === progress.expected && (progress.expected > 0 || event.assignments.some((a) => a.round === round));
   const finished = event.status === 'finished';
-  const reviewing = event.status === 'review' || allRoundsComplete(event, entered);
+  const reviewing = isInReview(event, entered);
   const paused = event.roundPhase === 'break' && !settled;
   const next = nextScheduledRound(event, round);
   const previous = previousScheduledRound(event, round);
@@ -143,6 +145,11 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
         </>
       )}
       <div className="button-row round-workflow-actions">
+        {event.canDirect && reviewing && onOpenReviewPublication && (
+          <button type="button" className="button primary" disabled={busy} aria-haspopup="dialog" onClick={onOpenReviewPublication}>
+            {reviewPublicationLabel}
+          </button>
+        )}
         {!finished && reviewing ? (
           <button
             type="button"
