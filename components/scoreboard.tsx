@@ -9,6 +9,7 @@ import { AppVersion } from './app-version';
 import { dateRangeLabel } from '@/lib/date-range';
 import { dashboardResultCounts } from '@/lib/result-status';
 import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
+import { scoreboardRound } from '@/lib/scoreboard-round';
 import { roundLabel } from '@/lib/team-movement';
 import {
   ChevronDown,
@@ -95,9 +96,9 @@ export default function Scoreboard() {
   const [events, setEvents] = useState<EventSummary[]>([]),
     [id, setId] = useState('');
   const [tab, setTab] = useState<Tab>('standings'),
-    [round, setRound] = useState(1),
     [board, setBoard] = useState(1),
     [person, setPerson] = useState('');
+  const [selectedRound, setSelectedRound] = useState<number | null>(null);
   const [query, setQuery] = useState(''),
     [follow, setFollow] = useState(''),
     [error, setError] = useState(''),
@@ -194,7 +195,7 @@ export default function Scoreboard() {
     setError('');
     setQuery('');
     setPerson('');
-    setRound(1);
+    setSelectedRound(null);
     if (!firstLoad.current) setBoard(1);
     firstLoad.current = false;
     refreshEvent(controller.signal).catch((e) => {
@@ -676,11 +677,11 @@ export default function Scoreboard() {
                   {tab === 'rounds' && (
                     <RoundsView
                       event={event}
-                      round={round}
+                      round={scoreboardRound(event, selectedRound)}
                       setBoard={setBoard}
                       setPerson={setPerson}
                       setPlayerRound={setPlayerRound}
-                      setRound={setRound}
+                      setRound={setSelectedRound}
                       setSelectedResult={setSelectedResult}
                       setTab={setTab}
                     />
@@ -719,7 +720,7 @@ export default function Scoreboard() {
                       setPerson={setPerson}
                       setPlayerRound={setPlayerRound}
                       setPlayerSort={setPlayerSort}
-                      setRound={setRound}
+                      setRound={setSelectedRound}
                       setSelectedResult={setSelectedResult}
                       setTab={setTab}
                       setTravellerSide={setTravellerSide}

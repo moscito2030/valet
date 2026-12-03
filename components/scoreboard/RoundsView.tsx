@@ -17,7 +17,7 @@ type Props = {
   setBoard: React.Dispatch<React.SetStateAction<number>>;
   setPerson: React.Dispatch<React.SetStateAction<string>>;
   setPlayerRound: React.Dispatch<React.SetStateAction<number>>;
-  setRound: React.Dispatch<React.SetStateAction<number>>;
+  setRound: (round: number) => void;
   setSelectedResult: React.Dispatch<React.SetStateAction<string>>;
   setTab: React.Dispatch<React.SetStateAction<Tab>>;
 };

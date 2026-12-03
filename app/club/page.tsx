@@ -166,6 +166,7 @@ export default function ClubPage() {
     if (dialogOutdated) setConfirmationError(reviewChanged);
   }, [dialogReviewVersion, confirmationOpen, dialogOutdated]);
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
+  const tableRoundActive = data?.mode === 'table' && active;
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
   const board = data?.boards.find(b => b.number === draft?.board);
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
@@ -185,6 +186,16 @@ export default function ClubPage() {
   const roleName = (id?: string) => id === data?.assignment?.ns
     ? data?.names?.ns || id
     : id === data?.assignment?.ew ? data?.names?.ew || id : id ?? '—';
+  const entryHint = data && !reviewing && <p className="club-entry-hint">
+    {data.status === 'finished' ? '賽段已結束，成績已定案。'
+      : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
+      : data.finalized ? '本圈已結算'
+      : data.accepted ? '本桌成績已認可。若需更正，請聯絡裁判。'
+      : data.phase === 'break' ? '圈間休息，暫停輸入與確認'
+      : data.role === 'shared' ? '請由指定方輸入本圈成績。'
+      : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。'
+      : '你是確認方，請核對全部成績；有誤請告知輸入方更正。'}
+  </p>;
   return <main className="club-page">
     <header className="club-page-heading">
       <span className="eyebrow">{data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
@@ -201,7 +212,9 @@ export default function ClubPage() {
     {error && <div className="alert error" role="alert">{error}</div>}
     {notice && <div className="alert success" role="status">{notice}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
-      {data.mode === 'table' && <p className="footnote">裝置留在本桌，換圈後自動載入本桌安排。請核對南北/東西與牌號。</p>}
+      {data.mode === 'table' && <p className="footnote">
+        裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
+      </p>}
       {departures && <section className="panel club-section club-departures" aria-label="離席指示">
         <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
         <div className="club-departure-grid">{departures.map((departure) => <div className="club-departure" key={departure.side}>
@@ -243,22 +256,26 @@ export default function ClubPage() {
           <h2>等待裁判公布下一圈安排</h2><p>下一圈對手或桌次尚未確定，請先等候。安排公布後，這裡會自動更新入座資訊。</p>
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
-      <section className="panel club-section">
+      <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
         <h2>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</h2>
         {data.assignment ? <>
           <div className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
-              <div className="club-matchup-name"><span className="club-seat-label">{side.toUpperCase()}</span><strong><a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.names?.[side]} /></a></strong></div>
+              <div className="club-matchup-name">
+                <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
+                <strong><a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.names?.[side]} /></a></strong>
+              </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}
           </div>
-          {!reviewing && <p className="club-entry-hint">{data.status === 'finished' ? '賽段已結束，成績已定案。' : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。' : data.finalized ? '本圈已結算' : data.accepted ? '本桌成績已認可。若需更正，請聯絡裁判。' : data.phase === 'break' ? '圈間休息，暫停輸入與確認' : data.role === 'shared' ? '請由指定方輸入本圈成績。' : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。' : '你是確認方，請核對全部成績；有誤請告知輸入方更正。'}</p>}
+          {!tableRoundActive && entryHint}
           <div className="club-board-list">{data.boards.map(b => <div key={b.number} className="club-board-result">
             <strong>牌 {displayBoardNumber(b.number)}</strong><span>{!b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
             {isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
             {b.result && <HcpSummary hcp={b.result.hcp} />}
             {(data.role === 'input' || data.role === 'shared') && <button className="button subtle" disabled={!editable || busy || (b.result && !isPlayed(b.result)) || !!b.result?.split} title={draft?.board === b.number ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined} aria-expanded={draft?.board === b.number} aria-controls={draft?.board === b.number ? 'club-score-editor' : undefined} onClick={() => draft?.board === b.number ? setDraft(null) : edit(b.number)}>{draft?.board === b.number ? '關閉' : b.result ? '更正' : '輸入'}</button>}
           </div>)}</div>
+          {tableRoundActive && entryHint}
           <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {data.accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}

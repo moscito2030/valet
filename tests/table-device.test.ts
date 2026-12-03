@@ -585,12 +585,27 @@ test('the shared scorecard opens review after the last save and keeps it after a
   };
   try {
     await render();
-    assert.equal(button(confirmationLabel), undefined);
-    await click('輸入');
-    await click('Pass');
-    await click('儲存這副成績');
-    assert.equal(button(confirmationLabel)?.disabled, false);
-    assert.doesNotMatch(container.textContent!, /全部輸入完成，交給對方核對|交給對方確認/);
+    await t.test('shared entry instructions give way to review instructions after the last save', async () => {
+      const inputHint = /請由指定方輸入本圈成績/;
+      const oldHandoff = /交給對方(?:核對|確認)|請由確認方核對上方全部成績/;
+      const boardList = container.querySelector('.club-round-start .club-board-list');
+      assert.ok(boardList);
+      const hint = boardList.nextElementSibling;
+      assert.ok(hint && hint.matches('.club-entry-hint'));
+      assert.match(hint.textContent!, inputHint);
+      assert.doesNotMatch(container.textContent!, oldHandoff);
+      assert.equal(button(confirmationLabel), undefined);
+
+      await click('輸入');
+      await click('Pass');
+      await click('儲存這副成績');
+      assert.equal(button(confirmationLabel)?.disabled, false);
+      assert.equal(container.querySelector('.club-entry-hint'), null);
+      assert.doesNotMatch(container.textContent!, inputHint);
+      assert.doesNotMatch(container.textContent!, oldHandoff);
+      assert.match(container.querySelector('[aria-label="本圈確認"]')?.textContent ?? '', /請交給 .+ 核對上方全部成績。/);
+      assert.ok(button('更正')?.closest('.club-round-start .club-board-result'));
+    });
 
     await click('有誤，返回更正');
     assert.equal(button(confirmationLabel), undefined);
@@ -717,6 +732,7 @@ test('tablet page shows departures and board passing together after confirmation
     await poll();
     assert.equal(view.phase, 'break');
     assert.equal(view.finalized, false);
+    assert.equal(container.querySelector('.club-round-start'), null);
     assert.ok(tableGuide());
     assert.equal(departures(), null);
     assert.equal(passing(), null);
@@ -813,6 +829,9 @@ test('tablet page shows departures and board passing together after confirmation
 
     const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
+    await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
+    assert.equal(container.querySelector('.club-round-start'), null);
+    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['NS', 'EW']);
     await poll(clubView(pairEvent, a.ns));
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
     await poll(clubView(pairEvent, fourth.ns));
@@ -839,7 +858,13 @@ test('tablet page shows departures and board passing together after confirmation
     assert.equal(tableGuide(), null);
     assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
     assert.equal(view.assignment?.id, 'r2t1');
-    assert.match(container.querySelector('.club-matchup')!.textContent!, /丙 · 丁/);
+    const matchup = container.querySelector('.club-round-start .club-matchup')!;
+    assert.match(matchup.textContent!, /丙 · 丁/);
+    assert.deepEqual([...matchup.querySelectorAll('.club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
+    const boardRows = matchup.nextElementSibling!;
+    assert.ok(boardRows.classList.contains('club-board-list'));
+    assert.deepEqual([...boardRows.querySelectorAll('strong')].map((board) => board.textContent), ['牌 3', '牌 4']);
+    assert.deepEqual([...boardRows.querySelectorAll('button')].map((button) => button.textContent), ['輸入', '輸入']);
 
     const lastTable = view.assignment!;
     s.enter(lastTable);
