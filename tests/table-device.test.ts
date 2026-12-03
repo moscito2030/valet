@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
@@ -9,11 +9,13 @@ import { createEvent, applyMutation, makeBoard } from '../lib/events';
 import { project } from '../lib/scoring';
 import { clubView, audienceEvent, type ClubView } from '../lib/club-view';
 import { clubAccepted } from '../lib/club-confirmation';
+import { recordClubConfirmationFailure } from '../lib/club-submit';
+import { DomainError } from '../lib/domain-error';
 import { tableDevices, tableDeviceKey, deviceAssignment } from '../lib/table-device';
 import { interleavedAssignments } from '../lib/team-movement';
-import { mutationSchema, resultKey, type StoredEvent, type Kind, type Assignment } from '../lib/model';
+import { mutationSchema, resultKey, type StoredEvent, type Kind, type Assignment, type Audit, type ResultInput } from '../lib/model';
 import { buildMovement } from '../lib/movement-plans';
-import { createNormalizedRepository } from '../lib/storage/normalized';
+import { createNormalizedRepository, readAdminAudit } from '../lib/storage/normalized';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { swissPreview } from '../lib/swiss';
 import { createTestDb } from './helpers/sql';
@@ -56,7 +58,7 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
   );
   const key = (a: Assignment) => tableDeviceKey(state.event, a);
   const hash = (a: Assignment) => state.event.club!.tokens[key(a)];
-  const result = (a: Assignment, board = a.boards[0]) => ({
+  const result = (a: Assignment, board = a.boards[0]): ResultInput => ({
     assignmentId: a.id,
     board,
     level: 3,
@@ -422,6 +424,235 @@ test('normalized tablet poll returns destinations and settlement state without h
   assert.equal(advanced.finalized, false);
   assert.equal(advanced.departures, undefined);
   assert.equal(advanced.assignment?.id, 'r3t1');
+});
+
+test('failed tablet confirmations reach the admin audit without changing polling, scores, or revisions', async (t) => {
+  const { s, tables: [a] } = howell();
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const id = s.e.id;
+  const hash = s.hash(a);
+  await repo.insertEvent(s.e);
+  const confirm = async (reviewVersion: string, round = 1, tokenHash = hash) => {
+    const body = { requestId: randomUUID(), round, confirm: true, reviewVersion };
+    try {
+      await submitTablet(sql, id, { ...body, action: 'club-play', revision: 0, tokenHash, reason: '搭檔確認本圈' }, false);
+    } catch (error) {
+      await recordClubConfirmationFailure(body, tokenHash, error, (failure) => repo.appendClubConfirmationFailure(id, failure));
+      throw error;
+    }
+  };
+  const poll = async () => {
+    const view = await pollTablet(sql, id, hash, null, false);
+    assert.ok('v' in view);
+    return view;
+  };
+  const rejected = (status: number, code?: string) => (error: unknown) =>
+    error instanceof DomainError && error.status === status && (code === undefined || error.code === code);
+  const phase = async (next: 'playing' | 'break') => {
+    const { event } = await repo.getEvent(id);
+    await repo.mutateEvent(id, {
+      action: 'round-control', requestId: randomUUID(), revision: event.revision,
+      reason: '收分測試', round: 1, phase: next,
+    });
+  };
+
+  const empty = await poll();
+  await assert.rejects(confirm(empty.reviewVersion), rejected(400));
+  const unknownHash = randomBytes(32).toString('hex');
+  await assert.rejects(confirm(empty.reviewVersion, 1, unknownHash), rejected(403));
+  assert.deepEqual(await pollTablet(sql, id, hash, empty.v, false), { unchanged: true });
+  assert.deepEqual((await repo.getEvent(id)).event.results, {});
+  await phase('break');
+  const paused = await poll();
+  assert.equal(paused.phase, 'break');
+  await assert.rejects(confirm(paused.reviewVersion), rejected(409));
+  assert.deepEqual(await pollTablet(sql, id, hash, paused.v, false), { unchanged: true });
+  await phase('playing');
+
+  for (const board of a.boards) {
+    await submitTablet(sql, id, {
+      action: 'club-play', requestId: randomUUID(), revision: 0, reason: '搭檔輸入/更正',
+      round: a.round, tokenHash: hash, confirm: false, result: s.result(a, board),
+    }, false);
+  }
+  const complete = await poll();
+  const before = await repo.getEvent(id);
+  await assert.rejects(confirm(empty.reviewVersion), rejected(409, 'club-review-version'));
+  assert.deepEqual(await pollTablet(sql, id, hash, complete.v, false), { unchanged: true });
+  const after = await repo.getEvent(id);
+  assert.equal(after.event.revision, before.event.revision);
+  assert.equal(after.event.updatedAt, before.event.updatedAt);
+  assert.deepEqual(after.event.results, before.event.results);
+  assert.deepEqual(after.requests, before.requests);
+  assert.deepEqual(after.event.club, before.event.club);
+
+  const failures = (await readAdminAudit(sql, id) as Audit[]).filter((entry) => entry.action === '收分卡確認失敗');
+  assert.deepEqual(failures.map(({ detail, reason }) => [detail, reason]), [
+    ['第 1 圈 · 第 1 桌', '本桌成績或分工已更新，請重新檢查後確認'],
+    ['第 1 圈 · 第 1 桌', '目前不開放此圈輸入'],
+    ['第 1 圈 · 第 1 桌', '尚有未輸入的牌，請完成後確認'],
+  ]);
+  assert.ok(!JSON.stringify(failures).includes(hash) && !JSON.stringify(failures).includes(unknownHash));
+
+  await confirm(complete.reviewVersion);
+  assert.equal((await poll()).accepted, true);
+  const [success, ...history] = await readAdminAudit(sql, id) as Audit[];
+  assert.equal(success.action, '收分卡提交/確認');
+  assert.equal(history.filter((entry) => entry.action === '收分卡確認失敗').length, failures.length);
+});
+
+test('the shared scorecard opens review after the last save and keeps it after a version conflict', async (t) => {
+  const { s, tables: [a] } = howell();
+  const view = () => clubView(s.e, s.key(a));
+  const save = (board: number, tricks: number) => s.apply({
+    action: 'club-play', tokenHash: s.hash(a), round: 1, confirm: false,
+    result: { ...s.result(a, board), tricks },
+  });
+  save(a.boards[0], 9);
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
+  const { window } = dom;
+  // JSDOM exposes <dialog> without implementing showModal().
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement) { this.open = true; },
+  });
+  const globals = { window, document: window.document, location: window.location,
+    localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const nativeConfirm = t.mock.method(window, 'confirm', () => false);
+  const versions: string[] = [];
+  let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | undefined;
+  const clubFetch = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method !== 'POST') return Response.json(view());
+    const { baseUpdatedAt: _base, ...body } = JSON.parse(options.body as string);
+    if (body.confirm) {
+      versions.push(body.reviewVersion);
+      if (failure === 'conflict') save(a.boards[0], 10);
+      if (failure === 'unavailable') return new Response('<h1>Unavailable</h1>', { status: 503 });
+      if (failure === 'blank') return Response.json({ error: ' ' }, { status: 403 });
+      if (failure === 'network') throw new TypeError('Failed to fetch');
+    }
+    try {
+      s.apply({ ...body, action: 'club-play', tokenHash: s.hash(a) });
+      return Response.json({ ok: true });
+    } catch (error) {
+      if (!(error instanceof DomainError)) throw error;
+      return Response.json({ error: error.message, code: error.code }, { status: error.status });
+    }
+  });
+
+  const container = window.document.getElementById('root')!;
+  let root = createRoot(container);
+  const button = (label: string, scope: Element = container) =>
+    [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
+  const click = async (label: string, scope?: Element) => {
+    const control = button(label, scope);
+    assert.ok(control && !control.disabled, label);
+    await act(async () => { control.click(); });
+  };
+  const confirmationLabel = '確認並鎖定';
+  const confirmationSection = () => container.querySelector('[aria-label="本圈確認"]');
+  const alert = () => confirmationSection()?.querySelector('[role="alert"]');
+  const dialog = () => container.querySelector('dialog');
+  const openConfirmation = async () => {
+    const before = clubFetch.mock.callCount();
+    const section = confirmationSection();
+    assert.ok(section);
+    await click(confirmationLabel, section);
+    assert.equal(clubFetch.mock.callCount(), before);
+    const opened = dialog();
+    assert.ok(opened?.open);
+    assert.equal(opened.querySelector('h2')?.textContent, '鎖定本桌本圈成績？');
+    assert.equal(opened.querySelector('p')?.textContent, '鎖定後，只有裁判能修改本桌本圈成績。');
+    return opened;
+  };
+  const confirm = async () => {
+    const before = versions.length;
+    await click(confirmationLabel, await openConfirmation());
+    assert.equal(versions.length, before + 1);
+    assert.equal(dialog(), null);
+  };
+  const render = () => act(async () => { root.render(createElement(ClubPage)); });
+  const reload = async () => {
+    await act(async () => { root.unmount(); });
+    root = createRoot(container);
+    await render();
+  };
+  try {
+    await render();
+    assert.equal(button(confirmationLabel), undefined);
+    await click('輸入');
+    await click('Pass');
+    await click('儲存這副成績');
+    assert.equal(button(confirmationLabel)?.disabled, false);
+    assert.doesNotMatch(container.textContent!, /全部輸入完成，交給對方核對|交給對方確認/);
+
+    await click('有誤，返回更正');
+    assert.equal(button(confirmationLabel), undefined);
+    assert.equal(button('更正')?.disabled, false);
+    await click('更正');
+    assert.ok(container.querySelector('#club-score-editor'));
+    await click('Pass');
+    await click('儲存這副成績');
+    assert.equal(button(confirmationLabel)?.disabled, false);
+    await click('有誤，返回更正');
+    await reload();
+    assert.equal(button(confirmationLabel)?.disabled, false);
+
+    for (const dismiss of ['取消', '關閉']) {
+      const before = clubFetch.mock.callCount();
+      await click(dismiss, await openConfirmation());
+      assert.equal(dialog(), null);
+      assert.equal(clubFetch.mock.callCount(), before);
+    }
+
+    await openConfirmation();
+    const versionBeforePoll = view().reviewVersion;
+    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
+    await act(async () => { t.mock.timers.tick(10_000); });
+    const versionBeforeConflict = view().reviewVersion;
+    assert.notEqual(versionBeforeConflict, versionBeforePoll);
+    assert.equal(dialog(), null);
+    assert.deepEqual(versions, []);
+    assert.equal(alert()?.textContent, '成績剛有變動，請再核對一次後確認。');
+    assert.equal(button(confirmationLabel)?.disabled, false);
+
+    failure = 'conflict';
+    await confirm();
+    assert.equal(versions.at(-1), versionBeforeConflict);
+    assert.notEqual(view().reviewVersion, versionBeforeConflict);
+    assert.match(alert()?.textContent ?? '', /成績剛有變動，請再核對一次後確認/);
+    assert.equal(window.document.activeElement, alert());
+    assert.match(container.querySelector('.club-board-list')?.textContent ?? '', /10 墩/);
+    assert.equal(button(confirmationLabel)?.disabled, false);
+
+    for (const [kind, message] of [
+      ['unavailable', /HTTP 503/], ['blank', /HTTP 403/], ['network', /請檢查連線/],
+    ] as const) {
+      failure = kind;
+      await confirm();
+      assert.match(alert()?.textContent ?? '', message);
+      assert.equal(button(confirmationLabel)?.disabled, false);
+    }
+    failure = undefined;
+    await confirm();
+    assert.equal(versions.at(-1), view().reviewVersion);
+    assert.equal(view().accepted, true);
+    assert.equal(button(confirmationLabel), undefined);
+    assert.equal(nativeConfirm.mock.callCount(), 0);
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test('tablet page shows departures and board passing together after confirmation', async (t) => {

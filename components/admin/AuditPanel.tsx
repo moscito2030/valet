@@ -17,8 +17,8 @@ export function AuditPanel({ eventId }: { eventId: string }) {
   return (
     <div className="audit-list">
       {error && <p role="alert">{error}</p>}
-      {audit.map((a) => (
-        <div className="audit-item" key={a.revision}>
+      {audit.map((a, index) => (
+        <div className="audit-item" key={`${a.revision}-${a.at}-${index}`}>
           <span className="audit-dot" />
           <div>
             <strong>
