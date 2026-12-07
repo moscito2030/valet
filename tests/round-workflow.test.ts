@@ -5,7 +5,7 @@ import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { mutationSchema, reviewPublicationRequestSchema, type StoredEvent } from '../lib/model';
+import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { readyBoardGroups } from '../lib/board-publication-ready';
@@ -18,10 +18,10 @@ import { AdminPanel } from '../components/admin-panel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
 
-function setup(mode: 'pair' | 'table' = 'pair') {
+function setup(mode: 'pair' | 'table' = 'pair', kind: BridgeEvent['kind'] = 'pairs') {
   const event = createEvent({
     name: 'Round workflow',
-    kind: 'pairs',
+    kind,
     names: ['甲乙', '丙丁', '戊己', '庚辛'],
     date: '2026-10-21',
     venue: '',
@@ -619,6 +619,42 @@ test('explicitly skipping publication while entering review does not immediately
     await poll();
     assert.equal(dialog(), null);
     assert.ok(button('公開全部成績與牌型'));
+  });
+});
+
+test('the teams director can confirm last-round publication through the review dialog', async (t) => {
+  const s = setup('table', 'teams');
+  s.apply({ action: 'public-timing', vp: 'round', contract: 'round', hands: 'round' });
+  for (const round of [1, 2, 3]) {
+    s.start(round);
+    s.apply({ action: 'results', results: s.state.event.assignments.filter(row => row.round === round)
+      .flatMap(row => row.boards.map(board => ({ assignmentId: row.id, board, level: 1,
+        strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' }))) });
+    if (round < 3) s.complete(round);
+  }
+  const checkAudience = (published: boolean) => {
+    const audience = audienceEvent(s.state.event);
+    assert.equal(audience.boards[4].published, published);
+    assert.equal('deal' in audience.boards[4], published);
+    assert.equal(Object.values(audience.results).some(result => result.board === 5), published);
+    assert.equal(audience.projection.matches.some(match => match.round === 3 && match.vpA !== null), published);
+  };
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, writes }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    const acknowledgment = dialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(acknowledgment);
+    await act(async () => { acknowledgment.click(); });
+    await click('確認結算並進入覆核');
+    const confirm = button('公開並進入覆核');
+    assert.ok(confirm?.classList.contains('round-console-play'));
+    assert.deepEqual([...dialog()!.querySelectorAll('li')].map(row => row.textContent), ['牌 5, 6']);
+    assert.equal(s.state.event.status, 'live');
+    checkAudience(false);
+    await click('公開並進入覆核');
+    assert.equal(s.state.event.status, 'review');
+    assert.deepEqual(writes[0].reviewPublication, { publishGroups: [5] });
+    checkAudience(true);
   });
 });
 

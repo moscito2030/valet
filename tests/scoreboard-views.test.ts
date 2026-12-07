@@ -422,8 +422,15 @@ test('publication panel keeps director-only identity and deletion controls out o
   const gridLabels = (doc: Document) =>
     [...doc.querySelectorAll('.publication-grid')].map(grid => grid.previousElementSibling?.textContent);
   assert.deepEqual(gridLabels(team), ['VP', '合約', '牌型']);
-  const mixed = controls(render(true, 'boards', { publicTiming: { vp: 'round', contract: 'manual', hands: 'board' } }));
-  assert.deepEqual(gridLabels(mixed), ['合約']);
+  const mixedStage = createEvent({ name: '隊制公開測試', kind: 'teams', date: '2026-10-18', venue: '',
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 2, boardsPerRound: 2 });
+  mixedStage.boards[2].published = mixedStage.boards[3].published = true;
+  const mixed = controls(render(true, 'boards', { ...mixedStage, publicTiming: { vp: 'round', contract: 'manual', hands: 'board' } }));
+  assert.deepEqual(gridLabels(mixed), ['VP', '合約', '牌型']);
+  assert.deepEqual([...mixed.querySelectorAll('.publication-grid')].map(grid =>
+    [...grid.querySelectorAll('button')].map(button => button.textContent)), [
+    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 已公開'], ['3, 4 · 已公開'],
+  ]);
   const pairs = render(true, 'boards', { kind: 'pairs' });
   assert.match(pairs, /依牌組公開牌型/);
   assert.match(pairs, /各桌成績/);

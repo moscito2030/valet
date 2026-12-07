@@ -1,4 +1,4 @@
-import { boardPublicationFlag, effectivePublicTiming } from '../board-publication';
+import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { knockoutExemptAssignments } from '../knockout-status';
 import type { BridgeEvent, Projection } from '../model';
@@ -39,28 +39,29 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
 }
 
 function timedTeamSnapshot(event: BridgeEvent) {
-  const timing = effectivePublicTiming(event);
-  const modes = Object.values(timing);
-  const waiting = modes.includes('round') ? boardsStillInPlay(event) : undefined;
-  const incomparable = modes.includes('board')
-    ? boardsStillInPlay({ ...event, club: undefined }) : undefined;
+  const { timing, lastRoundBoards, isPublic } = teamBoardPublication(event);
   const results = Object.entries(normalizeResults(event.results));
-  const filterResults = (item: 'vp' | 'contract') => {
-    const eligible = new Set(event.boards.filter(board => {
-      if (timing[item] === 'manual') return (board[boardPublicationFlag[item]] ?? board.published) === true;
-      if (timing[item] === 'round') return !waiting!.has(board.number);
-      return !incomparable!.has(board.number);
-    }).map(board => board.number));
-    return Object.fromEntries(results.filter(([, result]) => eligible.has(result.board)));
-  };
+  const visibleBoards = (item: 'vp' | 'contract') =>
+    new Set(event.boards.filter(board => isPublic(board, item)).map(board => board.number));
+  const filterResults = (eligible: Set<number>) =>
+    Object.fromEntries(results.filter(([, result]) => eligible.has(result.board)));
+  const vpBoards = visibleBoards('vp');
+  let provisionalVp = event.provisionalVp;
+  if (provisionalVp && timing.vp !== 'manual') {
+    // Imported provisional VP can include results that the director has yet to publish.
+    const hiddenMatches = new Set(event.assignments.filter(row =>
+      row.boards.some(number => lastRoundBoards.has(number) && !vpBoards.has(number)),
+    ).map(row => row.matchId));
+    provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
+      [id, hiddenMatches.has(id) ? { vp: null } : item]));
+  }
   return {
-    results: filterResults('contract'),
+    results: filterResults(visibleBoards('contract')),
     boards: publicBoards({ ...event, boards: event.boards.map(board => ({
       ...board,
-      published: timing.hands === 'manual' ? board.published === true
-        : !(timing.hands === 'round' ? waiting! : incomparable!).has(board.number),
+      published: isPublic(board, 'hands'),
     })) }),
-    projection: project({ ...event, results: filterResults('vp') }),
+    projection: project({ ...event, results: filterResults(vpBoards), provisionalVp }),
   };
 }
 
