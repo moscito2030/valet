@@ -285,32 +285,35 @@ export function ClubAdmin({
       {event.club?.enabled &&
         event.status === 'live' &&
         [...new Set(event.assignments.map((a) => a.round))]
-          .filter((r) => r < round && !event.club?.finalized.includes(r))
+          .filter((r) => r <= round && !event.club?.finalized.includes(r))
           .sort((a, b) => a - b)
-          .map((r) => (
-            <div className="alert" key={r}>
-              <span>第 {roundLabel(event, r)} 圈尚未結算，成績尚未發布至排名。</span>
-              <button
-                type="button"
-                className="button subtle"
-                disabled={busy}
-                onClick={() =>
-                  clubRoundReady(event, r, isAccepted)
-                    ? void act({
-                        action: 'finalize',
-                        round: r,
-                        force: false,
-                        advance: false,
-                        reason: '補結算已完成圈次，保留目前收分狀態',
-                      })
-                    : (setReviewAcknowledged(false), setForceRound(r))
-                }
-              >
-                {clubRoundReady(event, r, isAccepted) ? '補結算' : '處理未完成桌次'} · 第 {roundLabel(event, r)}{' '}
-                圈
-              </button>
-            </div>
-          ))}
+          .map((r) => {
+            const ready = clubRoundReady(event, r, isAccepted);
+            if (r === round && (!ready || !event.canDirect)) return null;
+            return (
+              <div className="alert" key={r}>
+                <span>第 {roundLabel(event, r)} 圈{r === round ? '全桌已確認，尚未結算。' : '尚未結算，成績尚未發布至排名。'}</span>
+                <button
+                  type="button"
+                  className="button subtle"
+                  disabled={busy}
+                  onClick={() =>
+                    ready
+                      ? void act({
+                          action: 'finalize',
+                          round: r,
+                          force: false,
+                          advance: false,
+                          reason: r === round ? '補結算已確認圈次' : '補結算已完成圈次，保留目前收分狀態',
+                        })
+                      : (setReviewAcknowledged(false), setForceRound(r))
+                  }
+                >
+                  {r === round ? '補結算' : `${ready ? '補結算' : '處理未完成桌次'} · 第 ${roundLabel(event, r)} 圈`}
+                </button>
+              </div>
+            );
+          })}
       {event.club?.enabled && round > 0 && (
         <>
           {showTables && (

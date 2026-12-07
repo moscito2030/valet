@@ -504,7 +504,7 @@ test('failed tablet confirmations reach the admin audit without changing polling
 });
 
 test('the shared scorecard opens review after the last save and keeps it after a version conflict', async (t) => {
-  const { s, tables: [a] } = howell();
+  const { s, tables: [a, ...otherTables] } = howell();
   const view = () => clubView(s.e, s.key(a));
   const save = (board: number, tricks: number) => s.apply({
     action: 'club-play', tokenHash: s.hash(a), round: 1, confirm: false,
@@ -523,19 +523,36 @@ test('the shared scorecard opens review after the last save and keeps it after a
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const nativeConfirm = t.mock.method(window, 'confirm', () => false);
   const versions: string[] = [];
-  let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | undefined;
+  const requestIds: string[] = [];
+  let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | 'timeout' | 'settlement' | undefined;
+  let settlementRequestId: string | undefined;
+  let pendingView: ClubView | undefined;
   const clubFetch = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
-    if (options?.method !== 'POST') return Response.json(view());
+    if (options?.method !== 'POST') return Response.json(pendingView ?? view());
     const { baseUpdatedAt: _base, ...body } = JSON.parse(options.body as string);
     if (body.confirm) {
       versions.push(body.reviewVersion);
+      requestIds.push(body.requestId);
       if (failure === 'conflict') save(a.boards[0], 10);
       if (failure === 'unavailable') return new Response('<h1>Unavailable</h1>', { status: 503 });
       if (failure === 'blank') return Response.json({ error: ' ' }, { status: 403 });
       if (failure === 'network') throw new TypeError('Failed to fetch');
+      if (failure === 'timeout') return new Promise<Response>((_, reject) => {
+        options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      if (failure === 'settlement') {
+        settlementRequestId = body.requestId;
+        s.apply({ ...body, action: 'club-play', tokenHash: s.hash(a) });
+        pendingView = { ...view(), finalized: false, phase: 'playing' };
+        return Response.json({ code: 'club-settle-failed' }, { status: 503 });
+      }
+      if (body.requestId === settlementRequestId) {
+        pendingView = undefined;
+        return Response.json({ ok: true });
+      }
     }
     try {
       s.apply({ ...body, action: 'club-play', tokenHash: s.hash(a) });
@@ -654,11 +671,41 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.match(alert()?.textContent ?? '', message);
       assert.equal(button(confirmationLabel)?.disabled, false);
     }
-    failure = undefined;
-    await confirm();
-    assert.equal(versions.at(-1), view().reviewVersion);
-    assert.equal(view().accepted, true);
-    assert.equal(button(confirmationLabel), undefined);
+    await t.test('a timed-out confirmation retries the same request and a settlement failure keeps the table locked', async () => {
+      for (const other of otherTables) {
+        s.enter(other);
+        s.confirm(other);
+      }
+      failure = 'timeout';
+      const attempts = versions.length;
+      await click(confirmationLabel, await openConfirmation());
+      assert.equal(versions.length, attempts + 1);
+      await act(async () => { t.mock.timers.tick(19_999); });
+      assert.equal(button('重試確認'), undefined);
+      await act(async () => { t.mock.timers.tick(1); });
+      const retryAlert = () => container.querySelector('[role="alert"]');
+      assert.equal(retryAlert()?.textContent, '連線逾時，請重試');
+      const requestId = requestIds.at(-1);
+
+      failure = 'settlement';
+      await click('重試確認');
+      assert.equal(requestIds.at(-1), requestId);
+      assert.match(retryAlert()?.textContent ?? '', /本桌已確認，但本圈結算失敗/);
+      assert.equal(window.document.activeElement, retryAlert());
+      assert.equal(button('重試結算')?.className, 'button subtle');
+      assert.equal(button(confirmationLabel), undefined);
+      assert.equal(button('更正')?.disabled, true);
+
+      failure = undefined;
+      await click('重試結算');
+      assert.equal(requestIds.at(-1), requestId);
+      assert.equal(versions.at(-1), view().reviewVersion);
+      assert.equal(view().accepted, true);
+      assert.equal(button(confirmationLabel), undefined);
+      assert.equal(button('重試結算'), undefined);
+      assert.equal(retryAlert(), null);
+      assert.match(container.textContent ?? '', /本圈已結算/);
+    });
     assert.equal(nativeConfirm.mock.callCount(), 0);
   } finally {
     await act(async () => { root.unmount(); });
