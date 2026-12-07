@@ -65,6 +65,24 @@ test('UI modules cannot import persistence or command handlers', () => {
       );
 });
 
+test('deal-sheet rendering and PDF libraries are loaded through dynamic imports', () => {
+  for (const file of files) {
+    const source = readFileSync(file, 'utf8');
+    for (const dep of imports(file)) {
+      assert.doesNotMatch(
+        dep,
+        /^(?:pdf-lib|@pdf-lib\/fontkit)(?:\/|$)|(?:^|\/)deal-sheet-pdf(?:\.[jt]s)?$/,
+        `${file} statically imports ${dep}`,
+      );
+    }
+    assert.doesNotMatch(
+      source,
+      /\brequire\(\s*['"](?:pdf-lib|@pdf-lib\/fontkit|[^'"]*\/deal-sheet-pdf)(?:\/[^'"]*)?['"]/,
+      `${file} loads PDF code with require()`,
+    );
+  }
+});
+
 test('local runtime module graph has no dependency cycles', () => {
   const graph = new Map(
     files.map((file) => [

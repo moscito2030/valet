@@ -19,6 +19,7 @@ import { MovementPanel } from '../movement-panel';
 import { RandomDealsPanel } from '../random-deals-panel';
 import { AdminEvent, displayContract, download, resultText } from '../scoreboard-shared';
 import { SwissPanel } from '../swiss-panel';
+import { DirectorDealSheetDownload } from './DirectorDealSheetDownload';
 
 type Props = {
   busy: boolean;
@@ -363,6 +364,7 @@ export function ImportPanel({
             <ArrowDownToLine size={16} />
             牌型 PBN
           </button>
+          <DirectorDealSheetDownload key={event.id} event={event} />
           <button
             className="button subtle"
             onClick={() =>
