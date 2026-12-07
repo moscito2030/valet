@@ -3,13 +3,13 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isDirector } from '@/lib/auth';
 import { pollTablet, submitTablet } from '@/lib/storage/tablet';
-import { mutateEvent, normalizedSql } from '@/lib/store';
+import { appendClubConfirmationFailure, mutateEvent, normalizedSql } from '@/lib/store';
 import { getAccessibleEvent as getEvent } from '@/lib/event-access';
 import { checkOrigin, errorResponse, readJson } from '@/lib/http';
 import { DomainError } from '@/lib/domain-error';
 import { resultSchema } from '@/lib/model';
 import { clubView } from '@/lib/club-view';
-import { isStageRevisionConflict, resultUpdatedAt, staleClubResult } from '@/lib/club-submit';
+import { isStageRevisionConflict, recordClubConfirmationFailure, resultUpdatedAt, staleClubResult } from '@/lib/club-submit';
 export const dynamic = 'force-dynamic';
 const bodySchema = z.object({
   requestId: z.string().uuid(),
@@ -21,12 +21,12 @@ const bodySchema = z.object({
 }).strict();
 function hash(request: Request) {
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new DomainError('請使用裁判提供的專屬連結', 401);
-  return createHash('sha256').update(token).digest('hex');
+  return /^[a-f0-9]{64}$/.test(token) ? createHash('sha256').update(token).digest('hex') : null;
 }
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const tokenHash = hash(request);
+    if (!tokenHash) throw new DomainError('請使用裁判提供的專屬連結', 401);
     const id = (await params).id;
     const sql = normalizedSql();
     if (sql) return NextResponse.json(await pollTablet(sql, id, tokenHash, new URL(request.url).searchParams.get('v'), await isDirector()),
@@ -38,10 +38,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   } catch (e) { return errorResponse(e); }
 }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const tokenHash = hash(request);
+  let readingBody: Promise<unknown> | undefined;
   try {
     checkOrigin(request);
-    const tokenHash = hash(request);
-    const body = bodySchema.parse(await readJson(request));
+    if (!tokenHash) throw new DomainError('請使用裁判提供的專屬連結', 401);
+    readingBody = readJson(request);
+    const body = bodySchema.parse(await readingBody);
     const id = (await params).id;
     const sql = normalizedSql();
     if (sql) {
@@ -70,5 +73,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       }
     }
     throw new DomainError('請重試', 409);
-  } catch (e) { return errorResponse(e); }
+  } catch (e) {
+    if (tokenHash && readingBody) {
+      const body = await readingBody.catch(() => null);
+      await recordClubConfirmationFailure(body, tokenHash, e, async (failure) =>
+        appendClubConfirmationFailure((await params).id, failure));
+    }
+    return errorResponse(e);
+  }
 }

@@ -15,12 +15,14 @@ import {
   type StoredDocument,
 } from '../competition-record';
 import { materializeStoredPublication } from '../board-publication';
+import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
-import { BridgeEvent, Mutation, StoredEvent } from '../model';
+import { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { commitDocumentMutation, isAdjustedScoreWrite, type ResultWrites } from './cell-write';
 import { project } from '../scoring';
+import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import type { EventRepository } from './repository';
 
@@ -114,7 +116,7 @@ export function createLocalRepository(directory: string): EventRepository {
       return stored;
     });
   }
-  async function mutateEvent(id: string, command: Mutation): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent> {
     if (command.action === 'competition-settings') {
       await mutateCompetition(id, {
         name: command.name,
@@ -130,7 +132,8 @@ export function createLocalRepository(directory: string): EventRepository {
       if (index < 0) throw new DomainError('找不到賽事', 404);
       const current = data[index] as StoredEvent & { resultWrites?: ResultWrites };
       const next = commitDocumentMutation(present(current), command, current.resultWrites);
-      const saved = isAdjustedScoreWrite(command)
+      const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
+      const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
             ...next.stored,
             event: {
@@ -143,6 +146,25 @@ export function createLocalRepository(directory: string): EventRepository {
       data[index] = { ...saved, resultWrites: next.writes } as StoredDocument;
       await localSave(data);
       return present(next.stored);
+    });
+  }
+  async function appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure) {
+    return localLock(async () => {
+      const data = await localRead();
+      const stored = data.find((item) => isStage(item) && item.event.id === id);
+      if (!stored || !isStage(stored)) return;
+      const { event } = stored;
+      const { at, round, tokenHash, reason } = failure;
+      const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
+      if (!device) return;
+      const pairSeat = event.club?.mode === 'table' ? undefined
+        : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
+      const table = event.club?.mode === 'table'
+        ? tableDevices(event).find(({ key }) => key === device)?.label
+        : pairSeat && `第 ${pairSeat.table} 桌`;
+      event.audit.push({ at, action: '收分卡確認失敗', reason, revision: event.revision,
+        detail: `第 ${round ?? '?'} 圈 · ${table ?? '桌次未能辨識'}` });
+      await localSave(data);
     });
   }
   async function listCompetitionRecords(): Promise<StoredCompetition[]> {
@@ -195,6 +217,7 @@ export function createLocalRepository(directory: string): EventRepository {
     deleteCompetitions,
     insertEvent,
     mutateEvent,
+    appendClubConfirmationFailure,
     listCompetitionRecords,
     getCompetition,
     insertCompetition,

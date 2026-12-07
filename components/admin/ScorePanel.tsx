@@ -33,24 +33,30 @@ type Props = {
   assignment: string;
   board: number;
   busy: boolean;
+  correctionConflict: boolean;
+  correctionVersion: number;
   event: AdminEvent;
   input: ScoreFormState;
   reason: string;
+  reloadCorrection: () => Promise<void>;
   round: number;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   setAssignment: React.Dispatch<React.SetStateAction<string>>;
   setBoard: React.Dispatch<React.SetStateAction<number>>;
-  setInput: React.Dispatch<React.SetStateAction<ScoreFormState>>;
-  setReason: React.Dispatch<React.SetStateAction<string>>;
+  setInput: (input: ScoreFormState) => void;
+  setReason: (reason: string) => void;
   setRound: React.Dispatch<React.SetStateAction<number>>;
 };
 export function ScorePanel({
   assignment,
   board,
   busy,
+  correctionConflict,
+  correctionVersion,
   event,
   input,
   reason,
+  reloadCorrection,
   round,
   save,
   setAssignment,
@@ -212,7 +218,13 @@ export function ScorePanel({
             </select>
           </label>
         </div>
-        {!adjusted && <>
+        {correctionConflict && (
+          <div className="alert">
+            <span role="alert">這副成績剛被其他裝置更新，表單仍保留未存檔的內容。重新載入會捨棄草稿並帶入最新成績。</span>
+            <button type="button" disabled={busy} onClick={reloadCorrection}>重新載入此副成績</button>
+          </div>
+        )}
+        {(!adjusted || correctionConflict) && <>
         {mini && (
           <>
             <HcpFields
@@ -224,7 +236,7 @@ export function ScorePanel({
           </>
         )}
         <ContractEntry
-          key={`${assignment}:${board}:${existing?.updatedAt ?? 'new'}`}
+          key={correctionVersion}
           value={input.choice}
           showLevel={!mini}
           showStrain={!mini}
@@ -260,7 +272,7 @@ export function ScorePanel({
             ，NS {signed(existing.nsScore)}。提交後會保留前後差異。
           </p>
         )}
-        <div className="button-row score-actions">
+        {!adjusted && <div className="button-row score-actions">
           <button
             className="button subtle"
             disabled={
@@ -300,7 +312,7 @@ export function ScorePanel({
               }}
             >清除此副成績，回到未收分</button>
           )}
-        </div>
+        </div>}
         </>}
         {adjusted && <p>{adjustedLabel(existing)}</p>}
         {existing && event.club?.finalized.includes(selected?.round ?? 0) && (

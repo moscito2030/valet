@@ -14,9 +14,10 @@ import {
   type StoredDocument,
 } from '../competition-record';
 import { materializeStoredPublication } from '../board-publication';
+import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { eventIndex, type EventIndex } from '../event-index';
-import type { BridgeEvent, Mutation, StoredEvent } from '../model';
+import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
 import { applyMutation } from '../mutations/apply';
@@ -228,7 +229,7 @@ export function createNormalizedRepository(query: Sql) {
     );
     return (await loadStage(sql(), event.id))!.stored;
   }
-  async function mutateEvent(id: string, command: Mutation, agent?: AgentWrite): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation, agent?: AgentWrite): Promise<StoredEvent> {
     if (command.action === 'competition-settings' && !agent) {
       await mutateCompetition(id, {
         name: command.name,
@@ -245,7 +246,7 @@ export function createNormalizedRepository(query: Sql) {
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
-      const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true);
+      const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true, command.revision);
       try {
         const raw = loaded.stored.event;
         const persisted = { ...next.event, results: { ...next.event.results } };
@@ -304,6 +305,25 @@ export function createNormalizedRepository(query: Sql) {
     }
     throw new DomainError('賽事已更新，請重新載入', 409);
   }
+  async function appendClubConfirmationFailure(id: string, { at, round, tokenHash, reason }: ClubConfirmationFailure) {
+    // Keep stage deletion from leaving orphaned audit rows. Versions remain read-only.
+    await sql()`WITH stage AS (
+        SELECT id, revision, table_mode FROM bridge_stages WHERE id = ${id} FOR KEY SHARE
+      )
+      INSERT INTO bridge_audit(event_id, seq, document)
+      SELECT s.id, nextval('bridge_data_version'), jsonb_build_object(
+        'at', ${at}::text, 'action', '收分卡確認失敗', 'reason', ${reason}::text, 'revision', s.revision,
+        'detail', concat('第 ', coalesce(${round}::text, '?'), ' 圈 · ',
+          coalesce(CASE WHEN s.table_mode THEN t.device_label ELSE seat.label END, '桌次未能辨識')))
+      FROM stage s
+      JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${tokenHash}
+      LEFT JOIN LATERAL (
+        SELECT concat('第 ', a.table_label, ' 桌') AS label FROM bridge_assignments a
+        WHERE NOT s.table_mode AND a.event_id = s.id AND a.round = ${round}::bigint
+          AND (a.ns = t.device_key OR a.ew = t.device_key)
+        ORDER BY a.ordinal LIMIT 1
+      ) seat ON true`;
+  }
   async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
@@ -341,6 +361,7 @@ export function createNormalizedRepository(query: Sql) {
     deleteCompetitions,
     insertEvent,
     mutateEvent,
+    appendClubConfirmationFailure,
     listCompetitionRecords,
     getCompetition,
     insertCompetition,

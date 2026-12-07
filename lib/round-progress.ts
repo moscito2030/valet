@@ -19,11 +19,10 @@ export function enteredBoardCounts(
   return counts;
 }
 
-export function allRoundsComplete(
-  event: Pick<BridgeEvent, 'rounds' | 'assignments' | 'results' | 'club'> &
-    Partial<Pick<BridgeEvent, 'swiss' | 'participants' | 'knockout'>>,
-  entered = enteredBoardCounts(event),
-) {
+type RoundCompletionEvent = Pick<BridgeEvent, 'rounds' | 'assignments' | 'results' | 'club'> &
+  Partial<Pick<BridgeEvent, 'swiss' | 'participants' | 'knockout'>>;
+
+export function allRoundsComplete(event: RoundCompletionEvent, entered = enteredBoardCounts(event)) {
   if (event.knockout && event.knockout.nodes.some((n) => !event.knockout!.decisions[n.id]))
     return false;
   const exempt = knockoutExemptAssignments(event);
@@ -47,6 +46,13 @@ export function allRoundsComplete(
       );
     })
   );
+}
+
+export function isInReview(
+  event: RoundCompletionEvent & Pick<BridgeEvent, 'status'>,
+  entered?: Record<string, number>,
+) {
+  return event.status === 'review' || (event.status === 'live' && allRoundsComplete(event, entered));
 }
 
 export function roundProgress(

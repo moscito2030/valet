@@ -6,6 +6,7 @@ import { mutateEvent } from '@/lib/store';
 import { getAccessibleEvent as getEvent } from '@/lib/event-access';
 import { requireAdmin, errorResponse, readJson } from '@/lib/http';
 import { DomainError } from '@/lib/domain-error';
+import { reviewPublicationRequestSchema } from '@/lib/model';
 export const dynamic = 'force-dynamic';
 const schema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('complete-table'), assignmentId: z.string().min(1), round: z.number().int().min(1), revision: z.number().int() }).strict(),
@@ -20,10 +21,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   try {
     await requireAdmin(request);
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
-    const input = schema.parse(await readJson(request));
+    const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(await readJson(request));
+    const input = schema.parse(payload);
     const id = (await params).id;
     const { event } = await getEvent(id);
-    const meta = { revision: input.revision, requestId: randomUUID(), reason: '設定收分模式' };
+    const meta = { revision: input.revision, requestId: randomUUID(), reason: '設定收分模式', reviewPublication };
     let token: string | undefined;
     if (input.action === 'complete-table') {
       await mutateEvent(id, { ...meta, action: 'club-complete-table', assignmentId: input.assignmentId, round: input.round, reason: '裁判取消本桌剩餘牌局並確認輸入' });

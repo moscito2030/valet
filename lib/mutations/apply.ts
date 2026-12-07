@@ -1,6 +1,6 @@
 import { assertKnockoutDecisions, knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
-import { Mutation, Result, StoredEvent } from '../model';
+import { InteractiveMutation, Result, StoredEvent } from '../model';
 import { normalizeResults } from '../result-status';
 import { allRoundsComplete, roundProgress } from '../round-progress';
 import { storedWithProjection } from '../scoring';
@@ -9,11 +9,13 @@ import { validDeviceSchedule } from '../table-device';
 import type { MutationContext } from './context';
 import { dispatchMutation } from './dispatch';
 import { clubRoundReady } from '../round-workflow';
+import { applyReviewPublication } from './review-publication';
 
 export function applyMutation(
   stored: StoredEvent,
-  command: Mutation,
+  command: InteractiveMutation,
   durableRequests = false,
+  clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
   if (command.revision !== stored.event.revision)
@@ -108,6 +110,8 @@ export function applyMutation(
     e.roundPhase = 'break';
     detail = [detail, '全部圈次完成，進入成績覆核中'].filter(Boolean).join('；');
   }
+  const publication = applyReviewPublication(stored.event, e, command, clientRevision);
+  if (publication) detail = [detail, publication].filter(Boolean).join('；');
   e.revision++;
   e.updatedAt = at;
   e.audit.push({
@@ -142,6 +146,7 @@ export function applyMutation(
       'swiss-config': '設定 Swiss',
       'swiss-publish': '公布 Swiss 對戰',
       'board-publication': '逐副公開設定',
+      'review-publication': '公開全部成績與牌型',
       'public-timing': '公開時機設定',
       'round-control': '設定目前圈數',
       'round-timing': '設定圈次時間',

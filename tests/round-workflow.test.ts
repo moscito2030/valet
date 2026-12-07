@@ -1,18 +1,24 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { JSDOM } from 'jsdom';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { mutationSchema, type StoredEvent } from '../lib/model';
+import { mutationSchema, reviewPublicationRequestSchema, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { readyBoardGroups } from '../lib/board-publication-ready';
+import { clubReviewVersion } from '../lib/club-confirmation';
+import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
+import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
+import { localClubStatus } from '../lib/storage/club-status';
+import { AdminPanel } from '../components/admin-panel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
 
-function setup() {
+function setup(mode: 'pair' | 'table' = 'pair') {
   const event = createEvent({
     name: 'Round workflow',
     kind: 'pairs',
@@ -29,19 +35,20 @@ function setup() {
   }));
   let state: StoredEvent = { event, projection: project(event), requests: [] };
   const apply = (body: object) => {
-    state = applyMutation(
-      state,
-      mutationSchema.parse({
+    const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(body);
+    state = applyMutation(state, {
+      ...mutationSchema.parse({
         revision: state.event.revision,
         requestId: randomUUID(),
         reason: '圈次流程測試',
-        ...body,
+        ...payload,
       }),
-    );
+      reviewPublication,
+    });
     return state;
   };
-  apply({ action: 'club-config', enabled: true });
-  event.participants.forEach((p, i) =>
+  apply({ action: 'club-config', enabled: true, mode });
+  if (mode === 'pair') event.participants.forEach((p, i) =>
     apply({
       action: 'club-config',
       enabled: true,
@@ -222,6 +229,418 @@ test('skip publication still starts next round and preserves private deals', () 
   s.start(2);
   assert.ok(s.state.event.boards.every((b) => !b.published));
   assert.ok(audienceEvent(s.state.event).boards.every((b) => !('deal' in b)));
+});
+
+function beforeFinalSettlement(mode?: 'pair' | 'table') {
+  const s = setup(mode);
+  for (const round of [1, 2]) {
+    s.start(round);
+    s.complete(round);
+  }
+  s.start(3);
+  return s;
+}
+
+const settleFinal = { action: 'club-finalize', round: 3, force: true, advance: false };
+
+test('final settlement prompts before writing and publishes every completed group in one revision', () => {
+  const s = beforeFinalSettlement();
+  const before = structuredClone(s.state);
+  assert.throws(
+    () => s.apply({ ...settleFinal, reviewPublication: 'prompt' }),
+    (error) => {
+      assert.ok(error instanceof ReviewPublicationRequired);
+      assert.deepEqual(error.groups, [[1, 2], [3, 4], [5, 6]]);
+      return true;
+    },
+  );
+  assert.throws(() => s.apply({ ...settleFinal, reviewPublication: { publishGroups: [1, 3] } }), /牌組已變更/);
+  assert.deepEqual(s.state, before);
+  s.apply({ ...settleFinal, reviewPublication: { publishGroups: [1, 3, 5] } });
+  assert.equal(s.state.event.status, 'review');
+  assert.equal(s.state.event.revision, before.event.revision + 1);
+  assert.deepEqual(s.state.event.club!.finalized, [1, 2, 3]);
+  assert.ok(s.state.event.boards.every((board) => board.published === true));
+  assert.match(s.state.event.audit.at(-1)!.detail!, /進入成績覆核中.*公開成績與牌型 1-6/);
+  const audience = audienceEvent(s.state.event);
+  assert.deepEqual(audience.results, s.state.event.results);
+  assert.ok(audience.boards.every((board) => 'deal' in board));
+});
+
+test('skipping publication enters review with the existing flags; no eligible groups save without a prompt', () => {
+  const s = beforeFinalSettlement();
+  s.apply({ action: 'board-publication', board: 1, published: true });
+  const flags = s.state.event.boards.map((board) => board.published);
+  s.apply({ ...settleFinal, reviewPublication: { publishGroups: [] } });
+  assert.equal(s.state.event.status, 'review');
+  assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
+  const allPublished = beforeFinalSettlement();
+  for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true });
+  allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
+  assert.equal(allPublished.state.event.status, 'review');
+  assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
+});
+
+test('last device confirmation enters review privately and the director can publish later', () => {
+  const s = beforeFinalSettlement();
+  const [first, last] = s.state.event.assignments.filter((a) => a.round === 3);
+  s.apply({ action: 'club-complete-table', round: 3, assignmentId: first.id, reviewPublication: 'prompt' });
+  assert.equal(s.state.event.status, 'live');
+  for (const board of last.boards) {
+    s.apply({ action: 'club-play', round: 3, confirm: false, tokenHash: s.state.event.club!.tokens[last.ns],
+      result: { assignmentId: last.id, board, level: 0, strain: 'NT', doubled: 1, declarer: 'N', tricks: 0, lead: '' } });
+  }
+  s.apply({ action: 'club-play', round: 3, confirm: true, tokenHash: s.state.event.club!.tokens[last.ew],
+    reviewVersion: clubReviewVersion(s.state.event, last) });
+  assert.equal(s.state.event.status, 'review');
+  assert.ok(s.state.event.boards.every((board) => board.published === false));
+  assert.deepEqual(audienceEvent(s.state.event).results, {});
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  assert.equal(s.state.event.status, 'review');
+  assert.ok(s.state.event.boards.every((board) => board.published === true));
+});
+
+async function withReviewAdmin(
+  t: TestContext,
+  s: ReturnType<typeof setup>,
+  canDirect: boolean,
+  run: (view: {
+    dialog: () => HTMLDialogElement | null;
+    button: (label: string, scope?: ParentNode) => HTMLButtonElement | undefined;
+    click: (label: string, scope?: ParentNode) => Promise<void>;
+    container: HTMLElement;
+    render: (mounted: boolean) => Promise<void>;
+    poll: () => Promise<void>;
+    writes: Record<string, unknown>[];
+  }) => Promise<void>,
+  fixedStageRevision?: number,
+) {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const { window } = dom;
+  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  // jsdom does not yet implement the native modal API.
+  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement) { this.open = true; },
+  });
+  const writes: Record<string, unknown>[] = [];
+  const eventId = s.state.event.id;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === `/api/admin/club/${eventId}/status`) {
+      assert.equal(canDirect, true);
+      const status = localClubStatus(s.state.event);
+      status.stageRevision = fixedStageRevision ?? status.revision;
+      return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
+        ? new Response(null, { status: 304 })
+        : Response.json(status);
+    }
+    if (options?.method === 'PATCH') {
+      assert.equal(url, `/api/events/${eventId}`);
+      const payload = JSON.parse(String(options.body));
+      writes.push(payload);
+      s.apply(payload);
+      return Response.json({ revision: s.state.event.revision });
+    }
+    if (options?.method === 'POST') {
+      assert.equal(url, `/api/admin/club/${eventId}`);
+      const { action, ...payload } = JSON.parse(String(options.body));
+      try {
+        s.apply({ ...payload, action: `club-${action}` });
+      } catch (error) {
+        if (!(error instanceof ReviewPublicationRequired)) throw error;
+        return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
+      }
+      writes.push({ ...payload, action });
+      return Response.json({ ok: true });
+    }
+    assert.equal(url, `/api/admin/events/${eventId}`);
+    return Response.json({ ...s.state.event, stageRevision: fixedStageRevision ?? s.state.event.revision, projection: s.state.projection, canDirect });
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const container = window.document.getElementById('root')!;
+  // Initialize React DOM with jsdom present so it registers native text input events.
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(container);
+  const render = async (mounted: boolean) => {
+    await act(async () => {
+      root.render(mounted ? createElement(AdminPanel, { eventId, onSaved() {}, async onDeleted() {} }) : null);
+    });
+  };
+  const button = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')]
+    .find((item) => item.textContent?.trim() === label || item.getAttribute('aria-label') === label);
+  try {
+    await render(true);
+    await run({
+      dialog: () => container.querySelector('dialog[open]'),
+      button,
+      container,
+      click: async (label, scope) => {
+        const item = button(label, scope);
+        assert.ok(item, `Missing button ${label}`);
+        await act(async () => { item.click(); });
+      },
+      render,
+      poll: async () => { await act(async () => { t.mock.timers.tick(10000); }); },
+      writes,
+    });
+  } finally {
+    await act(async () => { root.unmount(); });
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+}
+
+test('director correction keeps a draft through tablet updates and resets on reload, board selection and save', async (t) => {
+  const s = setup();
+  s.start(1);
+  const [selected, other] = s.state.event.assignments;
+  const submitFromTablet = (assignment: typeof selected, lead: string) => s.apply({
+    action: 'club-play', round: 1, confirm: false, tokenHash: s.state.event.club!.tokens[assignment.ns],
+    result: { assignmentId: assignment.id, board: assignment.boards[0], level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead },
+  });
+  submitFromTablet(selected, 'SA');
+  const stageRevision = s.state.event.revision;
+
+  await withReviewAdmin(t, s, true, async ({ button, click, container, poll, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    const window = container.ownerDocument.defaultView!;
+    const lead = () => form.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
+    const reason = () => form.querySelector<HTMLInputElement>('input[maxlength="200"]')!;
+    const alert = () => form.querySelector('[role="alert"]');
+    const type = async (field: HTMLInputElement, value: string) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(field, value);
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+    };
+    const assertDraft = (openingLead: string, correctionReason: string) => {
+      assert.equal(lead().value, openingLead);
+      assert.equal(reason().value, correctionReason);
+    };
+
+    assertDraft('SA', '');
+    await type(lead(), 's2');
+    await type(reason(), '核對原始紀錄');
+    await click('紅心', form);
+    assertDraft('S2', '核對原始紀錄');
+
+    submitFromTablet(other, 'D2');
+    await poll();
+    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${s.state.event.revision}`);
+    assertDraft('S2', '核對原始紀錄');
+    assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
+    assert.equal(alert(), null);
+
+    submitFromTablet(selected, 'H2');
+    await poll();
+    assert.match(alert()?.textContent ?? '', /這副成績剛被其他裝置更新/);
+    assertDraft('S2', '核對原始紀錄');
+    assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
+
+    submitFromTablet(selected, 'H3');
+    await click('重新載入此副成績', form);
+    assertDraft('H3', '');
+    assert.equal(button('無將', form)?.getAttribute('aria-checked'), 'true');
+    assert.equal(alert(), null);
+    assert.deepEqual(writes, []);
+
+    submitFromTablet(selected, 'H4');
+    await poll();
+    assertDraft('H4', '');
+    assert.equal(alert(), null);
+
+    await type(reason(), '換牌時清除');
+    const board = [...form.querySelectorAll('label')].find(label => label.textContent?.startsWith('牌號'))!.querySelector('select')!;
+    const selectBoard = async (number: number) => {
+      await act(async () => {
+        board.value = String(number);
+        board.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+    };
+    await selectBoard(selected.boards[1]);
+    assertDraft('', '');
+    await selectBoard(selected.boards[0]);
+    assertDraft('H4', '');
+
+    await type(lead(), 'C3');
+    await type(reason(), '儲存更正草稿');
+    await click('儲存更正並重算', form);
+    assert.deepEqual(writes.map(({ action, reason }) => ({ action, reason })), [{ action: 'results', reason: '儲存更正草稿' }]);
+    assertDraft('C3', '');
+    assert.equal(alert(), null);
+  }, stageRevision);
+});
+
+test('director polling opens the review dialog after final table settlement; only confirmation publishes', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, click, poll, writes }) => {
+    assert.equal(s.state.event.status, 'live');
+    assert.equal(dialog(), null);
+    s.complete(3);
+    assert.equal(s.state.event.status, 'review');
+    await poll();
+    const prompt = dialog();
+    assert.ok(prompt);
+    assert.match(prompt.textContent!, /公開已完成牌組的成績與牌型/);
+    assert.equal(writes.length, 0);
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+
+    await click('公開全部成績與牌型', prompt);
+    assert.equal(dialog(), null);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].action, 'review-publication');
+    assert.deepEqual(writes[0].publishGroups, [1, 3, 5]);
+    assert.ok(s.state.event.boards.every((board) => board.published));
+  });
+});
+
+test('director polling opens review and enables the manual button when tablet settlement leaves status live', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
+    const label = '公開全部成績與牌型';
+    await click('圈次與裝置收分');
+    assert.equal(button(label), undefined);
+    assert.equal(dialog(), null);
+    await click('比賽資訊');
+
+    s.complete(3);
+    // The normalized tablet path settles separately and leaves the stored status live.
+    s.state.event.status = 'live';
+    await poll();
+    assert.ok(dialog());
+    assert.deepEqual(writes, []);
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+    await click('暫不公開');
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.ok(button('完成覆核並結束賽段'));
+    await click(label);
+    const prompt = dialog();
+    assert.ok(prompt);
+    assert.deepEqual(writes, []);
+
+    await click(label, prompt);
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes.map(({ action }) => action), ['review-publication']);
+    assert.ok(s.state.event.boards.every((board) => board.published));
+  });
+});
+
+test('a finished stage with private boards has neither the review dialog nor the bulk publication button', async (t) => {
+  const s = beforeFinalSettlement('table');
+  s.complete(3);
+  s.apply({ action: 'settings', status: 'finished' });
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, writes }) => {
+    assert.equal(dialog(), null);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('review opens on entry; skipping or closing only allows a new prompt when the board group list changes', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  await withReviewAdmin(t, s, true, async ({ dialog, click, render, poll, writes }) => {
+    assert.ok(dialog());
+    const revision = s.state.event.revision;
+    await click('暫不公開');
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes, []);
+    assert.equal(s.state.event.revision, revision);
+
+    await render(false);
+    await render(true);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    await click('公開全部成績與牌型');
+    assert.ok(dialog());
+    await click('關閉');
+    s.apply({ action: 'settings', status: 'review', showScoreCandles: true });
+    await poll();
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes, []);
+
+    s.apply({ action: 'board-publication', board: 1, published: true });
+    await poll();
+    assert.deepEqual([...dialog()!.querySelectorAll('li')].map((row) => row.textContent), ['牌 3, 4', '牌 5, 6']);
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('director review without any eligible board groups has no publication dialog or manual button', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click }) => {
+    assert.equal(dialog(), null);
+    await click('圈次與裝置收分');
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+  });
+});
+
+test('staff never sees the review publication dialog even with eligible board groups', async (t) => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  await withReviewAdmin(t, s, false, async ({ dialog, button, poll, writes }) => {
+    await poll();
+    assert.equal(dialog(), null);
+    assert.equal(button('公開全部成績與牌型'), undefined);
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('explicitly skipping publication while entering review does not immediately prompt again', async (t) => {
+  const s = beforeFinalSettlement('table');
+  await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    const acknowledgment = dialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    assert.ok(acknowledgment);
+    await act(async () => { acknowledgment.click(); });
+    await click('確認結算並進入覆核');
+    assert.ok(button('公開並進入覆核'));
+    assert.equal(s.state.event.status, 'live');
+    await click('暫不公開');
+    assert.equal(s.state.event.status, 'review');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].reviewPublication, { publishGroups: [] });
+    assert.ok(s.state.event.boards.every((board) => !board.published));
+    await poll();
+    assert.equal(dialog(), null);
+    assert.ok(button('公開全部成績與牌型'));
+  });
+});
+
+test('review confirmation and publication require director permissions and an unchanged revision', () => {
+  const s = beforeFinalSettlement();
+  const meta = { reason: '覆核公開測試', requestId: randomUUID(), revision: s.state.event.revision };
+  const score = mutationSchema.parse({ ...meta, action: 'settings', status: 'review' });
+  const choice = { ...score, reviewPublication: { publishGroups: [1, 3, 5] } };
+  const publish = mutationSchema.parse({ ...meta, action: 'review-publication', publishGroups: [1, 3, 5] });
+  assert.equal(canMutate('admin', score), true);
+  for (const command of [choice, publish]) {
+    assert.equal(canMutate(null, command), false);
+    assert.equal(canMutate('admin', command), false);
+    assert.equal(canMutate('director', command), true);
+  }
+  assert.throws(() => s.apply(publish), /覆核狀態已變更/);
+  assert.throws(
+    () => s.apply({ ...settleFinal, reviewPublication: choice.reviewPublication, revision: meta.revision - 1 }),
+    /版本已更新/,
+  );
+  assert.equal(s.state.event.status, 'live');
+  assert.ok(s.state.event.boards.every((board) => board.published === false));
 });
 
 test('director interface shows one next step, hides device setup, and has no phase dropdown', () => {
