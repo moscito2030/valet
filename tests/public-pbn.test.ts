@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boardsStillInPlay } from '../lib/board-in-play';
+import { makeBoard } from '../lib/domain/board-factory';
 import { seedEvents } from '../lib/domain/demo-events';
+import { createEvent } from '../lib/domain/event-factory';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { resultKey } from '../lib/model';
 import { exportPublicPbn, publicPbnResponse } from '../lib/public-pbn';
@@ -75,6 +77,30 @@ for (const hands of ['manual', 'round', 'board'] as const) {
     }
   });
 }
+
+test('public PBN withholds automatically timed team hands from the last round until review publication', () => {
+  const event = createEvent({ name: 'Public PBN', kind: 'teams', names: ['A', 'B', 'C', 'D'],
+    date: '2026-01-02', venue: '', rounds: 2, boardsPerRound: 1 });
+  const first = makeBoard(1);
+  const last = { ...makeBoard(2), published: false };
+  event.boards = [first, last];
+  event.publicTiming = { vp: 'round', contract: 'round', hands: 'round' };
+  event.club = { enabled: true, confirmations: {}, finalized: [1, 2], tokens: {} };
+  for (const row of event.assignments) for (const board of row.boards) {
+    event.results[resultKey(row.id, board)] = {
+      assignmentId: row.id, board, level: 1, strain: 'NT', declarer: 'N', tricks: 7, doubled: 1,
+      lead: '', nsScore: 90, status: 'played', updatedAt: event.updatedAt,
+    };
+  }
+  assert.equal(boardsStillInPlay(event).has(last.number), false);
+
+  assert.deepEqual(parsePbn(exportPublicPbn(event)).map(board => board.number), [first.number]);
+  assert.deepEqual(publicSnapshot(event).boards.filter(board => 'deal' in board).map(board => board.number), [first.number]);
+
+  Object.assign(last, { published: true, publishedVp: true, publishedContract: true });
+  assert.deepEqual(parsePbn(exportPublicPbn(event)).map(board => board.number), [first.number, last.number]);
+  assert.deepEqual(publicSnapshot(event).boards.filter(board => 'deal' in board).map(board => board.number), [first.number, last.number]);
+});
 
 test('normalized public PBN requires the current stage and the public cache to agree', async t => {
   const { sql, close } = await createTestDb();

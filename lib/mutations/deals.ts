@@ -1,5 +1,5 @@
 import { boardGroups } from '../board-groups';
-import { boardPublicationFlag } from '../board-publication';
+import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import { parsePbn } from '../imports';
 import { Board, Mutation } from '../model';
@@ -18,13 +18,19 @@ export function applyDealsCommand(
     return;
   }
   if (command.action === 'board-publication') {
-    const flag = boardPublicationFlag[command.item ?? 'hands'];
+    const item = command.item ?? 'hands';
+    const flag = boardPublicationFlag[item];
     const b = e.boards.find((b) => b.number === command.board);
     if (!b) throw new DomainError('找不到牌號');
-    const targets = boardGroups(e.boards, e.boardsPerRound).find((group) =>
+    const group = boardGroups(e.boards, e.boardsPerRound).find((group) =>
       group.some((board) => board.number === b.number),
     )!;
-    detail = `${targets.map((board) => `B${board.number}`).join('、')}: ${(b[flag] ?? b.published) ? '公開' : '隱藏'} → ${command.published ? '公開' : '隱藏'}`;
+    const publication = e.kind === 'teams' ? teamBoardPublication(e) : undefined;
+    const controlled = publication && group.filter(board => publication.requiresFlag(board.number, item));
+    const targets = controlled?.length ? controlled : group;
+    const wasPublished = publication && controlled?.length
+      ? targets.every(board => publication.isPublic(board, item)) : (b[flag] ?? b.published) === true;
+    detail = `${targets.map((board) => `B${board.number}`).join('、')}: ${wasPublished ? '公開' : '隱藏'} → ${command.published ? '公開' : '隱藏'}`;
     for (const target of targets) target[flag] = command.published;
   } else if (command.action === 'pbn') {
     if (!e.knockout && Object.keys(e.results).length)

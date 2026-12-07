@@ -1,5 +1,5 @@
 import { knockoutExemptAssignments } from '../knockout-status';
-import { boardPublicationFlag, effectivePublicTiming, materializeBoardPublication } from '../board-publication';
+import { boardPublicationItems, materializeBoardPublication, teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { audienceScoring } from '../read-models/public-event';
 import { queuePublicSnapshot } from './projection';
@@ -211,13 +211,13 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
     if (!changedCells.length || !before) return false;
     if (event.kind === 'teams') {
       const changedBoards = new Set(changedCells.map(key => (event.results[key] ?? before.results[key]).board));
-      return [before, event].some(state => {
-        const timing = effectivePublicTiming(state);
-        const round = Object.values(timing).includes('round') ? boardsStillInPlay(state) : undefined;
-        return materializeBoardPublication(state).boards.some(board => changedBoards.has(board.number) &&
-          (Object.keys(boardPublicationFlag) as (keyof typeof boardPublicationFlag)[]).some(item =>
-            (timing[item] === 'round' && !round!.has(board.number)) ||
-            (timing[item] === 'manual' && (board[boardPublicationFlag[item]] ?? board.published) === true)));
+      return [before, event].some(source => {
+        const state = materializeBoardPublication(source);
+        const publication = teamBoardPublication(state);
+        return state.boards.some(board => changedBoards.has(board.number) && boardPublicationItems.some(item =>
+          // Progress polling handles automatic board timing. Flag-controlled items refresh here.
+          (publication.timing[item] !== 'board' || publication.requiresFlag(board.number, item)) &&
+          publication.isPublic(board, item)));
       });
     }
     const waiting = boardsStillInPlay(event);

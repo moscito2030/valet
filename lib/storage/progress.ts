@@ -19,6 +19,8 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   let [head] = await readHead();
   checkStage(head, director);
+  // Board timing can release earlier rounds between settlements. The snapshot applies the
+  // per-board flags for the last round, and flag writes rebuild it in the writer transaction.
   // CDN caching coalesces origin calls to one per 5 s per region. The floor allows at most two rebuilds per minute.
   if (head.live_timing && Number(head.version) > Number(head.public_version) &&
       Date.now() - new Date(String(head.updated_at)).getTime() >= PUBLIC_REBUILD_MIN_SECONDS * 1000) {

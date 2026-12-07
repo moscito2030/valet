@@ -1,6 +1,6 @@
 import { boardsStillInPlay } from './board-in-play';
 import { boardGroups } from './board-groups';
-import { effectivePublicTiming } from './board-publication';
+import { boardPublicationItems, teamBoardPublication } from './board-publication';
 import type { Board, BridgeEvent } from './model';
 import { roundStartProblem } from './round-workflow';
 
@@ -10,6 +10,8 @@ type PublicationEvent = Pick<
   | 'assignments'
   | 'results'
   | 'club'
+  | 'kind'
+  | 'publicTiming'
   | 'rounds'
   | 'currentRound'
   | 'participants'
@@ -36,27 +38,26 @@ export function readyBoardGroups(event: PublicationEvent) {
     )
   ) return [];
   const waiting = boardsStillInPlay(event);
-  return boardGroups(event.boards, event.boardsPerRound).filter(
-    (group) =>
-      group.some((board) => board.published !== true) &&
-      group.every((board) => {
-        if (!board.deal || Object.values(board.deal).some((hand) => hand.length !== 13))
-          return false;
-        const uses = event.assignments.filter((a) => a.boards.includes(board.number));
-        return uses.length > 0 && !waiting.has(board.number);
-      }),
-  );
+  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
+  const withheld = publication && publication.timing.hands !== 'manual' ? publication.lastRoundBoards : undefined;
+  return boardGroups(event.boards, event.boardsPerRound)
+    .filter((group) => group.every((board) => {
+      if (!board.deal || Object.values(board.deal).some((hand) => hand.length !== 13))
+        return false;
+      return event.assignments.some((a) => a.boards.includes(board.number)) && !waiting.has(board.number);
+    }))
+    .map((group) => group.filter((board) => !withheld?.has(board.number)))
+    .filter((group) => group.some((board) => board.published !== true));
 }
 
-export function reviewBoardGroups(event: PublicationEvent & Pick<BridgeEvent, 'kind' | 'publicTiming'>) {
+export function reviewBoardGroups(event: PublicationEvent) {
   const waiting = boardsStillInPlay(event);
   const scheduled = new Set(event.assignments.flatMap((a) => a.boards));
-  const timing = effectivePublicTiming(event);
+  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const needsPublication = (board: PublicationEvent['boards'][number]) =>
-    board.published !== true || (event.kind === 'teams' && (
-      (timing.vp === 'manual' && board.publishedVp === false) ||
-      (timing.contract === 'manual' && board.publishedContract === false)
-    ));
+    publication ? boardPublicationItems.some(item =>
+      publication.requiresFlag(board.number, item) && !publication.isPublic(board, item))
+      : board.published !== true;
   // Some movements reserve board numbers that no table is assigned to play.
   return boardGroups(event.boards, event.boardsPerRound)
     .map((group) => group.filter((board) => scheduled.has(board.number)))

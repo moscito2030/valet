@@ -1,6 +1,6 @@
 import { boardRange } from '../board-groups';
 import { reviewBoardGroups } from '../board-publication-ready';
-import { effectivePublicTiming } from '../board-publication';
+import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, InteractiveMutation } from '../model';
 import { isInReview } from '../round-progress';
@@ -43,12 +43,15 @@ function publishReviewGroups(
   if (selected.size !== groups.length || groups.some((group) => !selected.has(group[0].number)))
     throw new DomainError('可公開牌組已變更，請重新載入後核對。', 409, 'review-publication-changed');
   const boards = groups.flat();
-  const timing = effectivePublicTiming(event);
+  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   for (const board of boards) {
-    board.published = true;
-    if (event.kind === 'teams') {
-      if (timing.vp === 'manual' && board.publishedVp === false) board.publishedVp = true;
-      if (timing.contract === 'manual' && board.publishedContract === false) board.publishedContract = true;
+    if (!publication || publication.timing.hands === 'manual' || publication.lastRoundBoards.has(board.number))
+      board.published = true;
+    if (!publication) continue;
+    for (const item of ['vp', 'contract'] as const) {
+      if (publication.lastRoundBoards.has(board.number) ||
+          (publication.timing[item] === 'manual' && !publication.isPublic(board, item)))
+        board[boardPublicationFlag[item]] = true;
     }
   }
   return `公開成績與牌型 ${boardRange(boards.map((board) => board.number))}`;
