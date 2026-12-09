@@ -18,6 +18,7 @@ import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
+import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
 import { applyMutation } from '../mutations/apply';
 import { canonical, seedResultWrites } from './cell-write';
@@ -395,6 +396,14 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     : { 'Cache-Control': row.archived ? 'private, no-store' : urlTag === tag
       ? 'public, max-age=31536000, s-maxage=86400, immutable' : 'no-store' };
   return Response.json({ ...snapshot, competition, venue: stageVenue(competition.venue, snapshot.venueOverride) }, { headers });
+}
+
+export async function readPublishedPbn(sql: Sql, id: string) {
+  const response = await readScoreboard(sql, id, null, false);
+  const snapshot: PublicEvent = await response.json();
+  // Read the current stage after the public cache so recent withdrawals still apply.
+  const { event } = await createNormalizedRepository(sql).getEvent(id, false, false);
+  return publicPbnResponse(event, snapshot.boards ?? []);
 }
 
 export async function readMutationCompetition(sql: Sql, id: string, director: boolean) {

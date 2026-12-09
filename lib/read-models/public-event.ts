@@ -38,6 +38,21 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   return publicScoring;
 }
 
+function teamPublicBoards(event: BridgeEvent, isPublic: ReturnType<typeof teamBoardPublication>['isPublic']) {
+  return publicBoards({ ...event, boards: event.boards.map(board => ({
+    ...board,
+    published: isPublic(board, 'hands'),
+  })) });
+}
+
+export function publicBoardsForExport(event: BridgeEvent) {
+  if (event.kind !== 'teams') return presentBoards(event);
+  const { isPublic } = teamBoardPublication(event);
+  // A team board can be comparable before collection is complete.
+  const waiting = boardsStillInPlay(event);
+  return teamPublicBoards(event, isPublic).filter(board => !waiting.has(board.number));
+}
+
 function timedTeamSnapshot(event: BridgeEvent) {
   const { timing, lastRoundBoards, isPublic } = teamBoardPublication(event);
   const results = Object.entries(normalizeResults(event.results));
@@ -57,10 +72,7 @@ function timedTeamSnapshot(event: BridgeEvent) {
   }
   return {
     results: filterResults(visibleBoards('contract')),
-    boards: publicBoards({ ...event, boards: event.boards.map(board => ({
-      ...board,
-      published: isPublic(board, 'hands'),
-    })) }),
+    boards: teamPublicBoards(event, isPublic),
     projection: project({ ...event, results: filterResults(vpBoards), provisionalVp }),
   };
 }
