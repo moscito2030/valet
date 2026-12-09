@@ -1,4 +1,4 @@
-import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
 import { knockoutLegs, knockoutMatchId } from '../knockout';
 import { resultUpdatedAt, staleClubResult } from '../club-submit';
 import { clubView, type ClubView } from '../club-view';
@@ -14,6 +14,7 @@ import {
 } from '../model';
 import { applyCollectionCommand } from '../mutations/collection';
 import type { MutationContext } from '../mutations/context';
+import { redactLogMessage } from '../redact-log';
 import { normalizeResults } from '../result-status';
 import { clubRoundReady, nextScheduledRound } from '../round-workflow';
 import { roundLabel, type InterleavedSize } from '../team-movement';
@@ -23,7 +24,7 @@ import { loadStage, queueStage } from './rows';
 import { storedWithProjection } from '../scoring';
 import { assertNormalizedMode, missingStorage } from './switch';
 
-async function tabletHead(sql: Sql, id: string, hash: string, director: boolean) {
+async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number) {
   const [row] =
     await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled,
       s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version
@@ -32,7 +33,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean)
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id
     LEFT JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${hash}
     LEFT JOIN LATERAL (SELECT assignment_id, version FROM (SELECT assignment_id, ordinal, version, count(*) OVER () AS seats FROM bridge_assignments
-      WHERE event_id = s.id AND round = s.current_round AND
+      WHERE event_id = s.id AND round = coalesce(${round ?? null}::bigint, s.current_round) AND
         (CASE WHEN s.table_mode THEN device_key = t.device_key ELSE ns = t.device_key OR ew = t.device_key END)
       ) seats WHERE NOT s.table_mode OR seats.seats = 1 ORDER BY ordinal LIMIT 1) a ON true
     WHERE sw.id = 1`.catch(missingStorage);
@@ -176,6 +177,40 @@ export async function pollTablet(
 
 type ClubPlay = Extract<Mutation, { action: 'club-play' }>;
 
+function queueRoundReceipts(sql: Sql, id: string, round: number, settings: BridgeEvent) {
+  sql`SELECT document, confirmation, input_pair FROM bridge_assignments
+    WHERE event_id = ${id} AND round = ${round} ORDER BY ordinal`;
+  sql`SELECT r.document FROM bridge_results r JOIN bridge_assignments a USING(event_id, assignment_id)
+    WHERE a.event_id = ${id} AND a.round = ${round}`;
+  if (settings.swiss) sql`SELECT count(*) AS n FROM bridge_participants WHERE event_id = ${id}`;
+}
+
+async function settleTabletRound(
+  sql: Sql,
+  id: string,
+  round: number,
+  settings: BridgeEvent,
+  committedReceipts?: Record<string, unknown>[][],
+) {
+  if (settings.club?.finalized.includes(round)) return;
+  try {
+    let receipts = committedReceipts;
+    if (!receipts) {
+      const cap = captureSql();
+      queueRoundReceipts(cap.sql, id, round, settings);
+      receipts = await commitSql(sql, cap.batches);
+    }
+    const [roundRows, roundScores, roster] = receipts;
+    const event = tabletEvent(settings, roundRows, roundScores);
+    if (roster) event.participants.length = Number(roster[0].n);
+    if (clubRoundReady(event, round)) await settleRound(sql, id, round);
+  } catch (error) {
+    const message = redactLogMessage(error instanceof Error ? error.message : 'Unknown error');
+    console.error(`Club settlement failed eventId=${id} round=${round} ${message}`);
+    throw new DomainError('本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。', 503, 'club-settle-failed');
+  }
+}
+
 export async function submitTablet(
   sql: Sql,
   id: string,
@@ -185,19 +220,31 @@ export async function submitTablet(
 ) {
   let base = baseUpdatedAt;
   for (let attempt = 0; attempt < 6; attempt++) {
-    const head = await tabletHead(sql, id, command.tokenHash, director);
+    const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined);
     const [[stage], rows, requests] = await Promise.all([
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
       sql`SELECT document, confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
-    if (requests.length) return;
+    if (requests.length && !command.confirm) return;
     if (!stage) throw new DomainError('找不到賽事', 404);
+    const settings = stage.settings as BridgeEvent;
     const assignment = rows[0]?.document as Assignment | undefined;
     const { boards, scores } = await tableCards(sql, id, assignment);
-    const event = tabletEvent(stage.settings as BridgeEvent, rows, scores);
+    const event = tabletEvent(settings, rows, scores);
     event.boards = boards;
     event.club!.tokens[head.pair] = command.tokenHash;
+    if (command.confirm && assignment && (requests.length || clubAccepted(event, assignment))) {
+      if (command.result) throw new DomainError('確認不可同時提交成績');
+      if (command.reviewVersion !== clubReviewVersion(event, assignment))
+        throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
+      if (event.club!.mode !== 'table' && head.pair !== clubRoles(event, assignment).confirmPair)
+        throw new DomainError('輸入方不可確認，請由對方確認', 403);
+      // The confirmation is already committed. Only the settlement may still need a write.
+      await settleTabletRound(sql, id, command.round, settings);
+      return;
+    }
+    if (requests.length) return;
     const current = resultUpdatedAt(event, command.result);
     if (staleClubResult(current, base))
       throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
@@ -248,13 +295,7 @@ export async function submitTablet(
     // Read readiness after the guarded confirmation and audit, in commit order. Of two
     // final confirmations only the later batch can observe both. Evaluate it after commit.
     const writeCount = cap.batches.length;
-    if (command.confirm) {
-      cap.sql`SELECT document, confirmation, input_pair FROM bridge_assignments
-        WHERE event_id = ${id} AND round = ${command.round} ORDER BY ordinal`;
-      cap.sql`SELECT r.document FROM bridge_results r JOIN bridge_assignments a USING(event_id, assignment_id)
-        WHERE a.event_id = ${id} AND a.round = ${command.round}`;
-      if (event.swiss) cap.sql`SELECT count(*) AS n FROM bridge_participants WHERE event_id = ${id}`;
-    }
+    if (command.confirm) queueRoundReceipts(cap.sql, id, command.round, settings);
     let batches;
     try {
       batches = await commitSql(sql, cap.batches);
@@ -263,12 +304,7 @@ export async function submitTablet(
       if (attempt === 5) throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
       continue;
     }
-    if (command.confirm) {
-      const [roundRows, roundScores, roster] = batches.slice(writeCount);
-      const roundEvent = tabletEvent(stage.settings as BridgeEvent, roundRows, roundScores);
-      if (roster) roundEvent.participants.length = Number(roster[0].n);
-      if (clubRoundReady(roundEvent, command.round)) await settleRound(sql, id, command.round);
-    }
+    if (command.confirm) await settleTabletRound(sql, id, command.round, settings, batches.slice(writeCount));
     return;
   }
 }
@@ -276,9 +312,11 @@ export async function submitTablet(
 async function settleRound(sql: Sql, id: string, round: number) {
   for (;;) {
     const prior = await loadStage(sql, id, false);
-    if (!prior || !clubRoundReady({ ...prior.stored.event, results: normalizeResults(prior.stored.event.results) }, round)) return;
+    const event = prior?.stored.event;
+    if (!prior || !event || event.status !== 'live' ||
+      !clubRoundReady({ ...event, results: normalizeResults(event.results) }, round)) return;
     const at = new Date().toISOString();
-    const settled = structuredClone(prior.stored.event);
+    const settled = structuredClone(event);
     settled.club!.finalized.push(round);
     if (settled.currentRound === round) settled.roundPhase = 'break';
     settled.updatedAt = at;

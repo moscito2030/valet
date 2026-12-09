@@ -5,11 +5,15 @@ import { Module } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { clubReviewVersion } from '../lib/club-confirmation';
 import { createEvent } from '../lib/domain/event-factory';
+import { DomainError } from '../lib/domain-error';
+import { readClubStatus, type ClubStatus } from '../lib/storage/club-status';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import type { EventRepository } from '../lib/storage/repository';
-import { tableDevices } from '../lib/table-device';
+import { submitTablet } from '../lib/storage/tablet';
+import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { createTestDb } from './helpers/sql';
 
 function loadPost(t: TestContext, repo: EventRepository, sql: Sql | null) {
@@ -110,3 +114,150 @@ for (const storage of ['local', 'PGlite'] as const)
     });
     assert.equal(after.revision, before.revision);
   });
+
+test('PGlite confirmation survives a failed settlement and can be recovered by the tablet or director', async (t) => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNeonRepository(sql);
+  const post = loadPost(t, repo, sql);
+  const message = '本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。';
+  const origin = 'https://valet.test';
+  const transaction = sql.transaction!;
+  let failure: Error | undefined;
+  sql.transaction = async (queries) => {
+    const error = failure;
+    if (!error || !queries.some(({ text }) => text.includes('WITH published AS'))) return transaction(queries);
+    // Fail inside the settlement transaction, after its writes. The earlier confirmation has committed.
+    await transaction([...queries, { text: 'SELECT 1 / 0', values: [] }]).catch(() => { throw error; });
+    throw new Error('Expected the settlement transaction to roll back');
+  };
+  t.after(() => { sql.transaction = transaction; });
+
+  for (const recovery of ['same request', 'new request from another table', 'director finalize']) {
+    await t.test(recovery, async (subtest) => {
+      subtest.after(() => { failure = undefined; });
+      const event = createEvent({
+        name: 'Club settlement retry', kind: 'pairs', names: ['A', 'B', 'C', 'D'],
+        date: '2026-11-16', venue: '', rounds: 2, boardsPerRound: 1,
+      });
+      const { id } = event;
+      event.currentRound = 1;
+      event.roundPhase = 'playing';
+      const devices = tableDevices(event);
+      const tokens = Object.fromEntries(devices.map(({ key }) => [key, randomUUID().replaceAll('-', '').repeat(2)]));
+      const hash = (token: string) => createHash('sha256').update(token).digest('hex');
+      event.club = {
+        enabled: true, mode: 'table',
+        tokens: Object.fromEntries(devices.map(({ key }) => [key, hash(tokens[key])])),
+        confirmations: {}, finalized: [],
+      };
+      await repo.insertEvent(event);
+      const send = (token: string, body: Record<string, unknown>) => post(new Request(`${origin}/api/club/${id}`, {
+        method: 'POST',
+        headers: { Host: 'valet.test', Origin: origin, Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      }), { params: Promise.resolve({ id }) });
+      const commands = [];
+      for (const a of event.assignments.filter(a => a.round === 1)) {
+        const token = tokens[tableDeviceKey(event, a)];
+        for (const board of a.boards) {
+          const response = await send(token, {
+            round: 1, requestId: randomUUID(), confirm: false,
+            result: { assignmentId: a.id, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
+          });
+          assert.equal(response.status, 200);
+        }
+        const reviewVersion = clubReviewVersion((await repo.getEvent(id)).event, a);
+        commands.push({ token, body: { round: 1, requestId: randomUUID(), confirm: true, reviewVersion } });
+      }
+      assert.equal(commands.length, 2);
+      const [first, last] = commands;
+      assert.equal((await send(first.token, first.body)).status, 200);
+      const before = (await repo.getEvent(id)).event;
+      const uri = (scheme: string) => `${scheme}://database.invalid/${randomUUID()}`;
+      const shortUri = uri('postgres'), longUri = uri('postgresql');
+      const tokenHash = hash(last.token);
+      failure = new Error(`Database unavailable\n${shortUri} "${longUri}" Bearer ${last.token} hash=${tokenHash}`);
+      const log = subtest.mock.method(console, 'error', () => {});
+      if (recovery === 'same request') {
+        const error = await submitTablet(sql, id, {
+          ...last.body, action: 'club-play', revision: 0, reason: '確認', tokenHash,
+        }, false).catch((error: unknown) => error);
+        assert.ok(error instanceof DomainError, 'settlement must return a DomainError');
+        assert.equal(error.status, 503);
+        assert.equal(error.code, 'club-settle-failed');
+        assert.equal(error.message, message);
+        assert.equal(log.mock.callCount(), 1);
+      }
+      const rejected = await send(last.token, last.body);
+      assert.equal(rejected.status, 503);
+      assert.deepEqual(await rejected.json(), { error: message, code: 'club-settle-failed' });
+      assert.equal(log.mock.callCount(), recovery === 'same request' ? 2 : 1);
+      for (const { arguments: args } of log.mock.calls) {
+        assert.equal(args.length, 1);
+        const line = String(args[0]);
+        assert.ok(line.includes(id) && line.includes('round=1') && line.includes('Database unavailable'));
+        assert.ok(![shortUri, longUri, last.token, tokenHash, '\n'].some(value => line.includes(value)));
+      }
+      failure = undefined;
+
+      const pending = await repo.getEvent(id);
+      assert.deepEqual(pending.event.club?.finalized, []);
+      assert.equal(pending.event.roundPhase, 'playing');
+      assert.deepEqual(pending.event.results, before.results);
+      assert.equal(Object.keys(pending.event.club!.confirmations).length, 2);
+      assert.equal(pending.event.audit.filter(entry => entry.action === '圈次結算').length, 0);
+      const failureEntry = pending.event.audit.find(entry => entry.action === '收分卡確認失敗');
+      assert.equal(failureEntry?.reason, message);
+      assert.equal(failureEntry?.detail, '第 1 圈 · 第 2 桌');
+      const status = await (await readClubStatus(sql, id, `"${before.revision}"`)).json() as ClubStatus;
+      assert.equal(status.currentRound, 1);
+      assert.deepEqual(status.finalized, []);
+      assert.equal(status.revision, pending.event.revision);
+      assert.equal(Object.keys(status.assignments).length, 2);
+      assert.ok(Object.values(status.assignments).every(table => table.confirmed && table.accepted));
+
+      for (const requestId of [last.body.requestId, randomUUID()]) {
+        const stale = await send(last.token, { ...last.body, requestId, reviewVersion: 'stale' });
+        assert.equal(stale.status, 409);
+        assert.equal((await stale.json()).code, 'club-review-version');
+      }
+      if (recovery === 'director finalize') {
+        await repo.mutateEvent(id, {
+          action: 'club-finalize', requestId: randomUUID(), revision: status.revision,
+          round: 1, force: false, advance: false, reason: '補結算已完成圈次',
+        });
+      } else {
+        const retry = recovery === 'same request' ? last : {
+          token: first.token, body: { ...first.body, requestId: randomUUID() },
+        };
+        const response = await send(retry.token, retry.body);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { ok: true });
+      }
+
+      const settled = await repo.getEvent(id);
+      assert.deepEqual(settled.event.club?.finalized, [1]);
+      assert.equal(settled.event.currentRound, 1);
+      assert.equal(settled.event.roundPhase, 'break');
+      assert.deepEqual(settled.event.club?.confirmations, pending.event.club?.confirmations);
+      assert.equal(settled.event.audit.filter(entry => entry.action === '收分卡提交/確認').length,
+        pending.event.audit.filter(entry => entry.action === '收分卡提交/確認').length);
+      assert.equal(settled.event.audit.filter(entry => entry.action === '圈次結算').length, 1);
+      for (const requestId of [last.body.requestId, randomUUID()])
+        assert.equal((await send(last.token, { ...last.body, requestId })).status, 200);
+      const afterRetry = await repo.getEvent(id);
+      assert.deepEqual(afterRetry.event, settled.event);
+      assert.deepEqual(afterRetry.requests, settled.requests);
+      if (recovery === 'same request') {
+        await repo.mutateEvent(id, {
+          action: 'round-control', round: 2, phase: 'playing', requestId: randomUUID(),
+          revision: settled.event.revision, reason: '開始下一圈',
+        });
+        const next = await repo.getEvent(id);
+        assert.equal((await send(last.token, last.body)).status, 200);
+        assert.deepEqual((await repo.getEvent(id)).event, next.event);
+      }
+    });
+  }
+});

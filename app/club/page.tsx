@@ -22,6 +22,37 @@ import { participantResultsLink } from '@/lib/scoreboard-link';
 const describeContract = (r: ResultInput) => r.level === 0 ? 'Pass' : `${r.level}${{ C: '♣', D: '♦', H: '♥', S: '♠', NT: 'NT' }[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''} ${r.declarer} · ${r.tricks} 墩${r.lead ? ` · 首引 ${r.lead.replace(/^[CDHS]/, suit => ({ C: '♣', D: '♦', H: '♥', S: '♠' })[suit as 'C'|'D'|'H'|'S']).replace(/T$/, '10')}` : ''}`;
 const reviewChanged = '成績剛有變動，請再核對一次後確認。';
 const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
+const settlementFailed = '本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。';
+const requestTimedOut = '連線逾時，請重試';
+const connectionFailed = '確認失敗。請檢查連線後重試，仍失敗請找裁判。';
+
+type Submission = { requestId: string; round: number } & (
+  | { confirm: true; reviewVersion: string }
+  | { confirm: false; result: ResultInput; baseUpdatedAt: string }
+);
+type ConfirmationRetry = {
+  submission: Extract<Submission, { confirm: true }>;
+  confirmed: boolean;
+  error: string;
+};
+
+async function fetchClub(url: string, init: RequestInit) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const response = await fetch(url, { ...init, signal: controller.signal });
+    const body = await response.json().catch(error => {
+      if (response.ok || controller.signal.aborted) throw error;
+      return null;
+    });
+    return { response, body };
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error(requestTimedOut);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function departureInstruction(departure: NonNullable<ClubView['departures']>[number]) {
   switch (departure.kind) {
@@ -47,7 +78,9 @@ export default function ClubPage() {
   const [correctingAssignment, setCorrectingAssignment] = useState<string>();
   const [dialogReviewVersion, setDialogReviewVersion] = useState<string | null>(null);
   const [confirmationError, setConfirmationError] = useState('');
-  const confirmationAlert = useRef<HTMLDivElement>(null);
+  const [confirmationRetry, setConfirmationRetry] = useState<ConfirmationRetry | null>(null);
+  const confirmationAlert = useRef<HTMLElement>(null);
+  const timedOutScore = useRef<Extract<Submission, { confirm: false }> | null>(null);
   const context = useRef({ id: '', token: '' });
   const submitting = useRef(false);
   const preview = useRef(false);
@@ -57,12 +90,16 @@ export default function ClubPage() {
   const latestReviewVersion = useRef('');
   const requested = useRef(0);
   const applied = useRef(0);
+  const retry = confirmationRetry && data && !data.finalized &&
+    data.round === confirmationRetry.submission.round &&
+    data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
+  const accepted = data?.accepted || retry?.confirmed;
+  const locked = data?.locked || retry?.confirmed;
   async function read() {
     const { id, token } = context.current;
     const request = ++requested.current;
-    const response = await fetch(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error);
+    const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    if (!response.ok) throw new Error(body?.error || '無法更新收分卡，請重新整理。');
     if (body.unchanged) return;
     // A slow poll must not replace a newer view (e.g. bring back last round's departures).
     if (request < applied.current) return;
@@ -93,12 +130,15 @@ export default function ClubPage() {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => { if (data && draftRound !== data.round) setDraft(null); }, [data?.round, draftRound]);
-  useEffect(() => { if ((data?.role !== 'input' && data?.role !== 'shared') || data?.locked || data?.finalized || draft && draft.assignmentId !== data?.assignment?.id) setDraft(null); }, [data?.role, data?.locked, data?.finalized, data?.assignment?.id, draft]);
+  useEffect(() => { if ((data?.role !== 'input' && data?.role !== 'shared') || locked || data?.finalized || draft && draft.assignmentId !== data?.assignment?.id) setDraft(null); }, [data?.role, locked, data?.finalized, data?.assignment?.id, draft]);
   useEffect(() => {
-    if (confirmationError) confirmationAlert.current?.focus();
-  }, [confirmationError]);
+    if (confirmationRetry && !retry) setConfirmationRetry(null);
+  }, [confirmationRetry, retry]);
+  useEffect(() => {
+    if (confirmationError || retry?.error) confirmationAlert.current?.focus();
+  }, [confirmationError, retry]);
   function edit(number: number) {
-    if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || data.locked) return;
+    if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || locked) return;
     const r = data.boards.find(b => b.number === number)?.result;
     const miniBridge = data.gameMode === 'minibridge';
     setDraft(r ? { ...scoreFormFromResult(r), miniBridge } : emptyScoreForm(data.assignment.id, number, miniBridge));
@@ -106,7 +146,7 @@ export default function ClubPage() {
     setNotice('');
     setConfirmationError('');
   }
-  async function submit(confirm: boolean) {
+  function submit(confirm: boolean) {
     if (!data || submitting.current) return;
     if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
     const result = draft ? parsedResult(draft) : null;
@@ -118,45 +158,76 @@ export default function ClubPage() {
       else if (result) { setData({...data, boards:data.boards.map(b => b.number === result.board ? {...b,result:{...result,nsScore:contractScore(result,'None',data.gameMode === 'minibridge'),updatedAt:new Date().toISOString()}} : b)}); setDraft(null); }
       return;
     }
+    if (confirm) {
+      void send({ confirm: true, requestId: crypto.randomUUID(), round: data.round, reviewVersion: data.reviewVersion });
+    } else if (result) {
+      const previous = timedOutScore.current;
+      void send(previous?.round === draftRound && JSON.stringify(previous.result) === JSON.stringify(result)
+        ? previous
+        : { confirm: false, requestId: crypto.randomUUID(), round: draftRound, result,
+          baseUpdatedAt: data.boards.find((b) => b.number === result.board)?.result?.updatedAt ?? '' });
+    }
+  }
+  async function send(submission: Submission) {
+    if (submitting.current) return;
+    const { confirm } = submission;
     submitting.current = true; setBusy(true); setError(''); setNotice('');
     setConfirmationError('');
+    timedOutScore.current = null;
+    if (confirm) setDialogReviewVersion(null);
     try {
-      const response = await fetch(`/api/club/${encodeURIComponent(context.current.id)}`, {
+      const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(context.current.id)}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${context.current.token}` },
-        body: JSON.stringify({ requestId: crypto.randomUUID(), round: confirm ? data.round : draftRound, confirm, ...(!confirm ? { result, baseUpdatedAt: data.boards.find((b) => b.number === draft?.board)?.result?.updatedAt ?? '' } : { reviewVersion: data.reviewVersion }) }),
+        body: JSON.stringify(submission),
       });
-      if (confirm) setDialogReviewVersion(null);
       if (!response.ok) {
-        const body = await response.json().catch(() => null);
         const message = typeof body?.error === 'string' ? body.error.trim() : '';
         if (confirm) {
-          setConfirmationError(body?.code === 'club-review-version' ? reviewChanged
-            : message || `${confirmationFailed}（HTTP ${response.status}）`);
+          if (body?.code === 'club-settle-failed' || message === settlementFailed) {
+            setConfirmationRetry({ submission, confirmed: true, error: settlementFailed });
+          } else if (retry && response.status >= 500) {
+            setConfirmationRetry({ ...retry, error: message || confirmationFailed });
+          } else {
+            setConfirmationRetry(null);
+            setConfirmationError(body?.code === 'club-review-version' ? reviewChanged
+              : message || `${confirmationFailed}（HTTP ${response.status}）`);
+          }
         } else {
           setError(message || `成績儲存失敗，請重試。（HTTP ${response.status}）`);
         }
-        await read().catch(() => {});
+        void read().catch(() => {});
         return;
+      }
+      if (confirm) {
+        setData(view => view?.round === submission.round && view.reviewVersion === submission.reviewVersion
+          ? { ...view, accepted: true, locked: true } : view);
+        setConfirmationRetry(null);
       }
       await read().catch(() => setError('無法更新收分卡，請重新整理。'));
       setDraft(null);
       setCorrectingAssignment(undefined);
       setNotice(confirm ? '本桌本圈成績已認可，雙方均已鎖定。' : '成績已儲存。');
     } catch (e) {
+      const message = (e as Error).message;
       if (confirm) {
-        setDialogReviewVersion(null);
-        setConfirmationError('確認失敗。請檢查連線後重試，仍失敗請找裁判。');
-      } else setError((e as Error).message);
-      await read().catch(() => {});
+        if (message === requestTimedOut || retry) {
+          setConfirmationRetry({ submission, confirmed: retry?.confirmed ?? false,
+            error: message === requestTimedOut ? message : connectionFailed });
+        } else setConfirmationError(connectionFailed);
+      } else {
+        if (message === requestTimedOut) timedOutScore.current = submission;
+        setError(message);
+      }
+      void read().catch(() => {});
     }
     finally { submitting.current = false; setBusy(false); }
   }
-  const active = !!data && data.status === 'live' && !data.locked && !data.finalized && data.phase !== 'break' && data.round > 0;
+  const active = !!data && data.status === 'live' && !locked && !retry && !data.finalized && data.phase !== 'break' && data.round > 0;
   const missing = data?.boards.filter(b => !b.result).length ?? 0;
   const sharedReady = active && !!data?.assignment && data.role === 'shared' && missing === 0 && !draft;
   const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
   const reviewing = sharedReady && !correcting;
-  const showConfirmation = !!data?.assignment && (data.role === 'confirm' || reviewing);
+  const showConfirmation = !!data?.assignment && !retry && (data.role === 'confirm' || reviewing);
   const canConfirm = showConfirmation && active && missing === 0;
   const dialogOutdated = dialogReviewVersion !== null && dialogReviewVersion !== data?.reviewVersion;
   const confirmationOpen = canConfirm && dialogReviewVersion !== null && !dialogOutdated;
@@ -190,7 +261,8 @@ export default function ClubPage() {
     {data.status === 'finished' ? '賽段已結束，成績已定案。'
       : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
       : data.finalized ? '本圈已結算'
-      : data.accepted ? '本桌成績已認可。若需更正，請聯絡裁判。'
+      : retry?.confirmed ? '本桌已確認'
+      : accepted ? '本桌成績已認可。若需更正，請聯絡裁判。'
       : data.phase === 'break' ? '圈間休息，暫停輸入與確認'
       : data.role === 'shared' ? '請由指定方輸入本圈成績。'
       : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。'
@@ -210,6 +282,12 @@ export default function ClubPage() {
       </div>
     </header>
     {error && <div className="alert error" role="alert">{error}</div>}
+    {retry && <div className="alert error">
+      <span role="alert" ref={confirmationAlert} tabIndex={-1}>{retry.error}</span>
+      <button type="button" className="button subtle" disabled={busy} onClick={() => void send(retry.submission)}>
+        {retry.confirmed ? '重試結算' : '重試確認'}
+      </button>
+    </div>}
     {notice && <div className="alert success" role="status">{notice}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">
@@ -276,7 +354,7 @@ export default function ClubPage() {
             {(data.role === 'input' || data.role === 'shared') && <button className="button subtle" disabled={!editable || busy || (b.result && !isPlayed(b.result)) || !!b.result?.split} title={draft?.board === b.number ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined} aria-expanded={draft?.board === b.number} aria-controls={draft?.board === b.number ? 'club-score-editor' : undefined} onClick={() => draft?.board === b.number ? setDraft(null) : edit(b.number)}>{draft?.board === b.number ? '關閉' : b.result ? '更正' : '輸入'}</button>}
           </div>)}</div>
           {tableRoundActive && entryHint}
-          <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {data.accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
+          <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
@@ -293,7 +371,7 @@ export default function ClubPage() {
           ? <p>請交給 <PairDisplayName name={roleName(data.roles?.confirmPair)} /> 核對上方全部成績。</p>
           : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
         {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
-        {confirmationError && <div className="alert error" ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</div>}
+        {confirmationError && <div className="alert error"><span ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</span></div>}
         {showConfirmation && <div className="button-row">
           <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
             setConfirmationError('');

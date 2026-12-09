@@ -396,6 +396,39 @@ async function withReviewAdmin(
   }
 }
 
+test('the director can settle the current round using the last tablet confirmations from status polling', async (t) => {
+  const s = setup();
+  s.start(1);
+  for (const board of s.state.event.boards) board.deal = { N: [], E: [], S: [], W: [] };
+  const before = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ button, click, container, poll, writes }) => {
+    await click('圈次與裝置收分');
+    assert.equal(button('補結算'), undefined);
+
+    s.complete(1);
+    // The compact status poll can see the confirmations before the stage revision moves.
+    s.state.event.club!.finalized = [];
+    s.state.event.roundPhase = 'playing';
+    await poll();
+    const recovery = button('補結算');
+    assert.equal(recovery?.disabled, false);
+    assert.match(recovery?.closest('.alert')?.textContent ?? '', /第 1 圈全桌已確認，尚未結算/);
+    assert.match(container.querySelector('.admin-version')?.textContent ?? '', new RegExp(`版本 ${before}$`));
+
+    await click('補結算');
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0], {
+      action: 'finalize', round: 1, force: false, advance: false,
+      reason: '補結算已確認圈次', revision: s.state.event.revision - 1,
+      reviewPublication: 'prompt',
+    });
+    assert.equal(s.state.event.currentRound, 1);
+    assert.deepEqual(s.state.event.club?.finalized, [1]);
+    assert.equal(s.state.event.roundPhase, 'break');
+    assert.equal(button('補結算'), undefined);
+  }, before);
+});
+
 test('director correction keeps a draft through tablet updates and resets on reload, board selection and save', async (t) => {
   const s = setup();
   s.start(1);
