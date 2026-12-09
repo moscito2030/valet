@@ -4,7 +4,7 @@ import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import { boardGroups, boardRange } from '@/lib/board-groups';
-import { boardPublicationFlag, effectivePublicTiming } from '@/lib/board-publication';
+import { teamBoardPublication } from '@/lib/board-publication';
 import { Fragment } from 'react';
 
 import { AdminEvent, api } from '../scoreboard-shared';
@@ -33,9 +33,14 @@ export function PublicationPanel({
   setDeleteName,
   setError,
 }: Props) {
-  const timing = effectivePublicTiming(event);
   const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
-  const grids = event.kind === 'teams' ? items.filter(([item]) => timing[item] === 'manual') : [];
+  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
+  const groups = boardGroups(event.boards, event.boardsPerRound);
+  const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
+    item, label,
+    groups: groups.map(group => group.filter(board => !publication || publication.requiresFlag(board.number, item)))
+      .filter(group => group.length > 0),
+  })).filter(grid => grid.groups.length);
   return (
     <>
       {section !== 'boards' && <>
@@ -147,7 +152,7 @@ export function PublicationPanel({
               指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
             </p>
           </>}
-          {event.kind === 'teams' && <form className="import-export-section" onSubmit={(e) => {
+          {publication && <form className="import-export-section" onSubmit={(e) => {
             e.preventDefault();
             const form = new FormData(e.currentTarget);
             void save({
@@ -162,7 +167,7 @@ export function PublicationPanel({
               {items.map(([item, label]) => (
                 <label className="field" key={item}>
                   {label}
-                  <select name={item} key={timing[item]} defaultValue={timing[item]} disabled={busy}>
+                  <select name={item} key={publication.timing[item]} defaultValue={publication.timing[item]} disabled={busy}>
                     <option value="manual">手動公開</option>
                     <option value="round">一圈打完公開</option>
                     <option value="board">兩桌可比即公開</option>
@@ -170,16 +175,17 @@ export function PublicationPanel({
                 </label>
               ))}
             </div>
+            <p className="footnote">最後一圈的成績與牌型，進入覆核時須確認才公開。</p>
             <button className="button subtle" disabled={busy}>儲存公開時機</button>
           </form>}
-          {(event.kind === 'teams' ? grids : [['hands', '']] as const).map(([item, itemLabel]) => (
+          {grids.map(({ item, label: itemLabel, groups }) => (
             <Fragment key={item}>
               {itemLabel && <h4>{itemLabel}</h4>}
               <div className="publication-grid">
-                {boardGroups(event.boards, event.boardsPerRound).map((group) => {
+                {groups.map((group) => {
                   const b = group[0];
-                  const published = group.every(board => (board[boardPublicationFlag[item]] ?? board.published) === true);
-                  const label = boardRange(group.map((item) => item.number));
+                  const published = group.every(board => publication ? publication.isPublic(board, item) : board.published === true);
+                  const label = boardRange(group.map((board) => board.number));
                   return (
                     <button
                       key={b.number}
