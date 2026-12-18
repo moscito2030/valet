@@ -24,6 +24,7 @@ export function ClubAdmin({
   save,
   disabled = false,
   onOpenReviewPublication,
+  onReviewChange,
   onBusyChange,
   onPublished,
 }: {
@@ -33,6 +34,7 @@ export function ClubAdmin({
   reload: () => Promise<unknown>;
   disabled?: boolean;
   onOpenReviewPublication?: () => void;
+  onReviewChange?: (id: string | null) => void;
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
@@ -80,16 +82,37 @@ export function ClubAdmin({
     setBase(location.origin);
   }, []);
 
+  // Request a receipt even for a finalized round while its review is open.
+  useEffect(() => {
+    if (!reviewAssignment || (reviewAssignment.round === event.currentRound ||
+      (reviewAssignment.round < (event.currentRound ?? 0) && !event.club?.finalized.includes(reviewAssignment.round)))) return;
+    onReviewChange?.(reviewAssignment.id);
+    return () => onReviewChange?.(null);
+  }, [reviewAssignment, event.currentRound, event.club, onReviewChange]);
+
+  function needsRefresh(assignment: Assignment) {
+    const table = live?.assignments[assignment.id];
+    return !!live && (!table || table.version > event.revision ||
+      table.boards.length !== (snapshotCounts[assignment.id] ?? 0) ||
+      assignment.boards.some(b => table.boards.includes(b) !== !!results[resultKey(assignment.id, b)]) ||
+      table.confirmed !== !!event.club?.confirmations[clubConfirmationKey(event, assignment)] ||
+      table.accepted !== clubAccepted(event, assignment));
+  }
+
+  const attempted = useRef<string | null>(null);
+  const staleReview = reviewAssignment && needsRefresh(reviewAssignment) ? `${reviewId}:${live?.revision}` : null;
+  useEffect(() => {
+    if (!staleReview || attempted.current === staleReview || loadingReview.current) return;
+    attempted.current = staleReview;
+    loadingReview.current = true;
+    reload().catch(e => setError((e as Error).message)).finally(() => { loadingReview.current = false; });
+  }, [staleReview, reload]);
+
   async function openReview(assignmentId: string) {
     const assignment = byId.get(assignmentId);
     if (!assignment || loadingReview.current) return;
-    const table = live?.assignments[assignmentId];
-    // Finalized rounds can still have lead issues, but have no live receipt.
-    if (live && (!table || table.version > event.revision ||
-      table.boards.length !== (snapshotCounts[assignmentId] ?? 0) ||
-      assignment.boards.some(b => table.boards.includes(b) !== !!results[resultKey(assignmentId, b)]) ||
-      table.confirmed !== !!event.club?.confirmations[clubConfirmationKey(event, assignment)] ||
-      table.accepted !== clubAccepted(event, assignment))) {
+    if (needsRefresh(assignment)) {
+      attempted.current = `${assignmentId}:${live?.revision}`;
       loadingReview.current = true;
       try {
         await reload();

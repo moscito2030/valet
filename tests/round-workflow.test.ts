@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
+import { DomainError } from '../lib/domain-error';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
 import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
@@ -317,7 +318,8 @@ async function withReviewAdmin(
 ) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
   const { window } = dom;
-  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true,
+    FormData: window.FormData, HTMLButtonElement: window.HTMLButtonElement };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   for (const [key, value] of Object.entries(globals)) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -342,7 +344,12 @@ async function withReviewAdmin(
       assert.equal(url, `/api/events/${eventId}`);
       const payload = JSON.parse(String(options.body));
       writes.push(payload);
-      s.apply(payload);
+      try {
+        s.apply(payload);
+      } catch (error) {
+        if (!(error instanceof DomainError)) throw error;
+        return Response.json({ error: error.message }, { status: error.status });
+      }
       return Response.json({ revision: s.state.event.revision });
     }
     if (options?.method === 'POST') {
@@ -430,6 +437,49 @@ test('the director can settle the current round using the last tablet confirmati
   }, before);
 });
 
+test('lineup uses its snapshot while result editors follow only the displayed board', async t => {
+  const s = setup('table', 'teams');
+  const [a, other] = s.state.event.assignments;
+  s.apply({ action: 'team-roster', participantId: a.ns, players: ['甲', '乙'], captain: '' });
+  s.start(1);
+  const score = (assignmentId: string, lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  score(a.id, 'SA');
+  const snapshot = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, writes }) => {
+    await click('裁判更正成績');
+    const seat = container.querySelector<HTMLSelectElement>('[name="seat-N"]')!;
+    seat.value = '乙';
+    const reason = () => container.querySelector<HTMLInputElement>('input[name="reason"]')!;
+    const split = () => container.querySelector<HTMLInputElement>('.split-contract-editor input[maxlength="200"]')!;
+    reason().value = '調整草稿';
+    const original = split();
+    assert.ok(original);
+    score(other.id, 'H3');
+    await poll();
+    assert.equal(reason().value, '調整草稿');
+    assert.equal(split(), original);
+    score(a.id, 'C2');
+    await poll();
+    assert.equal(reason().value, '');
+    assert.notEqual(split(), original);
+
+    s.apply({ action: 'table-lineup', assignmentId: a.id, playerNames: { N: '甲', E: '', S: '', W: '' } });
+    await poll();
+    assert.equal(seat.value, '乙');
+    await click('儲存上場名單');
+    assert.equal(writes[0].revision, snapshot);
+    assert.match(container.textContent!, /賽段版本已更新/);
+    assert.equal(s.state.event.assignments[0].playerNames?.N, '甲');
+    const current = s.state.event.revision;
+    reason().value = '判罰調整';
+    await click('儲存調整分');
+    assert.equal(writes[1].revision, current);
+    assert.equal(s.state.event.results[a.id + ':1'].status, 'adjusted');
+  }, snapshot);
+});
+
 test('director correction keeps a draft through tablet updates and resets on reload, board selection and save', async (t) => {
   const s = setup();
   s.start(1);
@@ -461,6 +511,18 @@ test('director correction keeps a draft through tablet updates and resets on rel
     };
 
     assertDraft('SA', '');
+    submitFromTablet(other, 'D3');
+    await poll();
+    const table = [...form.querySelectorAll('label')].find(label => label.textContent?.startsWith('桌次'))!.querySelector('select')!;
+    const switchTable = (id: string) => act(async () => {
+      table.value = id;
+      table.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await switchTable(other.id);
+    assertDraft('D3', '');
+    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${s.state.event.revision}`);
+    await switchTable(selected.id);
+    assertDraft('SA', '');
     await type(lead(), 's2');
     await type(reason(), '核對原始紀錄');
     await click('紅心', form);
@@ -476,6 +538,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
     submitFromTablet(selected, 'H2');
     await poll();
     assert.match(alert()?.textContent ?? '', /這副成績剛被其他裝置更新/);
+    assert.equal(button('儲存更正並重算', form)?.disabled, true);
     assertDraft('S2', '核對原始紀錄');
     assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
 

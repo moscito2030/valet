@@ -70,6 +70,7 @@ export function AdminPanel({
     [text, setText] = useState(''),
     [preview, setPreview] = useState('');
   const [deleteName, setDeleteName] = useState('');
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
   const reviewPublication = useReviewPublication(eventId);
   const reviewDialog = useReviewPublicationDialog(event, busy, save);
@@ -81,6 +82,7 @@ export function AdminPanel({
   useEffect(() => {
     let alive = true;
     setEvent(null);
+    setClubStatus(null);
     load()
       .then((e) => {
         if (alive && e.assignments.length) {
@@ -102,13 +104,15 @@ export function AdminPanel({
   useEffect(() => {
     if (!canDirect || revision === undefined || status === 'finished') return;
     let controller = new AbortController();
+    // A different table's status ETag cannot validate this selection.
     let seenRevision = revision;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       if (document.hidden) return;
       const { signal } = controller;
       try {
-        const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}` : '';
+        const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}`
+          : reviewId ? `?review=${encodeURIComponent(reviewId)}` : '';
         const response = await fetch(`/api/admin/club/${eventId}/status${query}`, {
           headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
         });
@@ -117,10 +121,11 @@ export function AdminPanel({
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
         if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
-          setClubStatus(next);
+          setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
         if (next.stageRevision !== stageRevision) {
           await load(signal);
+          if (signal.aborted) return;
         }
         seenRevision = next.revision;
       } catch (e) {
@@ -140,13 +145,14 @@ export function AdminPanel({
         void poll();
       }
     }
-    if (!document.hidden) timer = setTimeout(poll, 10000);
+    if (correctionId) void poll();
+    else if (!document.hidden) timer = setTimeout(poll, 10000);
     document.addEventListener('visibilitychange', visibilityChanged);
     return () => {
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionId, eventId, load, revision, section, stageRevision, status]);
+  }, [canDirect, correctionId, eventId, load, reviewId, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
   const draftKey = `${eventId}:${selectedKey}`;
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
@@ -189,7 +195,7 @@ export function AdminPanel({
       setBusy(false);
     }
   }
-  async function save(payload: Record<string, unknown>) {
+  async function save(payload: Record<string, unknown>, sourceRevision = event?.revision) {
     if (!event) return;
     setBusy(true);
     setError('');
@@ -197,7 +203,7 @@ export function AdminPanel({
     try {
       const body = {
         ...payload,
-        revision: correction?.revision ?? event.revision,
+        revision: sourceRevision,
         requestId: crypto.randomUUID(),
         reason: payload.reason ?? draft.reason,
       };
@@ -244,7 +250,7 @@ export function AdminPanel({
     <section className="panel admin-panel">
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
+        <span className="badge admin-version">版本 {correctionId ? Math.max(event.revision, clubStatus?.revision ?? 0) : event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[
@@ -296,6 +302,7 @@ export function AdminPanel({
             <ClubAdmin
               event={event}
               status={clubStatus}
+              onReviewChange={setReviewId}
               save={save}
               reload={load}
               disabled={busy}
@@ -317,7 +324,9 @@ export function AdminPanel({
             busy={busy}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
-            event={correction ? { ...event, results: correction.results } : event}
+            event={event}
+            existing={selectedResult}
+            saveResult={payload => save(payload, correction?.revision ?? event.revision)}
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}

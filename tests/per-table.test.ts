@@ -18,7 +18,7 @@ import { mutationSchema, resultKey, type Assignment, type Mutation } from '../li
 import { createNormalizedRepository, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
 import { mergeEventProgress } from '../lib/round-progress';
-import { readClubStatus } from '../lib/storage/club-status';
+import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
 import { readProgress } from '../lib/storage/progress';
 import { cachedProjection } from '../lib/storage/projection';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
@@ -186,7 +186,57 @@ test('per-table storage', async t => {
     await repo.insertEvent(e);
     const status = await (await readClubStatus(sql, e.id, null)).json();
     assert.ok(!(first.id in status.assignments));
+    const review = await (await readClubStatus(sql, e.id, null, null, first.id)).json();
+    assert.deepEqual(review.assignments[first.id].boards, first.boards);
+    assert.ok(!(second.id in review.assignments));
     assert.deepEqual(status.leadMismatches.map((row: { assignmentId: string }) => row.assignmentId), [first.id, current.id]);
+  });
+  await t.test('a newer correction receipt does not authorize a stale director lineup', async () => {
+    const e = createEvent({ name: 'Lineup race', kind: 'teams', names: ['A', 'B'],
+      date: '2026-12-01', venue: '', rounds: 1, boardsPerRound: 1 });
+    for (const p of e.participants) p.players = p.id + '甲、' + p.id + '乙';
+    const a = e.assignments[0];
+    const { event: snapshot } = await repo.insertEvent(e);
+    const lineup = (name: string) => mutationSchema.parse({ action: 'table-lineup', assignmentId: a.id,
+      revision: snapshot.revision, reason: '更新名單', requestId: randomUUID(), playerNames: { N: a.ns + name, E: '', S: '', W: '' } });
+    await repo.mutateEvent(e.id, lineup('甲'));
+    const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
+    assert.ok(status.revision > snapshot.revision);
+    assert.equal(status.stageRevision, snapshot.revision);
+    await assert.rejects(repo.mutateEvent(e.id, lineup('乙')), { status: 409 });
+    assert.equal((await repo.getEvent(e.id)).event.assignments[0].playerNames?.N, a.ns + '甲');
+  });
+  await t.test('legacy average is cancelled in admin, local and SQL corrections', async () => {
+    const e = fixture(), a = e.assignments[0];
+    const key = resultKey(a.id, a.boards[0]);
+    e.results[key] = { ...play(a).result!, nsScore: 0, updatedAt: e.updatedAt, status: 'average' };
+    await repo.insertEvent(e);
+    const admin = await (await readAdmin(sql, e.id, null, true)).json();
+    const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
+    assert.equal(admin.results[key].status, 'cancelled');
+    assert.deepEqual(status.correction.results, admin.results);
+    assert.deepEqual(localClubStatus(e, a.id).correction?.results, admin.results);
+  });
+  await t.test('SQL lead prefilter agrees with the shared comparison for all seats and legacy formats', async () => {
+    const e = fixture();
+    e.boards = e.boards.map(b => makeBoard(b.number));
+    const a = e.assignments[0], board = e.boards[0], key = resultKey(a.id, board.number);
+    e.results[key] = { ...play(a).result!, nsScore: 90, updatedAt: e.updatedAt };
+    await repo.insertEvent(e);
+    async function compare(result: typeof e.results[string]) {
+      e.results[key] = result;
+      await sql`UPDATE bridge_results SET document = ${JSON.stringify(result)}::jsonb WHERE event_id = ${e.id}`;
+      const status = await (await readClubStatus(sql, e.id, null)).json();
+      assert.deepEqual(status.leadMismatches, localClubStatus(e).leadMismatches);
+    }
+    for (const [declarer, leader] of [['N', 'E'], ['E', 'S'], ['S', 'W'], ['W', 'N']] as const) {
+      for (const lead of [board.deal[leader][0], board.deal[declarer][0], '♠︎10', 'Ｓ１', 'ＡＨ', '2♡']) {
+        await compare({ ...e.results[key], declarer, lead });
+      }
+    }
+    const mismatch = { ...e.results[key], lead: 'Ｓ１' };
+    for (const status of ['cancelled', 'average', 'adjusted'] as const) await compare({ ...mismatch, status });
+    await compare({ ...mismatch, level: 0, tricks: 0 });
   });
   await t.test('director status returns only compact mismatches and revalidates lead edits and deal imports', async () => {
     const e = fixture();

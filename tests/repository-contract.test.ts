@@ -20,7 +20,7 @@ import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { createDemoRepository } from '../lib/storage/demo';
 import { createLocalRepository } from '../lib/storage/local';
 import { seedResultWrites } from '../lib/storage/cell-write';
-import { readClubStatus } from '../lib/storage/club-status';
+import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
 import { createNeonRepository } from '../lib/storage/neon';
 import { mutationResponse, readScoreboard } from '../lib/storage/normalized';
 import { saveStage } from '../lib/storage/rows';
@@ -88,6 +88,28 @@ for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
     const { repo, seedStored, readPublic, close } = await harness(kind);
     try {
+      if (kind === 'local') await t.test('local scores advance only their receipt while a phase change advances the stage', async () => {
+        const e = stage();
+        e.currentRound = 1;
+        e.roundPhase = 'playing';
+        e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
+        await repo.insertEvent(e);
+        const before = await repo.getEvent(e.id);
+        const [a, other] = e.assignments;
+        const saved = await repo.mutateEvent(e.id, command({ action: 'results', results: [{
+          assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: 'SA',
+        }] }));
+        const after = await repo.getEvent(e.id);
+        assert.ok(before.stageRevision !== undefined);
+        assert.equal(after.stageRevision, before.stageRevision);
+        assert.equal(saved.stageRevision, before.stageRevision);
+        const status = localClubStatus(after.event, null, null, after.stageRevision);
+        assert.equal(status.stageRevision, before.stageRevision);
+        assert.equal(status.assignments[a.id].version, after.event.revision);
+        assert.ok(status.assignments[other.id].version <= before.event.revision);
+        const changed = await repo.mutateEvent(e.id, command({ action: 'round-control', round: 1, phase: 'break' }, after.event.revision));
+        assert.notEqual(changed.stageRevision, before.stageRevision);
+      });
       await t.test('PATCH snapshot matches the admin read after a penalty', async () => {
         const e = stage();
         await repo.insertEvent(e);

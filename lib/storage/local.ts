@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
@@ -25,6 +26,14 @@ import { project } from '../scoring';
 import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import type { EventRepository } from './repository';
+
+// File storage has no stage counter. Compare the stage contents before inheriting
+// competition metadata. This tag is only for equality, never for authorizing writes.
+function localStageRevision(event: BridgeEvent) {
+  const { revision, updatedAt, audit, results, club, ...stage } = event;
+  const settings = { ...stage, club: club && { ...club, confirmations: undefined } };
+  return createHash('sha256').update(JSON.stringify(settings)).digest().readUIntBE(0, 6);
+}
 
 export function createLocalRepository(directory: string): EventRepository {
   const file = path.join(directory, 'events.json');
@@ -74,7 +83,7 @@ export function createLocalRepository(directory: string): EventRepository {
   async function getEvent(id: string): Promise<StoredEvent> {
     const stored = await getRawEvent(id);
     const root = await getCompetition(stageCompetitionId(stored.event));
-    return hydrateEvent(stored, root.competition);
+    return Object.assign(hydrateEvent(stored, root.competition), { stageRevision: localStageRevision(stored.event) });
   }
   async function deleteEvent(id: string, revision: number) {
     return localLock(async () => {
@@ -145,7 +154,7 @@ export function createLocalRepository(directory: string): EventRepository {
         : next.stored;
       data[index] = { ...saved, resultWrites: next.writes } as StoredDocument;
       await localSave(data);
-      return present(next.stored);
+      return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
     });
   }
   async function appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure) {

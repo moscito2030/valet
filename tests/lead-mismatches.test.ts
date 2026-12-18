@@ -125,6 +125,8 @@ test('admin polling updates lead issues from status alone and refreshes stale re
     requests.push(url);
     if (url === statusUrl) {
       const status = { ...localClubStatus(event), stageRevision };
+      // This synthetic event is edited in place without writing audit entries.
+      status.assignments[result.assignmentId].version = event.revision;
       changeReceipt(status);
       return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })
@@ -197,7 +199,16 @@ test('admin polling updates lead issues from status alone and refreshes stale re
     const dialog = container.querySelector('dialog[open]')!;
     assert.match(dialog.textContent!, /第 1 圈 · 第 1 桌 成績核對.*第 1 副.*首引：10S/);
 
-    await close();
+    requests.length = 0;
+    const other = event.assignments[1];
+    event.results[resultKey(other.id, board.number)] = { ...result, assignmentId: other.id, lead: board.deal.E[0] };
+    changeReceipt = status => { status.assignments[result.assignmentId].version = event.revision - 1; };
+    event.revision++;
+    await poll();
+    assert.deepEqual(requests, [statusUrl]);
+    assert.match(dialog.textContent!, /首引：10S/);
+
+    changeReceipt = () => {};
     requests.length = 0;
     event.results[key].lead = 'Ｓ１';
     event.revision++;
@@ -205,9 +216,10 @@ test('admin polling updates lead issues from status alone and refreshes stale re
     assert.deepEqual([...button()!.closest('tr')!.cells].slice(-2).map(cell => cell.textContent), [
       'Ｓ１（無法比對）', '東',
     ]);
-    assert.deepEqual(requests, [statusUrl]);
-    await act(async () => button()!.click());
-    assert.match(container.querySelector('dialog[open]')!.textContent!, /首引：Ｓ１（無法比對）/);
+    assert.deepEqual(requests, [statusUrl, adminUrl]);
+    assert.match(dialog.textContent!, /首引：Ｓ１（無法比對）/);
+    await poll();
+    assert.deepEqual(requests, [statusUrl, adminUrl, statusUrl]);
     await close();
 
     for (const scenario of ['unchanged', 'boards', 'confirmed', 'accepted', 'missing'] as const) {
