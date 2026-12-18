@@ -4,7 +4,7 @@ import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatc
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -38,7 +38,8 @@ export function ClubAdmin({
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
-  const loadingReview = useRef(false);
+  const [loadingReview, setLoadingReview] = useState(false);
+  const [retryReview, setRetryReview] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
@@ -99,32 +100,30 @@ export function ClubAdmin({
       table.accepted !== clubAccepted(event, assignment));
   }
 
-  const attempted = useRef<string | null>(null);
   const staleReview = reviewAssignment && needsRefresh(reviewAssignment) ? `${reviewId}:${live?.revision}` : null;
   useEffect(() => {
-    if (!staleReview || attempted.current === staleReview || loadingReview.current) return;
-    attempted.current = staleReview;
-    loadingReview.current = true;
-    reload().catch(e => setError((e as Error).message)).finally(() => { loadingReview.current = false; });
-  }, [staleReview, reload]);
-
-  async function openReview(assignmentId: string) {
-    const assignment = byId.get(assignmentId);
-    if (!assignment || loadingReview.current) return;
-    if (needsRefresh(assignment)) {
-      attempted.current = `${assignmentId}:${live?.revision}`;
-      loadingReview.current = true;
-      try {
-        await reload();
-      } catch (e) {
-        setError((e as Error).message);
-        return;
-      } finally {
-        loadingReview.current = false;
-      }
+    if (!staleReview || loadingReview) return;
+    // A 304 won't change status. Retry the same revision after a delay, but
+    // immediately catch up if another update arrived during the request.
+    if (retryReview === staleReview) {
+      const retry = () => {
+        if (!document.hidden) setRetryReview(null);
+      };
+      const timer = setTimeout(() => {
+        if (document.hidden) document.addEventListener('visibilitychange', retry);
+        else retry();
+      }, 10000);
+      return () => {
+        clearTimeout(timer);
+        document.removeEventListener('visibilitychange', retry);
+      };
     }
-    setReviewId(assignmentId);
-  }
+    setLoadingReview(true);
+    reload()
+      .then(() => setRetryReview(null))
+      .catch(() => setRetryReview(staleReview))
+      .finally(() => setLoadingReview(false));
+  }, [staleReview, loadingReview, retryReview, reload]);
 
   async function act(body: Record<string, unknown>) {
     setBusy(true);
@@ -132,7 +131,10 @@ export function ClubAdmin({
     setError('');
     setNotice('');
     try {
-      const revision = live?.revision ?? event.revision;
+      // Only settlement and confirmation use the polled receipts. Settings
+      // (especially inputOverrides) and device links come from the snapshot.
+      const progressAction = body.action === 'finalize' || body.action === 'complete-table';
+      const revision = progressAction && live ? live.revision : event.revision;
       let published = false;
       const result = await reviewPublication.request(
         event.canDirect === true && event.status === 'live',
@@ -229,9 +231,11 @@ export function ClubAdmin({
       {reviewAssignment && (
         <Modal
           title={`第 ${roundLabel(event, reviewAssignment.round)} 圈 · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
-          onClose={() => setReviewId(null)}
+          onClose={() => { setReviewId(null); setRetryReview(null); }}
         >
-          <TableScoreReview event={event} assignment={reviewAssignment} />
+          {staleReview ? (
+            <p role="status">{retryReview === staleReview ? '成績載入失敗，稍後自動重試。' : '載入成績中…'}</p>
+          ) : <TableScoreReview event={event} assignment={reviewAssignment} />}
         </Modal>
       )}
       {forceRound !== null && (
@@ -380,7 +384,7 @@ export function ClubAdmin({
                         className="club-progress-info club-progress-trigger"
                         aria-haspopup="dialog"
                         aria-label={`${tableDeviceLabel(event, a)} 成績核對`}
-                        onClick={() => void openReview(a.id)}
+                        onClick={() => setReviewId(a.id)}
                       >
                         <div className="club-progress-heading">
                           <strong>{tableDeviceLabel(event, a)}</strong>
@@ -486,7 +490,7 @@ export function ClubAdmin({
                           className="club-progress-trigger"
                           aria-haspopup="dialog"
                           aria-label={`第 ${round} 圈 · ${table} · 第 ${board} 副成績核對`}
-                          onClick={() => void openReview(assignment.id)}
+                          onClick={() => setReviewId(assignment.id)}
                         >
                           <strong>{board}</strong>
                         </button>

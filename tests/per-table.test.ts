@@ -140,6 +140,22 @@ test('per-table storage', async t => {
     assert.doesNotMatch([...statements, ...batches.flat()].join(' '), /bridge_(competition_)?(audit|requests)/);
     assert.deepEqual(await readAdminAudit(sql, id), [...before.audit].reverse());
   });
+  await t.test('a stale director cannot overwrite another director’s input pair on the same table', async () => {
+    const configured = fixture();
+    configured.club!.mode = 'pair';
+    const { event: saved } = await repo.insertEvent(configured);
+    const table = saved.assignments[0];
+    const change = (inputPair: string) => repo.mutateEvent(saved.id, mutationSchema.parse({
+      action: 'club-config', enabled: true, assignmentId: table.id, inputPair,
+      revision: saved.revision, requestId: randomUUID(), reason: '設定輸入方',
+    }));
+    await change(table.ew);
+    const status = await (await readClubStatus(sql, saved.id, null)).json();
+    assert.equal(status.stageRevision, saved.revision);
+    assert.ok(status.assignments[table.id].version > saved.revision);
+    await assert.rejects(change(table.ns), { status: 409 });
+    assert.equal((await repo.getEvent(saved.id)).event.club?.inputOverrides?.[table.id], table.ew);
+  });
   await t.test('club status validates once and returns receipts and acceptance for current and unfinalized rounds', async () => {
     const e = fixture();
     const [early, current] = [e.assignments[0], e.assignments.find(a => a.round === 2)!];

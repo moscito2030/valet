@@ -34,6 +34,7 @@ type Props = {
   assignment: string;
   board: number;
   busy: boolean;
+  correctionPending: boolean;
   correctionConflict: boolean;
   correctionVersion: number;
   event: AdminEvent;
@@ -54,6 +55,7 @@ export function ScorePanel({
   assignment,
   board,
   busy,
+  correctionPending,
   correctionConflict,
   correctionVersion,
   event,
@@ -99,7 +101,7 @@ export function ScorePanel({
         onSubmit={async (e) => {
           e.preventDefault();
           const result = parsedResult({ ...input, assignmentId: assignment, board, miniBridge: event.gameMode === 'minibridge' });
-          if (!result || adjusted || correctionConflict) return;
+          if (correctionPending || !result || adjusted || correctionConflict) return;
           await saveResult({ action: 'results', results: [result] });
         }}
       >
@@ -224,6 +226,7 @@ export function ScorePanel({
             </select>
           </label>
         </div>
+        {correctionPending ? <p role="status">載入成績中…</p> : <>
         {correctionConflict && (
           <div className="alert">
             <span role="alert">這副成績剛被其他裝置更新，表單仍保留未存檔的內容。重新載入會捨棄草稿並帶入最新成績。</span>
@@ -327,8 +330,9 @@ export function ScorePanel({
         {event.status === 'finished' && (
           <p className="footnote">賽段已結束，成績已定案，不再接受更正。</p>
         )}
+        </>}
       </form>
-      {event.canDirect && selected?.boards.includes(board) && (
+      {!correctionPending && event.canDirect && selected?.boards.includes(board) && (
         <form
           key={`adjusted:${editorKey}`}
           onSubmit={(e) => {
@@ -367,7 +371,7 @@ export function ScorePanel({
           </fieldset>
         </form>
       )}
-      {event.canDirect &&
+      {!correctionPending && event.canDirect &&
         !adjusted &&
         event.kind === 'teams' &&
         existing &&

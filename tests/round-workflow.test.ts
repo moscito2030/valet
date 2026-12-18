@@ -315,6 +315,7 @@ async function withReviewAdmin(
     writes: Record<string, unknown>[];
   }) => Promise<void>,
   fixedStageRevision?: number,
+  intercept?: (target: URL, response: Response) => Promise<Response>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
   const { window } = dom;
@@ -336,9 +337,10 @@ async function withReviewAdmin(
       assert.equal(canDirect, true);
       const status = localClubStatus(s.state.event, target.searchParams.get('correction'));
       status.stageRevision = fixedStageRevision ?? status.revision;
-      return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
+      const response = new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })
         : Response.json(status);
+      return intercept ? intercept(target, response) : response;
     }
     if (options?.method === 'PATCH') {
       assert.equal(url, `/api/events/${eventId}`);
@@ -356,8 +358,15 @@ async function withReviewAdmin(
       assert.equal(url, `/api/admin/club/${eventId}`);
       const { action, ...payload } = JSON.parse(String(options.body));
       try {
+        if (action === 'input-table') {
+          writes.push({ ...payload, action });
+          s.apply({ ...payload, action: 'club-config', enabled: true });
+          return Response.json({ ok: true });
+        }
         s.apply({ ...payload, action: `club-${action}` });
       } catch (error) {
+        if (error instanceof DomainError && !(error instanceof ReviewPublicationRequired))
+          return Response.json({ error: error.message }, { status: error.status });
         if (!(error instanceof ReviewPublicationRequired)) throw error;
         return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
       }
@@ -365,7 +374,8 @@ async function withReviewAdmin(
       return Response.json({ ok: true });
     }
     assert.equal(url, `/api/admin/events/${eventId}`);
-    return Response.json({ ...s.state.event, stageRevision: fixedStageRevision ?? s.state.event.revision, projection: s.state.projection, canDirect });
+    const response = Response.json({ ...s.state.event, stageRevision: fixedStageRevision ?? s.state.event.revision, projection: s.state.projection, canDirect });
+    return intercept ? intercept(target, response) : response;
   });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const container = window.document.getElementById('root')!;
@@ -435,6 +445,120 @@ test('the director can settle the current round using the last tablet confirmati
     assert.equal(s.state.event.roundPhase, 'break');
     assert.equal(button('補結算'), undefined);
   }, before);
+});
+
+test('input-table posts the snapshot revision even after polling another director’s override', async t => {
+  const s = setup();
+  s.start(1);
+  const snapshot = s.state.event.revision;
+  const [a] = s.state.event.assignments;
+  await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
+    await click('圈次與裝置收分');
+    await click('收分詳細設定');
+    const select = [...container.querySelectorAll('select')].find(el => el.options[0]?.text === '依全局規則')!;
+    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
+    await poll();
+    assert.equal(select.value, '');
+    await act(async () => {
+      select.value = a.ns;
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.equal(writes[0].revision, snapshot);
+    assert.equal(writes[0].assignmentId, a.id);
+    assert.equal(select.value, a.ew);
+    assert.match(container.textContent!, /賽段版本已更新/);
+  }, snapshot);
+});
+
+test('a late correction cannot expose stale editors or replace the selection after A → B → A', async t => {
+  const s = setup();
+  s.start(1);
+  const [a, b] = s.state.event.assignments;
+  const score = (assignmentId: string, lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  score(a.id, 'SA');
+  score(b.id, 'D2');
+  const snapshot = s.state.event.revision;
+  const gate = Promise.withResolvers<void>();
+  let waiting = false;
+  await withReviewAdmin(t, s, true, async ({ click, container, poll, button, writes }) => {
+    await click('裁判更正成績');
+    score(b.id, 'H3');
+    await poll();
+    const table = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith('桌次'))!.querySelector('select')!;
+    const change = (id: string) => act(async () => {
+      table.value = id;
+      table.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]');
+    await change(b.id);
+    assert.ok(waiting);
+    assert.equal(lead(), null);
+    assert.equal(button('儲存更正並重算'), undefined);
+    assert.equal(button('儲存調整分'), undefined);
+    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${snapshot}`);
+    await act(async () => { table.form!.requestSubmit(); });
+    assert.deepEqual(writes, []);
+    await change(a.id);
+    assert.equal(lead()?.value, 'SA');
+    await act(async () => { gate.resolve(); });
+    assert.equal(lead()?.value, 'SA');
+    await change(b.id);
+    assert.equal(lead()?.value, 'H3');
+  }, snapshot, async (target, response) => {
+    if (target.searchParams.get('correction') === b.id) {
+      waiting = true;
+      await gate.promise;
+    }
+    return response;
+  });
+});
+
+test('open review retries after a failed reload and 304, then catches updates during reload', async t => {
+  const s = setup();
+  s.start(1);
+  const [a] = s.state.event.assignments;
+  const score = (lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  const gate = Promise.withResolvers<void>();
+  let reads = 0, unchanged = 0, trackReloads = false;
+  await withReviewAdmin(t, s, true, async ({ click, container, poll }) => {
+    await click('圈次與裝置收分');
+    await click('待處理 2');
+    await act(async () => { container.querySelector<HTMLButtonElement>('.club-progress-trigger')!.click(); });
+    assert.ok(container.querySelector('.table-score-review'));
+    trackReloads = true;
+    score('H3');
+    await poll();
+    assert.match(container.textContent!, /成績載入失敗/);
+    const visibility = (hidden: boolean) => act(async () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new window.Event('visibilitychange'));
+    });
+    await visibility(true);
+    await poll();
+    assert.equal(reads, 1);
+    await visibility(false);
+    assert.equal(unchanged, 1);
+    assert.equal(reads, 2);
+    score('C2');
+    await poll();
+    assert.equal(reads, 2);
+    await act(async () => { gate.resolve(); });
+    assert.equal(reads, 3);
+    assert.match(container.querySelector('.table-score-review')!.textContent!, /首引：C2/);
+  }, s.state.event.revision, async (target, response) => {
+    if (target.pathname.endsWith('/status')) {
+      if (response.status === 304) unchanged++;
+    } else if (trackReloads) {
+      reads++;
+      if (reads === 1) return Response.json({ error: '暫時失敗' }, { status: 503 });
+      if (reads === 2) await gate.promise;
+    }
+    return response;
+  });
 });
 
 test('lineup uses its snapshot while result editors follow only the displayed board', async t => {

@@ -159,6 +159,9 @@ export function AdminPanel({
   const correction = event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
     ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
+  const correctionPending = !!(event && correctionId && !correction && clubStatus &&
+    clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision &&
+    (clubStatus.assignments[correctionId]?.version ?? clubStatus.revision) > event.revision);
   const selectedResult = (correction ?? event)?.results[selectedKey];
   const fingerprint = useMemo(() => canonical(selectedResult), [selectedResult]);
   const selectionChanged = draft.key !== draftKey;
@@ -250,7 +253,7 @@ export function AdminPanel({
     <section className="panel admin-panel">
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {correctionId ? Math.max(event.revision, clubStatus?.revision ?? 0) : event.revision}</span>
+        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[
@@ -322,6 +325,7 @@ export function AdminPanel({
             assignment={assignment}
             board={board}
             busy={busy}
+            correctionPending={correctionPending}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
             event={event}
