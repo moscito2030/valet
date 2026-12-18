@@ -89,6 +89,8 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
   if (prior && command && !stageChanged) {
+    // Recheck under the event lock, including writes without changed score cells.
+    sql`SELECT 1 / count(*)::int FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}`;
     const tables = command.action === 'results' ? command.results.map(r => r.assignmentId)
       : 'assignmentId' in command && command.assignmentId ? [command.assignmentId] : [];
     for (const id of tables) rejectStale(prior.assignmentVersions[id] ?? 0, clientRevision);
@@ -109,8 +111,6 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
     .filter(key => canonical(before?.results[key]) !== canonical(event.results[key]));
   const changedResults = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).assignmentId));
   if (prior && changedCells.length && !stageChanged) {
-    // Publication settings may have changed since this table was read.
-    sql`SELECT 1 / count(*)::int FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}`;
     if (!event.club?.enabled) {
       // In director scoring the last result from another table can release the same board.
       const boards = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).board));

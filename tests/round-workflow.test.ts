@@ -586,6 +586,60 @@ function stageChangeFixture() {
   } };
 }
 
+for (const modal of ['提前結束本圈', '待處理 2', '收分詳細設定']) {
+  test(modal + ' blocks stale writes through timeout and 503, then accepts a newer snapshot with a smaller tag', async t => {
+    const s = setup();
+    s.start(1);
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    const initial = s.state.event.revision;
+    await withReviewAdmin(t, s, true, async ({ click, button, dialog, poll, writes }) => {
+      await click('圈次與裝置收分');
+      await click(modal);
+      const control = () => modal === '收分詳細設定'
+        ? [...dialog()!.querySelectorAll('select')].find(el => el.options[0]?.text === '依全局規則')!
+        : dialog()!.querySelector<HTMLButtonElement>(modal === '待處理 2' ? '.club-progress-action' : '.button.primary')!;
+      assert.equal(control().disabled, false);
+      s.apply({ action: 'round-control', round: 1, phase: 'break' });
+      await poll();
+      async function blocked() {
+        assert.equal(button('暫停收分')?.disabled, true);
+        const item = control();
+        assert.equal(item.disabled, true);
+        await act(async () => {
+          if (item instanceof window.HTMLSelectElement) {
+            item.selectedIndex = 1;
+            item.dispatchEvent(new window.Event('change', { bubbles: true }));
+          } else item.click();
+        });
+        assert.deepEqual(writes, []);
+      }
+      await blocked();
+      await act(async () => { t.mock.timers.tick(15000); });
+      assert.match(dialog()!.textContent!, /載入逾時/);
+      await blocked();
+      await click('重試載入成績', dialog()!);
+      assert.match(dialog()!.textContent!, /載入失敗/);
+      await blocked();
+      s.start(1);
+      await click('重試載入成績', dialog()!);
+      assert.equal(control().disabled, false);
+      assert.equal(button('暫停收分')?.disabled, false);
+      await act(async () => { gate.resolve(); });
+      assert.equal(control().disabled, false);
+    }, undefined, async (target, response, signal) => {
+      if (response.status === 304) return response;
+      const data = await response.json();
+      data.stageRevision = data.revision === initial + 1 ? 900 : 100;
+      if (signal && !target.pathname.endsWith('/status')) {
+        if (++reads === 1) await gate.promise;
+        else if (reads === 2) return Response.json({ error: '暫時失敗' }, { status: 503 });
+      }
+      return Response.json(data);
+    });
+  });
+}
+
 test('a stage change blocks correction through timeout and 503 until a full retry succeeds', async t => {
   const { s, change } = stageChangeFixture();
   const gate = Promise.withResolvers<void>();

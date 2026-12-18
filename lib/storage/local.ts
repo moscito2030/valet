@@ -1,3 +1,5 @@
+import { clubConfirmationKey } from '../club-confirmation';
+import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,19 +22,40 @@ import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
-import { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
+import { BridgeEvent, InteractiveMutation, resultKey, StoredEvent } from '../model';
 import { commitDocumentMutation, isAdjustedScoreWrite, type ResultWrites } from './cell-write';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import type { EventRepository } from './repository';
 
-// File storage has no stage counter. Compare the stage contents before inheriting
-// competition metadata. This tag is only for equality, never for authorizing writes.
-function localStageRevision(event: BridgeEvent) {
+type LocalEvent = StoredEvent & {
+  resultWrites?: ResultWrites;
+  writeVersions?: { stage: number; tables: Record<string, number> };
+};
+
+function stageContents(event: BridgeEvent) {
   const { revision, updatedAt, audit, results, club, ...stage } = event;
-  const settings = { ...stage, club: club && { ...club, confirmations: undefined } };
-  return createHash('sha256').update(JSON.stringify(settings)).digest().readUIntBE(0, 6);
+  return JSON.stringify({ ...stage, club: club && { ...club, confirmations: undefined, inputOverrides: undefined } });
+}
+
+// The status tag is for equality only. Writes use the last change revisions,
+// which remain monotonic even when settings change back to their old values.
+function localStageRevision(event: BridgeEvent) {
+  return createHash('sha256').update(stageContents(event)).digest().readUIntBE(0, 6);
+}
+
+function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: NonNullable<LocalEvent['writeVersions']>) {
+  if (stageContents(before) !== stageContents(after)) return { stage: after.revision, tables: {} };
+  const tables = { ...versions.tables };
+  for (const a of after.assignments) {
+    const key = clubConfirmationKey(after, a);
+    if (before.club?.inputOverrides?.[a.id] !== after.club?.inputOverrides?.[a.id] ||
+      canonical(before.club?.confirmations[key]) !== canonical(after.club?.confirmations[key]) ||
+      a.boards.some(board => canonical(before.results[resultKey(a.id, board)]) !== canonical(after.results[resultKey(a.id, board)])))
+      tables[a.id] = after.revision;
+  }
+  return { ...versions, tables };
 }
 
 export function createLocalRepository(directory: string): EventRepository {
@@ -65,7 +88,8 @@ export function createLocalRepository(directory: string): EventRepository {
     await rename(file + '.tmp', file);
   }
   function present(stored: StoredEvent): StoredEvent {
-    const { resultWrites, ...rest } = stored as StoredEvent & { resultWrites?: ResultWrites };
+    const { resultWrites, writeVersions, ...rest } = stored as LocalEvent;
+    void writeVersions;
     void resultWrites;
     return materializeStoredPublication(rest);
   }
@@ -139,8 +163,11 @@ export function createLocalRepository(directory: string): EventRepository {
       const data = await localRead();
       const index = data.findIndex((x) => isStage(x) && x.event.id === id);
       if (index < 0) throw new DomainError('找不到賽事', 404);
-      const current = data[index] as StoredEvent & { resultWrites?: ResultWrites };
-      const next = commitDocumentMutation(present(current), command, current.resultWrites);
+      const current = data[index] as LocalEvent;
+      const before = present(current);
+      // Legacy files have no history of settings changes before this snapshot.
+      const versions = current.writeVersions ?? { stage: current.event.revision, tables: {} };
+      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions);
       const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
       const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
@@ -152,7 +179,8 @@ export function createLocalRepository(directory: string): EventRepository {
             },
           }
         : next.stored;
-      data[index] = { ...saved, resultWrites: next.writes } as StoredDocument;
+      const writeVersions = trackVersions(before.event, next.stored.event, versions);
+      data[index] = { ...saved, resultWrites: next.writes, writeVersions } as LocalEvent;
       await localSave(data);
       return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
     });

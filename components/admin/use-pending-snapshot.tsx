@@ -7,8 +7,9 @@ export type Reload = (signal?: AbortSignal) => Promise<AdminEvent>;
 export type SnapshotTarget = { revision: number; stageRevision?: number };
 
 export function coversSnapshot(event: AdminEvent, target: SnapshotTarget) {
-  return event.revision >= target.revision &&
-    (target.stageRevision === undefined || (event.stageRevision ?? event.revision) >= target.stageRevision);
+  // Only the data revision is ordered. Local stage tags can repeat or decrease.
+  if (event.revision !== target.revision) return event.revision > target.revision;
+  return target.stageRevision === undefined || (event.stageRevision ?? event.revision) === target.stageRevision;
 }
 
 // A new stage gets its own budget. Receipt changes can raise the required

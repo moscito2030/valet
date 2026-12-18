@@ -88,6 +88,52 @@ for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
     const { repo, seedStored, readPublic, close } = await harness(kind);
     try {
+      for (const operation of ['complete-table', 'input-table']) {
+        await t.test(operation + ' checks the stage and own table but accepts unrelated scores', async () => {
+          const e = stage();
+          e.currentRound = 1;
+          e.roundPhase = 'playing';
+          e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
+          await repo.insertEvent(e);
+          const [a, other] = e.assignments.filter(row => row.round === 1);
+          const write = (revision: number) => repo.mutateEvent(e.id, command(operation === 'complete-table'
+            ? { action: 'club-complete-table', assignmentId: a.id, round: 1 }
+            : { action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew }, revision));
+          const initial = (await repo.getEvent(e.id)).event.revision;
+          await repo.mutateEvent(e.id, command({ action: 'club-config', enabled: true, inputRule: 'ew' }, initial));
+          const changed = await repo.getEvent(e.id);
+          await assert.rejects(write(initial), conflict);
+          assert.deepEqual(await repo.getEvent(e.id), changed);
+          const revision = changed.event.revision;
+          await repo.mutateEvent(e.id, command({ action: 'results', results: [{
+            assignmentId: other.id, board: other.boards[0], level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7,
+          }] }, revision));
+          const saved = await write(revision);
+          assert.ok(saved.event.results[resultKey(other.id, other.boards[0])]);
+          if (operation === 'complete-table')
+            for (const board of a.boards) assert.equal(saved.event.results[resultKey(a.id, board)].status, 'cancelled');
+          else assert.equal(saved.event.club?.inputOverrides?.[a.id], a.ew);
+          await assert.rejects(write(revision), conflict);
+        });
+      }
+      await t.test('playing → break → playing retains the write barrier even when the local tag repeats', async () => {
+        const e = stage();
+        e.currentRound = 1;
+        e.roundPhase = 'playing';
+        e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
+        await repo.insertEvent(e);
+        const first = await repo.getEvent(e.id);
+        const phase = (phase: string, revision: number) =>
+          repo.mutateEvent(e.id, command({ action: 'round-control', round: 1, phase }, revision));
+        const paused = await phase('break', first.event.revision);
+        const resumed = await phase('playing', paused.event.revision);
+        assert.notEqual(paused.stageRevision, resumed.stageRevision);
+        if (kind === 'local') assert.equal(first.stageRevision, resumed.stageRevision);
+        else assert.ok(resumed.stageRevision! > paused.stageRevision!);
+        await assert.rejects(repo.mutateEvent(e.id, command({
+          action: 'club-complete-table', assignmentId: e.assignments[0].id, round: 1,
+        }, first.event.revision)), conflict);
+      });
       if (kind === 'local') await t.test('local scores advance only their receipt while a phase change advances the stage', async () => {
         const e = stage();
         e.currentRound = 1;

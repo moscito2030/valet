@@ -60,17 +60,29 @@ export function trackResultWrites(
   return next;
 }
 
+// A receipt from a different table can advance the data revision without
+// invalidating either the stage settings or this table's input/confirmation.
+export function checkClubTableVersion(command: Mutation, stage: number, tables: Record<string, number>) {
+  const table = command.action === 'club-complete-table' || command.action === 'club-config'
+    ? command.assignmentId : undefined;
+  if (table && Math.max(stage, tables[table] ?? 0) > command.revision)
+    throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
+  return table;
+}
+
 export function commitDocumentMutation(
   stored: StoredEvent,
   command: InteractiveMutation,
   writes?: ResultWrites,
   durableRequests = false,
+  versions?: { stage: number; tables: Record<string, number> },
 ): { stored: StoredEvent; writes: ResultWrites } {
   const known = seedResultWrites(stored.event, writes);
   if (stored.requests.includes(command.requestId)) return { stored, writes: known };
   const cells = cellsForCommand(stored.event, command);
-  if (cells) {
-    const stale = cells.some((key) => {
+  const table = versions && checkClubTableVersion(command, versions.stage, versions.tables);
+  if (cells || table) {
+    const stale = cells?.some((key) => {
       const writtenAt = known[key] ?? (stored.event.results[key] ? stored.event.revision : 0);
       return writtenAt > command.revision;
     });

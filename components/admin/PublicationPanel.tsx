@@ -284,6 +284,7 @@ export function PublicationPanel({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (busy) return;
             setBusy(true);
             setError('');
             try {

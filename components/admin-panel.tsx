@@ -74,8 +74,6 @@ export function AdminPanel({
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
   const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
-  const reviewPublication = useReviewPublication(eventId);
-  const reviewDialog = useReviewPublicationDialog(event, busy, save);
   const load = useCallback(async (signal?: AbortSignal) => {
     const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache', signal });
     if (!signal?.aborted) setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
@@ -103,6 +101,9 @@ export function AdminPanel({
   const stageRevision = event?.stageRevision ?? revision;
   const pendingStage = required && event && !coversSnapshot(event, required) ? required : null;
   const stageRefresh = usePendingSnapshot(load, pendingStage);
+  const disabled = busy || !!pendingStage;
+  const reviewPublication = useReviewPublication(eventId, !!pendingStage);
+  const reviewDialog = useReviewPublicationDialog(event, disabled, save);
   const canDirect = event?.canDirect;
   const status = event?.status;
   const [correctionAttempt, setCorrectionAttempt] = useState(0);
@@ -132,11 +133,13 @@ export function AdminPanel({
         if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
-        if (next.stageRevision !== stageRevision) {
-          // Remember the update before fetching. Never mix a different schedule's scores into this snapshot.
-          setRequired(current => current && current.revision >= next.revision ? current :
-            { stageRevision: next.stageRevision, revision: next.revision });
-        }
+        // While waiting for a full snapshot, follow even a return to the
+        // original local tag (A → B → A). A delayed B must not unlock writes.
+        setRequired(current => {
+          if (current && current.revision >= next.revision) return current;
+          if (next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
+          return { stageRevision: next.stageRevision, revision: next.revision };
+        });
         seenRevision = next.revision;
       } catch (e) {
         if (!signal.aborted) setError((e as Error).message);
@@ -221,7 +224,7 @@ export function AdminPanel({
     }
   }
   async function save(payload: Record<string, unknown>, sourceRevision = event?.revision) {
-    if (!event) return;
+    if (!event || disabled) return;
     setBusy(true);
     setError('');
     let updated: SaveResponse | undefined;
@@ -307,7 +310,7 @@ export function AdminPanel({
       </div>
       <div className="admin-content">
         {reviewPublication.dialog}
-        {reviewDialog.dialog}
+        {!pendingStage && reviewDialog.dialog}
         {error && (
           <div className="alert error" role="alert">
             {error}
@@ -332,7 +335,7 @@ export function AdminPanel({
               onReviewChange={setReviewId}
               save={save}
               reload={load}
-              disabled={busy}
+              disabled={disabled}
               onOpenReviewPublication={reviewDialog.open}
               onBusyChange={setBusy}
               onPublished={() => onSaved()}
@@ -348,7 +351,7 @@ export function AdminPanel({
           <ScorePanel
             assignment={assignment}
             board={board}
-            busy={busy}
+            busy={disabled}
             correctionPending={correctionPending}
             refreshingStage={!!pendingStage}
             retryCorrection={!pendingStage && correctionTimedOut ? () => setCorrectionAttempt(n => n + 1) : undefined}
@@ -371,7 +374,7 @@ export function AdminPanel({
         )}
         {section === 'import' && event.canDirect && (
           <ImportPanel
-            busy={busy}
+            busy={disabled}
             event={event}
             importReason={importReason}
             importType={importType}
@@ -388,7 +391,7 @@ export function AdminPanel({
         {(section === 'publish' || (section === 'import' && event.canDirect)) && (
           <PublicationPanel
             section={section === 'publish' ? 'information' : 'boards'}
-            busy={busy}
+            busy={disabled}
             deleteName={deleteName}
             event={event}
             eventId={eventId}
@@ -399,8 +402,8 @@ export function AdminPanel({
             setError={setError}
           />
         )}
-        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={event as BridgeEvent} busy={busy} save={save} />}
-        {section === 'penalty' && <PenaltyPanel busy={busy} event={event} save={save} />}
+        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={event as BridgeEvent} busy={disabled} save={save} />}
+        {section === 'penalty' && <PenaltyPanel busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>
     </section>

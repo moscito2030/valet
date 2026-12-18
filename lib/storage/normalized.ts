@@ -21,7 +21,7 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
 import { applyMutation } from '../mutations/apply';
-import { canonical, seedResultWrites } from './cell-write';
+import { canonical, checkClubTableVersion, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
 import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
@@ -245,6 +245,7 @@ export function createNormalizedRepository(query: Sql) {
       const stored = materializeStoredPublication(loaded.stored);
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
+      checkClubTableVersion(command, loaded.stageVersion, loaded.assignmentVersions);
       const cap = captureSql();
       const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true, command.revision);
       try {

@@ -68,7 +68,7 @@ export function ClubAdmin({
   const [forceRound, setForceRound] = useState<number | null>(null);
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
-  const reviewPublication = useReviewPublication(event.id);
+  const reviewPublication = useReviewPublication(event.id, !!stageRefresh);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -106,6 +106,7 @@ export function ClubAdmin({
   }
 
   async function act(body: Record<string, unknown>) {
+    if (busy) return;
     setBusy(true);
     onBusyChange?.(true);
     setError('');
@@ -180,10 +181,11 @@ export function ClubAdmin({
     );
   return (
     <div className="club-admin">
-      {!reviewAssignment && stageRefresh}
+      {!reviewAssignment && !showTables && !settingsOpen && forceRound === null && stageRefresh}
       {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
+          key={stageRefresh ? 'refreshing' : 'ready'}
           busy={busy}
           event={event}
           save={save}
@@ -223,8 +225,9 @@ export function ClubAdmin({
       {forceRound !== null && (
         <Modal
           title={`第 ${roundLabel(event, forceRound)} 圈 · 強制結算`}
-          onClose={() => !busy && setForceRound(null)}
+          onClose={() => !working && setForceRound(null)}
         >
+          {stageRefresh}
           {error && (
             <p className="alert error" role="alert">
               {error}
@@ -268,7 +271,7 @@ export function ClubAdmin({
             <button
               type="button"
               className="button subtle"
-              disabled={busy}
+              disabled={working}
               onClick={() => setForceRound(null)}
             >
               返回
@@ -344,6 +347,7 @@ export function ClubAdmin({
               title={`第 ${roundLabel(event, round)} 圈 · ${pending.length ? '待處理 ' + pending.length + ' 桌' : '桌次成績'}`}
               onClose={() => setShowTables(false)}
             >
+              {!reviewAssignment && stageRefresh}
               {error && (
                 <p className="alert error" role="alert">
                   {error}
@@ -504,6 +508,7 @@ export function ClubAdmin({
         </button>}
         {settingsOpen && (
           <Modal title="收分詳細設定" onClose={() => setSettingsOpen(false)}>
+            {stageRefresh}
             {error && (
               <p className="alert error" role="alert">
                 {error}
