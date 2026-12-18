@@ -315,7 +315,7 @@ async function withReviewAdmin(
   }) => Promise<void>,
   fixedStageRevision?: number,
 ) {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' });
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
   const { window } = dom;
   const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -329,9 +329,10 @@ async function withReviewAdmin(
   const writes: Record<string, unknown>[] = [];
   const eventId = s.state.event.id;
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
-    if (url === `/api/admin/club/${eventId}/status`) {
+    const target = new URL(url, window.location.origin);
+    if (target.pathname === `/api/admin/club/${eventId}/status`) {
       assert.equal(canDirect, true);
-      const status = localClubStatus(s.state.event);
+      const status = localClubStatus(s.state.event, target.searchParams.get('correction'));
       status.stageRevision = fixedStageRevision ?? status.revision;
       return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })

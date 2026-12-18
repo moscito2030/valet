@@ -11,12 +11,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
     const { id } = await params;
     const validator = request.headers.get('if-none-match');
+    const correctionId = new URL(request.url).searchParams.get('correction');
     const sql = normalizedSql();
-    if (sql) return await readClubStatus(sql, id, validator);
+    if (sql) return await readClubStatus(sql, id, validator, correctionId);
     const { event } = await getEvent(id);
     const headers = { ETag: `"${event.revision}"`, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
     if (headers.ETag === validator) return new Response(null, { status: 304, headers });
-    return Response.json(localClubStatus(event), { headers });
+    return Response.json(localClubStatus(event, correctionId), { headers });
   } catch (error) {
     return errorResponse(error);
   }

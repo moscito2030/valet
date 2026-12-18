@@ -102,16 +102,17 @@ test('opening lead excludes Pass, cancellation, legacy average and adjusted scor
   }
 });
 
-test('admin polling refreshes the director lead list on table-only revisions when deals are available', async (t) => {
+test('admin polling updates lead issues from status alone and refreshes stale reviews on demand', async (t) => {
   const { event, board, result, key } = fixture();
   const incomplete = { ...board, deal: { ...board.deal, E: [] } };
   event.boards = [incomplete];
   let stageRevision = event.revision;
   let canDirect = true;
+  let changeReceipt = (_status: ReturnType<typeof localClubStatus>) => {};
   const adminUrl = `/api/admin/events/${event.id}`;
   const statusUrl = `/api/admin/club/${event.id}/status`;
   const requests: string[] = [];
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://127.0.0.1:3244' });
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://127.0.0.1:3244' });
   const { window } = dom;
   const globals = { window, document: window.document, location: window.location, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
@@ -124,6 +125,7 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     requests.push(url);
     if (url === statusUrl) {
       const status = { ...localClubStatus(event), stageRevision };
+      changeReceipt(status);
       return new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })
         : Response.json(status);
@@ -137,6 +139,11 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     key: String(canDirect), eventId: event.id, onSaved() {}, async onDeleted() {},
   })));
   const poll = () => act(async () => { t.mock.timers.tick(10_000); });
+  const visibility = (hidden: boolean) => act(async () => {
+    Object.defineProperty(window.document, 'hidden', { configurable: true, value: hidden });
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+  });
+  const close = () => act(async () => container.querySelector<HTMLButtonElement>('dialog[open] [aria-label="關閉"]')!.click());
   const button = () => container.querySelector<HTMLButtonElement>('table[aria-label="首引不符"] tbody button');
   const noDealNote = '尚未上傳牌型，無法比對首引。';
   const noMismatchNote = '沒有首引不符的成績';
@@ -150,6 +157,16 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     assert.ok(!footnotes().includes(noMismatchNote));
 
     requests.length = 0;
+    await t.test('hidden tabs pause and resume immediately with a single timer', async () => {
+      await visibility(true);
+      await poll();
+      assert.deepEqual(requests, []);
+      await visibility(false);
+      assert.deepEqual(requests, [statusUrl]);
+      await poll();
+      assert.deepEqual(requests, [statusUrl, statusUrl]);
+      requests.length = 0;
+    });
     event.results[key] = { ...result, declarer: 'W', lead: 'ST' };
     event.revision++;
     await poll();
@@ -159,6 +176,7 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     event.boards = [board, { ...incomplete, number: board.number + 1 }];
     stageRevision = ++event.revision;
     await poll();
+    assert.deepEqual(requests, [statusUrl, statusUrl, adminUrl]);
     assert.ok(footnotes().includes(noMismatchNote));
     assert.ok(!footnotes().includes(noDealNote));
 
@@ -166,7 +184,7 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     event.results[key] = { ...result, lead: '10S' };
     event.revision++;
     await poll();
-    assert.deepEqual(requests, [statusUrl, adminUrl]);
+    assert.deepEqual(requests, [statusUrl]);
     const trigger = button();
     assert.ok(trigger);
     assert.equal(trigger.getAttribute('aria-label'), '第 1 圈 · 第 1 桌 · 第 1 副成績核對');
@@ -174,18 +192,43 @@ test('admin polling refreshes the director lead list on table-only revisions whe
       '1', '第 1 桌', '1', '1NT 北 =', '♠︎♤10', '東',
     ]);
     assert.ok(footnotes().some(note => note?.includes('未上傳牌型不比對')));
-    await act(async () => trigger.click());
+    await act(async () => { trigger.click(); trigger.click(); });
+    assert.deepEqual(requests, [statusUrl, adminUrl]);
     const dialog = container.querySelector('dialog[open]')!;
     assert.match(dialog.textContent!, /第 1 圈 · 第 1 桌 成績核對.*第 1 副.*首引：10S/);
 
+    await close();
+    requests.length = 0;
     event.results[key].lead = 'Ｓ１';
     event.revision++;
     await poll();
     assert.deepEqual([...button()!.closest('tr')!.cells].slice(-2).map(cell => cell.textContent), [
       'Ｓ１（無法比對）', '東',
     ]);
-    assert.match(dialog.textContent!, /首引：Ｓ１（無法比對）/);
-    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
+    assert.deepEqual(requests, [statusUrl]);
+    await act(async () => button()!.click());
+    assert.match(container.querySelector('dialog[open]')!.textContent!, /首引：Ｓ１（無法比對）/);
+    await close();
+
+    for (const scenario of ['unchanged', 'boards', 'confirmed', 'accepted', 'missing'] as const) {
+      await t.test(`review with ${scenario} receipt and newer global revision`, async () => {
+        changeReceipt = status => {
+          const id = result.assignmentId;
+          const table = status.assignments[id];
+          table.version = 0;
+          if (scenario === 'missing') delete status.assignments[id];
+          if (scenario === 'boards') table.boards = [];
+          if (scenario === 'confirmed' || scenario === 'accepted') table[scenario] = true;
+        };
+        requests.length = 0;
+        event.revision++;
+        await poll();
+        await act(async () => button()!.click());
+        assert.deepEqual(requests, scenario === 'unchanged' ? [statusUrl] : [statusUrl, adminUrl]);
+        await close();
+      });
+    }
+    changeReceipt = () => {};
 
     event.results[key] = { ...result, declarer: 'W', lead: 'ST' };
     event.revision++;
@@ -201,6 +244,8 @@ test('admin polling refreshes the director lead list on table-only revisions whe
     await render();
     requests.length = 0;
     event.revision++;
+    await visibility(true);
+    await visibility(false);
     await poll();
     assert.deepEqual(requests, []);
     assert.ok(!footnotes().includes(noDealNote));

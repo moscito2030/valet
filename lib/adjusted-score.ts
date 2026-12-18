@@ -25,7 +25,7 @@ export function neubergMatchpoints(mp: number, playedTables: number, targetTable
   return ((mp + 1) * targetTables) / playedTables - 1;
 }
 
-export function adjustedLabel(result?: Result) {
+export function adjustedLabel(result?: Pick<Result, 'status' | 'adjusted'>) {
   const award = result?.status === 'adjusted' && result.adjusted;
   return award ? `調整分 NS ${award.ns} / EW ${award.ew}` : undefined;
 }

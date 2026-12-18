@@ -1,10 +1,10 @@
 'use client';
 import { displayedBoardNumber } from '@/lib/board-navigation';
-import { hasLeadComparisonDeal, openingLeadMismatches } from '@/lib/lead-mismatches';
+import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -13,7 +13,7 @@ import { resultKey, type Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
 import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
-import { clubRoles, clubAccepted } from '@/lib/club-confirmation';
+import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 
@@ -36,11 +36,13 @@ export function ClubAdmin({
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
+  const loadingReview = useRef(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
   const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
-  const entered = enteredBoardCounts(event);
+  const snapshotCounts = enteredBoardCounts(event);
+  const entered = { ...snapshotCounts };
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
   const hasBoard = (a: Assignment, b: number) =>
     live?.assignments[a.id]?.boards.includes(b) ?? !!event.results[`${a.id}:${b}`];
@@ -66,9 +68,10 @@ export function ClubAdmin({
   const devices = tableDevices(event);
   const { assignments: schedule, boards, canDirect, results } = event;
   const hasLeadDeals = !!canDirect && boards.some(({ deal }) => hasLeadComparisonDeal(deal));
+  const byId = useMemo(() => new Map(schedule.map(a => [a.id, a])), [schedule]);
   const leadMismatches = useMemo(
-    () => hasLeadDeals ? openingLeadMismatches({ assignments: schedule, boards, results }) : [],
-    [hasLeadDeals, schedule, boards, results],
+    () => hasLeadDeals ? live?.leadMismatches ?? compactLeadMismatches({ assignments: schedule, boards, results }) : [],
+    [hasLeadDeals, live, schedule, boards, results],
   );
   const emptyLeadList = canDirect && (
     <p className="footnote">{hasLeadDeals ? '沒有首引不符的成績' : '尚未上傳牌型，無法比對首引。'}</p>
@@ -78,12 +81,23 @@ export function ClubAdmin({
   }, []);
 
   async function openReview(assignmentId: string) {
-    if (live && live.assignments[assignmentId]?.version > event.revision) {
+    const assignment = byId.get(assignmentId);
+    if (!assignment || loadingReview.current) return;
+    const table = live?.assignments[assignmentId];
+    // Finalized rounds can still have lead issues, but have no live receipt.
+    if (live && (!table || table.version > event.revision ||
+      table.boards.length !== (snapshotCounts[assignmentId] ?? 0) ||
+      assignment.boards.some(b => table.boards.includes(b) !== !!results[resultKey(assignmentId, b)]) ||
+      table.confirmed !== !!event.club?.confirmations[clubConfirmationKey(event, assignment)] ||
+      table.accepted !== clubAccepted(event, assignment))) {
+      loadingReview.current = true;
       try {
         await reload();
       } catch (e) {
         setError((e as Error).message);
         return;
+      } finally {
+        loadingReview.current = false;
       }
     }
     setReviewId(assignmentId);
@@ -433,7 +447,9 @@ export function ClubAdmin({
                 </tr>
               </thead>
               <tbody>
-                {leadMismatches.map(({ assignment, result, lead, leader, kind }) => {
+                {leadMismatches.map(({ assignmentId, result, lead, leader, kind }) => {
+                  const assignment = byId.get(assignmentId);
+                  if (!assignment) return null;
                   const round = roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);

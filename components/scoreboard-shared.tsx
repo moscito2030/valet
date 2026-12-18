@@ -53,12 +53,12 @@ export function number(n: number | null, places = 2) {
 export function signed(n: number) {
   return n > 0 ? `+${n}` : String(n);
 }
-export function displayContract(r: ResultInput) {
+export function displayContract(r: Pick<ResultInput, 'level' | 'strain' | 'doubled'>) {
   return r.level === 0
     ? 'PASS'
     : `${r.level}${suitSymbols[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''}`;
 }
-export function resultText(r: ResultInput) {
+export function resultText(r: Pick<ResultInput, 'level' | 'tricks'>) {
   const delta = r.tricks - r.level - 6;
   return r.level === 0 ? '—' : delta === 0 ? '=' : signed(delta);
 }
@@ -86,7 +86,10 @@ export function download(name: string, text: string, type = 'text/plain') {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export function Contract({ result }: { result?: Result }) {
+type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'status' | 'adjusted'> & {
+  split?: Result['split'] | boolean;
+};
+export function Contract({ result }: { result?: Result | ContractResult }) {
   const adjustment = adjustedLabel(result);
   if (adjustment) return <span>{adjustment}</span>;
   if (result?.status === 'average') return <span className="cancelled-contract">取消</span>;

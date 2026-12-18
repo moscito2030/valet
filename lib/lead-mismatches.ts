@@ -57,3 +57,13 @@ export function openingLeadMismatches({ assignments, results, boards }: LeadComp
     a.result.board - b.result.board,
   );
 }
+
+export function compactLeadMismatches(event: LeadComparison) {
+  return openingLeadMismatches(event).map(({ assignment, result, kind, lead, leader }) => {
+    const { board, level, strain, doubled, declarer, tricks, split } = result;
+    return {
+      assignmentId: assignment.id, kind, lead, leader,
+      result: { board, level, strain, doubled, declarer, tricks, split: !!split },
+    };
+  });
+}

@@ -2,7 +2,6 @@
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
-import { hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import type { BridgeEvent } from '@/lib/model';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
@@ -98,29 +97,29 @@ export function AdminPanel({
   const revision = event?.revision;
   const stageRevision = event?.stageRevision ?? revision;
   const canDirect = event?.canDirect;
-  const hasLeadDeals = !!event?.canDirect && event.boards.some(({ deal }) => hasLeadComparisonDeal(deal));
   const status = event?.status;
+  const correctionId = section === 'score' ? assignment : '';
   useEffect(() => {
     if (!canDirect || revision === undefined || status === 'finished') return;
-    const controller = new AbortController();
+    let controller = new AbortController();
     let seenRevision = revision;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      if (document.hidden) return;
       const { signal } = controller;
       try {
-        const response = await fetch(`/api/admin/club/${eventId}/status`, {
+        const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}` : '';
+        const response = await fetch(`/api/admin/club/${eventId}/status${query}`, {
           headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
         });
         if (response.status === 304) return;
         if (!response.ok) throw new Error((await response.json()).error);
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
-        if (next.stageRevision === stageRevision && section === 'club') {
+        if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
           setClubStatus(next);
         }
-        // Settlement changes the stage revision. A table can edit its opening lead
-        // without changing the stage revision or receipt counts.
-        if (next.stageRevision !== stageRevision || hasLeadDeals) {
+        if (next.stageRevision !== stageRevision) {
           await load(signal);
         }
         seenRevision = next.revision;
@@ -130,12 +129,31 @@ export function AdminPanel({
         if (!signal.aborted) timer = setTimeout(poll, 10000);
       }
     }
-    timer = setTimeout(poll, 10000);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [canDirect, eventId, hasLeadDeals, load, revision, section, stageRevision, status]);
+    function stop() {
+      clearTimeout(timer);
+      controller.abort();
+    }
+    function visibilityChanged() {
+      stop();
+      if (!document.hidden) {
+        controller = new AbortController();
+        void poll();
+      }
+    }
+    if (!document.hidden) timer = setTimeout(poll, 10000);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      stop();
+    };
+  }, [canDirect, correctionId, eventId, load, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
   const draftKey = `${eventId}:${selectedKey}`;
-  const selectedResult = event?.results[selectedKey];
+  // Only the selected table is current. Keep the full snapshot's validator for other tables.
+  const correction = event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
+    clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
+    ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
+  const selectedResult = (correction ?? event)?.results[selectedKey];
   const fingerprint = useMemo(() => canonical(selectedResult), [selectedResult]);
   const selectionChanged = draft.key !== draftKey;
   const resetReady = correctionReset?.key === draftKey && revision !== undefined && revision >= correctionReset.revision;
@@ -179,7 +197,7 @@ export function AdminPanel({
     try {
       const body = {
         ...payload,
-        revision: event.revision,
+        revision: correction?.revision ?? event.revision,
         requestId: crypto.randomUUID(),
         reason: payload.reason ?? draft.reason,
       };
@@ -226,7 +244,7 @@ export function AdminPanel({
     <section className="panel admin-panel">
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {event.revision}</span>
+        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[
@@ -299,7 +317,7 @@ export function AdminPanel({
             busy={busy}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
-            event={event}
+            event={correction ? { ...event, results: correction.results } : event}
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}
