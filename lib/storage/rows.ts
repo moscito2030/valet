@@ -59,6 +59,12 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
   const clientRevision = command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id);
+  // A separate statement sees commits made while waiting for the advisory lock.
+  if (command)
+    sql`SELECT greatest(revision,
+      (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
+      (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS previous_version
+      FROM bridge_stages WHERE id = ${event.id}`;
   if (!prior) {
     sql`INSERT INTO bridge_stages (id, revision, competition_id, settings, projection, updated_at)
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;

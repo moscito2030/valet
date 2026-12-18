@@ -22,6 +22,8 @@ export type ClubStatus = {
   status: BridgeEvent['status'];
   currentRound: number;
   finalized: number[];
+  // Complete sparse map across all rounds. Omission means no overrides.
+  inputOverrides?: Record<string, string>;
   correction?: { assignmentId: string; results: BridgeEvent['results'] };
   leadMismatches: ReturnType<typeof compactLeadMismatches>;
   assignments: Record<string, {
@@ -34,11 +36,11 @@ export type ClubStatus = {
 
 export function localClubStatus(
   event: BridgeEvent, correctionId: string | null = null, reviewId: string | null = null,
-  stageRevision = event.revision,
+  stageRevision = event.revision, tableVersions: Record<string, number> = {},
 ): ClubStatus {
   const currentRound = event.currentRound ?? 0, finalized = event.club?.finalized ?? [];
   // Local score writes record the changed cells, including deletions.
-  const versions = new Map<string, number>();
+  const versions = new Map(Object.entries(tableVersions));
   for (const entry of event.audit) {
     for (const change of entry.changes ?? []) {
       const id = (change.after ?? change.before)?.assignmentId;
@@ -47,6 +49,7 @@ export function localClubStatus(
   }
   return {
     revision: event.revision, stageRevision, status: event.status, currentRound, finalized,
+    ...(Object.keys(event.club?.inputOverrides ?? {}).length && { inputOverrides: event.club?.inputOverrides }),
     leadMismatches: compactLeadMismatches(event),
     ...(correctionId && { correction: { assignmentId: correctionId,
       results: normalizeResults(Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.assignmentId === correctionId))) } }),
@@ -93,7 +96,9 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
         jsonb_build_object('correction', jsonb_build_object('assignmentId', ${correctionId}::text,
           'results', coalesce((SELECT jsonb_object_agg(r.assignment_id || ':' || r.board, r.document)
             FROM bridge_results r WHERE r.event_id = head.id AND r.assignment_id = ${correctionId}), '{}'::jsonb)))
-        END || jsonb_build_object('comparison', jsonb_build_object(
+        END || coalesce((SELECT jsonb_build_object('inputOverrides', jsonb_object_agg(assignment_id, input_pair))
+          FROM bridge_assignments WHERE event_id = head.id AND input_pair IS NOT NULL
+          HAVING count(*) > 0), '{}'::jsonb) || jsonb_build_object('comparison', jsonb_build_object(
         'assignments', coalesce((SELECT jsonb_agg(a.document ORDER BY a.ordinal)
           FROM bridge_assignments a WHERE a.event_id = head.id
             AND a.assignment_id IN (SELECT assignment_id FROM leads)), '[]'::jsonb),

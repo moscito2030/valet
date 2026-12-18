@@ -15,7 +15,7 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismatches';
 import { mutationSchema, resultKey, type Assignment, type Mutation } from '../lib/model';
-import { createNormalizedRepository, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
+import { createNormalizedRepository, mutationResponse, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
 import { mergeEventProgress } from '../lib/round-progress';
 import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
@@ -95,6 +95,39 @@ test('per-table storage', async t => {
   await t.test('tablet guard checks both observed versions without changing the stage', () => {
     assert.match(batches[0][1], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
     assert.doesNotMatch(batches[0].join(' '), /UPDATE bridge_stages|FOR UPDATE/);
+  });
+  await t.test('PATCH includes a second table committed between load and lock', async () => {
+    const stage = fixture();
+    const { event: before } = await repo.insertEvent(stage);
+    const [first, second] = before.assignments.filter(row => row.round === 1);
+    const score = (row: Assignment, tricks: number, revision = before.revision) => mutationSchema.parse({
+      action: 'results', requestId: randomUUID(), revision, results: [{ ...play(row).result, tricks }],
+    });
+    let interleaved = false;
+    const delayed: Sql = (strings, ...values) => sql(strings, ...values);
+    delayed.transaction = async queries => {
+      if (!interleaved && queries[0].text.includes('pg_advisory_xact_lock')) {
+        interleaved = true;
+        await repo.mutateEvent(stage.id, score(second, 8));
+      }
+      return sql.transaction!(queries);
+    };
+    const competition = (await repo.getEvent(stage.id)).event.competition;
+    const saved = await createNormalizedRepository(delayed).mutateEvent(stage.id, score(first, 7));
+    assert.ok(interleaved);
+    const patch = await mutationResponse(saved, true, competition).json();
+    const fresh = await (await readAdmin(sql, stage.id, null, true)).json();
+    assert.equal(patch.revision, fresh.revision);
+    assert.deepEqual(patch.results, fresh.results);
+    assert.deepEqual(patch.projection, fresh.projection);
+    const key = resultKey(second.id, second.boards[0]);
+    assert.equal(patch.results[key].tricks, 8);
+    assert.equal(patch.results[resultKey(first.id, first.boards[0])].tricks, 7);
+    const correction = (tag: number) => readClubStatus(sql, stage.id, `"${tag}"`, second.id);
+    assert.equal((await correction(patch.revision)).status, 304);
+    assert.equal((await (await correction(before.revision)).json()).correction.results[key].tricks, 8);
+    await assert.rejects(repo.mutateEvent(stage.id, score(second, 9)), { status: 409 });
+    assert.equal((await repo.getEvent(stage.id)).event.results[key].tricks, 8);
   });
   await t.test('director and tablet on different assignments both succeed', async () => {
     const before = (await repo.getEvent(id)).event;

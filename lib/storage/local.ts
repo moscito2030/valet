@@ -1,3 +1,4 @@
+import { localClubStatus } from './club-status';
 import { clubConfirmationKey } from '../club-confirmation';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
@@ -24,6 +25,7 @@ import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
 import { BridgeEvent, InteractiveMutation, resultKey, StoredEvent } from '../model';
 import { commitDocumentMutation, isAdjustedScoreWrite, type ResultWrites } from './cell-write';
+import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
@@ -58,7 +60,9 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: NonNul
   return { ...versions, tables };
 }
 
-export function createLocalRepository(directory: string): EventRepository {
+export function createLocalRepository(directory: string): EventRepository & {
+  readClubStatus(id: string, validator: string | null, correctionId?: string | null, reviewId?: string | null): Promise<Response>;
+} {
   const file = path.join(directory, 'events.json');
   let queue = Promise.resolve();
   async function localLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -93,8 +97,8 @@ export function createLocalRepository(directory: string): EventRepository {
     void resultWrites;
     return materializeStoredPublication(rest);
   }
-  async function getRawEvent(id: string): Promise<StoredEvent> {
-    const e = (await listEvents()).find((x) => x.event.id === id);
+  async function getRawEvent(id: string): Promise<LocalEvent> {
+    const e = (await localRead()).filter(isStage).find((x) => x.event.id === id);
     if (!e) throw new DomainError('找不到賽事', 404);
     return e;
   }
@@ -105,7 +109,7 @@ export function createLocalRepository(directory: string): EventRepository {
     return (await listEvents()).map(eventIndex);
   }
   async function getEvent(id: string): Promise<StoredEvent> {
-    const stored = await getRawEvent(id);
+    const stored = present(await getRawEvent(id));
     const root = await getCompetition(stageCompetitionId(stored.event));
     return Object.assign(hydrateEvent(stored, root.competition), { stageRevision: localStageRevision(stored.event) });
   }
@@ -249,6 +253,17 @@ export function createLocalRepository(directory: string): EventRepository {
   return {
     listEvents,
     listEventIndex,
+    async readClubStatus(id, validator, correctionId = null, reviewId = null) {
+      const raw = await getRawEvent(id);
+      const headers = { ETag: `"${raw.event.revision}"`, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
+      if (headers.ETag === validator) return new Response(null, { status: 304, headers });
+      const { event } = present(raw);
+      const status = localClubStatus(
+        { ...event, results: normalizeResults(event.results) }, correctionId, reviewId,
+        localStageRevision(event), raw.writeVersions?.tables,
+      );
+      return Response.json(status, { headers });
+    },
     getEvent,
     deleteEvent,
     deleteCompetitions,

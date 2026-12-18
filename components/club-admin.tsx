@@ -4,7 +4,7 @@ import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatc
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -49,6 +49,9 @@ export function ClubAdmin({
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
   const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
+  const roleSource = live && event.club ? { club: { ...event.club, inputOverrides: live.inputOverrides } } : event;
+  const roleRevision = live?.revision ?? event.revision;
+  const editingInput = useRef<{ id: string; revision: number } | null>(null);
   const snapshotCounts = enteredBoardCounts(event);
   const entered = { ...snapshotCounts };
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
@@ -105,17 +108,15 @@ export function ClubAdmin({
       table.accepted !== clubAccepted(event, assignment));
   }
 
-  async function act(body: Record<string, unknown>) {
+  async function act(body: Record<string, unknown>, sourceRevision = event.revision) {
     if (busy) return;
     setBusy(true);
     onBusyChange?.(true);
     setError('');
     setNotice('');
     try {
-      // Only settlement and confirmation use the polled receipts. Settings
-      // (especially inputOverrides) and device links come from the snapshot.
       const progressAction = body.action === 'finalize' || body.action === 'complete-table';
-      const revision = progressAction && live ? live.revision : event.revision;
+      const revision = progressAction && live ? live.revision : sourceRevision;
       let published = false;
       const result = await reviewPublication.request(
         event.canDirect === true && event.status === 'live',
@@ -362,7 +363,7 @@ export function ClubAdmin({
                 {(pending.length ? pending : assignments).map((a) => {
                   const accepted = isAccepted(a);
                   const received = entered[a.id] ?? 0;
-                  const roles = clubRoles(event, a);
+                  const roles = clubRoles(roleSource, a);
                   return (
                     <div key={a.id} className="club-progress-row">
                       <button
@@ -700,27 +701,35 @@ export function ClubAdmin({
             {event.assignments
               .filter((a) => a.round === settingsRound)
               .map((a) => {
-                const roles = clubRoles(event, a);
+                const roles = clubRoles(roleSource, a);
+                const beginEdit = () => { editingInput.current = { id: a.id, revision: roleRevision }; };
                 const label = (pair: string) =>
                   `${pair.toUpperCase()} ${event.participants.find((p) => p.id === pair)?.name ?? ''}`;
                 return (
                   <label key={a.id} className="field">
                     {tableDeviceLabel(event, a)} · 輸入方
                     <select
-                      value={event.club?.inputOverrides?.[a.id] ?? ''}
+                      value={roleSource.club?.inputOverrides?.[a.id] ?? ''}
+                      onPointerDown={beginEdit}
+                      onFocus={beginEdit}
+                      onBlur={() => { editingInput.current = null; }}
                       disabled={
                         busy ||
                         !event.club?.enabled ||
                         event.status === 'finished' ||
                         event.club?.finalized.includes(a.round)
                       }
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        // A native menu can stay open across polls. Keep the revision
+                        // the director saw when starting this edit.
+                        const edit = editingInput.current;
+                        editingInput.current = null;
                         void act({
                           action: 'input-table',
                           assignmentId: a.id,
                           inputPair: e.target.value || null,
-                        })
-                      }
+                        }, edit?.id === a.id ? edit.revision : event.revision);
+                      }}
                     >
                       <option value="">依全局規則</option>
                       <option value={a.ns}>NS · {label(a.ns)}</option>

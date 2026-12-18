@@ -53,6 +53,7 @@ async function harness(
   kind: 'local' | 'normalized',
 ): Promise<{
   repo: EventRepository;
+  status: (id: string, validator?: string | null) => Promise<Response>;
   seedStored: (stored: StoredEvent) => Promise<void>;
   readPublic: (id: string) => Promise<ReturnType<typeof publicSnapshot>>;
   close: () => Promise<void>;
@@ -64,6 +65,7 @@ async function harness(
     const repo = createLocalRepository(directory);
     return {
       repo,
+      status: (id, tag = null) => repo.readClubStatus(id, tag),
       readPublic: async (id) => publicSnapshot((await repo.getEvent(id)).event),
       seedStored: async (stored) => {
         const docs = JSON.parse(await readFile(file, 'utf8'));
@@ -76,6 +78,7 @@ async function harness(
   const db = await createTestDb();
   return {
     repo: createNeonRepository(db.sql),
+    status: (id, tag = null) => readClubStatus(db.sql, id, tag),
     readPublic: async (id) => (await readScoreboard(db.sql, id, null, false)).json(),
     seedStored: async (stored) => {
       await saveStage(db.sql, stored, seedResultWrites(stored.event));
@@ -86,8 +89,45 @@ async function harness(
 
 for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
-    const { repo, seedStored, readPublic, close } = await harness(kind);
+    const { repo, status: pollStatus, seedStored, readPublic, close } = await harness(kind);
     try {
+      await t.test('two directors see input changes and removals without a stage reload', async () => {
+        const e = stage();
+        e.currentRound = 1;
+        e.roundPhase = 'playing';
+        e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
+        await repo.insertEvent(e);
+        const [a, b] = e.assignments.filter(row => row.round === 1);
+        const poll = async () => (await pollStatus(e.id)).json();
+        const before = await poll();
+        const change = (inputPair: string | null, revision: number) => repo.mutateEvent(e.id, command({
+          action: 'club-config', enabled: true, assignmentId: a.id, inputPair,
+        }, revision));
+        await change(a.ew, before.revision);
+        const changed = await poll();
+        assert.deepEqual(changed.inputOverrides, { [a.id]: a.ew });
+        assert.equal(changed.stageRevision, before.stageRevision);
+        assert.equal(changed.assignments[a.id].version, changed.revision);
+        assert.equal(changed.assignments[b.id].version, before.assignments[b.id].version);
+        assert.equal((await pollStatus(e.id, `"${changed.revision}"`)).status, 304);
+        await assert.rejects(change(a.ns, before.revision), conflict);
+        await assert.rejects(repo.mutateEvent(e.id, command({
+          action: 'club-complete-table', assignmentId: a.id, round: 1,
+        }, before.revision)), conflict);
+        await repo.mutateEvent(e.id, command({ action: 'results', results: [{
+          assignmentId: b.id, board: b.boards[0], level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7,
+        }] }, changed.revision));
+        const scored = await poll();
+        assert.equal(scored.stageRevision, before.stageRevision);
+        assert.deepEqual(scored.inputOverrides, changed.inputOverrides);
+        assert.equal(scored.assignments[a.id].version, changed.revision);
+        await change(null, changed.revision);
+        const cleared = await poll();
+        assert.equal(cleared.inputOverrides, undefined);
+        assert.equal(cleared.stageRevision, before.stageRevision);
+        assert.equal(cleared.assignments[a.id].version, cleared.revision);
+        await assert.rejects(change(a.ew, scored.revision), conflict);
+      });
       for (const operation of ['complete-table', 'input-table']) {
         await t.test(operation + ' checks the stage and own table but accepts unrelated scores', async () => {
           const e = stage();

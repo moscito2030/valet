@@ -265,6 +265,12 @@ export function createNormalizedRepository(query: Sql) {
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
+        const previous = batches.find(rows => rows[0]?.previous_version !== undefined)?.[0];
+        if (Number(previous?.previous_version) !== stored.event.revision) {
+          // Another table committed after loadStage. Rebuild the response from
+          // one repeatable-read snapshot without replaying the successful write.
+          return getEvent(id, true, false);
+        }
         next.event.revision = Number(version.data_version);
         next.event.audit.at(-1)!.revision = next.event.revision;
         return Object.assign(next, { stageRevision: Number(version.stage_revision) });

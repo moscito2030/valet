@@ -447,18 +447,23 @@ test('the director can settle the current round using the last tablet confirmati
   }, before);
 });
 
-test('input-table posts the snapshot revision even after polling another director’s override', async t => {
+test('polling updates roles and settings while an open input menu keeps its original revision', async t => {
   const s = setup();
   s.start(1);
   const snapshot = s.state.event.revision;
   const [a] = s.state.event.assignments;
   await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
     await click('圈次與裝置收分');
+    await click('待處理 2');
     await click('收分詳細設定');
     const select = [...container.querySelectorAll('select')].find(el => el.options[0]?.text === '依全局規則')!;
+    select.focus();
+    const roles = () => container.querySelector('.club-progress-details span:last-child')?.textContent;
     s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
     await poll();
-    assert.equal(select.value, '');
+    assert.equal(select.value, a.ew);
+    assert.equal(roles(), `輸入 ${a.ew.toUpperCase()} / 確認 ${a.ns.toUpperCase()}`);
+    assert.ok(select.parentElement?.querySelector('small')?.textContent?.startsWith(`輸入：${a.ew.toUpperCase()}`));
     await act(async () => {
       select.value = a.ns;
       select.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -467,6 +472,10 @@ test('input-table posts the snapshot revision even after polling another directo
     assert.equal(writes[0].assignmentId, a.id);
     assert.equal(select.value, a.ew);
     assert.match(container.textContent!, /賽段版本已更新/);
+    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: null });
+    await poll();
+    assert.equal(select.value, '');
+    assert.equal(roles(), `輸入 ${a.ns.toUpperCase()} / 確認 ${a.ew.toUpperCase()}`);
   }, snapshot);
 });
 
