@@ -4,7 +4,7 @@ import { boardRange } from '@/lib/board-groups';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
-import { awardedResult, teamBoardPoints } from '@/lib/scoring';
+import { awardedResult, teamBoardImps } from '@/lib/scoring';
 import { Contract, signed } from './scoreboard-shared';
 import { ArrowLeftRight } from 'lucide-react';
 
@@ -94,7 +94,9 @@ export function InterleavedRound({
                       const cancelled = [x, y].some(
                         (r) => r?.status === 'cancelled' || r?.status === 'average',
                       );
-                      const points = x && y && !cancelled ? teamBoardPoints(x, y, event) : undefined;
+                      const points = event.teamMethod === 'bam'
+                        ? m.bamBoards?.[board]
+                        : x && y && !cancelled ? teamBoardImps(x, y) : undefined;
                       const ownIndex = teamId === m.a ? 0 : 1;
                       const awarded: [number, number] | undefined =
                         points && (x?.status === 'adjusted' || y?.status === 'adjusted')

@@ -4,6 +4,7 @@ import { boardsStillInPlay } from '../../lib/board-in-play';
 import { seedEvents } from '../../lib/domain/demo-events';
 import { parsePbn } from '../../lib/imports';
 import { eventProgress } from '../../lib/round-progress';
+import { publicTag, publicVersion } from '../../lib/public-version';
 import { publicSnapshot } from '../../lib/read-models/public-event';
 
 test('event deep links and the lazy board view remain usable', async ({ page }) => {
@@ -18,10 +19,11 @@ test('event deep links and the lazy board view remain usable', async ({ page }) 
     rounds: event.rounds, boards: event.boards.length,
     received: stored.projection.received, expected: stored.projection.expected,
   }] } }));
-  await page.route(`**/api/events/${event.id}`, route => route.fulfill({
-    headers: { ETag: '"1.1"' }, json: publicSnapshot(event, stored.projection),
+  const tag = publicTag(1, 1);
+  await page.route(`**/api/events/${event.id}/standings/${tag}`, route => route.fulfill({
+    headers: { 'X-Valet-Public-Version': publicVersion }, json: publicSnapshot(event, stored.projection),
   }));
-  await page.route(`**/api/events/${event.id}/progress`, route => route.fulfill({ json: { ...eventProgress(event), snapshotTag: '"1.1"' } }));
+  await page.route(`**/api/events/${event.id}/progress?v=${publicVersion}`, route => route.fulfill({ json: { ...eventProgress(event), snapshotTag: `"${tag}"` } }));
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`/?event=${event.id}&view=standings`);

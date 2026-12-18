@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { KnockoutMatchSummary } from '../components/knockout-match-summary';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -420,4 +423,24 @@ test('new overtime deals import separately after regular scores; scored deals ar
     () => apply(e, { action: 'pbn', pbn: exportPbn({ boards: [{ ...board, number: 1 }] }) }),
     /已收分牌號/,
   );
+});
+
+test('BAM knockout reports leave unpublished scores blank and retain a published zero', () => {
+  const e = fixture(2);
+  e.teamMethod = 'bam';
+  fill(e, 's1m1');
+  for (const board of e.boards) board.publishedContract = true;
+  const scores = () => knockoutReportRows(audienceEvent(e)).slice(1).map(row => row.slice(14, 18));
+  assert.deepEqual(scores(), [['', '', '', ''], ['', '', '', '']]);
+  e.boards[0].publishedVp = true;
+  assert.deepEqual(scores(), [[2, 0, 2, 0], [2, 0, 2, 0]]);
+  const legacy = audienceEvent(e);
+  for (const match of legacy.projection.matches) delete match.bamBoards;
+  assert.deepEqual(knockoutReportRows(legacy).slice(1).map(row => row.slice(14, 18)), scores());
+  const html = renderToStaticMarkup(createElement(KnockoutMatchSummary, { event: legacy,
+    matchId: legacy.projection.matches[0].id }));
+  assert.match(html, /aria-label="2.00"/);
+  assert.match(html, /aria-label="0.00"/);
+  assert.match(exportKnockoutCsv(legacy), /"2","0","2","0"/);
+  assert.match(knockoutPrintHtml(legacy), /<td>2<\/td><td>0<\/td><td>2<\/td><td>0<\/td>/);
 });

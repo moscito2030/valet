@@ -1,3 +1,4 @@
+import { isCurrentSnapshotTag, publicVersion } from '@/lib/public-version';
 import { mergeEventProgress, type eventProgress } from '@/lib/round-progress';
 import type { PublicEvent } from '@/lib/model';
 import { createFinishedEventCache } from '@/lib/finished-event-cache';
@@ -23,26 +24,33 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       const version = entry?.id === id && entry.status === 'finished' && entry.updatedAt
         ? JSON.stringify(entry) : undefined;
       let data: PublicEvent;
+      let cacheable = true;
       try {
         const cached = !force && finishedCache.read(id, version);
         if (cached) data = cached;
         else {
           const url = `/api/events/${encodeURIComponent(id)}`;
           const options = { signal, cache: 'no-cache' as const };
-          const progress = await api<ReturnType<typeof eventProgress> & { snapshotTag: string; autoRefreshDisabled: boolean }>(`${url}/progress`, options);
+          const progress = await api<ReturnType<typeof eventProgress> & { snapshotTag: string; autoRefreshDisabled: boolean }>(`${url}/progress?v=${publicVersion}`, options);
           if (generation === requestGeneration.current) {
             setAutoRefreshDisabled(progress.autoRefreshDisabled);
             if (progress.autoRefreshDisabled) setAutoRefresh(false);
           }
           const tag = progress.snapshotTag;
+          // During a rolling deployment an old worker can answer either request.
+          if (!isCurrentSnapshotTag(tag)) throw new Error('公開成績版本已更新，請重試。');
           let snapshot = held.current?.tag === tag && held.current.event.id === id ? held.current.event : null;
           if (!snapshot) {
             const response = await fetch(`${url}/standings/${tag.slice(1, -1)}`, { signal });
             if (!response.ok) throw Object.assign(new Error((await response.json()).error), { status: response.status });
+            if (response.headers.get('X-Valet-Public-Version') !== publicVersion)
+              throw new Error('公開成績版本已更新，請重試。');
+            // A stale URL can return a different, newer snapshot. Never pin it to the requested tag.
+            cacheable = !response.headers.get('Cache-Control')?.includes('no-store');
             snapshot = await response.json() as PublicEvent;
           }
           data = mergeEventProgress(snapshot, progress);
-          if (generation === requestGeneration.current) held.current = { tag, event: data };
+          if (generation === requestGeneration.current) held.current = cacheable ? { tag, event: data } : null;
         }
       }
       catch (error) {
@@ -51,7 +59,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       }
       if (generation === requestGeneration.current) {
         // A newer response cannot be stored against an older catalog revision.
-        finishedCache.write(data, data.updatedAt === entry?.updatedAt ? version : undefined);
+        finishedCache.write(data, cacheable && data.updatedAt === entry?.updatedAt ? version : undefined);
         setEvent(data);
         setError('');
       }

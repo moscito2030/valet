@@ -2,9 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { seedEvents } from '../lib/domain/demo-events';
 import { privateBoardPreview } from '../lib/read-models/private-board';
-import { audienceEvent } from '../lib/read-models/public-event';
+import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { normalizeResults } from '../lib/result-status';
 import { project } from '../lib/scoring';
+
+test('unmodified demo seeds publish team contracts and VP without changing pair flags', () => {
+  const [team, pairs] = seedEvents();
+  const snapshot = publicSnapshot(team.event);
+  assert.equal(Object.keys(snapshot.results).length, 128);
+  assert.deepEqual(snapshot.results, normalizeResults(team.event.results));
+  const scores = snapshot.projection.standings.map(row => row.score);
+  assert.equal(scores.length, 6);
+  assert.ok(scores.every(Number.isFinite));
+  assert.deepEqual(scores, team.projection.standings.map(row => row.score));
+  assert.ok(pairs.event.boards.every(b => b.published && b.publishedContract === undefined && b.publishedVp === undefined));
+});
 
 test('public snapshot reuse matches a fresh projection for every publication state', () => {
   for (const { event } of seedEvents())
@@ -21,7 +33,7 @@ test('public snapshot reuse matches a fresh projection for every publication sta
       assert.ok(!('audit' in actual));
       assert.ok(!('requests' in actual));
       if (e.kind === 'teams') {
-        // The demo boards are manually public even when their rounds are unsettled.
+        // Contracts are manually public even when their rounds are unsettled.
         assert.deepEqual(actual.results, normalizeResults(e.results));
       } else {
         assert.ok(

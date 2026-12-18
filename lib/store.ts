@@ -15,8 +15,12 @@ export function storageMode() {
   return mode;
 }
 
+let publicClient: { url: string; sql: ReturnType<typeof neonHttp> } | undefined;
 export function normalizedSql() {
-  return storageMode() === 'neon' ? neonHttp(process.env.DATABASE_URL!) : null;
+  if (storageMode() !== 'neon') return null;
+  const url = process.env.DATABASE_URL!;
+  if (publicClient?.url !== url) publicClient = { url, sql: neonHttp(url) };
+  return publicClient.sql;
 }
 
 const local = createLocalRepository(

@@ -32,8 +32,7 @@ export function teamBoardPublication(event: Parameters<typeof boardsStillInPlay>
 
   function isPublic(board: PublicationBoard, item: PublicationItem) {
     const flag = board[boardPublicationFlag[item]];
-    if (timing[item] === 'manual') return (flag ?? board.published) === true;
-    if (lastRoundBoards.has(board.number)) return flag === true;
+    if (requiresFlag(board.number, item)) return flag === true;
     if (timing[item] === 'round') return !(waiting ??= boardsStillInPlay(event)).has(board.number);
     return !(incomparable ??= boardsStillInPlay({ ...event, club: undefined })).has(board.number);
   }

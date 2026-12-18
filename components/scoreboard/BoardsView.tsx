@@ -392,6 +392,9 @@ export function BoardsView({
                       )!;
                       const x = boardResults[resultKey(a.id, selectedBoard.number)],
                         y = boardResults[resultKey(closed.id, selectedBoard.number)];
+                      const points = event.teamMethod === 'bam' && !privatePreview
+                        ? event.projection.matches.find((m) => m.id === a.matchId)?.bamBoards?.[selectedBoard.number]
+                        : x && y ? teamBoardPoints(x, y, event) : undefined;
                       const nsTable = awayPerspective ? closed : a;
                       const contracts = [
                         { table: nsTable, label: '南北', result: awayPerspective ? y : x, side: 'ns' },
@@ -467,12 +470,8 @@ export function BoardsView({
                           <td className="accent mono">
                             {x?.status === 'cancelled' || y?.status === 'cancelled'
                               ? '取消'
-                              : x && y
-                                ? signed(
-                                    x.status === 'average' || y.status === 'average'
-                                      ? 0
-                                      : teamBoardPoints(x, y, event)[awayPerspective ? 1 : 0],
-                                  )
+                              : points
+                                ? signed(points[awayPerspective ? 1 : 0])
                                 : '—'}
                           </td>
                         </tr>

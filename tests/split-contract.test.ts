@@ -193,11 +193,11 @@ test('progress counts agree with played standings for pairs, teams, split and ca
     assert.deepEqual(body.enteredBoards, enteredBoardCounts(event));
     assert.deepEqual(body.receivedByParticipant, Object.fromEntries(project(event).standings.filter(p => p.played).map(p => [p.id, p.played])));
     assert.deepEqual(mergeEventProgress(await snapshot.json(), body).collectionProgress, roundProgress(event));
-    assert.equal(reads.length, 4);
+    assert.equal(reads.length, 2);
     assert.doesNotMatch(reads.join(' ').replace("c.document->>'disableAutoRefresh'", ''), /document|\bsettings\b(?!\s*->)|table_label|table_number|player_names|bridge_(participants|boards|audit|requests)/);
     reads.length = 0;
     await readProgress(sql, event.id, null, false);
-    assert.equal(reads.length, 2);
+    assert.equal(reads.length, 1);
     reads.length = 0;
     assert.equal((await readProgress(sql, event.id, cold.headers.get('etag'), false)).status, 304);
     assert.equal(reads.length, 1);

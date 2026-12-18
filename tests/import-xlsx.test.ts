@@ -694,7 +694,10 @@ test('imports provisional VP and uses played VP after both rooms submit all 12 s
         a.boards.every((board) => !original.event.results[resultKey(a.id, board)]),
       ),
     );
-    const publicView = audienceEvent(original.event, original.projection);
+    const publishScores = (event: typeof original.event) => ({
+      ...event, boards: event.boards.map(board => ({ ...board, publishedVp: true, publishedContract: true })),
+    });
+    const publicView = audienceEvent(publishScores(original.event), original.projection);
     const provisional = publicView.projection.matches.find((match) => match.id === 'r1m1')!;
     assert.deepEqual([provisional.vpA, provisional.vpB, provisional.provisional], [8, 12, true]);
     assert.equal(publicView.projection.received, 60);
@@ -758,8 +761,8 @@ test('imports provisional VP and uses played VP after both rooms submit all 12 s
     assert.deepEqual(saved.event.provisionalVp?.r1m1?.vp, [8, 12]);
     assert.deepEqual(
       [
-        audienceEvent(saved.event).projection.matches.find((match) => match.id === 'r1m1')?.vpA,
-        audienceEvent(saved.event).projection.standings.find((standing) => standing.id === 't1')
+        audienceEvent(publishScores(saved.event)).projection.matches.find((match) => match.id === 'r1m1')?.vpA,
+        audienceEvent(publishScores(saved.event)).projection.standings.find((standing) => standing.id === 't1')
           ?.provisional,
       ],
       [10, undefined],

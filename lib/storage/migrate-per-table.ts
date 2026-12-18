@@ -1,3 +1,4 @@
+import { publicVersion } from '../public-version';
 import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
 import type { Assignment, Board, BridgeEvent, Participant, Result } from '../model';
 import { normalizeResults } from '../result-status';
@@ -71,7 +72,7 @@ export async function migratePerTable(sql: Sql, apply: boolean) {
       cap.sql`UPDATE bridge_stages SET public_version = nextval('bridge_data_version') WHERE id = ${stage.id}`;
       const snapshot = publicSnapshot(materializeBoardPublication(event));
       cap.sql`INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection)
-        SELECT id, 'public', public_version, jsonb_set(${JSON.stringify(snapshot)}::jsonb, '{revision}', to_jsonb(greatest(revision,
+        SELECT id, 'public', public_version, jsonb_set(${JSON.stringify({ ...snapshot, publicVersion })}::jsonb, '{revision}', to_jsonb(greatest(revision,
           (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
           (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)))) FROM bridge_stages s WHERE id = ${stage.id}`;
     }

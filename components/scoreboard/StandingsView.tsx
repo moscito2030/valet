@@ -1,4 +1,5 @@
 import { isImpKnockout } from '@/lib/knockout-status';
+import { displayedTeamScore } from '@/lib/scoring';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { WinAwards } from './WinAwards';
@@ -183,7 +184,7 @@ export function StandingsView({
                       onClick={(e) => positionDetail(e.currentTarget)}
                       aria-label={`查看 ${s.name} 總分明細`}
                     >
-                      <ScoreValue value={s.score} decimals={pairMethod === 'butler' && event.kind === 'pairs' && Number.isInteger(s.score) ? 0 : 2} unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''} />
+                      <ScoreValue value={displayedTeamScore(event, s.id, s.score)} decimals={pairMethod === 'butler' && event.kind === 'pairs' && Number.isInteger(s.score) ? 0 : 2} unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''} />
                     </button>
                     {s.provisional && <small className="muted">（含暫定）</small>}
                     <div id={`standing-${s.id}`} popover="auto" className="player-detail-popover">
@@ -194,13 +195,13 @@ export function StandingsView({
                             ? '累計 MP'
                             : '累計 IMP'}
                         ：
-                        <ScoreValue value={s.secondary} decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2} />
+                        <ScoreValue value={displayedTeamScore(event, s.id, s.secondary)} decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2} />
                       </div>
                       {event.projection.byes
                         ?.filter((b) => b.participantId === s.id)
                         .map((b) => (
                           <div key={b.round}>
-                            第 {b.round} 圈輪空：{number(b.vp)} VP（
+                            第 {b.round} 圈輪空：{number(b.awarded ? b.vp : null)} VP（
                             {b.awarded ? '已計入' : '待收齊'}）
                           </div>
                         ))}

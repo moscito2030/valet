@@ -3,6 +3,9 @@ import { resultKey } from './model';
 import type { Knockout, KnockoutNode, KnockoutSource } from './knockout-schema';
 import { DomainError } from './domain-error';
 import { teamMatchScores } from './scoring';
+export function hasBamTotals(match: Projection['matches'][number] | undefined) {
+  return match?.bamA != null && match.bamB != null;
+}
 export const knockoutMatchId = (id: string, round: number) => `ko-${id}-r${round}`;
 export function knockoutLegs(event: Pick<BridgeEvent, 'knockout'>, node: KnockoutNode) {
   return [
@@ -140,7 +143,8 @@ export function knockoutScore(
   // offender's net by -1 and the opponent's net by +1, not half an IMP.
   const delta = (adjustment?.a ?? 0) - (adjustment?.b ?? 0);
   const a = Number((rawA + delta).toFixed(2)), b = Number((rawB - delta).toFixed(2));
-  return { a, b, rawA, rawB, complete, tied: Math.abs(a - b) < 1e-8 };
+  const hasScore = event.teamMethod !== 'bam' || matches.some(hasBamTotals);
+  return { a, b, rawA, rawB, complete, hasScore, tied: Math.abs(a - b) < 1e-8 };
 }
 export function knockoutRoundReady(event: Pick<BridgeEvent, 'knockout'>, round: number) {
   return (

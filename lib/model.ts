@@ -742,7 +742,7 @@ export type Standing = {
   players: string;
   rank: number;
   score: number | null;
-  secondary: number;
+  secondary: number | null;
   played: number;
   total: number;
   penalty?: number;
@@ -753,13 +753,15 @@ export type MatchScore = {
   round: number;
   a: string;
   b: string;
-  bamA?: number;
-  bamB?: number;
+  bamBoards?: Record<number, [number, number]>;
+  bamA?: number | null;
+  bamB?: number | null;
   impsA: number;
   impsB: number;
   marginA: number;
   marginB: number;
   split: boolean;
+  hasComparedScore?: true;
   completed: number;
   total: number;
   provisional?: true;
@@ -775,7 +777,7 @@ export type PairScore = {
   cancelled?: boolean;
 };
 export type Projection = {
-  byes?: { round: number; participantId: string; vp: number; awarded: boolean }[];
+  byes?: { round: number; participantId: string; vp: number | null; awarded: boolean }[];
   standings: Standing[];
   matches: MatchScore[];
   pairScores: Record<string, PairScore>;

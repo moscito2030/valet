@@ -88,7 +88,7 @@ export function KnockoutView({ event }: { event: PublicEvent }) {
                           ? '待公布'
                           : p.b === null
                             ? d?.method === 'withdrawal' ? (p.a ? '對手退賽，免賽晉級' : '雙方退賽，無勝方') : '輪空晉級'
-                            : `${s.a.toFixed(2)} : ${s.b.toFixed(2)} ${event.teamMethod === 'bam' ? 'VP' : 'IMP'}${s.complete ? '' : '（未收齊）'}`}
+                            : !s.hasScore ? '— : —' : `${s.a.toFixed(2)} : ${s.b.toFixed(2)} ${event.teamMethod === 'bam' ? 'VP' : 'IMP'}${s.complete ? '' : '（未收齊）'}`}
                       </p>
                       {d?.winner && <strong>勝方：{name(d.winner)}</strong>}
                       {d && <p>{knockoutDecisionLabel(d.method)}：{d.reason}</p>}

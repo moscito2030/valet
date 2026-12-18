@@ -126,7 +126,7 @@ test('per-table storage', async t => {
     assert.deepEqual(await cachedProjection(sql, before), first);
     assert.equal(statements.length, 1);
     assert.match(statements[0], /bridge_projection_cache/);
-    const adminTag = `"${before.revision}.${before.competition!.revision}"`;
+    const adminTag = `"v2.${before.revision}.${before.competition!.revision}"`;
     statements.length = 0;
     const unchanged = await readAdmin(sql, id, adminTag, true);
     assert.equal(unchanged.status, 304);
@@ -204,8 +204,9 @@ test('per-table storage', async t => {
   await t.test('scoreboard reads the published snapshot and validates with one scalar query', async () => {
     statements.length = 0;
     const changed = await readScoreboard(sql, id, null, false);
-    assert.equal(statements.length, 2);
-    assert.doesNotMatch(statements.join(' '), /bridge_(assignments|participants|boards|results|penalties|requests|audit)/);
+    assert.equal(statements.length, 1);
+    assert.match(statements[0], /max\(version\),0\) FROM bridge_assignments/);
+    assert.doesNotMatch(statements[0], /bridge_(participants|boards|results|penalties|requests|audit)|a\.document/);
     const { enteredBoards, collectionProgress, receivedByParticipant, ...expected } = audienceEvent((await repo.getEvent(id)).event);
     assert.deepEqual(await changed.json(), JSON.parse(JSON.stringify(expected)));
     const etag = changed.headers.get('etag');
@@ -215,7 +216,8 @@ test('per-table storage', async t => {
     assert.equal(response.headers.get('etag'), etag);
     assert.equal(response.headers.get('cache-control'), 'private, no-cache');
     assert.equal(statements.length, 1);
-    assert.doesNotMatch(statements[0], /document|settings/);
+    assert.doesNotMatch(statements[0].replace("c.document->>'disableAutoRefresh'", ''),
+      /projection|document|\bsettings\b(?!\s*->)|bridge_results/);
     const published = await repo.mutateEvent(id, mutationSchema.parse({ action: 'board-publication',
       board: a.boards[0], published: true, reason: '公開已結算成績', revision: expected.revision, requestId: randomUUID() }));
     const release = await readScoreboard(sql, id, etag, false);

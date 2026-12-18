@@ -7,12 +7,13 @@ import { readyBoardGroups, reviewBoardGroups } from '../lib/board-publication-re
 import { competitionUpdateSchema, createCompetition } from '../lib/competition-record';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
-import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation } from '../lib/model';
+import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
-import { publicSnapshot } from '../lib/read-models/public-event';
+import { isCurrentSnapshotTag, publicVersion } from '../lib/public-version';
+import { publicSnapshot, publicTeamTotals } from '../lib/read-models/public-event';
 import { project, teamMatchScores, vp } from '../lib/scoring';
 import type { Sql } from '../lib/storage/neon';
-import { createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
+import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
 import { readProgress } from '../lib/storage/progress';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey } from '../lib/table-device';
@@ -143,6 +144,66 @@ test('a board shared across rounds still requires its last-round flags', () => {
   assert.ok(snapshot.projection.matches.filter(match => match.round === 1).every(match => match.completed === 1));
 });
 
+test('public JSON and legacy BAM normalization rank a real zero ahead of hidden BAM totals', () => {
+  const event = fixture();
+  event.teamMethod = 'bam';
+  event.bam = { win: 3, draw: 1, loss: 0 };
+  const first = event.assignments[0].matchId;
+  for (const row of event.assignments.filter(a => a.matchId === first))
+    for (const board of row.boards) enter(event, row, board);
+  for (const board of event.boards) board.publishedVp = true;
+  const snapshot = publicSnapshot(event);
+  const check = (projection: typeof snapshot.projection) => {
+    assert.deepEqual(projection.standings.map(s => [s.score, s.rank]), [[6, 1], [0, 2], [null, 3], [null, 3]]);
+    const settled = projection.matches.find(m => m.id === first)!;
+    assert.deepEqual([settled.bamA, settled.bamB], [6, 0]);
+    const pending = projection.matches.find(m => m.id !== first)!;
+    assert.deepEqual([pending.bamA, pending.bamB], [null, null]);
+  };
+  check(JSON.parse(JSON.stringify(snapshot)).projection);
+  const legacy = { ...snapshot, projection: project(event) };
+  for (const match of legacy.projection.matches) delete match.bamBoards;
+  const before = structuredClone(legacy);
+  check(publicTeamTotals(legacy, legacy.projection));
+  assert.deepEqual(legacy, before);
+});
+
+test('manual VP publication controls imported provisional scores and standings', () => {
+  const event = fixture('teams', 2);
+  const first = event.assignments[0];
+  event.provisionalVp = { [first.matchId]: { vp: [14, 6] } };
+  const boards = event.boards.filter(board => first.boards.includes(board.number));
+
+  function check(shown: boolean) {
+    const { matches, standings } = publicSnapshot(event).projection;
+    const match = matches.find(row => row.id === first.matchId)!;
+    assert.deepEqual([match.vpA, match.vpB, match.provisional],
+      shown ? [14, 6, true] : [null, null, undefined]);
+    for (const [id, score] of [[match.a, 14], [match.b, 6]] as const) {
+      const row = standings.find(row => row.id === id)!;
+      assert.deepEqual([row.score, row.provisional], shown ? [score, true] : [null, undefined]);
+    }
+  }
+
+  check(false);
+  event.publicTiming = { ...manual };
+  check(false);
+  for (const board of boards) board.published = true;
+  check(false);
+  boards[0].publishedVp = true;
+  check(false);
+  for (const board of boards) board.publishedVp = true;
+  check(true);
+  for (const board of boards) board.publishedVp = false;
+  check(false);
+
+  // Automatic timing preserves imported VP before the last round.
+  for (const vp of ['round', 'board'] as const) {
+    event.publicTiming = { ...manual, vp };
+    check(true);
+  }
+});
+
 test('imported provisional VP cannot bypass last-round automatic publication flags', () => {
   const event = fixture('teams', 2);
   event.publicTiming = { ...manual, vp: 'round' };
@@ -170,6 +231,69 @@ test('board timing awards partial VP using the full match size and leaves the se
 
 const progressCache = 'public, s-maxage=5, stale-while-revalidate=10';
 const immutable = 'public, max-age=31536000, s-maxage=86400, immutable';
+
+test('legacy team caches are reprojected once per version without writes or old cache hits', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  let loads = 0;
+  const sql: Sql = (strings, ...values) => {
+    assert.match(strings[0], /^SELECT/);
+    return db.sql(strings, ...values);
+  };
+  sql.transaction = queries => {
+    loads++;
+    for (const query of queries) assert.match(query.text, /^(SELECT|SET TRANSACTION)/);
+    return db.sql.transaction!(queries);
+  };
+  for (const timing of ['manual', 'board'] as const) {
+    const event = fixture('teams', 2);
+    const { id } = event;
+    event.teamMethod = 'bam';
+    event.publicTiming = { ...manual, vp: timing };
+    for (const board of event.boards) board.published = true;
+    for (const row of event.assignments.filter(a => a.round === 1))
+      for (const board of timing === 'board' ? [1] : row.boards) enter(event, row, board);
+    const repo = createNormalizedRepository(db.sql);
+    await repo.insertEvent(event);
+    const legacy = publicSnapshot({ ...event, boards: event.boards.map(b => ({
+      ...b, publishedContract: true, publishedVp: true,
+    })) });
+    for (const match of legacy.projection.matches) {
+      delete match.bamBoards;
+      if (match.provisional) match.vpA = 19;
+    }
+    assert.ok(visible(legacy, 'contract') && visible(legacy, 'vp'));
+    const [{ data_version }] = await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify(legacy)}::jsonb
+      WHERE event_id = ${id} AND audience = 'public' RETURNING data_version`;
+    const [{ revision }] = await db.sql`SELECT revision FROM bridge_competitions WHERE id = ${id}`;
+    const old = `${data_version}.${revision}`;
+    const oldProgress = `"${data_version}.${old}"`;
+    const progress = await readProgress(sql, id, oldProgress, false);
+    assert.equal(progress.status, 200);
+    const { snapshotTag } = await progress.json();
+    assert.equal(isCurrentSnapshotTag(`"${old}"`), false);
+    assert.ok(isCurrentSnapshotTag(snapshotTag));
+    assert.equal(snapshotTag, `"${publicVersion}.${old}"`);
+    assert.equal(progress.headers.get('etag'), `"${data_version}.${publicVersion}.${old}"`);
+    assert.equal((await readProgress(sql, id, progress.headers.get('etag'), false)).status, 304);
+    const before = loads;
+    const response = await readScoreboard(sql, id, `"${old}"`, false);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('etag'), snapshotTag);
+    const expected = publicSnapshot(event);
+    for (const result of [response, await readScoreboard(sql, id, null, false, old),
+      await readScoreboard(sql, id, null, false, snapshotTag.slice(1, -1))]) {
+      assert.equal(result.headers.get('X-Valet-Public-Version'), publicVersion);
+      const body = await result.json();
+      assert.deepEqual(body.results, {});
+      assert.deepEqual(body.projection, JSON.parse(JSON.stringify(expected.projection)));
+    }
+    assert.equal((await readScoreboard(sql, id, null, false, old)).headers.get('cache-control'), 'no-store');
+    assert.equal((await readScoreboard(sql, id, null, false, snapshotTag.slice(1, -1))).headers.get('cache-control'), immutable);
+    assert.equal((await readScoreboard(sql, id, snapshotTag, false)).status, 304);
+    assert.equal(loads, before + 1);
+  }
+});
 
 test('plain events retain progress and versioned standings cache headers', async t => {
   const db = await createTestDb();
@@ -234,8 +358,7 @@ test('competition auto-refresh edits invalidate public progress for pairs and te
     assert.equal('disableAutoRefresh' in standings.competition, false);
   }
   const cached = await sql`SELECT projection FROM bridge_projection_cache WHERE audience = 'progress'`;
-  assert.equal(cached.length, 2);
-  for (const { projection } of cached) assert.equal('autoRefreshDisabled' in (projection as object), false);
+  assert.equal(cached.length, 0, 'progress reads never persist a cache entry');
 
   await repo.mutateCompetition(root.id, competitionUpdateSchema.parse({
     ...patch, revision: persisted.revision, requestId: randomUUID(), disableAutoRefresh: false,
@@ -271,7 +394,9 @@ test('stage timing and board-group commands publish once and invalidate the prev
     [{ action: 'board-publication', board: 1, item: 'contract', published: true }, [false, true, false], [undefined, false, true]],
     [{ action: 'board-publication', board: 1, item: 'contract', published: false }, [false, false, false], [undefined, false, false]],
     [{ action: 'board-publication', board: 1, item: 'hands', published: true }, [false, false, true], [true, false, false]],
-    [{ action: 'board-publication', board: 1, published: false }, [false, false, false], [false, false, false]],
+    [{ action: 'board-publication', board: 1, item: 'contract', published: true }, [false, true, true], [true, false, true]],
+    [{ action: 'board-publication', board: 1, item: 'vp', published: true }, [true, true, true], [true, true, true]],
+    [{ action: 'board-publication', board: 1, published: false }, [true, true, false], [false, true, true]],
   ] as const) {
     const before = publishes;
     saved = await repo.mutateEvent(id, mutationSchema.parse({ ...payload, revision: saved.event.revision,
@@ -375,7 +500,7 @@ test('the next-round publication path cannot publish auto-timed last-round hands
   assert.deepEqual(readyBoardGroups(event).map(group => group.map(board => board.number)), [[1, 2]]);
 });
 
-test('board timing rebuilds lazily after the floor without projecting on tablet submits', async t => {
+test('board timing rebuilds lazily by assignment version without projecting on tablet submits', async t => {
   const db = await createTestDb();
   t.after(db.close);
   let publishes = 0;
@@ -410,24 +535,31 @@ test('board timing rebuilds lazily after the floor without projecting on tablet 
         session.disconnect();
       }
     } else for (const row of assignments) await submitTablet(sql, id, play(row), false);
-    assert.equal((await progress()).snapshotTag, old);
+    const immediate = (await progress()).snapshotTag;
     assert.equal(publishes, before);
     await sql`UPDATE bridge_stages SET updated_at = now() - interval '31 seconds' WHERE id = ${id}`;
-    const fresh = (await progress()).snapshotTag;
+    let fresh = (await progress()).snapshotTag;
+    assert.equal(fresh, immediate);
     if (timing === 'board') {
       assert.notEqual(fresh, old);
-      assert.equal(publishes, before + 1);
+      assert.equal(publishes, before);
       const snapshot = await (await readScoreboard(sql, id, null, false, fresh.slice(1, -1))).json();
       assert.equal(snapshot.projection.matches[0].provisional === true, rounds === 2);
       assert.equal(visible(snapshot, 'vp'), rounds === 2);
       assert.deepEqual(Object.keys(snapshot.results), []);
+      await submitTablet(sql, id, play(assignments[0], assignments[0].boards[1]), false);
+      const previous = fresh;
+      fresh = (await progress()).snapshotTag;
+      assert.notEqual(fresh, previous);
+      assert.equal((await readScoreboard(sql, id, previous, false)).status, 200);
+      assert.equal((await readScoreboard(sql, id, fresh, false)).status, 304);
     } else {
       assert.equal(fresh, old);
       assert.equal(publishes, before);
     }
     await sql`UPDATE bridge_stages SET updated_at = now() - interval '31 seconds' WHERE id = ${id}`;
     assert.equal((await progress()).snapshotTag, fresh);
-    assert.equal(publishes, before + Number(timing === 'board'));
+    assert.equal(publishes, before);
   }
 });
 
@@ -444,16 +576,21 @@ for (const { event, expected } of golden) {
   });
 }
 
-test('unset team timing uses manual publication and legacy board flags', () => {
+test('unset team timing uses independent manual publication flags', () => {
   const event = fixture();
   for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
-  // This intentionally differs from master: results stay hidden until published by the director,
-  // and the legacy round rule no longer gates manual publication.
-  assert.deepEqual(publicSnapshot(event), publicSnapshot({ ...event, publicTiming: manual }));
-  assert.deepEqual(items.map(item => visible(publicSnapshot(event), item)), [false, false, false]);
-  event.boards.forEach(board => { board.published = true; });
-  assert.deepEqual(publicSnapshot(event), publicSnapshot({ ...event, publicTiming: manual }));
-  assert.deepEqual(items.map(item => visible(publicSnapshot(event), item)), [true, true, true]);
+  // 2026-12-18: even for legacy events, unset contract and VP flags no longer inherit hands.
+  for (const [flags, expected] of [
+    [{}, [false, false, false]],
+    [{ published: true }, [false, false, true]],
+    [{ publishedContract: true }, [false, true, false]],
+    [{ publishedVp: true }, [true, false, false]],
+  ] as const) {
+    const next = { ...event, boards: event.boards.map(board => ({ ...board, ...flags })) };
+    const snapshot = publicSnapshot(next);
+    assert.deepEqual(snapshot, publicSnapshot({ ...next, publicTiming: manual }));
+    assert.deepEqual(items.map(item => visible(snapshot, item)), expected);
+  }
 });
 
 test('public timing requires all three items', () => {
@@ -491,6 +628,129 @@ test('director corrections rebuild only for eligible team publication items', as
     await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'results', revision: saved.revision,
       requestId: randomUUID(), reason: '更正成績',
       results: [{ ...play(assignment).result!, tricks: 8 }] }));
-    assert.equal((await tag()) !== before, rebuild);
+    const after = await tag();
+    // Board timing can advance the live suffix without publishing a stored snapshot.
+    assert.equal(after.split('.')[1] !== before.split('.')[1], rebuild);
+    assert.equal(after !== before, rebuild || timing?.contract === 'board');
+  }
+});
+
+test('team manual publication switches stay independent when toggled in different sequences', async () => {
+  const { applyMutation } = await import('../lib/mutations/apply');
+  const { project } = await import('../lib/scoring');
+  const event = fixture();
+  event.publicTiming = { ...manual };
+  for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
+  let state: StoredEvent = { event, projection: project(event), requests: [] };
+  const order = [['vp', true], ['contract', true], ['hands', true], ['vp', false], ['contract', false],
+    ['hands', false], ['hands', true], ['contract', true], ['vp', true], ['hands', false],
+    ['vp', false], ['contract', false]] as const;
+  const expected = { vp: false, contract: false, hands: false };
+  for (const [item, published] of order) {
+    state = applyMutation(state, mutationSchema.parse({ action: 'board-publication', board: 1, item, published,
+      revision: state.event.revision, requestId: randomUUID(), reason: '三開關獨立測試' }) as InteractiveMutation);
+    expected[item] = published;
+    const snapshot = publicSnapshot(state.event);
+    assert.deepEqual(items.map(i => visible(snapshot, i)), [expected.vp, expected.contract, expected.hands],
+      `${item} -> ${published}`);
+    for (const board of state.event.boards) {
+      assert.equal(board.publishedVp === true, expected.vp);
+      assert.equal(board.publishedContract === true, expected.contract);
+      assert.equal(board.published === true, expected.hands);
+    }
+  }
+});
+
+test('board publication follows shared versions across warm and cold workers', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const worker = (): Sql => Object.assign(
+    (strings: TemplateStringsArray, ...values: unknown[]) => db.sql(strings, ...values),
+    { transaction: db.sql.transaction });
+  for (const legacy of [false, true]) {
+    const a = worker(), b = worker();
+    const event = fixture('teams', 2), id = event.id;
+    event.publicTiming = { ...manual, contract: 'board' };
+    await createNormalizedRepository(db.sql).insertEvent(event);
+    await db.sql`UPDATE bridge_stages SET public_version = 10, updated_at = now() WHERE id = ${id}`;
+    await db.sql`UPDATE bridge_assignments SET version = 10 WHERE event_id = ${id}`;
+    await db.sql`UPDATE bridge_projection_cache SET data_version = 10,
+      projection = CASE WHEN ${legacy} THEN projection - 'publicVersion' ELSE projection END
+      WHERE event_id = ${id} AND audience = 'public'`;
+    const base = (await (await readProgress(a, id, null, false)).json()).snapshotTag;
+    const standings = (sql: Sql, tag: string) => readScoreboard(sql, id, null, false, tag.slice(1, -1));
+    const initial = await standings(a, base);
+    assert.equal(initial.headers.get('cache-control'), immutable);
+    assert.deepEqual((await initial.json()).results, {});
+    const rows = event.assignments.filter(row => row.round === 1);
+    for (const row of rows.slice(0, -1)) await submitTablet(db.sql, id, play(row), false);
+    await db.sql`UPDATE bridge_assignments SET version = 11 WHERE event_id = ${id}`;
+    const first = await readProgress(a, id, null, false);
+    const tag11 = (await first.json()).snapshotTag;
+    assert.equal(tag11, base.slice(0, -1) + '.11"');
+    const partial = await (await standings(a, tag11)).json();
+    assert.equal(partial.revision, 11);
+    assert.deepEqual(partial.results, {});
+    const last = rows.at(-1)!;
+    await submitTablet(db.sql, id, play(last), false);
+    await db.sql`UPDATE bridge_assignments SET version = 12 WHERE event_id = ${id} AND assignment_id = ${last.id}`;
+    const tag12 = base.slice(0, -1) + '.12"';
+    let expected;
+    for (const sql of [b, a, b]) {
+      const progress = await readProgress(sql, id, first.headers.get('etag'), false);
+      assert.equal(progress.status, 200);
+      assert.equal((await progress.json()).snapshotTag, tag12);
+      const other = sql === a ? b : a;
+      assert.equal((await readProgress(other, id, progress.headers.get('etag'), false)).status, 304);
+      const current = await readScoreboard(other, id, tag11, false);
+      assert.equal(current.status, 200);
+      assert.equal(current.headers.get('etag'), tag12);
+      assert.equal((await readScoreboard(sql, id, tag12, false)).status, 304);
+      const response = await standings(sql, tag12);
+      assert.equal(response.headers.get('cache-control'), immutable);
+      const snapshot = await response.json();
+      assert.equal(snapshot.revision, 12);
+      assert.equal(Object.keys(snapshot.results).length, rows.length);
+      expected ??= snapshot;
+      assert.deepEqual(snapshot, expected);
+      assert.deepEqual(await current.json(), expected);
+      for (const old of [base, tag11]) {
+        const stale = await standings(sql, old);
+        assert.equal(stale.headers.get('cache-control'), 'no-store');
+        assert.deepEqual(await stale.json(), expected);
+        assert.equal((await readScoreboard(sql, id, old, false)).status, 200);
+      }
+    }
+  }
+});
+
+test('admin ignores unmarked full BAM projections even after a legacy worker overwrites the cache', async t => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const event = fixture('teams', 2), id = event.id;
+  event.teamMethod = 'bam';
+  event.publicTiming = { ...manual, vp: 'board' };
+  for (const row of event.assignments.filter(row => row.round === 1)) enter(event, row, 1);
+  const repo = createNormalizedRepository(sql);
+  await repo.insertEvent(event);
+  const saved = (await repo.getEvent(id)).event;
+  const old = `"${saved.revision}.${saved.competition!.revision}"`;
+  const legacy = project(saved);
+  assert.equal(legacy.matches[0].provisional, true);
+  legacy.matches[0].vpA = 19;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify(legacy)}::jsonb
+      WHERE event_id = ${id} AND audience = 'full' AND data_version = ${saved.revision}`;
+    const response = await readAdmin(sql, id, old, true);
+    assert.equal(response.status, 200);
+    const tag = response.headers.get('etag');
+    assert.equal(tag, '"v2.' + old.slice(1));
+    const body = await response.json();
+    assert.equal(body.revision, saved.revision);
+    assert.equal(body.projection.matches[0].vpA, legacy.matches[0].bamA);
+    assert.equal((await readAdmin(sql, id, tag, true)).status, 304);
+    const [cached] = await sql`SELECT projection->>'fullVersion' AS format FROM bridge_projection_cache
+      WHERE event_id = ${id} AND audience = 'full'`;
+    assert.equal(cached.format, 'v2');
   }
 });

@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { BoardsView } from '../components/scoreboard/BoardsView';
+import { InterleavedRound } from '../components/interleaved-round';
 import { MatchVpScale } from '../components/match-vp-scale';
 import { PlayersView } from '../components/scoreboard/PlayersView';
 import { RoundsView } from '../components/scoreboard/RoundsView';
@@ -17,6 +18,7 @@ import { directionalDatum } from '../lib/datum';
 import { applyMutation, createEvent } from '../lib/events';
 import { mutationSchema, resultKey, type Mutation, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
+import { interleavedAssignments } from '../lib/team-movement';
 
 const noop = () => {};
 
@@ -204,7 +206,7 @@ test('team board comparison orders contracts by the first team’s seating direc
   });
   const open = raw.assignments.find((a) => a.room === 'open')!;
   const closed = raw.assignments.find((a) => a.room === 'closed')!;
-  raw.boards[0].published = true;
+  Object.assign(raw.boards[0], { published: true, publishedContract: true });
   raw.results[resultKey(open.id, 1)] = {
     assignmentId: open.id, board: 1, level: 1, strain: 'NT', declarer: 'W',
     doubled: 1, tricks: 8, lead: '', nsScore: -120, updatedAt: raw.updatedAt,
@@ -278,7 +280,7 @@ test('team board comparison orders contracts by the first team’s seating direc
 test('team board comparison shows artificial awards in seat order without raw scores or Butler hints', () => {
   const raw = fixture();
   const closed = raw.assignments.find((a) => a.room === 'closed')!;
-  raw.boards[0].published = true;
+  Object.assign(raw.boards[0], { published: true, publishedContract: true, publishedVp: true });
   for (const a of raw.assignments.filter((a) => a.matchId !== closed.matchId)) {
     raw.results[resultKey(a.id, 1)] = {
       assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N',
@@ -325,7 +327,7 @@ test('team board Butler brackets use the datum in each displayed score’s direc
   const open = raw.assignments.filter((a) => a.room === 'open')
     .sort((a, b) => String(a.table).localeCompare(String(b.table), 'en', { numeric: true }));
   assert.equal(open.length, 5);
-  raw.boards[0].published = true;
+  Object.assign(raw.boards[0], { published: true, publishedContract: true });
   for (const [i, a] of open.entries()) {
     const closed = raw.assignments.find((c) => c.matchId === a.matchId && c.room === 'closed')!;
     for (const [assignment, nsScore] of [[a, openScores[i]], [closed, closedScores[i]]] as const) {
@@ -429,7 +431,7 @@ test('publication panel keeps director-only identity and deletion controls out o
   assert.deepEqual(gridLabels(mixed), ['VP', '合約', '牌型']);
   assert.deepEqual([...mixed.querySelectorAll('.publication-grid')].map(grid =>
     [...grid.querySelectorAll('button')].map(button => button.textContent)), [
-    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 已公開'], ['3, 4 · 已公開'],
+    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 隱藏中'], ['3, 4 · 已公開'],
   ]);
   const pairs = render(true, 'boards', { kind: 'pairs' });
   assert.match(pairs, /依牌組公開牌型/);
@@ -493,7 +495,7 @@ test('finish-review button submits a valid audited command without a score corre
     };
   }
   raw.status = 'review';
-  for (const board of raw.boards) board.published = true;
+  for (const board of raw.boards) Object.assign(board, { published: true, publishedContract: true, publishedVp: true });
   const state: StoredEvent = { event: raw, projection: project(raw), requests: [] };
   let updated = state;
   const panel = RoundControlPanel({
@@ -555,7 +557,7 @@ test('team perspective swaps to opponent and back without changing round', async
 test('contract Butler display is opt-in and does not remove raw scores or summaries', async () => {
   const raw = fixture();
   for (const a of raw.assignments) for (const b of a.boards) raw.results[`${a.id}:${b}`] = {assignmentId:a.id,board:b,level:3,strain:'NT',declarer:'N',doubled:1,tricks:9,lead:'',nsScore:400,updatedAt:raw.updatedAt};
-  for (const board of raw.boards) board.published = true;
+  for (const board of raw.boards) Object.assign(board, { published: true, publishedContract: true, publishedVp: true });
   const event = audienceEvent(raw, project(raw));
   const props = {event,person:event.participants[0].id,playerRound:1,playerSort:'round' as const,setBoard:noop,setPerson:noop,setPlayerRound:noop,setPlayerSort:noop,setRound:noop,setSelectedResult:noop,setTab:noop,setTravellerSide:noop};
   const off = renderToStaticMarkup(createElement(PlayersView, props));
@@ -718,11 +720,165 @@ test('ongoing team matches show provisional VP without changing official standin
   const playerHtml = renderToStaticMarkup(createElement(PlayersView, playerProps));
   assert.match(playerHtml, /暫計 VP/);
   assert.match(playerHtml, /vp-scale-current/);
-  assert.doesNotMatch(renderToStaticMarkup(createElement(PlayersView, {...playerProps,event:{...event,results:{}}})), /暫計 VP/);
+  assert.match(html, /暫計 VP<\/span> <b><span class="team-home">6\.55<\/span> : <span class="team-away">13\.45/);
+  assert.match(playerHtml, /<span>6\.55<\/span><span>13\.45<\/span>/);
   assert.equal(match.vpA, null);
   assert.equal(JSON.stringify(event.projection), before);
-  const empty = renderToStaticMarkup(createElement(MatchVpScale, {event: {...event, results:{}}, match}));
-  assert.doesNotMatch(empty, /暫計 VP/);
   const finished = event.projection.matches.find((m) => m.vpA !== null)!;
   assert.doesNotMatch(renderToStaticMarkup(createElement(MatchVpScale, {event, match:finished})), /暫計 VP/);
+  for (const publishedVp of [false, undefined, true]) {
+    for (const board of stored.event.boards)
+      Object.assign(board, { publishedContract: !publishedVp, publishedVp });
+    const visible = audienceEvent(stored.event);
+    const score = visible.projection.matches.find(m => m.id === match.id)!;
+    const scale = renderToStaticMarkup(createElement(MatchVpScale, {event: visible, match: score}));
+    const player = renderToStaticMarkup(createElement(PlayersView, {...playerProps, event: visible}));
+    if (publishedVp) {
+      assert.equal(Object.keys(visible.results).length, 0);
+      assert.match(scale, /暫計 VP/);
+      assert.match(player, /暫計 VP/);
+      assert.match(player, /<span>6\.55<\/span><span>13\.45<\/span>/);
+    } else {
+      assert.ok(Object.keys(visible.results).length > 0);
+      assert.equal(score.completed, 0);
+      for (const view of [scale, player]) assert.doesNotMatch(view, /暫計 VP|vp-scale-current/);
+    }
+  }
+});
+
+for (const [contract, vp, timing] of [
+  [true, false, 'manual'], [true, undefined, 'manual'], [false, true, 'manual'],
+  [true, true, 'manual'], [false, undefined, 'round'], [false, undefined, 'board'],
+] as const) {
+  test(`BAM views respect contract=${contract}, VP=${vp}, timing=${timing}`, () => {
+    const raw = createEvent({
+      name: 'BAM', kind: 'teams', teamMethod: 'bam', names: ['甲', '乙', '丙', '丁'],
+      rounds: 2, boardsPerRound: 2, date: '2026-10-18', venue: '',
+    });
+    raw.bam = { win: 3, draw: 1, loss: 0 };
+    raw.publicTiming = { vp: timing, contract: 'manual', hands: 'manual' };
+    for (const board of raw.boards) {
+      board.publishedContract = contract;
+      board.publishedVp = vp;
+    }
+    function fillResults() {
+      raw.results = {};
+      for (const a of raw.assignments) for (const board of a.boards) {
+        raw.results[resultKey(a.id, board)] = {
+          assignmentId: a.id, board, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+          tricks: 7, lead: '', nsScore: a.room === 'open' ? 110 : 100, updatedAt: raw.updatedAt,
+        };
+      }
+    }
+    fillResults();
+    const props = boardViewProps(raw);
+    const { event } = props;
+    const match = event.projection.matches[0];
+    const shown = timing !== 'manual' || vp;
+    assert.equal(Object.keys(event.results).length > 0, contract);
+    assert.deepEqual([match.bamA, match.bamB], shown ? [6, 0] : [null, null]);
+    const away = event.projection.standings.find(row => row.id === match.b)!;
+    assert.deepEqual([away.score, away.secondary], shown ? [0, timing === 'manual' ? -12 : -6] : [null, null]);
+    assert.deepEqual(project(raw).matches[0].bamBoards?.[1], [3, 0]);
+    const render = (el: ReactElement) => JSDOM.fragment(renderToStaticMarkup(el));
+    const boards = render(createElement(BoardsView, props));
+    assert.equal(boards.querySelector('.board-results tbody tr td:last-child')?.textContent, shown ? '+3' : '—');
+    const common = { event, setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop,
+      setSelectedResult: noop, setTab: noop };
+    const player = render(createElement(PlayersView, { ...common, person: match.a, playerRound: 1,
+      playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
+    assert.equal(player.querySelector('.team-imp-average-trigger')?.textContent, shown ? '+3' : '—');
+    const totals = shown ? ['6.00', '0.00'] : ['—', '—'];
+    assert.deepEqual([...player.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), totals);
+    const rounds = render(createElement(RoundsView, { ...common, round: 1 }));
+    const card = rounds.querySelector('.match-card')!;
+    assert.deepEqual([...card.querySelectorAll('.match-team > b')].map(s => s.textContent), totals.map(t => t + ' VP'));
+    assert.deepEqual([...card.querySelectorAll('.match-bottom button b span')].map(s => s.textContent), totals);
+    const standings = render(createElement(StandingsView, { event, query: '', id: event.id, follow: '',
+      setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop }));
+    assert.equal(standings.querySelector('.big-score button .score-value')?.getAttribute('aria-label'), vp ? '12.00' : totals[0]);
+    if (timing === 'board') {
+      for (const a of raw.assignments) delete raw.results[resultKey(a.id, 2)];
+      const partial = audienceEvent(raw).projection;
+      const first = partial.matches[0];
+      assert.equal(first.completed, 1);
+      assert.equal(first.provisional, true);
+      assert.deepEqual([first.vpA, first.vpB], [3, 0]);
+      assert.deepEqual([first.a, first.b].map(id => partial.standings.find(s => s.id === id)?.score), [3, 0]);
+      for (const result of Object.values(raw.results)) result.status = 'cancelled';
+      const cancelled = audienceEvent(raw).projection.matches[0];
+      assert.equal(cancelled.completed, 1);
+      assert.deepEqual([cancelled.vpA, cancelled.vpB], [null, null]);
+      assert.ok(!cancelled.provisional);
+    }
+    if (timing === 'manual' && contract && vp) {
+      delete match.bamBoards;
+      const legacyPlayer = render(createElement(PlayersView, { ...common, person: match.a, playerRound: 1,
+        playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
+      assert.deepEqual([...legacyPlayer.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), totals);
+      assert.equal(legacyPlayer.querySelector('.team-imp-average-trigger')?.textContent, '—');
+      const legacyRounds = render(createElement(RoundsView, { ...common, round: 1 }));
+      assert.deepEqual([...legacyRounds.querySelectorAll('.match-card:first-child .match-team > b')].map(s => s.textContent),
+        totals.map(t => t + ' VP'));
+      assert.equal(render(createElement(BoardsView, props)).querySelector('.board-results tbody tr td:last-child')?.textContent, '—');
+      raw.boards[1].publishedVp = false;
+      const partial = audienceEvent(raw);
+      const partialPlayer = render(createElement(PlayersView, { ...common, event: partial,
+        person: match.a, playerRound: 1, playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
+      assert.deepEqual([...partialPlayer.querySelectorAll('.team-imp-average-trigger')].map(s => s.textContent), ['+3', '—']);
+      assert.deepEqual([...partialPlayer.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), ['3.00', '0.00']);
+      raw.boards[1].publishedVp = true;
+    }
+    if (timing === 'manual') {
+      raw.participants = raw.participants.slice(0, 3);
+      raw.boardsPerRound = 1;
+      raw.teamMovement = 'interleaved';
+      raw.assignments = interleavedAssignments(raw, 3);
+      fillResults();
+      const cross = audienceEvent(raw);
+      const interleaved = render(createElement(InterleavedRound, {
+        event: cross, round: 1, teamId: cross.projection.matches[0].b, onBoard: noop,
+      }));
+      assert.equal(interleaved.querySelector('section tbody td:last-child')?.textContent, shown ? '0' : '—');
+    }
+  });
+}
+
+test('IMP cumulative VP distinguishes unpublished scores from a shutout and awarded bye', () => {
+  const raw = createEvent({
+    name: 'IMP', kind: 'teams', names: ['甲', '乙', '丙'], rounds: 1,
+    boardsPerRound: 1, date: '2026-10-18', venue: '',
+  });
+  for (const a of raw.assignments) {
+    raw.results[resultKey(a.id, 1)] = {
+      assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+      tricks: 7, lead: '', nsScore: a.room === 'open' ? 2000 : 0, updatedAt: raw.updatedAt,
+    };
+  }
+  for (const publishedVp of [undefined, false, true]) {
+    Object.assign(raw.boards[0], { publishedContract: true, publishedVp });
+    const event = audienceEvent(raw);
+    const common = { event, setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop,
+      setSelectedResult: noop, setTab: noop };
+    const render = (el: ReactElement) => JSDOM.fragment(renderToStaticMarkup(el));
+    const player = (person: string) => render(createElement(PlayersView, { ...common, person,
+      playerRound: 1, playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
+    const rounds = render(createElement(RoundsView, { ...common, round: 1 }));
+    const standings = render(createElement(StandingsView, { event, query: '', id: event.id, follow: '',
+      setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop }));
+    assert.deepEqual(event.projection.standings.map(row => row.score), publishedVp ? [20, 12, 0] : [null, null, null]);
+    assert.equal(event.projection.byes![0].vp, publishedVp ? 12 : null);
+    const loser = publishedVp ? '0.00' : '—';
+    assert.equal(player(event.projection.matches[0].b).querySelector('#player-preround-summary .mono')?.textContent, '— → ' + loser + ' VP');
+    assert.ok(rounds.querySelector('.team-away small')?.textContent?.includes(' / ' + loser + ' VP'));
+    assert.deepEqual([...standings.querySelectorAll('.big-score button .score-value')].map(s => s.getAttribute('aria-label')),
+      publishedVp ? ['20.00', '12.00', '0.00'] : ['—', '—', '—']);
+    for (const view of [rounds, standings, player(event.projection.byes![0].participantId)])
+      assert.equal(view.textContent?.includes('12.00 VP'), !!publishedVp);
+  }
+  const zeroBye = audienceEvent({ ...raw, byeVp: 0 }).projection;
+  const bye = zeroBye.byes![0];
+  assert.equal(bye.awarded, true);
+  assert.equal(bye.vp, 0);
+  assert.equal(zeroBye.standings.find(row => row.id === bye.participantId)!.score, 0);
 });

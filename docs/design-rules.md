@@ -46,6 +46,8 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 
 ## 數字與單位
 
+- 隊制公開頁依牌型、合約、VP 各自的開關顯示。手動公開時，未設定的合約與 VP 視為未公開。該隊截至指定圈次尚無已公開計入的對戰或已結算輪空時，累積 VP 顯示「—」。未結算的輪空 VP 也顯示「—」，已計入的零分顯示「0.00」。BAM 逐副自動公開的暫定 VP 累加已公開的有效牌分。公開資料中，未公開的累積分數、排名次分、輪空得分與 BAM 對戰合計均為 `null`，排序在已計入的分數之後。
+- 舊 BAM 快照缺少逐副分數時，保留已公開的對戰合計（含零分），逐副分數顯示「—」，不從合約推算。
 - 隊制暫定 VP 在對戰與逐場成績旁標示「暫定」，已計入的隊伍總分旁標示「含暫定」。逐副成績推估的「暫計 VP」維持原用語與計分行為。
 
 - 成績元件共用 components/score-value.tsx 與 lib/score-format.ts；緊湊小數由 components/compact-imp.tsx 呈現：小數縮小、加底線，視覺隱藏小數點；輔助閱讀仍讀到正常數值。

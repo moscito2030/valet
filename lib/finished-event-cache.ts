@@ -1,6 +1,7 @@
 import type { PublicEvent } from './model';
+import { publicVersion } from './public-version';
 
-const key = 'valet-finished-events-v1';
+const key = `valet-finished-events-${publicVersion}`;
 type Entry = { version: string; event: PublicEvent };
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 

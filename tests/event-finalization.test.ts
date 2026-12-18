@@ -62,6 +62,8 @@ test('final cache requires current catalog version and never retains review snap
   assert.equal(cache.read(review.id, 'v1'), null);
   f.apply({ action: 'settings', status: 'finished' });
   const final = audienceEvent(f.state.event);
+  memory.set('valet-finished-events-v1', JSON.stringify([{ version: 'v2', event: final }]));
+  assert.equal(cache.read(final.id, 'v2'), null);
   cache.write(final, 'v2');
   assert.deepEqual(cache.read(final.id, 'v2'), JSON.parse(JSON.stringify(final)));
   assert.equal(cache.read(final.id), null, 'no catalog permission/version means no cache');
@@ -72,6 +74,6 @@ test('final cache requires current catalog version and never retains review snap
   const unavailable = createFinishedEventCache(() => { throw new Error('blocked'); });
   assert.doesNotThrow(() => unavailable.write(final, 'v2'));
   assert.equal(unavailable.read(final.id, 'v2'), null);
-  memory.set('valet-finished-events-v1', 'broken JSON');
+  memory.set('valet-finished-events-v2', 'broken JSON');
   assert.equal(cache.read(final.id, 'v2'), null);
 });

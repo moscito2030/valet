@@ -2,8 +2,7 @@
 import { useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { MatchScore, PublicEvent } from '@/lib/model';
-import { resultKey } from '@/lib/model';
-import { vp } from '@/lib/scoring';
+import { canEstimateVp, vp } from '@/lib/scoring';
 import { number, signed } from './scoreboard-shared';
 
 export function MatchVpScale({ event, match }: { event: PublicEvent; match: MatchScore }) {
@@ -12,17 +11,9 @@ export function MatchVpScale({ event, match }: { event: PublicEvent; match: Matc
   if (event.knockout && event.teamMethod !== 'bam') return <span>純 IMP</span>;
   if (match.provisional) return <span>VP <b>{number(match.vpA)} : {number(match.vpB)}</b>（暫定）</span>;
   const bam = event.teamMethod === 'bam';
-  const assignments = event.assignments.filter((a) => a.matchId === match.id);
-  const open = assignments.find((a) => a.room === 'open');
-  const closed = assignments.find((a) => a.room === 'closed');
-  const hasComparedScore = !!open && !!closed && open.boards.some((board) => {
-    const results = [event.results[resultKey(open.id, board)], event.results[resultKey(closed.id, board)]];
-    return results.every((r) => r && r.status !== 'cancelled' && r.status !== 'average');
-  });
-  const provisional = (match.vpA === null || match.vpB === null) &&
-    match.completed < match.total && match.total > 0 && hasComparedScore;
-  const vpA = provisional ? (bam ? match.bamA ?? 0 : vp(match.marginA, match.total)) : match.vpA;
-  const vpB = provisional ? (bam ? match.bamB ?? 0 : vp(match.marginB, match.total)) : match.vpB;
+  const provisional = canEstimateVp(match);
+  const vpA = provisional ? (bam ? match.bamA ?? null : vp(match.marginA, match.total)) : match.vpA;
+  const vpB = provisional ? (bam ? match.bamB ?? null : vp(match.marginB, match.total)) : match.vpB;
   const scale =
     !bam && match.total > 0
       ? Array.from({ length: Math.ceil(15 * Math.sqrt(match.total)) + 1 }, (_, margin) => ({
