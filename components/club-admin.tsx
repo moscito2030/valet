@@ -17,6 +17,49 @@ import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirm
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 
+type Reload = (signal?: AbortSignal) => Promise<AdminEvent>;
+const reviewDelays = [10000, 20000, 40000, 60000];
+
+// Keep the retry budget across receipt changes. Only a newer full snapshot
+// (or reopening the dialog) remounts this component for another catch-up.
+function PendingReview({ reload, revision }: { reload: Reload; revision: number }) {
+  const [failures, setFailures] = useState(0);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (failures > reviewDelays.length) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function attempt() {
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', attempt, { once: true });
+        return;
+      }
+      setLoading(true);
+      try {
+        const fresh = await reload(signal);
+        if (signal.aborted || fresh.revision > revision) return;
+      } catch {
+        if (signal.aborted) return;
+      }
+      setLoading(false);
+      setFailures(count => count + 1);
+    }
+    const timer = failures ? setTimeout(attempt, reviewDelays[failures - 1]) : undefined;
+    if (!failures) void attempt();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', attempt);
+    };
+  }, [failures, reload, revision]);
+
+  if (loading || !failures) return <p role="status">載入成績中…</p>;
+  return <>
+    <p role="status">{failures > reviewDelays.length ? '成績載入失敗，已停止自動重試。' : '成績載入失敗，稍後自動重試。'}</p>
+    <button type="button" onClick={() => setFailures(0)}>重試載入成績</button>
+  </>;
+}
+
 export function ClubAdmin({
   event,
   status,
@@ -31,15 +74,13 @@ export function ClubAdmin({
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
   status?: ClubStatus | null;
-  reload: () => Promise<unknown>;
+  reload: Reload;
   disabled?: boolean;
   onOpenReviewPublication?: () => void;
   onReviewChange?: (id: string | null) => void;
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
-  const [loadingReview, setLoadingReview] = useState(false);
-  const [retryReview, setRetryReview] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
@@ -99,31 +140,6 @@ export function ClubAdmin({
       table.confirmed !== !!event.club?.confirmations[clubConfirmationKey(event, assignment)] ||
       table.accepted !== clubAccepted(event, assignment));
   }
-
-  const staleReview = reviewAssignment && needsRefresh(reviewAssignment) ? `${reviewId}:${live?.revision}` : null;
-  useEffect(() => {
-    if (!staleReview || loadingReview) return;
-    // A 304 won't change status. Retry the same revision after a delay, but
-    // immediately catch up if another update arrived during the request.
-    if (retryReview === staleReview) {
-      const retry = () => {
-        if (!document.hidden) setRetryReview(null);
-      };
-      const timer = setTimeout(() => {
-        if (document.hidden) document.addEventListener('visibilitychange', retry);
-        else retry();
-      }, 10000);
-      return () => {
-        clearTimeout(timer);
-        document.removeEventListener('visibilitychange', retry);
-      };
-    }
-    setLoadingReview(true);
-    reload()
-      .then(() => setRetryReview(null))
-      .catch(() => setRetryReview(staleReview))
-      .finally(() => setLoadingReview(false));
-  }, [staleReview, loadingReview, retryReview, reload]);
 
   async function act(body: Record<string, unknown>) {
     setBusy(true);
@@ -231,10 +247,10 @@ export function ClubAdmin({
       {reviewAssignment && (
         <Modal
           title={`第 ${roundLabel(event, reviewAssignment.round)} 圈 · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
-          onClose={() => { setReviewId(null); setRetryReview(null); }}
+          onClose={() => setReviewId(null)}
         >
-          {staleReview ? (
-            <p role="status">{retryReview === staleReview ? '成績載入失敗，稍後自動重試。' : '載入成績中…'}</p>
+          {needsRefresh(reviewAssignment) ? (
+            <PendingReview key={`${reviewAssignment.id}:${event.revision}`} reload={reload} revision={event.revision} />
           ) : <TableScoreReview event={event} assignment={reviewAssignment} />}
         </Modal>
       )}

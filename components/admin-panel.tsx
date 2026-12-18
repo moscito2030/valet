@@ -100,6 +100,9 @@ export function AdminPanel({
   const stageRevision = event?.stageRevision ?? revision;
   const canDirect = event?.canDirect;
   const status = event?.status;
+  const [correctionAttempt, setCorrectionAttempt] = useState(0);
+  const [fetchingCorrection, setFetchingCorrection] = useState('');
+  const [correctionTimedOut, setCorrectionTimedOut] = useState(false);
   const correctionId = section === 'score' ? assignment : '';
   useEffect(() => {
     if (!canDirect || revision === undefined || status === 'finished') return;
@@ -110,6 +113,7 @@ export function AdminPanel({
     async function poll() {
       if (document.hidden) return;
       const { signal } = controller;
+      if (correctionId) setFetchingCorrection(correctionId);
       try {
         const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}`
           : reviewId ? `?review=${encodeURIComponent(reviewId)}` : '';
@@ -131,12 +135,16 @@ export function AdminPanel({
       } catch (e) {
         if (!signal.aborted) setError((e as Error).message);
       } finally {
-        if (!signal.aborted) timer = setTimeout(poll, 10000);
+        if (!signal.aborted) {
+          if (correctionId) setFetchingCorrection('');
+          timer = setTimeout(poll, 10000);
+        }
       }
     }
     function stop() {
       clearTimeout(timer);
       controller.abort();
+      if (correctionId) setFetchingCorrection('');
     }
     function visibilityChanged() {
       stop();
@@ -152,7 +160,7 @@ export function AdminPanel({
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionId, eventId, load, reviewId, revision, section, stageRevision, status]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, load, reviewId, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
   const draftKey = `${eventId}:${selectedKey}`;
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
@@ -162,6 +170,14 @@ export function AdminPanel({
   const correctionPending = !!(event && correctionId && !correction && clubStatus &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision &&
     (clubStatus.assignments[correctionId]?.version ?? clubStatus.revision) > event.revision);
+  // Time both a stalled request and a stale selection across multiple responses.
+  const waitingForCorrection = correctionPending || (!!correctionId && fetchingCorrection === correctionId);
+  useEffect(() => {
+    setCorrectionTimedOut(false);
+    if (!waitingForCorrection) return;
+    const timer = setTimeout(() => setCorrectionTimedOut(true), 15000);
+    return () => clearTimeout(timer);
+  }, [waitingForCorrection, correctionId, correctionAttempt, eventId]);
   const selectedResult = (correction ?? event)?.results[selectedKey];
   const fingerprint = useMemo(() => canonical(selectedResult), [selectedResult]);
   const selectionChanged = draft.key !== draftKey;
@@ -326,6 +342,7 @@ export function AdminPanel({
             board={board}
             busy={busy}
             correctionPending={correctionPending}
+            retryCorrection={correctionTimedOut ? () => setCorrectionAttempt(n => n + 1) : undefined}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
             event={event}

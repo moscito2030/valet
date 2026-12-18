@@ -315,7 +315,7 @@ async function withReviewAdmin(
     writes: Record<string, unknown>[];
   }) => Promise<void>,
   fixedStageRevision?: number,
-  intercept?: (target: URL, response: Response) => Promise<Response>,
+  intercept?: (target: URL, response: Response, signal?: AbortSignal | null) => Promise<Response>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
   const { window } = dom;
@@ -340,7 +340,7 @@ async function withReviewAdmin(
       const response = new Headers(options?.headers).get('If-None-Match') === `"${status.revision}"`
         ? new Response(null, { status: 304 })
         : Response.json(status);
-      return intercept ? intercept(target, response) : response;
+      return intercept ? intercept(target, response, options?.signal) : response;
     }
     if (options?.method === 'PATCH') {
       assert.equal(url, `/api/events/${eventId}`);
@@ -375,7 +375,7 @@ async function withReviewAdmin(
     }
     assert.equal(url, `/api/admin/events/${eventId}`);
     const response = Response.json({ ...s.state.event, stageRevision: fixedStageRevision ?? s.state.event.revision, projection: s.state.projection, canDirect });
-    return intercept ? intercept(target, response) : response;
+    return intercept ? intercept(target, response, options?.signal) : response;
   });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const container = window.document.getElementById('root')!;
@@ -514,6 +514,135 @@ test('a late correction cannot expose stale editors or replace the selection aft
     return response;
   });
 });
+
+test('a stalled correction poll offers retry even before a newer receipt is known', async t => {
+  const s = setup();
+  s.start(1);
+  const gate = Promise.withResolvers<void>();
+  await withReviewAdmin(t, s, true, async ({ click, container, button }) => {
+    await click('裁判更正成績');
+    await act(async () => { t.mock.timers.tick(15000); });
+    assert.ok(button('重試載入成績'));
+    await act(async () => { gate.resolve(); });
+    assert.doesNotMatch(container.textContent!, /成績載入逾時/);
+    assert.equal(button('重試載入成績'), undefined);
+  }, s.state.event.revision, async (target, response) => {
+    if (target.searchParams.has('correction')) await gate.promise;
+    return response;
+  });
+});
+
+test('a stalled correction times out without unlocking stale scores and retries only that table', async t => {
+  const s = setup();
+  s.start(1);
+  const [, a] = s.state.event.assignments;
+  const score = (lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  score('SA');
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  await withReviewAdmin(t, s, true, async ({ click, button, container, poll, writes }) => {
+    await click('裁判更正成績');
+    score('H3');
+    await poll();
+    const table = [...container.querySelectorAll('label')].find(el => el.textContent?.startsWith('桌次'))!.querySelector('select')!;
+    await act(async () => {
+      table.value = a.id;
+      table.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await act(async () => { t.mock.timers.tick(14999); });
+    assert.match(container.textContent!, /載入成績中/);
+    await act(async () => { t.mock.timers.tick(1); });
+    assert.match(container.textContent!, /成績載入逾時/);
+    assert.equal(button('儲存更正並重算'), undefined);
+    assert.equal(button('儲存調整分'), undefined);
+    await act(async () => { container.querySelector('form')!.requestSubmit(); });
+    assert.deepEqual(writes, []);
+    score('C2');
+    await click('重試載入成績');
+    assert.equal(requests, 2);
+    await act(async () => { gate.resolve(); });
+    assert.equal(container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')?.value, 'C2');
+    assert.ok(button('儲存更正並重算'));
+    assert.doesNotMatch(container.textContent!, /載入逾時/);
+  }, s.state.event.revision, async (target, response) => {
+    if (target.searchParams.get('correction') === a.id && ++requests === 1) await gate.promise;
+    return response;
+  });
+});
+
+test('open review caps retries across new receipts and allows a manual restart', async t => {
+  const s = setup();
+  s.start(1);
+  const [a] = s.state.event.assignments;
+  const score = (lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  let reads = 0;
+  const tick = (ms: number) => act(async () => { t.mock.timers.tick(ms); });
+  await withReviewAdmin(t, s, true, async ({ click, container, poll }) => {
+    await click('圈次與裝置收分');
+    await click('待處理 2');
+    await act(async () => { container.querySelector<HTMLButtonElement>('.club-progress-trigger')!.click(); });
+    score('H3');
+    await poll();
+    assert.equal(reads, 1);
+    for (const [i, delay] of [10000, 20000, 40000, 60000].entries()) {
+      score('S' + (i + 2));
+      await tick(delay - 1);
+      assert.equal(reads, 1 + i);
+      await tick(1);
+      assert.equal(reads, 2 + i);
+    }
+    assert.match(container.textContent!, /已停止自動重試/);
+    score('C2');
+    await tick(120000);
+    assert.equal(reads, 5);
+    await click('重試載入成績');
+    assert.equal(reads, 6);
+    assert.match(container.querySelector('.table-score-review')!.textContent!, /首引：C2/);
+  }, s.state.event.revision, async (target, response, signal) => {
+    if (signal && !target.pathname.endsWith('/status') && ++reads <= 5)
+      return Response.json({ error: '暫時失敗' }, { status: 503 });
+    return response;
+  });
+});
+
+for (const exit of ['close', 'unmount'] as const) {
+  test(`review aborts a pending full reload on ${exit}`, async t => {
+    const s = setup();
+    s.start(1);
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    let signal: AbortSignal | null | undefined;
+    await withReviewAdmin(t, s, true, async ({ click, dialog, container, render, poll }) => {
+      await click('圈次與裝置收分');
+      await click('待處理 2');
+      await act(async () => { container.querySelector<HTMLButtonElement>('.club-progress-trigger')!.click(); });
+      s.apply({ action: 'results', results: [{
+        assignmentId: s.state.event.assignments[0].id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: 'H3',
+      }] });
+      await poll();
+      assert.equal(signal?.aborted, false);
+      if (exit === 'close') await click('關閉', dialog()!);
+      else await render(false);
+      assert.equal(signal?.aborted, true);
+      await act(async () => { gate.resolve(); });
+      await poll();
+      assert.equal(reads, 1);
+      assert.doesNotMatch(container.textContent!, /成績核對|成績載入失敗/);
+    }, s.state.event.revision, async (target, response, requestSignal) => {
+      if (requestSignal && !target.pathname.endsWith('/status')) {
+        reads++;
+        signal = requestSignal;
+        await gate.promise;
+        if (exit === 'unmount') throw new Error('late failure');
+      }
+      return response;
+    });
+  });
+}
 
 test('open review retries after a failed reload and 304, then catches updates during reload', async t => {
   const s = setup();
@@ -917,12 +1046,8 @@ test('director interface shows one next step, hides device setup, and has no pha
   s.complete(1);
   assert.match(render(), /圈間休息/);
   assert.match(render(), /開始第 2 圈/);
-  const tools = renderToStaticMarkup(
-    createElement(ClubAdmin, {
-      event: { ...audienceEvent(s.state.event), club: s.state.event.club, canDirect: true },
-      reload: async () => undefined,
-    }),
-  );
+  const event = { ...audienceEvent(s.state.event), club: s.state.event.club, canDirect: true };
+  const tools = renderToStaticMarkup(createElement(ClubAdmin, { event, reload: async () => event }));
   assert.match(tools, /收分詳細設定/);
   assert.doesNotMatch(tools, /<select|<details|手機可連線的網站網址/);
 });

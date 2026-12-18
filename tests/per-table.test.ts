@@ -13,7 +13,7 @@ import { clubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
 import { exportPbn, parsePbn } from '../lib/imports';
-import { openingLeadMismatches } from '../lib/lead-mismatches';
+import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismatches';
 import { mutationSchema, resultKey, type Assignment, type Mutation } from '../lib/model';
 import { createNormalizedRepository, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
@@ -254,6 +254,72 @@ test('per-table storage', async t => {
     for (const status of ['cancelled', 'average', 'adjusted'] as const) await compare({ ...mismatch, status });
     await compare({ ...mismatch, level: 0, tricks: 0 });
   });
+  async function checkCandidates(e: ReturnType<typeof fixture>, expected: number) {
+    let candidates = -1;
+    const inspect: Sql = async (strings, ...values) => {
+      const rows = await sql(strings, ...values);
+      const { comparison } = rows[0].status as { comparison: { results: object } };
+      candidates = Object.keys(comparison.results).length;
+      return rows;
+    };
+    const status = await (await readClubStatus(inspect, e.id, null)).json();
+    assert.deepEqual(status.leadMismatches, compactLeadMismatches(e));
+    assert.equal(candidates, expected);
+  }
+
+  await t.test('only complete deals reach comparison, even with hundreds of leads and missing board rows', async () => {
+    const e = createEvent({ name: 'Deals', kind: 'pairs', names: Array.from({ length: 20 }, (_, i) => 'P' + i),
+      date: '2026-11-28', venue: '', rounds: 9, boardsPerRound: 4 });
+    for (const a of e.assignments) for (const board of a.boards) {
+      e.results[resultKey(a.id, board)] = { ...play(a).result!, board, lead: makeBoard(board).deal.N[0],
+        nsScore: 90, updatedAt: e.updatedAt };
+    }
+    assert.ok(Object.keys(e.results).length >= 300);
+    await repo.insertEvent(e);
+    await checkCandidates(e, 0);
+    const { N, E, S, W } = makeBoard(1).deal;
+    const deals = [null, { N, E }, { N, E, S, W: W.slice(1) }, { N, E, S, W: [...W, 'SA'] },
+      { N, E, S, W: {} }, { N, E: false, S, W }, { N, E, S: 'bad', W }, { N, E, S, W: null },
+      { N, E, S, W: '1234567890123' }, makeBoard(10).deal];
+    for (const [index, deal] of deals.entries()) {
+      const board = e.boards[index];
+      board.deal = deal as typeof board.deal;
+      await sql`UPDATE bridge_boards SET document_json = ${JSON.stringify(board)}
+        WHERE event_id = ${e.id} AND board_number = ${board.number}`;
+    }
+    const missing = e.boards.pop()!;
+    await sql`DELETE FROM bridge_boards WHERE event_id = ${e.id} AND board_number = ${missing.number}`;
+    assert.ok(compactLeadMismatches(e).length > 0);
+    await checkCandidates(e, compactLeadMismatches(e).length);
+  });
+
+  await t.test('SQL drops held cards in common spellings and preserves unparsed and mismatched leads', async () => {
+    const e = createEvent({ name: 'Spellings', kind: 'pairs', names: Array.from({ length: 20 }, (_, i) => 'P' + i),
+      date: '2026-11-28', venue: '', rounds: 9, boardsPerRound: 4 });
+    e.boards = e.boards.map(b => makeBoard(b.number));
+    const spell = [
+      'ST', 'st', 'ＳＴ', 'ｓ１０', 'S10', '10s', 'ＴＳ', '♠10', '♤t', '♠\uFE0ET', '10♤\uFE0F',
+      ' \tst\n', '\uFEFF　１０♠\uFE0F　', '♥A', 'a♡', '♦K', 'k♢', '♣Q', 'q♧',
+    ];
+    const held = ['ST', 'HA', 'DK', 'CQ'];
+    for (const b of e.boards) {
+      for (const [i, card] of held.entries()) {
+        const hand = Object.values(b.deal).find(h => h.includes(card))!;
+        const index = hand.indexOf(card);
+        [hand[index], b.deal.E[i]] = [b.deal.E[i], hand[index]];
+      }
+    }
+    let n = 0;
+    for (const a of e.assignments) for (const board of a.boards) {
+      const lead = n < 3 ? ['???', 'Ｓ１', e.boards[board - 1].deal.N[0].toLowerCase()][n] : spell[n % spell.length];
+      e.results[resultKey(a.id, board)] = { ...play(a).result!, board, lead, nsScore: 90, updatedAt: e.updatedAt };
+      n++;
+    }
+    await repo.insertEvent(e);
+    assert.equal(compactLeadMismatches(e).length, 3);
+    await checkCandidates(e, 3);
+  });
+
   await t.test('director status returns only compact mismatches and revalidates lead edits and deal imports', async () => {
     const e = fixture();
     const assignment = e.assignments[0];

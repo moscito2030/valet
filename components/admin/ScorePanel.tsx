@@ -35,6 +35,7 @@ type Props = {
   board: number;
   busy: boolean;
   correctionPending: boolean;
+  retryCorrection?: () => void;
   correctionConflict: boolean;
   correctionVersion: number;
   event: AdminEvent;
@@ -56,6 +57,7 @@ export function ScorePanel({
   board,
   busy,
   correctionPending,
+  retryCorrection,
   correctionConflict,
   correctionVersion,
   event,
@@ -226,7 +228,14 @@ export function ScorePanel({
             </select>
           </label>
         </div>
-        {correctionPending ? <p role="status">載入成績中…</p> : <>
+        {retryCorrection && (
+          <div role="alert">
+            成績載入逾時，請重試。
+            <button type="button" onClick={retryCorrection}>重試載入成績</button>
+          </div>
+        )}
+        {correctionPending && !retryCorrection && <p role="status">載入成績中…</p>}
+        {!correctionPending && <>
         {correctionConflict && (
           <div className="alert">
             <span role="alert">這副成績剛被其他裝置更新，表單仍保留未存檔的內容。重新載入會捨棄草稿並帶入最新成績。</span>

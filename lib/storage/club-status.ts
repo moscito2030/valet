@@ -6,6 +6,16 @@ import type { Sql } from './neon';
 import { checkStage } from './projection';
 import { missingStorage } from './switch';
 
+// Only fold known equivalents of normalizeLead. Other NFKC spellings pass through
+// to TypeScript. translate deletes the two trailing variation selectors.
+const leadLetters = 'SHDCAKQJTshdcakqjt0123456789';
+const fullWidth = [...leadLetters].map(c => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join('');
+const leadFrom = leadLetters + fullWidth + '♠♤♥♡♦♢♣♧\uFE0E\uFE0F';
+const leadTo = leadLetters.toUpperCase().repeat(2) + 'SSHHDDCC';
+// JS string length counts supplementary characters as two UTF-16 code units.
+const supplementary = '[\u{10000}-\u{10ffff}]';
+const trimChars = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
+
 export type ClubStatus = {
   revision: number;
   stageRevision: number;
@@ -55,16 +65,31 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
       (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) AS version
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id} WHERE sw.id = 1)
     SELECT head.*, CASE WHEN ('"' || head.version || '"') IS DISTINCT FROM ${validator} THEN (
-      WITH leads AS MATERIALIZED (
-        -- Only discard exact canonical cards held by the leader. All other spellings
-        -- and incomplete deals still go through the shared TypeScript comparison.
-        SELECT r.assignment_id, r.board, r.document FROM bridge_results r
-        JOIN bridge_boards b ON b.event_id = r.event_id AND b.board_number = r.board
+      WITH deals AS MATERIALIZED (
+        SELECT board_number, document_json::jsonb->'deal' AS deal
+        FROM bridge_boards WHERE event_id = head.id
+      ), complete AS MATERIALIZED (
+        SELECT * FROM deals WHERE NOT EXISTS (
+          SELECT FROM (VALUES (deal->'N'), (deal->'E'), (deal->'S'), (deal->'W')) AS hands(hand)
+          -- Match hasLeadComparisonDeal's .length even for malformed legacy JSON.
+          WHERE CASE jsonb_typeof(hand)
+            WHEN 'array' THEN jsonb_array_length(hand) = 13
+            WHEN 'string' THEN length(regexp_replace((hand #>> '{}') COLLATE "C", ${supplementary}, 'xx', 'g')) = 13
+            WHEN 'object' THEN hand->'length' = '13'::jsonb
+          END IS NOT TRUE)
+      ), cards AS MATERIALIZED (
+        SELECT r.assignment_id, r.board, r.document,
+          b.deal->(CASE r.document->>'declarer'
+            WHEN 'N' THEN 'E' WHEN 'E' THEN 'S' WHEN 'S' THEN 'W' WHEN 'W' THEN 'N' END) AS hand,
+          replace(btrim(translate(r.document->>'lead', ${leadFrom}, ${leadTo}), ${trimChars}), '10', 'T') AS card
+        FROM bridge_results r JOIN complete b ON b.board_number = r.board
         WHERE r.event_id = head.id AND r.document->>'lead' <> ''
-          AND NOT (r.document->>'lead' ~ '^[SHDC][AKQJT2-9]$'
-            AND coalesce((b.document_json::jsonb->'deal'->(CASE r.document->>'declarer'
-              WHEN 'N' THEN 'E' WHEN 'E' THEN 'S' WHEN 'S' THEN 'W' WHEN 'W' THEN 'N' END))
-              ? (r.document->>'lead'), false)))
+      ), leads AS MATERIALIZED (
+        SELECT assignment_id, board, document FROM cards
+        WHERE (jsonb_typeof(hand) = 'array' AND CASE
+          WHEN card COLLATE "C" ~ '^[SHDC][AKQJT2-9]$' THEN hand ? card
+          WHEN card COLLATE "C" ~ '^[AKQJT2-9][SHDC]$' THEN hand ? reverse(card)
+          ELSE false END) IS NOT TRUE)
       SELECT CASE WHEN ${correctionId}::text IS NULL THEN '{}'::jsonb ELSE
         jsonb_build_object('correction', jsonb_build_object('assignmentId', ${correctionId}::text,
           'results', coalesce((SELECT jsonb_object_agg(r.assignment_id || ':' || r.board, r.document)
@@ -74,8 +99,7 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
           FROM bridge_assignments a WHERE a.event_id = head.id
             AND a.assignment_id IN (SELECT assignment_id FROM leads)), '[]'::jsonb),
         'boards', coalesce((SELECT jsonb_agg(jsonb_build_object('number', b.board_number,
-          'deal', b.document_json::jsonb->'deal')) FROM bridge_boards b WHERE b.event_id = head.id
-            AND b.board_number IN (SELECT board FROM leads)), '[]'::jsonb),
+          'deal', b.deal)) FROM complete b WHERE b.board_number IN (SELECT board FROM leads)), '[]'::jsonb),
         'results', coalesce((SELECT jsonb_object_agg(assignment_id || ':' || board, document)
           FROM leads), '{}'::jsonb)), 'revision', head.version, 'stageRevision', s.revision,
         'status', s.settings->>'status', 'currentRound', s.current_round,
