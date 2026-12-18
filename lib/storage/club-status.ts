@@ -71,11 +71,10 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
       ), complete AS MATERIALIZED (
         SELECT * FROM deals WHERE NOT EXISTS (
           SELECT FROM (VALUES (deal->'N'), (deal->'E'), (deal->'S'), (deal->'W')) AS hands(hand)
-          -- Match hasLeadComparisonDeal's .length even for malformed legacy JSON.
+          -- Match hasLeadComparisonDeal, including legacy string hands.
           WHERE CASE jsonb_typeof(hand)
             WHEN 'array' THEN jsonb_array_length(hand) = 13
             WHEN 'string' THEN length(regexp_replace((hand #>> '{}') COLLATE "C", ${supplementary}, 'xx', 'g')) = 13
-            WHEN 'object' THEN hand->'length' = '13'::jsonb
           END IS NOT TRUE)
       ), cards AS MATERIALIZED (
         SELECT r.assignment_id, r.board, r.document,

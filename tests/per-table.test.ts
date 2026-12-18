@@ -280,7 +280,8 @@ test('per-table storage', async t => {
     const { N, E, S, W } = makeBoard(1).deal;
     const deals = [null, { N, E }, { N, E, S, W: W.slice(1) }, { N, E, S, W: [...W, 'SA'] },
       { N, E, S, W: {} }, { N, E: false, S, W }, { N, E, S: 'bad', W }, { N, E, S, W: null },
-      { N, E, S, W: '1234567890123' }, makeBoard(10).deal];
+      { N, E, S, W: '1234567890123' }, makeBoard(10).deal,
+      { N, E: { length: 13 }, S, W }, { N, E: '1234567890123', S, W }];
     for (const [index, deal] of deals.entries()) {
       const board = e.boards[index];
       board.deal = deal as typeof board.deal;

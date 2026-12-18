@@ -32,6 +32,17 @@ function fixture() {
   return { event, board, assignment, result, key: resultKey(assignment.id, board.number) };
 }
 
+test('status skips length-only objects and keeps legacy string hand comparisons', () => {
+  const { event, board, result, key } = fixture();
+  event.results[key] = result;
+  Object.assign(board.deal, { E: { length: 13 } });
+  assert.deepEqual(localClubStatus(event).leadMismatches, []);
+  Object.assign(board.deal, { E: 'SA12345678901' });
+  assert.deepEqual(localClubStatus(event).leadMismatches, []);
+  Object.assign(board.deal, { E: 'H312345678901' });
+  assert.equal(localClubStatus(event).leadMismatches[0]?.lead, 'SA');
+});
+
 test('opening lead is checked against declarer’s left-hand opponent in all four seats', () => {
   const { event, board, result, assignment, key } = fixture();
   const openingSeats = ['E', 'S', 'W', 'N'] as const;

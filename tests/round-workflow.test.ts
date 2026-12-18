@@ -572,6 +572,98 @@ test('a stalled correction times out without unlocking stale scores and retries 
   });
 });
 
+function stageChangeFixture() {
+  const s = setup();
+  s.start(1);
+  const [a] = s.state.event.assignments;
+  const score = (lead: string) => s.apply({ action: 'results', results: [{
+    assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead,
+  }] });
+  score('SA');
+  return { s, change() {
+    score('H3');
+    s.apply({ action: 'round-control', round: 1, phase: 'break' });
+  } };
+}
+
+test('a stage change blocks correction through timeout and 503 until a full retry succeeds', async t => {
+  const { s, change } = stageChangeFixture();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  let stalled: AbortSignal | undefined;
+  let oldSnapshot: Response;
+  await withReviewAdmin(t, s, true, async ({ click, container, button, poll, writes }) => {
+    await click('裁判更正成績');
+    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]');
+    assert.equal(lead()?.value, 'SA');
+    change();
+    await poll();
+    async function checkBlocked() {
+      assert.equal(lead(), null);
+      assert.equal(button('儲存更正並重算'), undefined);
+      assert.equal(button('儲存調整分'), undefined);
+      await act(async () => { container.querySelector('form')!.requestSubmit(); });
+      assert.deepEqual(writes, []);
+    }
+    await checkBlocked();
+    await act(async () => { t.mock.timers.tick(15000); });
+    assert.ok(stalled?.aborted);
+    assert.match(container.textContent!, /成績載入逾時/);
+    await checkBlocked();
+    await click('重試載入成績');
+    assert.match(container.textContent!, /成績載入失敗/);
+    await checkBlocked();
+    await click('重試載入成績');
+    // A successful HTTP response from before the change still cannot unlock the form.
+    await checkBlocked();
+    await click('重試載入成績');
+    assert.equal(reads, 4);
+    assert.equal(lead()?.value, 'H3');
+    assert.ok(button('儲存更正並重算'));
+    await act(async () => { gate.resolve(); });
+    assert.equal(lead()?.value, 'H3');
+  }, undefined, async (target, response, signal) => {
+    if (!signal) oldSnapshot = response.clone();
+    else if (!target.pathname.endsWith('/status')) {
+      if (++reads === 1) {
+        stalled = signal;
+        await gate.promise;
+      } else if (reads === 2) return Response.json({ error: '暫時失敗' }, { status: 503 });
+      else if (reads === 3) return oldSnapshot;
+    }
+    return response;
+  });
+});
+
+test('stage refresh shares one bounded retry budget with open review while status keeps polling', async t => {
+  const { s, change } = stageChangeFixture();
+  let reads = 0, polls = 0;
+  await withReviewAdmin(t, s, true, async ({ click, container, dialog, poll }) => {
+    await click('圈次與裝置收分');
+    await click('待處理 2');
+    await act(async () => { container.querySelector<HTMLButtonElement>('.club-progress-trigger')!.click(); });
+    assert.match(dialog()!.textContent!, /首引：SA/);
+    change();
+    for (let i = 0; i < 20; i++) {
+      await poll();
+      assert.equal(reads, [0, 1, 3, 7, 13].filter(n => n <= i).length);
+      assert.equal(dialog()!.querySelector('.table-score-review'), null);
+      assert.doesNotMatch(dialog()!.textContent!, /首引：SA/);
+    }
+    assert.equal(polls, 20);
+    assert.match(dialog()!.textContent!, /已停止自動重試/);
+    await click('重試載入成績', dialog()!);
+    assert.equal(reads, 6);
+    assert.match(dialog()!.textContent!, /首引：H3/);
+    await poll();
+    assert.equal(reads, 6);
+  }, undefined, async (target, response, signal) => {
+    if (target.pathname.endsWith('/status')) polls++;
+    else if (signal && ++reads <= 5) return Response.json({ error: '暫時失敗' }, { status: 503 });
+    return response;
+  });
+});
+
 test('open review caps retries across new receipts and allows a manual restart', async t => {
   const s = setup();
   s.start(1);

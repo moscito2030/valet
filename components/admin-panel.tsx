@@ -14,6 +14,7 @@ import { PenaltyPanel } from './admin/PenaltyPanel';
 import { PublicationPanel } from './admin/PublicationPanel';
 import { ScorePanel } from './admin/ScorePanel';
 import { useReviewPublication, useReviewPublicationDialog } from './admin/use-review-publication';
+import { coversSnapshot, usePendingSnapshot } from './admin/use-pending-snapshot';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -72,6 +73,7 @@ export function AdminPanel({
   const [deleteName, setDeleteName] = useState('');
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
+  const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
   const reviewPublication = useReviewPublication(eventId);
   const reviewDialog = useReviewPublicationDialog(event, busy, save);
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -83,6 +85,7 @@ export function AdminPanel({
     let alive = true;
     setEvent(null);
     setClubStatus(null);
+    setRequired(null);
     load()
       .then((e) => {
         if (alive && e.assignments.length) {
@@ -98,6 +101,8 @@ export function AdminPanel({
   }, [load]);
   const revision = event?.revision;
   const stageRevision = event?.stageRevision ?? revision;
+  const pendingStage = required && event && !coversSnapshot(event, required) ? required : null;
+  const stageRefresh = usePendingSnapshot(load, pendingStage);
   const canDirect = event?.canDirect;
   const status = event?.status;
   const [correctionAttempt, setCorrectionAttempt] = useState(0);
@@ -128,8 +133,9 @@ export function AdminPanel({
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
         if (next.stageRevision !== stageRevision) {
-          await load(signal);
-          if (signal.aborted) return;
+          // Remember the update before fetching. Never mix a different schedule's scores into this snapshot.
+          setRequired(current => current && current.revision >= next.revision ? current :
+            { stageRevision: next.stageRevision, revision: next.revision });
         }
         seenRevision = next.revision;
       } catch (e) {
@@ -160,18 +166,18 @@ export function AdminPanel({
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionAttempt, correctionId, eventId, load, reviewId, revision, section, stageRevision, status]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
   const draftKey = `${eventId}:${selectedKey}`;
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
-  const correction = event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
+  const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
     ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
-  const correctionPending = !!(event && correctionId && !correction && clubStatus &&
+  const correctionPending = !!pendingStage || !!(event && correctionId && !correction && clubStatus &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision &&
     (clubStatus.assignments[correctionId]?.version ?? clubStatus.revision) > event.revision);
   // Time both a stalled request and a stale selection across multiple responses.
-  const waitingForCorrection = correctionPending || (!!correctionId && fetchingCorrection === correctionId);
+  const waitingForCorrection = !pendingStage && (correctionPending || (!!correctionId && fetchingCorrection === correctionId));
   useEffect(() => {
     setCorrectionTimedOut(false);
     if (!waitingForCorrection) return;
@@ -291,7 +297,7 @@ export function AdminPanel({
             onClick={() => {
               if (k === section) return;
               setSection(k);
-              if (event.canDirect) void load().catch(e => setError(e.message));
+              if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
               setError('');
             }}
           >
@@ -316,11 +322,13 @@ export function AdminPanel({
             </button>
           </div>
         )}
+        {section !== 'club' && stageRefresh}
         {section === 'club' && event.canDirect && (
           <>
             <ClubAdmin
               event={event}
               status={clubStatus}
+              stageRefresh={stageRefresh}
               onReviewChange={setReviewId}
               save={save}
               reload={load}
@@ -342,7 +350,8 @@ export function AdminPanel({
             board={board}
             busy={busy}
             correctionPending={correctionPending}
-            retryCorrection={correctionTimedOut ? () => setCorrectionAttempt(n => n + 1) : undefined}
+            refreshingStage={!!pendingStage}
+            retryCorrection={!pendingStage && correctionTimedOut ? () => setCorrectionAttempt(n => n + 1) : undefined}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
             event={event}

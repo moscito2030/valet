@@ -4,7 +4,7 @@ import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatc
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -16,53 +16,16 @@ import { SuitSymbol } from './suit-symbol';
 import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
+import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
 
-type Reload = (signal?: AbortSignal) => Promise<AdminEvent>;
-const reviewDelays = [10000, 20000, 40000, 60000];
-
-// Keep the retry budget across receipt changes. Only a newer full snapshot
-// (or reopening the dialog) remounts this component for another catch-up.
 function PendingReview({ reload, revision }: { reload: Reload; revision: number }) {
-  const [failures, setFailures] = useState(0);
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (failures > reviewDelays.length) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    async function attempt() {
-      if (document.hidden) {
-        document.addEventListener('visibilitychange', attempt, { once: true });
-        return;
-      }
-      setLoading(true);
-      try {
-        const fresh = await reload(signal);
-        if (signal.aborted || fresh.revision > revision) return;
-      } catch {
-        if (signal.aborted) return;
-      }
-      setLoading(false);
-      setFailures(count => count + 1);
-    }
-    const timer = failures ? setTimeout(attempt, reviewDelays[failures - 1]) : undefined;
-    if (!failures) void attempt();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', attempt);
-    };
-  }, [failures, reload, revision]);
-
-  if (loading || !failures) return <p role="status">載入成績中…</p>;
-  return <>
-    <p role="status">{failures > reviewDelays.length ? '成績載入失敗，已停止自動重試。' : '成績載入失敗，稍後自動重試。'}</p>
-    <button type="button" onClick={() => setFailures(0)}>重試載入成績</button>
-  </>;
+  return usePendingSnapshot(reload, { revision: revision + 1 });
 }
 
 export function ClubAdmin({
   event,
   status,
+  stageRefresh,
   reload,
   save,
   disabled = false,
@@ -73,6 +36,7 @@ export function ClubAdmin({
 }: {
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
+  stageRefresh?: ReactNode;
   status?: ClubStatus | null;
   reload: Reload;
   disabled?: boolean;
@@ -208,6 +172,7 @@ export function ClubAdmin({
   if (!event.participants.length || !event.assignments.length)
     return (
       <>
+        {stageRefresh}
         {save && <RoundControlPanel busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
         {emptyLeadList}
@@ -215,6 +180,7 @@ export function ClubAdmin({
     );
   return (
     <div className="club-admin">
+      {!reviewAssignment && stageRefresh}
       {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
@@ -249,9 +215,9 @@ export function ClubAdmin({
           title={`第 ${roundLabel(event, reviewAssignment.round)} 圈 · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
           onClose={() => setReviewId(null)}
         >
-          {needsRefresh(reviewAssignment) ? (
+          {stageRefresh ?? (needsRefresh(reviewAssignment) ? (
             <PendingReview key={`${reviewAssignment.id}:${event.revision}`} reload={reload} revision={event.revision} />
-          ) : <TableScoreReview event={event} assignment={reviewAssignment} />}
+          ) : <TableScoreReview event={event} assignment={reviewAssignment} />)}
         </Modal>
       )}
       {forceRound !== null && (

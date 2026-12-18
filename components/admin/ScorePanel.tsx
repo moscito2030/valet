@@ -35,6 +35,7 @@ type Props = {
   board: number;
   busy: boolean;
   correctionPending: boolean;
+  refreshingStage: boolean;
   retryCorrection?: () => void;
   correctionConflict: boolean;
   correctionVersion: number;
@@ -57,6 +58,7 @@ export function ScorePanel({
   board,
   busy,
   correctionPending,
+  refreshingStage,
   retryCorrection,
   correctionConflict,
   correctionVersion,
@@ -234,7 +236,7 @@ export function ScorePanel({
             <button type="button" onClick={retryCorrection}>重試載入成績</button>
           </div>
         )}
-        {correctionPending && !retryCorrection && <p role="status">載入成績中…</p>}
+        {correctionPending && !refreshingStage && !retryCorrection && <p role="status">載入成績中…</p>}
         {!correctionPending && <>
         {correctionConflict && (
           <div className="alert">
