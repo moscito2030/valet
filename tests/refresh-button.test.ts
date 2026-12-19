@@ -21,11 +21,13 @@ test('refresh copy follows auto-update state', () => {
   assert.equal(refreshButtonMark(false, true), 'refresh');
   assert.equal(refreshButtonHint(false), '點一下更新成績，長按切換自動更新。');
   assert.equal(refreshButtonHint(true), '點一下更新成績。此賽事已禁用自動更新。');
-  assert.equal(standingsRefreshFooter('live', false, false), '自動更新已關閉');
+  assert.equal(standingsRefreshFooter('live', false, false), '手動更新');
   assert.equal(standingsRefreshFooter('live', true, false, 15), '成績每 15 秒自動更新');
-  assert.equal(standingsRefreshFooter('live', false, true), '此賽事已禁用自動更新');
+  assert.equal(standingsRefreshFooter('live', false, true), '手動更新');
+  assert.equal(standingsRefreshFooter('live', true, true), '手動更新');
   assert.equal(standingsRefreshFooter('review', true, false, 30), '成績覆核中 · 如有疑義請向裁判提出更正 · 每 30 秒自動更新');
-  assert.equal(standingsRefreshFooter('review', false, false), '成績覆核中 · 如有疑義請向裁判提出更正 · 自動更新已關閉');
+  assert.equal(standingsRefreshFooter('review', false, false), '成績覆核中 · 如有疑義請向裁判提出更正 · 手動更新');
+  assert.equal(standingsRefreshFooter('review', true, true, 15), '成績覆核中 · 如有疑義請向裁判提出更正 · 手動更新');
   assert.equal(standingsRefreshFooter('finished', true, false), '賽段已結束 · 成績已定案');
   assert.equal(standingsRefreshFooter('finished', false, true), '賽段已結束 · 成績已定案');
 });

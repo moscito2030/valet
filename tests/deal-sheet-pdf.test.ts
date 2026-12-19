@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { PageSizes, PDFDocument } from 'pdf-lib';
+import { PageSizes, PDFDict, PDFDocument, PDFName } from 'pdf-lib';
 import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
 import { renderDirectorDealSheet } from '../lib/deal-sheet-pdf';
 import { makeBoard } from '../lib/domain/board-factory';
@@ -27,6 +27,7 @@ test('deal sheets sort and paginate complete deals, including unpublished deals'
   assert.deepEqual(sheet.pages.map((page) => page.map(({ number }) => number)), [[1, 2, 4, 6, 7, 10], [12]]);
   assert.equal(sheet.pages.length, Math.ceil(7 / 6));
   assert.equal(sheet.hasUnpublished, true);
+  assert.deepEqual(sheet.pages.flat().filter(board => board.unpublished).map(board => board.number), [2]);
   assert.equal(boards[0].number, 12);
   assert.equal(selectDealSheetBoards({ ...pairs, boards: [published(1), short] }).hasUnpublished, false);
   assert.deepEqual(selectDealSheetBoards({ ...pairs, boards: [short] }), { pages: [], hasUnpublished: false });
@@ -47,6 +48,47 @@ test('the private-copy marker follows the actual pairs and teams hand publicatio
     ...live, kind: 'teams', assignments: [], boards: [makeBoard(1)],
     publicTiming: { ...timing, hands: 'round' },
   }).hasUnpublished, false);
+  for (const hands of ['board', 'round'] as const) {
+    const sheet = selectDealSheetBoards({
+      kind: 'teams', publicTiming: { ...timing, hands }, results: {},
+      assignments: [assignment, { ...assignment, round: 2, id: 'a2', boards: [2, 3] }],
+      provisionalVp: { m1: { vp: [14, 6] } },
+      boards: [makeBoard(1), makeBoard(2), published(3)],
+    });
+    // Even after collection, only the last scheduled round needs explicit publication.
+    assert.deepEqual(sheet.pages[0].map(board => board.unpublished), [false, true, false]);
+    assert.equal(sheet.hasUnpublished, true);
+  }
+});
+
+test('unpublished markers appear in the board cells and the private header on every PDF page', async () => {
+  const boards = Array.from({ length: 8 }, (_, i) => i === 6 ? published(i + 1) : makeBoard(i + 1));
+  for (const gameMode of ['bridge', 'minibridge'] as const) {
+    const labels: string[] = [];
+    const bytes = await renderDirectorDealSheet(
+      { name: 'Valet', date: '2026-12-08', gameMode },
+      selectDealSheetBoards({ ...pairs, boards }),
+      {
+        loadFont: file => readFile(join('public/fonts/pdf', file)),
+        analyze: async () => ({
+          tricks: Array.from({ length: 5 }, () => [9, 4, 9, 4]),
+          par: { contracts: ['3NT-NS'], score: 400 },
+        }),
+        rasterize(value) {
+          labels.push(value);
+          // A one-pixel PNG stands in for the browser canvas. Inspect the saved PDF below.
+          const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+          return { png, width: 36, height: 12 };
+        },
+      },
+      new AbortController().signal,
+    );
+    assert.deepEqual(labels, ['裁判版・含未公開牌', '尚未公開']);
+    const pdf = await PDFDocument.load(bytes);
+    const counts = pdf.getPages().map(page =>
+      page.node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).keys().length);
+    assert.deepEqual(counts, [7, 2]);
+  }
 });
 
 test('the renderer produces two A4 pages and analyzes each board in order', async () => {

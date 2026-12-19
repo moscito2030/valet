@@ -11,6 +11,7 @@ type Sheet = ReturnType<typeof selectDealSheetBoards>;
 type RenderSources = {
   loadFont: (file: string) => Promise<ArrayBuffer | Uint8Array>;
   analyze: (board: Board) => Promise<DealSheetAnalysis>;
+  rasterize?: typeof rasterizeHeading;
 };
 
 const fontFiles = {
@@ -235,7 +236,7 @@ function drawBoard(
 export async function renderDirectorDealSheet(
   event: EventHeading,
   { pages, hasUnpublished }: Sheet,
-  { loadFont, analyze }: RenderSources,
+  { loadFont, analyze, rasterize = rasterizeHeading }: RenderSources,
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -265,13 +266,15 @@ export async function renderDirectorDealSheet(
   const boardWidth = (pageWidth - 2 * margin - boardGap) / 2;
   const titleSize = 10.6;
   const headingY = pageHeight - 19;
-  const mark = hasUnpublished ? rasterizeHeading(privateLabel, 100, 6.5, printColors.muted) : null;
+  const mark = hasUnpublished ? rasterize(privateLabel, 100, 6.5, printColors.muted) : null;
   const markImage = mark && await doc.embedPng(mark.png);
+  const hidden = hasUnpublished ? rasterize('尚未公開', 76, 8, printColors.muted) : null;
+  const hiddenImage = hidden && await doc.embedPng(hidden.png);
   const dateWidth = fonts.bold.widthOfTextAtSize(event.date, titleSize);
   const maxTitleWidth = pageWidth - 2 * margin - dateWidth - (mark ? mark.width + 23 : 8);
   const name = event.name.replace(/\s+/g, ' ').trim();
   const title = /[^\x20-\x7e]/.test(name)
-    ? rasterizeHeading(name, maxTitleWidth, titleSize, printColors.ink)
+    ? rasterize(name, maxTitleWidth, titleSize, printColors.ink)
     : null;
   const titleImage = title && await doc.embedPng(title.png);
   const plainTitle = title ? '' :
@@ -312,12 +315,18 @@ export async function renderDirectorDealSheet(
       signal.throwIfAborted();
       const analysis = await analyze(board);
       signal.throwIfAborted();
+      const left = margin + (slot % 2) * (boardWidth + boardGap);
+      const top = pageHeight - boardTop - Math.floor(slot / 2) * (boardHeight + boardGap);
       drawBoard(page, board, analysis, {
-        left: margin + (slot % 2) * (boardWidth + boardGap),
-        top: pageHeight - boardTop - Math.floor(slot / 2) * (boardHeight + boardGap),
-        width: boardWidth,
-        showPar: event.gameMode !== 'minibridge',
+        left, top, width: boardWidth, showPar: event.gameMode !== 'minibridge',
       }, fonts, colors, pdf);
+      if (board.unpublished && hidden && hiddenImage) {
+        const cellWidth = (boardWidth - 2 * cellGap) / 3;
+        page.drawImage(hiddenImage, {
+          x: left + boardWidth - (cellWidth + hidden.width) / 2,
+          y: top - 60 - hidden.height / 2, width: hidden.width, height: hidden.height,
+        });
+      }
     }
   }
   return doc.save();

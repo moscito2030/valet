@@ -3,7 +3,7 @@ import { boardRange } from '@/lib/board-groups';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { displayedTeamScore, pairStandingsBeforeRound, rankStandings, teamStandingsThroughRound } from '@/lib/scoring';
+import { displayedTeamScore, pairStandingsBeforeRound, provisionalWithoutScores, rankStandings, teamStandingsThroughRound } from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
 import { ArrowRight } from 'lucide-react';
 import { MatchVpScale } from '../match-vp-scale';
@@ -116,7 +116,7 @@ export function RoundsView({
                       </small>
                     </button>
                     <b>
-                      {event.teamMethod === 'bam'
+                      {provisionalWithoutScores(m) ? '—' : event.teamMethod === 'bam'
                         ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
                         : m.split
                           ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`

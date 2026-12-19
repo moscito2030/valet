@@ -2,13 +2,14 @@
 import { useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { MatchScore, PublicEvent } from '@/lib/model';
-import { canEstimateVp, vp } from '@/lib/scoring';
+import { canEstimateVp, provisionalWithoutScores, vp } from '@/lib/scoring';
 import { number, signed } from './scoreboard-shared';
 
 export function MatchVpScale({ event, match }: { event: PublicEvent; match: MatchScore }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   if (event.knockout && event.teamMethod !== 'bam') return <span>純 IMP</span>;
+  if (provisionalWithoutScores(match)) return <span>待進行</span>;
   if (match.provisional) return <span>VP <b>{number(match.vpA)} : {number(match.vpB)}</b>（暫定）</span>;
   const bam = event.teamMethod === 'bam';
   const provisional = canEstimateVp(match);

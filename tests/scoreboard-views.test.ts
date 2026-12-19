@@ -1879,6 +1879,54 @@ test('round VP dialog uses actual match board count and handles pending and BAM 
   assert.match(bam,/3 \/ 1 \/ 0 VP/);
   assert.doesNotMatch(bam,/VP 換算表/);
 });
+test('imported VP is not an IMP conversion before play, and a completed tie really is 0 IMP', () => {
+  const raw = fixture();
+  const first = raw.assignments[0];
+  raw.provisionalVp = { [first.matchId]: { vp: [14, 6] } };
+  for (const board of raw.boards) board.publishedContract = board.publishedVp = true;
+  const render = (person: string) => {
+    const event = audienceEvent(raw);
+    const common = { event, setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop,
+      setSelectedResult: noop, setTab: noop };
+    const view = JSDOM.fragment(renderToStaticMarkup(createElement(PlayersView, {
+      ...common, person, playerRound: 1, playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop,
+    })));
+    const rounds = JSDOM.fragment(renderToStaticMarkup(createElement(RoundsView, { ...common, round: 1 })));
+    return {
+      scale: view.querySelector('#player-vp-scale')!,
+      summary: [...view.querySelectorAll('.team-match-summary button span')].map(span => span.textContent),
+      card: rounds.querySelector('.match-card')!,
+    };
+  };
+  for (const id of [first.ns, first.ew]) {
+    const { scale, summary, card } = render(id);
+    assert.match(scale.textContent!, /尚無可比對成績/);
+    assert.doesNotMatch(scale.textContent!, /IMP →/);
+    assert.equal(scale.querySelector('.vp-scale-current'), null);
+    assert.deepEqual(summary, ['—', '—', '—', '—']);
+    assert.match(card.querySelector('.match-bottom')!.textContent!, /待進行/);
+    assert.deepEqual([...card.querySelectorAll('.match-team > b')].map(b => b.textContent), ['—', '—']);
+  }
+  assert.equal(audienceEvent(raw).projection.matches[0].vpA, 14);
+  for (const board of first.boards) {
+    for (const row of raw.assignments.filter(a => a.matchId === first.matchId)) {
+      raw.results[resultKey(row.id, board)] = {
+        assignmentId: row.id, board, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+        tricks: 7, lead: '', nsScore: 90, updatedAt: raw.updatedAt,
+      };
+    }
+    if (board === first.boards[0]) {
+      const { scale } = render(first.ns);
+      assert.match(scale.textContent!, /我方本圈 14.00 VP/);
+      assert.doesNotMatch(scale.textContent!, /IMP →/);
+    }
+  }
+  const { scale, summary } = render(first.ns);
+  assert.match(scale.textContent!, /我方 0 IMP → 10\.00 VP/);
+  assert.ok(scale.querySelector('.vp-scale-current'));
+  assert.deepEqual(summary, ['0', '0', '10.00', '10.00']);
+});
+
 test('ongoing team matches show provisional VP without changing official standings', async () => {
   const { seedEvents } = await import('../lib/domain/demo-events');
   const stored = seedEvents()[0];

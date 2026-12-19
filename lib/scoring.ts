@@ -160,6 +160,11 @@ export function canEstimateVp(match: MatchScore) {
     (match.vpA === null || match.vpB === null);
 }
 
+// An imported VP award can count in the standings before any boards can be compared.
+export function provisionalWithoutScores(match: MatchScore) {
+  return !!match.provisional && (!match.completed || !match.hasComparedScore);
+}
+
 const vpTables = new Map<number, number[]>();
 // WBF continuous 20–0 scale, including the official 0.01 concavity correction.
 // https://www.worldbridge.org/wp-content/uploads/2019/06/VP-Scale-Functiondetails.pdf

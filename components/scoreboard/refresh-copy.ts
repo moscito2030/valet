@@ -20,11 +20,8 @@ export function standingsRefreshFooter(
   seconds = 30,
 ) {
   if (status === 'finished') return '賽段已結束 · 成績已定案';
-  const cadence = autoRefreshDisabled
-    ? '此賽事已禁用自動更新'
-    : autoRefresh
-      ? `每 ${seconds} 秒自動更新`
-      : '自動更新已關閉';
+  const live = autoRefresh && !autoRefreshDisabled;
+  const cadence = live ? `每 ${seconds} 秒自動更新` : '手動更新';
   if (status === 'review') return `成績覆核中 · 如有疑義請向裁判提出更正 · ${cadence}`;
-  return autoRefresh && !autoRefreshDisabled ? `成績${cadence}` : cadence;
+  return live ? `成績${cadence}` : cadence;
 }

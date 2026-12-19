@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileDealerSource, generateDealerBoards } from '../lib/dealer-source';
 import { makeBoard } from '../lib/events';
-import { parsePbn, exportPbn } from '../lib/imports';
+import { parsePbn, exportPbn, previewPbnImport } from '../lib/imports';
 
 const deal = { N: ['SA','SK','SQ','SJ','HA','HK','HQ','DA','DK','DQ','CA','CK','CQ'], E: [], S: [], W: [] };
 test('Dealer expressions support variables, precedence, shapes, suit counts and honours', () => {
@@ -34,6 +34,29 @@ test('generate honours predeal and constraints, supports metadata, round trips P
     assert.equal(compileDealerSource('hcp(north) == 37', 1).accepts(board.deal), true);
   }
   assert.equal(parsePbn(exportPbn({ boards })).length, 2);
+});
+
+test('random PBN uses box metadata across cycles, preserving serials and explicit Dealer overrides', async () => {
+  const source = [16, 17, 18, 20, 39].map(makeBoard);
+  const original = structuredClone(source);
+  const generate = async (maxBoardNumber: number, gameMode: 'bridge' | 'minibridge', text = '') => {
+    const event = { kind: 'teams' as const, maxBoardNumber, gameMode };
+    const boards = await generateDealerBoards(source, text, undefined, undefined, event);
+    const pbn = exportPbn({ boards });
+    if (!text) assert.deepEqual(previewPbnImport(pbn, event).mismatches, []);
+    return parsePbn(pbn).map(b => [b.number, b.dealer, b.vulnerability]);
+  };
+  assert.deepEqual(await generate(0, 'bridge'), [
+    [16, 'W', 'EW'], [17, 'N', 'None'], [18, 'E', 'NS'], [20, 'W', 'All'], [39, 'S', 'All'],
+  ]);
+  assert.deepEqual(await generate(19, 'bridge'), [
+    [16, 'W', 'EW'], [17, 'N', 'None'], [18, 'E', 'NS'], [20, 'N', 'None'], [39, 'N', 'None'],
+  ]);
+  assert.deepEqual(await generate(15, 'minibridge', 'vulnerable all'), [
+    [16, 'N', 'None'], [17, 'E', 'None'], [18, 'S', 'None'], [20, 'N', 'None'], [39, 'N', 'None'],
+  ]);
+  assert.deepEqual(await generate(15, 'bridge', 'produce 1 dealer west'), [[16, 'W', 'None']]);
+  assert.deepEqual(source, original);
 });
 
 test('invalid, unsupported and impossible source fails explicitly; work can be cancelled', async () => {

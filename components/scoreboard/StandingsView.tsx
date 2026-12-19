@@ -232,7 +232,7 @@ export function StandingsView({
       <WinAwards event={event} participantIds={visibleStandings.map((s) => s.id)} />
       <div className="table-footer">
         <span>
-          <i className="live-dot" />
+          {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <i className="live-dot" />}
           {standingsRefreshFooter(event.status, autoRefresh, autoRefreshDisabled, event.audienceRefreshSeconds ?? 30)} · v{event.revision}
         </span>
         <span>
