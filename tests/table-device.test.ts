@@ -897,6 +897,48 @@ test('S11 a correction awaiting readback blocks review and its own stale edit ba
   assert.equal(posts[1].baseUpdatedAt, posts[0].requestId);
 });
 
+for (const trigger of ['confirmation', 'poll']) {
+  test(`S11 ${trigger} recovers a pending correction after the first storage read on reload fails`, async t => {
+    const { render, reload, tick, click, save, first, second, window, box, row, container, button, posts } = queuedTablet(t);
+    second.result = { ...first.result!, board: second.number };
+    await render();
+    await click('有誤，返回更正');
+    await save(0);
+    const pending = box().entries[0].submission;
+    assert.equal(pending.result.tricks, 10);
+
+    t.mock.method(window.Storage.prototype, 'getItem', () => {
+      throw new DOMException('Storage disabled', 'SecurityError');
+    }, { times: 1 });
+    await reload();
+    assert.match(row(0).textContent!, /9 墩/);
+    if (trigger === 'poll') {
+      await tick();
+      assert.deepEqual(posts, [pending, pending]);
+    } else {
+      await click('確認並鎖定');
+      await click('確認並鎖定', container.querySelector('dialog')!);
+      assert.deepEqual(posts, [pending]);
+    }
+    assert.match(row(0).textContent!, /10 墩.*待送/);
+    assert.equal(button('確認並鎖定'), undefined);
+  });
+}
+
+test('S11 a failed storage removal cannot restore a delivered score over the in-memory queue', async t => {
+  const { render, save, server, accept, window, key, box, row, button } = queuedTablet(t);
+  await render();
+  server.save = accept;
+  t.mock.method(window.Storage.prototype, 'removeItem', () => {
+    throw new DOMException('Storage disabled', 'SecurityError');
+  }, { times: 1 });
+  await save(0);
+  assert.equal(box().entries[0].state, 'pending');
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+  assert.doesNotMatch(row(0).textContent!, /待送/);
+  assert.equal(button('更正', row(0))?.disabled, false);
+});
+
 for (const trigger of ['storage', 'confirm', 'retry confirmation']) {
   test(`S11 two tabs sharing a card prevent locking an old score on ${trigger}`, async t => {
     const { render, openTab, window, first, second, key, box, click, save, button, posts, server, requests } = queuedTablet(t);
