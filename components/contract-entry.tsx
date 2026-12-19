@@ -26,6 +26,12 @@ const suits: { id: Strain; label: string; text: ReactNode; suit: string }[] = [
   { id: 'S', label: '黑桃', text: <SuitSymbol suit="S" />, suit: 'S' },
   { id: 'NT', label: '無將', text: 'NT', suit: 'NT' },
 ];
+const leadSuits = suits.filter(option => option.id !== 'NT').reverse()
+  .map(option => ({ ...option, label: '首引' + option.label }));
+const leadRanks = [...'AKQJT98765432'].map(id => {
+  const text = id === 'T' ? '10' : id;
+  return { id, text, label: '首引 ' + text };
+});
 const seats: { id: Seat; label: string; text: string }[] = [
   { id: 'N', label: '北', text: 'N' },
   { id: 'E', label: '東', text: 'E' },
@@ -61,6 +67,7 @@ function ChipRow({
   options,
   selected,
   disabled,
+  inline,
   onSelect,
 }: {
   label: string;
@@ -68,6 +75,7 @@ function ChipRow({
   options: { id: string; label: string; text: ReactNode; suit?: string; disabled?: boolean }[];
   selected: string | null;
   disabled?: boolean;
+  inline?: boolean;
   onSelect: (id: string) => void;
 }) {
   const labelId = useId();
@@ -97,13 +105,39 @@ function ChipRow({
       </button>
     );
   }
+  const row = (
+    <div role="radiogroup" aria-labelledby={inline ? undefined : labelId} aria-label={inline ? label : undefined}
+      className={separatePass ? 'contract-level-set' : `contract-chip-row ${className}`} onKeyDown={moveRadio}>
+      {pass && chip(pass, options.findIndex((option) => option.id === pass.id))}
+      {separatePass ? <div className="contract-chip-row levels">{rowOptions.map((option) => chip(option, options.findIndex((item) => item.id === option.id)))}</div> : rowOptions.map(chip)}
+    </div>
+  );
+  if (inline) return row;
   return (
     <div className={`contract-group${disabled ? ' is-inactive' : ''}`}>
       <div className="contract-group-label" id={labelId}>{label}</div>
-      <div role="radiogroup" aria-labelledby={labelId} className={separatePass ? 'contract-level-set' : `contract-chip-row ${className}`} onKeyDown={moveRadio}>
-        {pass && chip(pass, options.findIndex((option) => option.id === pass.id))}
-        {separatePass ? <div className="contract-chip-row levels">{rowOptions.map((option) => chip(option, options.findIndex((item) => item.id === option.id)))}</div> : rowOptions.map((option, index) => chip(option, index))}
-      </div>
+      {row}
+    </div>
+  );
+}
+
+function LeadEntry({ value, disabled, onChange }: {
+  value: string;
+  disabled: boolean;
+  onChange: (lead: string) => void;
+}) {
+  // A single suit or rank lives only in the editor until both have been picked.
+  const suit = leadSuits.find(option => option.id === value[0])?.id ?? '';
+  const rank = leadRanks.find(option => option.id === value.slice(suit.length))?.id ?? '';
+  return (
+    <div className="contract-lead" role="group" aria-label="首引（選填）">
+      <div className="contract-group-label">首引（選填）</div>
+      <ChipRow inline label="首引花色" className="lead-suits" options={leadSuits} selected={suit}
+        disabled={disabled} onSelect={id => onChange(id + rank)} />
+      <button type="button" className="button subtle" aria-label="清除首引"
+        disabled={disabled || !value} onClick={() => onChange('')}>清除</button>
+      <ChipRow inline label="首引點數" className="lead-ranks" options={leadRanks} selected={rank}
+        disabled={disabled} onSelect={id => onChange(suit + id)} />
     </div>
   );
 }
@@ -156,6 +190,7 @@ export function ContractEntry({
   showDeclarer = true,
   showDoubled = true,
   showTricks = true,
+  showLead = false,
 }: {
   value: ContractChoice;
   onChange: (value: ContractChoice) => void;
@@ -165,6 +200,7 @@ export function ContractEntry({
   showDeclarer?: boolean;
   showDoubled?: boolean;
   showTricks?: boolean;
+  showLead?: boolean;
 }) {
   const trickLabel = useId();
   const rangeId = useId();
@@ -190,7 +226,7 @@ export function ContractEntry({
   function chooseLevel(nextLevel: number) {
     if (disabled || nextLevel === value.level) return;
     setPage(0);
-    onChange({ ...value, level: nextLevel, tricks: null });
+    onChange({ ...value, level: nextLevel, tricks: null, lead: showLead && nextLevel === 0 ? '' : value.lead });
   }
 
   return (
@@ -296,6 +332,9 @@ export function ContractEntry({
             )}
           </div>
         </div>
+      )}
+      {showLead && (
+        <LeadEntry value={value.lead} disabled={!open} onChange={lead => onChange({ ...value, lead })} />
       )}
     </div>
   );

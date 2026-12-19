@@ -618,6 +618,85 @@ function queuedTablet(t: TestContext) {
   return { ...page, key, box, online, row, save, accept };
 }
 
+test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {
+  const { render, click, editor, button, preview, posts, first, tick, card } = scoreTablet(t);
+  first.result!.lead = '10♠';
+  await render();
+  await click('更正');
+  const lead = () => editor()!.querySelector('.contract-lead')!;
+  const selected = () => [...lead().querySelectorAll('[aria-checked=true]')].map(b => b.getAttribute('aria-label'));
+  assert.equal(editor()!.querySelector('input'), null);
+  assert.deepEqual([...lead().querySelectorAll('.lead-suits button')].map(b => b.getAttribute('data-suit')), ['S', 'H', 'D', 'C']);
+  assert.deepEqual([...lead().querySelectorAll('.lead-ranks button')].map(b => b.textContent),
+    ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2']);
+  assert.deepEqual(selected(), ['首引黑桃', '首引 10']);
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♠\uFE0E10');
+  await click('首引方塊');
+  await click('首引 K');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♦\uFE0EK');
+  await click('清除首引');
+  assert.deepEqual(selected(), []);
+  assert.equal(button(saveScore)?.disabled, false);
+  assert.equal(preview(), '3NT N · 9 墩');
+  await click('首引 A');
+  assert.equal(button(saveScore)?.disabled, true);
+  await act(async () => { editor()!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+  assert.equal(posts.length, 0);
+  await tick();
+  assert.deepEqual(selected(), ['首引 A']);
+  await click('首引梅花');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♣\uFE0EA');
+  await click('清除首引');
+  await click('首引紅心');
+  assert.equal(button(saveScore)?.disabled, true);
+  await click('首引 2');
+  assert.equal(button(saveScore)?.disabled, false);
+  await click('Pass');
+  assert.deepEqual(selected(), []);
+  assert.equal(lead().querySelector('button:enabled'), null);
+  assert.equal(button(saveScore)?.disabled, false);
+  await click(saveScore);
+  assert.equal(posts[0].result.lead, '');
+  card.locked = true;
+  await tick();
+  assert.equal(editor(), null);
+  assert.equal(button('更正')?.disabled, true);
+});
+
+test('lead buttons respect pending saves and prefill the local card after a replay conflict', async t => {
+  const { render, click, button, first, server, accept, posts, editor, row, box, reload, preview } = queuedTablet(t);
+  const slow = Promise.withResolvers<Response>();
+  server.save = () => slow.promise;
+  await render();
+  await click('更正');
+  await click('首引紅心');
+  await click('首引 10');
+  await click(saveScore);
+  assert.equal(posts[0].result.lead, 'HT');
+  assert.equal(editor()!.querySelector('.contract-lead button:enabled'), null);
+  assert.equal(box().entries[0].submission.result.lead, 'HT');
+  await act(async () => { slow.reject(new TypeError('Failed to fetch')); });
+  assert.equal(editor(), null);
+  assert.match(row(0).textContent!, /首引 ♥\uFE0E10.*待送/);
+  assert.equal(button('更正', row(0))?.disabled, true);
+  first.result = { ...first.result!, lead: 'C5', updatedAt: 'director' };
+  server.save = () => Response.json({ error: '本桌成績已更新' }, { status: 409 });
+  await reload();
+  assert.deepEqual(posts[1], posts[0]);
+  assert.match(row(0).textContent!, /首引 ♣\uFE0E5.*衝突/);
+  await click('重新輸入');
+  assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
+  assert.equal(button('首引 10')?.getAttribute('aria-checked'), 'true');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♥\uFE0E10');
+  server.save = accept;
+  await click('首引黑桃');
+  await click(saveScore);
+  assert.equal(posts[2].result.lead, 'ST');
+  assert.equal(posts[2].baseUpdatedAt, 'director');
+  assert.notEqual(posts[2].requestId, posts[0].requestId);
+  assert.equal(box().entries.length, 0);
+});
+
 for (const mode of ['table', 'pair'] as const) {
   test(`S7–S14 ${mode} page → club route → in-memory event recovers dropped requests and responses exactly once`, async t => {
     const token = randomBytes(32).toString('hex');
@@ -1287,14 +1366,15 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   first.result!.tricks = 10;
   first.result!.lead = 'S2';
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠2');
-  assert.equal(editor()?.querySelector('input')?.value, 'S2');
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠\uFE0E2');
+  assert.equal(editor()?.querySelector('.lead-suits [aria-checked=true]')?.getAttribute('data-suit'), 'S');
+  assert.equal(editor()?.querySelector('.lead-ranks [aria-checked=true]')?.textContent, '2');
   assert.equal(notice(), updatedScore);
 
   await click('+2');
   card.localRevision++;
   await tick();
-  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠2');
+  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠\uFE0E2');
   server.save = ({ result }) => {
     first.result = { ...first.result!, ...result, updatedAt: '2026-12-18T10:01:00.000Z' };
     return Response.json({ ok: true });
@@ -1568,7 +1648,7 @@ test('A06/S1 a lost response is acknowledged only when the changed board matches
   assert.equal(alert(), undefined);
   first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥5');
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥\uFE0E5');
   assert.equal(notice(), updatedScore);
   assert.equal(pending(), undefined);
   await click('+2');

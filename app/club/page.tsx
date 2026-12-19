@@ -16,13 +16,21 @@ import { boardRange } from '@/lib/board-groups';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
+import { normalizeLead } from '@/lib/lead-mismatches';
 import { ContractEntry } from '@/components/contract-entry';
 import { MiniContractFields } from '@/components/mini-contract-fields';
 import { applyHcp, applyMiniContract, asResult, emptyScoreForm, miniFieldsValue, parsedResult, scoreFormFromResult, storedContract, type ScoreFormState } from '@/lib/contract-choice';
 import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
-const describeContract = (r: ResultInput) => r.level === 0 ? 'Pass' : `${r.level}${{ C: '♣', D: '♦', H: '♥', S: '♠', NT: 'NT' }[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''} ${r.declarer} · ${r.tricks} 墩${r.lead ? ` · 首引 ${r.lead.replace(/^[CDHS]/, suit => ({ C: '♣', D: '♦', H: '♥', S: '♠' })[suit as 'C'|'D'|'H'|'S']).replace(/T$/, '10')}` : ''}`;
+const suitText = { C: '♣\uFE0E', D: '♦\uFE0E', H: '♥\uFE0E', S: '♠\uFE0E', NT: 'NT' };
+function describeContract(r: ResultInput) {
+  if (r.level === 0) return 'Pass';
+  const card = r.lead && normalizeLead(r.lead);
+  const lead = card ? suitText[card[0] as keyof typeof suitText] + (card[1] === 'T' ? '10' : card[1]) : r.lead;
+  const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
+  return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩${lead ? ` · 首引 ${lead}` : ''}`;
+}
 const reviewChanged = '成績剛有變動，請再核對一次後確認。';
 const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
 const settlementFailed = '本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。';
@@ -59,9 +67,16 @@ type Editor = {
   verifyRetry?: boolean;
 };
 
+function clubScoreForm(result: ResultInput) {
+  const form = scoreFormFromResult(result);
+  const lead = form.choice.lead.trim();
+  form.choice.lead = result.level === 0 ? '' : normalizeLead(lead) ?? lead;
+  return form;
+}
+
 function openEditor(view: Scorecard, row: Scorecard['boards'][number]): Editor {
   const miniBridge = view.gameMode === 'minibridge';
-  const form = row.result ? { ...scoreFormFromResult(row.result), miniBridge }
+  const form = row.result ? { ...clubScoreForm(row.result), miniBridge }
     : emptyScoreForm(view.assignment!.id, row.number, miniBridge);
   return { form, assignment: view.assignment!, round: view.round, roundLabel: view.roundLabel,
     localRevision: view.localRevision, base: row.result };
@@ -124,6 +139,10 @@ export default function ClubPage() {
   const [replayChanges, setReplayChanges] = useState<number[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const draft = editor?.form;
+  const scoreEditor = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    if (draft) scoreEditor.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [draft?.board]);
   const [error, setError] = useState<CardError | null>(null);
   const [notice, setNotice] = useState<{ message: string; success?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -324,7 +343,7 @@ export default function ClubPage() {
     if (!row || (row.result && (!isPlayed(row.result) || row.result.split))) return;
     const next = openEditor(data, row);
     if (conflict) {
-      next.form = scoreFormFromResult(conflict.submission.result);
+      next.form = clubScoreForm(conflict.submission.result);
       next.resolving = conflict.submission.requestId;
     }
     setEditor(next);
@@ -357,7 +376,7 @@ export default function ClubPage() {
   function submit(confirm: boolean) {
     if (!data || submitting.current || (draft && refreshBoards.includes(draft.board))) return;
     if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
-    const result = draft ? parsedResult(draft) : null;
+    const result = savable;
     if (!confirm && !result) return;
     if (preview.current) {
       setDialogReviewVersion(null);
@@ -535,8 +554,9 @@ export default function ClubPage() {
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
   const board = data?.boards.find(b => b.number === draft?.board);
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
-  const scored = draft && fields ? asResult(fields, draft) : null;
-  const savable = draft ? parsedResult(draft) : null;
+  const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
+  const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
+  const savable = draft && completeLead ? parsedResult(draft) : null;
   const scoreSide = data ? collectionScoreSide(data, reviewing) : 'NS';
   const inputIsEW = !!data?.assignment && data.roles?.inputPair === data.assignment.ew;
   const departures = data?.departures;
@@ -685,12 +705,13 @@ export default function ClubPage() {
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
-      {draft && editable && <form inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+      {draft && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
         <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
-        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })} showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <label className="field">首引（選填，如 S2）<input maxLength={4} value={draft.choice.lead} autoCapitalize="characters" autoCorrect="off" spellCheck={false} onChange={e => setDraft({ ...draft, choice: { ...draft.choice, lead: e.target.value.toUpperCase() } })} /></label>
+        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
+          showLead disabled={busy || refreshBoards.includes(draft.board)}
+          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
         <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}

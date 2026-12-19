@@ -233,11 +233,31 @@
 .contract-chip-row { display: grid; gap: 6px; }
 .contract-chip-row.levels { grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 4px; }
 .contract-chip-row.suits { grid-template-columns: repeat(5, minmax(44px, 1fr)); }
-.contract-chip-row.suits .contract-chip { font-size: 22px; }
+.contract-chip-row.suits .contract-chip,
+.contract-chip-row.lead-suits .contract-chip { font-size: 22px; }
 .contract-chip-row.seats { grid-template-columns: repeat(4, minmax(44px, 1fr)); }
 .contract-chip-row.doubles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .contract-chip-row.doubles .contract-chip { padding: 0 8px; }
 .contract-chip-row.doubles .contract-chip > span { height: auto; white-space: nowrap; transform: none; }
+.contract-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.contract-lead .contract-group-label,
+.contract-lead .lead-ranks { grid-column: 1 / -1; }
+.contract-lead .lead-suits { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.contract-lead .lead-ranks { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.contract-lead .button { min-height: 44px; min-width: 64px; }
+@container contract (max-width: 331px) {
+  #club-score-editor .contract-chip-row.levels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@container contract (min-width: 620px) {
+  .contract-lead { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .contract-lead .contract-group-label { grid-column: auto; }
+  .contract-lead .lead-ranks { grid-template-columns: repeat(13, minmax(0, 1fr)); }
+}
 .contract-chip {
   display: grid;
   place-items: center;
@@ -323,7 +343,26 @@
   width: calc((100cqw - 2 * 44px - 6 * 3px) / 5);
 }
 .contract-pager { width: 44px; min-width: 44px; padding: 0; color: var(--text-primary); font-size: 22px; }
-#club-score-editor.panel { overflow: visible; }
+#club-score-editor.panel { overflow: visible; container: club-editor / inline-size; }
+@container club-editor (min-width: 620px) {
+  #club-score-editor .contract-entry {
+    display: grid;
+    grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  #club-score-editor .contract-group:has(.contract-level-set),
+  #club-score-editor .contract-lead { grid-column: 1 / -1; }
+  #club-score-editor .contract-group { gap: 4px; justify-content: flex-end; }
+  #club-score-editor .club-score-preview {
+    flex-flow: row wrap;
+    justify-content: space-between;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+  }
+  #club-score-editor .club-score-preview strong,
+  #club-score-editor .score-preview-value b { font-size: 20px; }
+}
 #club-score-editor .button-row .button { min-height: 48px; padding: 12px 16px; font-size: 16px; }
 #club-score-editor .button-row .button.primary { flex: 1; }
 #club-score-editor .button.primary:not(:disabled) {
