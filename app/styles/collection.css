@@ -4,6 +4,7 @@
   padding: 24px 16px 48px;
 }
 .club-page header { margin-bottom: 24px; }
+.club-page .alert { font-size: 12px; }
 .club-page h1 { font-size: 26px; }
 .club-page h2 { font-size: 20px; margin: 0 0 12px; }
 .club-section { padding: 20px; margin-bottom: 16px; }
