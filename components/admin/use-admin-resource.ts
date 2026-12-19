@@ -7,13 +7,18 @@ import { reloadWriteConflict, type ConflictState } from './write-conflict';
 export type AdminSnapshot = Omit<BridgeEvent, 'audit'> & Pick<AdminEvent, 'projection' | 'stageRevision' | 'canDirect'>;
 export type UpdateAudience = (snapshot: PublicEvent, disabled: boolean, source: 'read' | 'conflict') => boolean | void;
 type Conflict = { message: string; state: ConflictState; tableEdit: boolean };
+const archived = (snapshot: AdminSnapshot) => snapshot.stageArchived || snapshot.competition?.archived;
 
 // Scoped to this stage and signed-in session. Editors mount and unmount on
 // navigation, but their full reads, write responses and conflicts share one owner.
-export function useAdminResource(eventId: string, updateAudience?: UpdateAudience) {
+export function useAdminResource(eventId: string, updateAudience?: UpdateAudience, onAccessLost?: () => void) {
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(null);
   const latest = useRef<AdminSnapshot | null>(null);
-  const requests = useRef({ issued: 0, permission: 0 });
+  const requests = useRef({ issued: 0, permission: 0, denied: 0 });
+  const knownRevision = useRef(0);
+  const noteRevision = useCallback((revision: number) => {
+    knownRevision.current = Math.max(knownRevision.current, revision);
+  }, []);
   const beginRequest = useCallback(() => ++requests.current.issued, []);
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const recovery = useRef(0);
@@ -22,15 +27,19 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const canApply = useCallback((request: number) => mounted.current && request > requests.current.denied, []);
 
   const acceptSnapshot = useCallback((incoming: AdminSnapshot, request: number, source: 'read' | 'conflict' = 'read') => {
-    if (!mounted.current || incoming.id !== eventId) throw new DOMException('已離開賽段', 'AbortError');
+    if (!canApply(request) || incoming.id !== eventId) throw new DOMException('已離開賽段', 'AbortError');
     const before = latest.current;
-    const merged = latestSnapshot(before, incoming);
     // Permissions belong to the session check, not the stage revision. A
     // pending save or read can finish after re-entry with different access.
     const canDirect = request < requests.current.permission ? before?.canDirect : incoming.canDirect;
     requests.current.permission = Math.max(requests.current.permission, request);
+    // Staff may receive newer ordinary scores, but never director-only archives.
+    if (before?.canDirect && !canDirect) onAccessLost?.();
+    if (before && !canDirect && archived(incoming)) return { next: before, covered: false };
+    const merged = latestSnapshot(before && !canDirect && archived(before) ? null : before, incoming);
     const next = merged.canDirect === canDirect ? merged : { ...merged, canDirect };
     latest.current = next;
     setSnapshot(next);
@@ -41,17 +50,28 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
       ? updateAudience(audienceEvent({ ...next, audit: [] }, next.projection),
           next.competition?.disableAutoRefresh === true, source) !== false
       : true;
-    return { next, covered };
-  }, [eventId, updateAudience]);
+    return { next, covered: covered && next.revision >= knownRevision.current };
+  }, [eventId, updateAudience, canApply, onAccessLost]);
 
   const read = useCallback(async (signal?: AbortSignal, source: 'read' | 'conflict' = 'read') => {
     if (!mounted.current) throw new DOMException('已離開賽段', 'AbortError');
     const request = beginRequest();
     const cache = source === 'conflict' ? 'no-store' : 'no-cache';
-    const result = await api<AdminSnapshot>(`/api/admin/events/${eventId}`, { cache, signal });
+    const result = await api<AdminSnapshot>(`/api/admin/events/${eventId}`, { cache, signal }).catch(error => {
+      // A denied re-entry invalidates older reads and saves, even if they
+      // would otherwise advance the standings to a newer revision.
+      if (!signal?.aborted && mounted.current && request >= requests.current.permission &&
+          [401, 403, 404].includes(error.status)) {
+        requests.current.denied = requests.current.permission = request;
+        latest.current = null;
+        setSnapshot(null);
+        onAccessLost?.();
+      }
+      throw error;
+    });
     signal?.throwIfAborted();
     return acceptSnapshot(result, request, source);
-  }, [eventId, beginRequest, acceptSnapshot]);
+  }, [eventId, beginRequest, acceptSnapshot, onAccessLost]);
   const load = useCallback(async (signal?: AbortSignal) =>
     (await read(signal)).next, [read]);
 
@@ -72,5 +92,5 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     recovery.current++;
     setConflict(null);
   }
-  return { snapshot, load, beginRequest, acceptSnapshot, conflict, recover, dismiss, mounted };
+  return { snapshot, load, beginRequest, acceptSnapshot, conflict, recover, dismiss, canApply, noteRevision };
 }

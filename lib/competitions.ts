@@ -81,6 +81,14 @@ export function competitionCatalog(data: EventIndex[], records: StoredCompetitio
 
 export type Competition = ReturnType<typeof competitionCatalog>[number];
 
+// A session can lose access even when the accompanying catalog request fails.
+export function publicCatalog(competitions: Competition[]) {
+  return competitions.filter(c => !c.archived).map(({ disableAutoRefresh: _disabled, ...competition }) => {
+    const stages = competition.stages.filter(stage => !stage.stageArchived);
+    return { ...competition, ...catalogDates(stages), stages };
+  });
+}
+
 // The director catalog reads membership/metadata and stage summaries in
 // parallel. Keep membership from the newer competition, then choose each
 // retained stage independently and derive the display from those same rows.

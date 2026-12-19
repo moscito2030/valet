@@ -15,8 +15,8 @@ export function useClubOutbox() {
   function publish(key: string, snapshot: ClubOutbox, writable: boolean) {
     const previous = current.current.box;
     current.current = { key, box: snapshot, writable };
-    if (snapshot !== previous && (snapshot.entries.length || snapshot.discarded.length ||
-        previous.entries.length || previous.discarded.length)) setBox(snapshot);
+    if (snapshot !== previous && (snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
+        previous.entries.length || previous.discarded.length || previous.replays.length)) setBox(snapshot);
   }
 
   function update(key: string, change: (box: ClubOutbox) => ClubOutbox, enqueue = false) {
@@ -35,8 +35,8 @@ export function useClubOutbox() {
   // Re-read the current key, never an event's potentially stale newValue.
   // Confirmation also calls this synchronously, before a queued event can run.
   function sync() {
-    const { key } = current.current;
-    const stored = key && readOutbox(key);
+    const { key, writable } = current.current;
+    const stored = key && writable && readOutbox(key);
     if (stored) publish(key, stored, true);
     return current.current.box;
   }
@@ -50,14 +50,17 @@ export function useClubOutbox() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  function reconcile(key: string, view: ClubView) {
+  function reconcile(key: string, view: ClubView, readbacks?: ReadonlySet<string>) {
     let delivered = false;
+    let corrected: number | undefined;
     update(key, before => {
-      const result = reconcileOutbox(before, view);
+      const result = reconcileOutbox(before, view, Date.now(), readbacks);
       delivered = result.delivered;
+      corrected = result.box.replays.find(r => !r.expected &&
+        before.replays.some(old => old.requestId === r.requestId && old.expected))?.board;
       return result.box;
     });
-    return delivered;
+    return { delivered, corrected };
   }
 
   function enqueue(view: ClubView, submission: ScoreSubmission, base: Result | null, resolving?: string) {
@@ -72,13 +75,20 @@ export function useClubOutbox() {
       ? 'queued' : 'occupied';
   }
 
-  function settle(requestId: string, state?: 'conflict' | 'rejected') {
+  function settle(requestId: string, state?: 'conflict' | 'rejected' | 'readback') {
     update(current.current.key, before => settleScore(before, requestId, state));
+  }
+
+  function dismissChanges() {
+    const seen = new Set(box.replays.filter(r => !r.expected).map(r => r.requestId));
+    update(current.current.key, before => ({
+      ...before, replays: before.replays.filter(r => !seen.has(r.requestId)),
+    }));
   }
 
   function dismiss() {
     update(current.current.key, before => ({ ...before, discarded: [] }));
   }
 
-  return { box, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss };
+  return { box, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss, dismissChanges };
 }

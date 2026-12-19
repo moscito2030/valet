@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import type { Result, ResultInput } from '@/lib/model';
 import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
@@ -130,13 +131,13 @@ export default function ClubPage() {
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
-  const { entries, discarded } = outbox.box;
+  const { entries, discarded, replays } = outbox.box;
   const pendingCount = entries.filter(e => e.state === 'pending').length;
   const [resending, setResending] = useState(false);
-  const [refreshBoards, setRefreshBoards] = useState<number[]>([]);
+  const [refreshing, setRefreshing] = useState<number[]>([]);
+  const refreshBoards = [...refreshing, ...replays.filter(r => r.expected).map(r => r.board)];
+  const replayChanges = [...new Set(replays.filter(r => !r.expected).map(r => r.board))].sort((a, b) => a - b);
   const refreshAfter = useRef(0);
-  const replayReadback = useRef<ScoreSubmission | null>(null);
-  const [replayChanges, setReplayChanges] = useState<number[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const draft = editor?.form;
   const scoreEditor = useRef<HTMLFormElement>(null);
@@ -162,51 +163,38 @@ export default function ClubPage() {
   const requested = useRef(0);
   const failedAtRequest = useRef(0);
   const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
-  const retry = confirmationRetry && (!entries.length || confirmationRetry.confirmed) && data && !data.finalized &&
+  const retry = confirmationRetry && ((!entries.length && !replays.length) || confirmationRetry.confirmed) && data && !data.finalized &&
     (!data.accepted || confirmationRetry.confirmed) &&
     data.round === confirmationRetry.submission.round &&
     data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
   const accepted = data?.accepted || retry?.confirmed;
   const locked = data?.locked || retry?.confirmed;
   function dismissReplayChanges() {
-    setReplayChanges([]);
+    outbox.dismissChanges();
     setNotice(current => current === scoreSaved ? null : current);
   }
-  function checkReplay(view: Scorecard, { result, round }: ScoreSubmission) {
-    // A deduplicated 200 acknowledges the original write, even if a director
-    // subsequently changed or removed it. Check every board in the batch.
-    const row = view.boards.find(b => b.number === result.board);
-    if (view.round !== round || view.assignment?.id !== result.assignmentId || !row) return;
-    const latest = row.result;
-    if (isPlayed(latest) && !latest.split && sameScore(latest, result)) return;
-    setReplayChanges(boards => boards.includes(result.board) ? boards : [...boards, result.board]);
-    if (!view.locked && !view.finalized && view.status === 'live' && (view.role === 'shared' || view.role === 'input') &&
-        (!latest || (isPlayed(latest) && !latest.split))) {
-      setEditor(current => current ?? openEditor(view, row));
-    }
-  }
-  function reconcile(view: Scorecard, request: number) {
+  function reconcile(view: Scorecard, request: number, readbacks?: ReadonlySet<string>) {
     // Only a successfully loaded personal/device link may access its queue.
     if (!context.current.token) return;
     const before = outbox.snapshot();
-    const delivered = outbox.reconcile(outboxKey(view), view);
-    const { entries, discarded } = outbox.snapshot();
+    const { delivered, corrected } = outbox.reconcile(outboxKey(view), view, readbacks);
+    const { entries, discarded, replays } = outbox.snapshot();
     if (delivered && !entries.length) setError(null);
-    // Replay is serial. If its GET failed, the next successful poll verifies
-    // that same submission before the next board can be sent.
-    const fresh = request >= refreshAfter.current;
-    const replay = fresh && replayReadback.current;
-    if (fresh) {
-      setRefreshBoards(boards => boards.length ? [] : boards);
-      replayReadback.current = null;
+    if (request >= refreshAfter.current) setRefreshing(boards => boards.length ? [] : boards);
+    if (delivered && !entries.length && !replays.length && discarded.length === before.discarded.length) setNotice(scoreSaved);
+    if (corrected !== undefined && !view.locked && !view.finalized && view.status === 'live' &&
+        (view.role === 'shared' || view.role === 'input')) {
+      const row = view.boards.find(b => b.number === corrected);
+      if (row && (!row.result || (isPlayed(row.result) && !row.result.split))) {
+        setEditor(current => current ?? openEditor(view, row));
+      }
     }
-    if ((delivered || replay) && !entries.length && discarded.length === before.discarded.length) setNotice(scoreSaved);
-    if (replay) checkReplay(view, replay);
   }
   async function read() {
     const link = context.current;
     const { id, token } = link;
     const request = ++requested.current;
+    const readbacks = latestCard.current ? new Set(outbox.snapshot().replays.map(r => r.requestId)) : undefined;
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     if (context.current !== link) return;
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
@@ -219,7 +207,7 @@ export default function ClubPage() {
     if (body.unchanged) {
       if (request < applied.current.request || !latestCard.current) return;
       applied.current.request = request;
-      reconcile(latestCard.current, request);
+      reconcile(latestCard.current, request, readbacks);
       return latestCard.current;
     }
     const view = body as Scorecard;
@@ -236,14 +224,8 @@ export default function ClubPage() {
     latestReviewVersion.current = view.reviewVersion;
     autoFollow.current(view);
     finished.current = view.status === 'finished';
-    const prior = latestCard.current;
-    if (prior && (prior.round !== view.round || prior.assignment?.id !== view.assignment?.id ||
-        (prior.assignment && view.assignment && !sameSeats(prior.assignment, view.assignment)))) {
-      replayReadback.current = null;
-      dismissReplayChanges();
-    }
     latestCard.current = view;
-    reconcile(view, request);
+    reconcile(view, request, readbacks);
     setData(view);
     return view;
   }
@@ -395,9 +377,12 @@ export default function ClubPage() {
   }
   async function send(submission: Submission) {
     if (submitting.current) return;
-    if (submission.confirm && outbox.sync().entries.length) {
-      setDialogReviewVersion(null);
-      return;
+    if (submission.confirm) {
+      const current = outbox.sync();
+      if (current.entries.length || current.replays.length) {
+        setDialogReviewVersion(null);
+        return;
+      }
     }
     const queued = !submission.confirm && data && editor && context.current.token
       ? outbox.enqueue(data, submission, editor.base, editor.resolving) : 'unavailable';
@@ -410,21 +395,26 @@ export default function ClubPage() {
     } finally { submitting.current = false; setBusy(false); }
   }
   async function resend(checkCard: boolean) {
-    if (submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
+    const card = latestCard.current;
+    if (!card || submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
+    const key = outboxKey(card);
     submitting.current = true; setBusy(true); setResending(true);
     try {
-      // Online and manual retries must first check for settlement or a new
-      // assignment. Initial load and the periodic poll already did this GET.
-      if (checkCard && !await poll()) return;
-      while (context.current.token && latestCard.current?.status === 'live' &&
-          latestCard.current.phase !== 'break') {
-        const next = outbox.snapshot().entries.find(e => e.state === 'pending');
-        if (!next || !await sendOne(next.submission, 'replay')) break;
-      }
+      await withReplayLock(key, async renew => {
+        if (!context.current.token || !outbox.sync().entries.some(e => e.state === 'pending')) return;
+        // Online and manual retries need a fresh card. Automatic polls just read one.
+        if (checkCard && !await poll()) return;
+        while (context.current.token && latestCard.current?.status === 'live' &&
+            latestCard.current.phase !== 'break' && outboxKey(latestCard.current) === key && renew()) {
+          const current = outbox.sync();
+          if (current.replays.some(r => r.expected)) break;
+          const next = current.entries.find(e => e.state === 'pending');
+          if (!next || !await sendOne(next.submission, 'replay')) break;
+        }
+      });
     } finally { submitting.current = false; setBusy(false); setResending(false); }
   }
   async function readAfterReplay(submission: ScoreSubmission, response: Response, message: string) {
-    if (response.ok) replayReadback.current = submission;
     const view = await poll();
     if (!response.ok && response.status !== 409 &&
         outbox.snapshot().entries.some(e => e.submission.requestId === submission.requestId)) {
@@ -452,11 +442,13 @@ export default function ClubPage() {
         }
         if (response.status >= 500 || response.status === 408 || response.status === 429 ||
             (response.ok && response.status !== 200)) throw new Error(connectionFailed);
-        outbox.settle(submission.requestId, response.ok ? undefined : response.status === 409 ? 'conflict' : 'rejected');
+        outbox.settle(submission.requestId, response.ok
+          ? mode === 'replay' ? 'readback' : undefined
+          : response.status === 409 ? 'conflict' : 'rejected');
         // A stale board cannot be edited or confirmed, but other boards can
         // still be saved offline. One fresh card covers all preceding writes.
         refreshAfter.current = requested.current + 1;
-        setRefreshBoards(boards => [...boards, submission.result.board]);
+        setRefreshing(boards => [...boards, submission.result.board]);
         if (mode === 'replay') return readAfterReplay(submission, response, serverMessage(body?.error));
         if (!response.ok) setEditor(current => current && { ...current, resolving: submission.requestId });
       }

@@ -981,6 +981,108 @@ test('S8–S11 offline scores replay serially in board order with a single lock 
   assert.equal(posts.length, 4);
 });
 
+for (const webLocks of [true, false]) {
+  test(`S8 two tabs reconnect together and send each waiting board once (Web Locks=${webLocks})`, async t => {
+    const { render, openTab, save, key, window, online, tick, server, posts, accept, box, button } = queuedTablet(t);
+    let held = false;
+    if (webLocks) Object.defineProperty(window.navigator, 'locks', { value: {
+      async request(name: string, options: LockOptions, run: (lock: object | null) => Promise<void>) {
+        assert.equal(name, key);
+        assert.equal(options.ifAvailable, true);
+        if (held) return run(null);
+        held = true;
+        try { await run({}); } finally { held = false; }
+      },
+    } });
+    const intervals = t.mock.method(globalThis, 'setInterval');
+    await render();
+    const other = await openTab();
+    await save(0);
+    await save(1);
+    await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+    const slow = Promise.withResolvers<Response>();
+    server.save = () => slow.promise;
+    await online();
+    await online();
+    await tick();
+    assert.deepEqual(posts.slice(2), [posts[0]]);
+    assert.equal(held, webLocks);
+    assert.ok(button('重送', other));
+    server.save = accept;
+    await act(async () => { slow.resolve(accept(posts[2])); });
+    assert.equal(held, false);
+    assert.deepEqual(posts.slice(2), posts.slice(0, 2));
+    assert.equal(box().entries.length, 0);
+    // The second root still has its old copy. It must re-read after acquiring the lock.
+    await online();
+    await tick();
+    assert.equal(posts.length, 4);
+    assert.equal(button('重送', other), undefined);
+    assert.deepEqual(intervals.mock.calls.map(call => call.arguments[1]), [10_000, 10_000]);
+  });
+}
+
+test('S8 a reload during the GET after a deduplicated 200 checks the saved receipt without another POST', async t => {
+  const { render, save, first, server, tick, box, posts, reload, card, notice, click, editor, button } = queuedTablet(t);
+  await render();
+  await save(0);
+  first.result = { ...first.result!, tricks: 8, updatedAt: 'director' };
+  const slow = Promise.withResolvers<Response>();
+  server.save = () => {
+    server.read = () => slow.promise;
+    return Response.json({ ok: true });
+  };
+  await tick();
+  assert.equal(box().entries.length, 0);
+  assert.deepEqual(box().replays[0].expected, posts[0].result);
+  server.read = () => Response.json(card);
+  await reload();
+  assert.equal(notice(), updatedScore);
+  assert.equal(box().replays[0].expected, undefined);
+  assert.ok(editor());
+  await click('關閉', editor()!);
+  await click('知道了');
+  await act(async () => { slow.resolve(Response.json(card)); });
+  await reload();
+  assert.equal(button('知道了'), undefined);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+});
+
+test('S8 first-board correction survives reload while the second POST is pending and dismissal syncs across tabs', async t => {
+  const { render, save, first, server, tick, accept, box, posts, reload, openTab, window, key,
+    container, notice, click, button } = queuedTablet(t);
+  await render();
+  await save(0);
+  await save(1);
+  first.result = { ...first.result!, tricks: 8, updatedAt: 'director' };
+  const slow = Promise.withResolvers<Response>();
+  server.save = post => {
+    if (post.result.board === first.number) return Response.json({ ok: true });
+    accept(post);
+    return slow.promise;
+  };
+  await tick();
+  assert.deepEqual(posts.slice(2), posts.slice(0, 2));
+  assert.equal(box().entries.length, 1);
+  assert.match(container.textContent!, /第 1 副成績已由裁判/);
+  await reload();
+  assert.equal(box().entries.length, 0);
+  assert.equal(notice(), updatedScore);
+  const other = await openTab();
+  assert.match(other.textContent!, /第 1 副成績已由裁判/);
+  assert.equal(button('確認並鎖定'), undefined);
+  assert.equal(button('確認並鎖定', other), undefined);
+  await act(async () => { slow.resolve(Response.json({ ok: true })); });
+  await click('知道了', other);
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+  assert.equal(button('知道了'), undefined);
+  assert.equal(button('確認並鎖定')?.disabled, false);
+  assert.equal(window.localStorage.getItem(key), null);
+  await reload();
+  assert.equal(button('知道了'), undefined);
+  assert.equal(posts.length, 4);
+});
+
 test('S8 successful unchanged polls trigger retry, transient failures stop the batch until the next trigger', async t => {
   const { render, save, server, tick, posts, accept, box, click, container, card, button } = queuedTablet(t);
   await render();
