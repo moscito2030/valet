@@ -17,6 +17,12 @@ const vulCycle: Vulnerability[] = [
   'NS',
   'EW',
 ];
+export function standardBoardMetadata(number: number) {
+  return {
+    dealer: seats[(number - 1) % 4],
+    vulnerability: vulCycle[(number - 1) % 16],
+  };
+}
 export function makeBoard(number: number): Board {
   const deck = ['S', 'H', 'D', 'C'].flatMap((s) => 'AKQJT98765432'.split('').map((r) => s + r));
   let seed = number * 7919 + 41;
@@ -27,8 +33,7 @@ export function makeBoard(number: number): Board {
   }
   return {
     number,
-    dealer: seats[(number - 1) % 4],
-    vulnerability: vulCycle[(number - 1) % 16],
+    ...standardBoardMetadata(number),
     deal: Object.fromEntries(
       seats.map((s, i) => [s, deck.slice(i * 13, i * 13 + 13)]),
     ) as Board['deal'],

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createEvent } from '../lib/domain/event-factory';
-import { exportPbn, parsePbn } from '../lib/imports';
+import { exportPbn, parsePbn, previewPbnImport } from '../lib/imports';
 import { makeBoard } from '../lib/domain/board-factory';
 import { mutationSchema, seats, type Board } from '../lib/model';
 import { createNeonRepository } from '../lib/storage/neon';
@@ -42,19 +42,19 @@ test('PBN vulnerability import accepts the standard names and aliases, and expor
   assert.throws(() => parsePbn(source.replace('[Vulnerable "None"]', '[Vulnerable "Yes"]')));
 });
 
-test('PBN import accepts vulnerability aliases, keeps the first duplicate, and warns on nonstandard dealer', () => {
+test('PBN aliases are normalized before comparison and cannot bypass duplicate rejection', () => {
   const board = makeBoard(2);
   const pbn = exportPbn({ boards: [board] }).replace('[Vulnerable "NS"]', '[Vulnerable "N-S"]').replace('[Dealer "E"]', '[Dealer "East"]');
-  const warnings: string[] = [];
-  const parsed = parsePbn(pbn + '\n' + pbn, warnings);
+  const { boards: parsed, mismatches } = previewPbnImport(pbn, { kind: 'pairs' });
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].vulnerability, 'NS');
   assert.equal(parsed[0].dealer, 'E');
   assert.deepEqual(sorted(parsed[0].deal), sorted(board.deal));
-  assert.ok(warnings.some((warning) => warning.includes('重複')));
-  const odd = parsePbn(exportPbn({ boards: [makeBoard(1)] }).replace('[Vulnerable "None"]', '[Vulnerable "Both"]'), warnings);
-  assert.equal(odd[0].vulnerability, 'All');
-  assert.ok(warnings.some((warning) => warning.includes('慣例')));
+  assert.deepEqual(mismatches, []);
+  assert.throws(() => parsePbn(pbn + '\n' + pbn), /牌號重複：2/);
+  const odd = previewPbnImport(pbn.replace('N-S', 'Both'), { kind: 'pairs' });
+  assert.equal(odd.boards[0].vulnerability, 'All');
+  assert.match(odd.mismatches[0], /雙方有身價（標準：南北有身價）/);
 });
 
 test('imported vulnerability aliases are stored as None, NS, EW, or All in normalized board rows', async () => {

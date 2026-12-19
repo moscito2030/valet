@@ -6,7 +6,6 @@ import {
   exportResultsCsv,
   parseByeVp,
   parseMovement,
-  parsePbn,
   parseResultsCsv,
 } from '@/lib/imports';
 import { exportLineups, lineupRosterAdditions, parseLineups } from '@/lib/lineup-import';
@@ -16,6 +15,7 @@ import { exportRoundTimes, parseRoundTimes } from '@/lib/round-times-import';
 import { isInterleaved, roundLabel, teamByes } from '@/lib/team-movement';
 import { ArrowDownToLine } from 'lucide-react';
 import { MovementPanel } from '../movement-panel';
+import { PbnImportReview, usePbnImport } from '../pbn-import-review';
 import { RandomDealsPanel } from '../random-deals-panel';
 import { AdminEvent, displayContract, download, resultText } from '../scoreboard-shared';
 import { SwissPanel } from '../swiss-panel';
@@ -49,6 +49,15 @@ export function ImportPanel({
   setText,
   text,
 }: Props) {
+  const pbn = usePbnImport(event);
+  const pbnBoards = pbn.preview?.boards;
+
+  function changeText(value: string) {
+    setText(value);
+    setPreview('');
+    pbn.reset();
+  }
+
   function previewImport() {
     if (!event) return;
     setError('');
@@ -101,10 +110,7 @@ export function ImportPanel({
           `共 ${rows.length} 圈時間（臺灣時間），僅更新所列圈次：\n${rows.map((row) => `第 ${roundLabel(event, row.round)} 圈：${row.startAt && row.endAt ? `${local(row.startAt)} — ${local(row.endAt)}` : '清除時間'}`).join('\n')}`,
         );
       } else if (importType === 'pbn') {
-        const boards = parsePbn(text);
-        setPreview(
-          `共 ${boards.length} 副完整牌型：${boards.map((b) => b.number).join(', ')}。${event.knockout ? '只更新所列未打牌號，保留已收分牌局。' : '需與全場牌號一致，且尚未收分。'}`,
-        );
+        pbn.validate(text);
       } else {
         const rows = parseMovement(text, event as BridgeEvent);
         const byes = teamByes({
@@ -178,7 +184,7 @@ export function ImportPanel({
       {boardNumberSettings}
       <RandomDealsPanel
         key={`deals-${event.id}-${event.revision}`}
-        boards={event.boards}
+        event={event}
         locked={Object.keys(event.results).length > 0}
         busy={busy}
         save={save}
@@ -191,8 +197,7 @@ export function ImportPanel({
             value={importType}
             onChange={(e) => {
               setImportType(e.target.value);
-              setPreview('');
-              setText('');
+              changeText('');
             }}
           >
             <option value="results">成績 CSV</option>
@@ -211,12 +216,13 @@ export function ImportPanel({
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (file) {
+                pbn.reset();
+                setPreview('');
                 if (file.size > 200000) {
                   setError('檔案超過 200 KB');
                   return;
                 }
-                setText(await file.text());
-                setPreview('');
+                changeText(await file.text());
               }
             }}
           />
@@ -226,10 +232,7 @@ export function ImportPanel({
           <textarea
             rows={8}
             value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setPreview('');
-            }}
+            onChange={(e) => changeText(e.target.value)}
             placeholder={
               importType === 'results'
                 ? 'assignmentId,board,level,strain,doubled,declarer,tricks,lead\nr1m1o,1,3,NT,1,N,9,SA'
@@ -261,7 +264,7 @@ export function ImportPanel({
           </button>
           <button
             className="button primary"
-            disabled={!preview || busy}
+            disabled={busy || (importType === 'pbn' ? !pbn.payload : !preview)}
             onClick={async () => {
               try {
                 const payload =
@@ -272,13 +275,12 @@ export function ImportPanel({
                       : importType === 'lineups'
                         ? { action: 'lineups-import', csv: text }
                         : importType === 'pbn'
-                          ? { action: 'pbn', pbn: text }
+                          ? pbn.payload
                           : importType === 'round-times'
                             ? { action: 'round-times-import', csv: text }
                             : { action: 'movement', csv: text };
-                if (await save({ ...payload, reason: importReason })) {
-                  setPreview('');
-                  setText('');
+                if (payload && await save({ ...payload, reason: importReason })) {
+                  changeText('');
                   setImportReason('');
                 }
               } catch (e) {
@@ -290,6 +292,18 @@ export function ImportPanel({
           </button>
         </div>
         {preview && <pre className="import-preview">{preview}</pre>}
+        {importType === 'pbn' && (
+          <>
+            {pbnBoards && (
+              <p className="import-preview">
+                共 {pbnBoards.length} 副完整牌型：{pbnBoards.map((board) => board.number).join(', ')}。
+                {event.knockout ? '只更新所列未打牌號，保留已收分牌局。' : '需與全場牌號一致，且尚未收分。'}
+                {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
+              </p>
+            )}
+            <PbnImportReview review={pbn} disabled={busy} />
+          </>
+        )}
         <p className="footnote">
           {importType === 'results'
             ? '可下載成績 CSV 修改後匯入；保留 assignmentId 與 board。status 可填 played 或 cancelled；取消牌不計分，合約欄可全部留空。匯入 played 會恢復該筆取消成績，請先核對預覽。調整分請至裁判更正成績操作。'

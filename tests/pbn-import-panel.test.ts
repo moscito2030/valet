@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { JSDOM } from 'jsdom';
+import { act, createElement, useState } from 'react';
+import { createEvent, makeBoard } from '../lib/events';
+import { exportPbn, parsePbn } from '../lib/imports';
+import { project } from '../lib/scoring';
+
+test('director PBN import controls', async (context) => {
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
+  const { window } = dom;
+  Object.defineProperty(window, 'matchMedia', { value: () => new window.EventTarget() });
+  const globals = {
+    window, document: window.document, HTMLElement: window.HTMLElement,
+    getComputedStyle: window.getComputedStyle, MutationObserver: window.MutationObserver,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    Worker: class { postMessage() {} terminate() {} }, IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = new Map(Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import('react-dom/client');
+  const { ImportPanel } = await import('../components/admin/ImportPanel');
+  const container = window.document.getElementById('root')!;
+  const root = createRoot(container);
+  context.after(async () => {
+    await act(async () => root.unmount());
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  });
+
+  const event = createEvent({
+    name: '預覽牌型', kind: 'pairs', date: '2026-11-20', venue: '',
+    names: ['甲', '乙', '丙', '丁'], rounds: 1, boardsPerRound: 4,
+  });
+  const admin = { ...event, projection: project(event), canDirect: true, maxBoardNumber: 2 };
+  const saved: Record<string, unknown>[] = [];
+  function Panel() {
+    const [importType, setImportType] = useState('pbn');
+    const [importReason, setImportReason] = useState('');
+    const [preview, setPreview] = useState('');
+    const [text, setText] = useState('');
+    const [, setError] = useState('');
+    return createElement(ImportPanel, {
+      event: admin, busy: false, importType, setImportType, importReason, setImportReason,
+      preview, setPreview, text, setText, setError,
+      save: async (payload) => { saved.push(payload); return true; },
+    });
+  }
+  await act(async () => root.render(createElement(Panel)));
+
+  function button(label: string) {
+    const found = [...container.querySelectorAll('button')].find((item) => item.textContent === label);
+    assert.ok(found, label);
+    return found;
+  }
+  const click = (element: HTMLElement) => act(async () => element.click());
+  const edit = (field: HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  const file = container.querySelector<HTMLInputElement>('input[accept=".pbn"]')!;
+  const section = file.closest('section')!;
+  const textarea = section.querySelector('textarea')!;
+  const checkbox = () => section.querySelector<HTMLInputElement>('input[type=checkbox]');
+  const validate = button('驗證並預覽');
+  const submit = button('確認匯入');
+  const special = exportPbn({ boards: [1, 2, 3, 4].map(makeBoard) });
+
+  await context.test('duplicates list every repeated serial and never offer a checkbox', async () => {
+    await edit(textarea, exportPbn({ boards: [2, 1, 1, 2, 3, 4].map(makeBoard) }));
+    await click(validate);
+    assert.equal(section.querySelector('[role=alert]')?.textContent, 'PBN 牌號重複：1, 2');
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, true);
+    await click(submit);
+    assert.equal(saved.length, 0);
+  });
+
+  await context.test('confirmation is scoped to the reviewed text or file, including after reverting an edit', async () => {
+    await edit(textarea, special);
+    await click(validate);
+    assert.match(section.textContent!, /流水牌號 3（牌盒牌號 1）.*東西有身價.*流水牌號 4（牌盒牌號 2）.*南北有身價/);
+    assert.match(checkbox()!.closest('label')!.textContent!, /特殊賽制.*非標準發牌者\/身價/);
+    assert.equal(checkbox()!.checked, false);
+    assert.equal(submit.disabled, true);
+    await click(checkbox()!);
+    assert.equal(submit.disabled, false);
+    await edit(textarea, special + '\n');
+    assert.equal(submit.disabled, true);
+    await edit(textarea, special);
+    await click(validate);
+    assert.equal(checkbox()!.checked, false);
+    await click(checkbox()!);
+    const replacement = special.replace('[Dealer "N"]', '[Dealer "E"]');
+    Object.defineProperty(file, 'files', { value: [{ size: replacement.length, text: async () => replacement }] });
+    await act(async () => { file.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    assert.equal(submit.disabled, true);
+    await click(validate);
+    assert.equal(checkbox()!.checked, false);
+    assert.equal(submit.disabled, true);
+    await click(checkbox()!);
+    await click(submit);
+    assert.deepEqual(saved, [{ action: 'pbn', pbn: replacement, confirmNonstandard: true, reason: '' }]);
+    assert.equal(submit.disabled, true);
+  });
+
+  await context.test('standard box metadata imports without a checkbox or flag', async () => {
+    const pbn = exportPbn({ boards: [1, 2, 1, 2].map((box, index) => ({ ...makeBoard(box), number: index + 1 })) });
+    await edit(textarea, pbn);
+    await click(validate);
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, false);
+    await click(submit);
+    assert.deepEqual(saved.at(-1), { action: 'pbn', pbn, reason: '' });
+  });
+
+  await context.test('random deals require fresh confirmation after regeneration and send the same flag', async () => {
+    const generate = button('產生隨機牌局');
+    const random = generate.closest('section')!;
+    const confirm = () => random.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const run = () => act(async () => {
+      generate.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await edit(random.querySelector('textarea')!, 'dealer west vulnerable ew');
+    await run();
+    assert.equal(button('確認套用到本賽段').disabled, true);
+    assert.equal(confirm().checked, false);
+    await click(confirm());
+    assert.equal(button('確認套用到本賽段').disabled, false);
+    await run();
+    assert.equal(confirm().checked, false);
+    assert.equal(button('確認套用到本賽段').disabled, true);
+    await click(confirm());
+    await click(button('確認套用到本賽段'));
+    const payload = saved.at(-1)!;
+    assert.equal(payload.confirmNonstandard, true);
+    assert.equal(payload.action, 'pbn');
+    assert.ok(parsePbn(String(payload.pbn)).every((board) => board.dealer === 'W' && board.vulnerability === 'EW'));
+  });
+});

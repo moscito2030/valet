@@ -36,7 +36,7 @@ Howell 使用內建編排表：完整 Howell 為 3–8 桌，Reduced（3/4）How
 輸出固定 PBN，`action printpbn` 可以省略；也接受 `action printall`、`action printoneline`，輸出格式仍為 PBN。
 採 Web Crypto 均勻洗牌，predeal 先固定指定牌，再洗剩餘牌；條件以拒絕抽樣篩選。未達指定副數時不回傳部分結果。
 最多產生本賽段的牌數，搜尋限制為 100 萬次嘗試、30 秒；可取消。Source 不作 JavaScript 執行，也不傳至外部網站。
-produce 預設本賽段牌數，可減少以供下載；套用需要全部牌號，沿用既有 PBN 匯入的裁判權限、版本與未收分檢查。
+produce 預設本賽段牌數，可減少以供下載；套用需要全部牌號，沿用 PBN 匯入的裁判權限、版本與未收分檢查。流水牌號不得重複。發牌者或身價與牌盒牌號的標準值不同時，僅特殊賽制可由裁判勾選確認後套用；重新產生須重新確認。迷你橋牌強制無身價。
 
 ## Appendix Mitchell / Interwoven Howell compatibility
 

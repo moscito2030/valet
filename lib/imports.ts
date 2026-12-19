@@ -1,4 +1,6 @@
-import { makeBoard } from './domain/board-factory';
+import { seatNames, vulNames } from './board-labels';
+import { displayedBoardNumber } from './board-navigation';
+import { standardBoardMetadata } from './domain/board-factory';
 import { csvCell, decodeCsvCell } from './csv-cell';
 import { isInterleaved, validateInterleaved } from './team-movement';
 import {
@@ -246,29 +248,34 @@ const dealerNames: Record<string, Seat> = {
   south: 'S',
   west: 'W',
 };
-export function parsePbn(text: string, warnings: string[] = []): Board[] {
+export function parsePbn(text: string): Board[] {
   const records = text
     .replace(/\r/g, '')
     .split(/(?=\[Board\s+")/)
-    .filter((s) => /^\[Board\s+"/.test(s));
+    .filter((record) => /^\[Board\s+"/.test(record))
+    .map((record) => {
+      const tag = (name: string) => record.match(new RegExp(`\\[${name}\\s+"([^"]*)"\\]`))?.[1];
+      return { number: Number(tag('Board')), tag };
+    });
   if (!records.length) throw new Error('找不到 PBN Board 標籤');
   const numbers = new Set<number>();
-  return records.map((record) => {
-    const tag = (name: string) => record.match(new RegExp(`\\[${name}\\s+"([^"]*)"\\]`))?.[1];
-    const number = Number(tag('Board')),
-      group = tag('BridgeboardGroup'),
+  const duplicates = new Set<number>();
+  for (const { number } of records) {
+    if (!Number.isSafeInteger(number) || number < 1) continue;
+    if (numbers.has(number)) duplicates.add(number);
+    numbers.add(number);
+  }
+  if (duplicates.size) {
+    const list = [...duplicates].sort((left, right) => left - right).join(', ');
+    throw new Error(`PBN 牌號重複：${list}`);
+  }
+  if (numbers.size !== records.length) throw new Error('PBN 牌號錯誤');
+  return records.map(({ number, tag }) => {
+    const group = tag('BridgeboardGroup'),
       dealer = dealerNames[(tag('Dealer') ?? '').trim().toLowerCase()],
       vulnerability = vulnerabilityNames[(tag('Vulnerable') ?? '').trim().toLowerCase()];
-    if (!Number.isInteger(number) || number < 1 || !dealer || !vulnerability)
+    if (typeof dealer !== 'string' || typeof vulnerability !== 'string')
       throw new Error('PBN 牌號、發牌者或身價錯誤');
-    if (numbers.has(number)) {
-      warnings.push(`牌 ${number} 重複，已採用第一筆牌型`);
-      return null;
-    }
-    numbers.add(number);
-    const standard = makeBoard(number);
-    if (dealer !== standard.dealer || vulnerability !== standard.vulnerability)
-      warnings.push(`牌 ${number} 的發牌者或身價與牌號慣例不同`);
     if (group !== undefined && !/^[A-Za-z0-9_-]{1,40}$/.test(group))
       throw new Error(`牌 ${number} 的 BridgeboardGroup 須為 1–40 個英數字、底線或連字號`);
     const raw = tag('Deal')?.match(/^([NESW]):(.+)$/);
@@ -299,7 +306,34 @@ export function parsePbn(text: string, warnings: string[] = []): Board[] {
       vulnerability,
       deal,
     };
-  }).filter((board): board is Board => board !== null);
+  });
+}
+export function previewPbnImport(
+  text: string,
+  event: Pick<BridgeEvent, 'kind' | 'maxBoardNumber' | 'gameMode'>,
+) {
+  const boards = parsePbn(text);
+  const mismatches: string[] = [];
+  const fields = new Set<string>();
+  for (const board of boards) {
+    const boxNumber = displayedBoardNumber(board.number, event);
+    const standard = standardBoardMetadata(boxNumber);
+    const differences: string[] = [];
+    if (board.dealer !== standard.dealer) {
+      fields.add('發牌者');
+      differences.push(`發牌者 ${seatNames[board.dealer]}（標準：${seatNames[standard.dealer]}）`);
+    }
+    if (event.gameMode === 'minibridge') {
+      board.vulnerability = 'None';
+    } else if (board.vulnerability !== standard.vulnerability) {
+      fields.add('身價');
+      differences.push(`身價 ${vulNames[board.vulnerability]}（標準：${vulNames[standard.vulnerability]}）`);
+    }
+    if (differences.length) {
+      mismatches.push(`流水牌號 ${board.number}（牌盒牌號 ${boxNumber}）：${differences.join('，')}`);
+    }
+  }
+  return { boards, mismatches, nonstandardFields: [...fields].join('/') };
 }
 export function exportPbn(e: Pick<BridgeEvent, 'boards'>) {
   return e.boards
