@@ -8,7 +8,9 @@ import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
-import { seats, type Result, type ResultInput } from '@/lib/model';
+import type { Result, ResultInput } from '@/lib/model';
+import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
 import type { BoardPassingLocation } from '@/lib/board-passing';
@@ -42,13 +44,13 @@ class CardReadError extends Error {}
 type CardError = { kind: 'connection' | 'conflict' | 'server'; message: string };
 
 type Scorecard = ClubView & { localRevision?: number };
-type Submission = { requestId: string; round: number; localRevision?: number } & (
-  | { confirm: true; reviewVersion: string }
-  | { confirm: false; result: ResultInput; baseUpdatedAt: string }
-);
-type ScoreSubmission = Extract<Submission, { confirm: false }>;
+type Submission = ScoreSubmission | {
+  requestId: string; round: number; localRevision?: number; confirm: true; reviewVersion: string;
+};
 type Editor = {
   form: ScoreFormState;
+  assignment: NonNullable<Scorecard['assignment']>;
+  resolving?: string;
   round: number;
   roundLabel: string;
   localRevision?: number;
@@ -61,15 +63,13 @@ function openEditor(view: Scorecard, row: Scorecard['boards'][number]): Editor {
   const miniBridge = view.gameMode === 'minibridge';
   const form = row.result ? { ...scoreFormFromResult(row.result), miniBridge }
     : emptyScoreForm(view.assignment!.id, row.number, miniBridge);
-  return { form, round: view.round, roundLabel: view.roundLabel, localRevision: view.localRevision, base: row.result };
+  return { form, assignment: view.assignment!, round: view.round, roundLabel: view.roundLabel,
+    localRevision: view.localRevision, base: row.result };
 }
 
-// Compare only input fields. Stored results also have a timestamp, score and status.
-function sameScore(a: ResultInput, b: ResultInput) {
-  return a.assignmentId === b.assignmentId && a.board === b.board && a.level === b.level &&
-    a.strain === b.strain && a.doubled === b.doubled && a.declarer === b.declarer &&
-    a.tricks === b.tricks && a.lead === b.lead && !!a.miniBridge === !!b.miniBridge &&
-    seats.every(seat => a.hcp?.[seat] === b.hcp?.[seat]);
+function updatedScore(view: Scorecard, ...boards: number[]) {
+  const numbers = boards.map(board => displayedBoardNumber(board, view)).join(', ');
+  return { message: `第 ${numbers} 副成績已由裁判或其他裝置更新，已載入最新成績。` };
 }
 
 type ConfirmationRetry = {
@@ -113,6 +113,15 @@ function passingLocationLabel(location: BoardPassingLocation) {
 
 export default function ClubPage() {
   const [data, setData] = useState<Scorecard | null>(null);
+  const latestCard = useRef<Scorecard | null>(null);
+  const outbox = useClubOutbox();
+  const { entries, discarded } = outbox.box;
+  const pendingCount = entries.filter(e => e.state === 'pending').length;
+  const [resending, setResending] = useState(false);
+  const [refreshBoards, setRefreshBoards] = useState<number[]>([]);
+  const refreshAfter = useRef(0);
+  const replayReadback = useRef<ScoreSubmission | null>(null);
+  const [replayChanges, setReplayChanges] = useState<number[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const draft = editor?.form;
   const [error, setError] = useState<CardError | null>(null);
@@ -134,16 +143,53 @@ export default function ClubPage() {
   const requested = useRef(0);
   const failedAtRequest = useRef(0);
   const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
-  const retry = confirmationRetry && data && !data.finalized &&
+  const retry = confirmationRetry && (!entries.length || confirmationRetry.confirmed) && data && !data.finalized &&
     (!data.accepted || confirmationRetry.confirmed) &&
     data.round === confirmationRetry.submission.round &&
     data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
   const accepted = data?.accepted || retry?.confirmed;
   const locked = data?.locked || retry?.confirmed;
+  function dismissReplayChanges() {
+    setReplayChanges([]);
+    setNotice(current => current === scoreSaved ? null : current);
+  }
+  function checkReplay(view: Scorecard, { result, round }: ScoreSubmission) {
+    // A deduplicated 200 acknowledges the original write, even if a director
+    // subsequently changed or removed it. Check every board in the batch.
+    const row = view.boards.find(b => b.number === result.board);
+    if (view.round !== round || view.assignment?.id !== result.assignmentId || !row) return;
+    const latest = row.result;
+    if (isPlayed(latest) && !latest.split && sameScore(latest, result)) return;
+    setReplayChanges(boards => boards.includes(result.board) ? boards : [...boards, result.board]);
+    if (!view.locked && !view.finalized && view.status === 'live' && (view.role === 'shared' || view.role === 'input') &&
+        (!latest || (isPlayed(latest) && !latest.split))) {
+      setEditor(current => current ?? openEditor(view, row));
+    }
+  }
+  function reconcile(view: Scorecard, request: number) {
+    // Only a successfully loaded personal/device link may access its queue.
+    if (!context.current.token) return;
+    const before = outbox.snapshot();
+    const delivered = outbox.reconcile(outboxKey(view), view);
+    const { entries, discarded } = outbox.snapshot();
+    if (delivered && !entries.length) setError(null);
+    // Replay is serial. If its GET failed, the next successful poll verifies
+    // that same submission before the next board can be sent.
+    const fresh = request >= refreshAfter.current;
+    const replay = fresh && replayReadback.current;
+    if (fresh) {
+      setRefreshBoards(boards => boards.length ? [] : boards);
+      replayReadback.current = null;
+    }
+    if ((delivered || replay) && !entries.length && discarded.length === before.discarded.length) setNotice(scoreSaved);
+    if (replay) checkReplay(view, replay);
+  }
   async function read() {
-    const { id, token } = context.current;
+    const link = context.current;
+    const { id, token } = link;
     const request = ++requested.current;
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    if (context.current !== link) return;
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
     if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
     // A late response from before the outage cannot establish reconnection.
@@ -152,8 +198,10 @@ export default function ClubPage() {
       setConfirmationRetry(previous => previous?.network ? { ...previous, error: '', network: false } : previous);
     }
     if (body.unchanged) {
-      applied.current.request = Math.max(request, applied.current.request);
-      return;
+      if (request < applied.current.request || !latestCard.current) return;
+      applied.current.request = request;
+      reconcile(latestCard.current, request);
+      return latestCard.current;
     }
     const view = body as Scorecard;
     // A conflict reload can see a newer local card than a poll started later.
@@ -169,17 +217,29 @@ export default function ClubPage() {
     latestReviewVersion.current = view.reviewVersion;
     autoFollow.current(view);
     finished.current = view.status === 'finished';
+    const prior = latestCard.current;
+    if (prior && (prior.round !== view.round || prior.assignment?.id !== view.assignment?.id ||
+        (prior.assignment && view.assignment && !sameSeats(prior.assignment, view.assignment)))) {
+      replayReadback.current = null;
+      dismissReplayChanges();
+    }
+    latestCard.current = view;
+    reconcile(view, request);
     setData(view);
     return view;
   }
-  async function poll() {
+  async function poll(automatic = false) {
+    const link = context.current;
+    const replay = automatic && !submitting.current;
     const reading = read();
     const request = requested.current;
     try {
-      await reading;
-      return true;
+      const view = await reading;
+      if (!view) return;
+      if (replay && request > failedAtRequest.current && request >= refreshAfter.current) void resend(false);
+      return view;
     } catch (e) {
-      if (request < applied.current.request || request <= failedAtRequest.current) return;
+      if (link !== context.current || request < applied.current.request || request <= failedAtRequest.current) return;
       const message = e instanceof CardReadError ? e.message : connectionMessage(e);
       const kind = e instanceof CardReadError && message !== readFailed ? 'server' : 'connection';
       if (kind === 'connection') failedAtRequest.current = request;
@@ -198,18 +258,31 @@ export default function ClubPage() {
       return;
     }
     context.current = { id: new URLSearchParams(location.search).get('event') ?? '', token: location.hash.slice(1) };
-    void poll();
-    const timer = setInterval(() => { if (!finished.current) void poll(); }, 10000);
-    return () => clearInterval(timer);
+    const online = () => { void resend(true); };
+    window.addEventListener('online', online);
+    void poll(true);
+    const timer = setInterval(() => { if (!finished.current) void poll(true); }, 10000);
+    return () => {
+      context.current = { id: '', token: '' };
+      window.removeEventListener('online', online);
+      clearInterval(timer);
+    };
   }, []);
   useLayoutEffect(() => {
     // Reconcile before showing new rows beside an old form. Wait for the POST
     // because a poll can see this tablet's own write before the response.
     if (!editor || !data || busy) return;
+    const queued = entries.find(e => e.submission.result.board === editor.form.board);
+    if (queued?.state === 'pending' || queued?.submission.requestId !== editor.resolving) {
+      setEditor(null);
+      setError(previous => previous?.kind === 'conflict' ? null : previous);
+      return;
+    }
     const { form, base, failure } = editor;
     const row = data.boards.find(b => b.number === form.board);
     const latest = row?.result;
-    const sameTable = editor.round === data.round && form.assignmentId === data.assignment?.id;
+    const sameTable = editor.round === data.round && form.assignmentId === data.assignment?.id &&
+      sameSeats(data.assignment, editor.assignment);
     const checkScore = editor.verifyRetry || (latest && base
       ? latest.updatedAt !== base.updatedAt || latest.nsScore !== base.nsScore || !sameScore(latest, base)
       : !!latest !== !!base);
@@ -229,30 +302,43 @@ export default function ClubPage() {
       setEditor(null);
       setNotice({ message: '輸入方已變更，這副未送出的成績已作廢' });
     } else if (checkScore || blocked) {
-      setEditor(blocked ? null : openEditor(data, row));
-      setNotice({ message: `第 ${displayedBoardNumber(form.board, data)} 副成績已由裁判或其他裝置更新，已載入最新成績。` });
+      setEditor(blocked ? null : { ...openEditor(data, row), resolving: editor.resolving });
+      setNotice(updatedScore(data, form.board));
     } else if (failure?.stageRevision) {
       // The local stage changed outside this board. Require a fresh edit as before.
       setEditor(null);
     }
-  }, [data, editor, busy, locked]);
+  }, [data, editor, busy, locked, entries]);
   useEffect(() => {
     if (confirmationRetry && !retry) setConfirmationRetry(null);
   }, [confirmationRetry, retry]);
   useEffect(() => {
-    if (data?.accepted || data?.finalized) setConfirmationError('');
-  }, [data?.accepted, data?.finalized, confirmationError]);
+    if (entries.length || data?.accepted || data?.finalized) setConfirmationError('');
+  }, [entries.length, data?.accepted, data?.finalized, confirmationError]);
   useEffect(() => {
     if (confirmationError || retry?.error) confirmationAlert.current?.focus();
   }, [confirmationError, retry]);
-  function edit(number: number) {
-    if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || locked) return;
+  function edit(number: number, conflict?: OutboxEntry) {
+    if (!data?.assignment || !editable || submitting.current || refreshBoards.includes(number)) return;
     const row = data.boards.find(b => b.number === number);
     if (!row || (row.result && (!isPlayed(row.result) || row.result.split))) return;
-    setEditor(openEditor(data, row));
-    setError(null);
+    const next = openEditor(data, row);
+    if (conflict) {
+      next.form = scoreFormFromResult(conflict.submission.result);
+      next.resolving = conflict.submission.requestId;
+    }
+    setEditor(next);
+    setError(previous => pendingCount && previous?.kind === 'connection' ? previous : null);
     setNotice(null);
     setConfirmationError('');
+  }
+  function discard(entry: OutboxEntry) {
+    if (submitting.current) return;
+    outbox.settle(entry.submission.requestId);
+    if (draft?.board === entry.submission.result.board) setEditor(null);
+    setCorrectingAssignment(undefined);
+    setError(null);
+    setNotice(null);
   }
   function setDraft(form: ScoreFormState | null) {
     if (submitting.current) return;
@@ -269,7 +355,7 @@ export default function ClubPage() {
     });
   }
   function submit(confirm: boolean) {
-    if (!data || submitting.current) return;
+    if (!data || submitting.current || (draft && refreshBoards.includes(draft.board))) return;
     if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
     const result = draft ? parsedResult(draft) : null;
     if (!confirm && !result) return;
@@ -290,15 +376,71 @@ export default function ClubPage() {
   }
   async function send(submission: Submission) {
     if (submitting.current) return;
-    const { confirm } = submission;
+    if (submission.confirm && outbox.sync().entries.length) {
+      setDialogReviewVersion(null);
+      return;
+    }
+    const queued = !submission.confirm && data && editor && context.current.token
+      ? outbox.enqueue(data, submission, editor.base, editor.resolving) : 'unavailable';
+    if (queued === 'occupied') return;
     submitting.current = true; setBusy(true); setError(null); setNotice(null);
     setConfirmationError('');
-    if (confirm) setDialogReviewVersion(null);
+    if (submission.confirm) setDialogReviewVersion(null);
     try {
-      const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(context.current.id)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${context.current.token}` },
+      await sendOne(submission, queued === 'queued' ? 'initial' : 'direct');
+    } finally { submitting.current = false; setBusy(false); }
+  }
+  async function resend(checkCard: boolean) {
+    if (submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
+    submitting.current = true; setBusy(true); setResending(true);
+    try {
+      // Online and manual retries must first check for settlement or a new
+      // assignment. Initial load and the periodic poll already did this GET.
+      if (checkCard && !await poll()) return;
+      while (context.current.token && latestCard.current?.status === 'live' &&
+          latestCard.current.phase !== 'break') {
+        const next = outbox.snapshot().entries.find(e => e.state === 'pending');
+        if (!next || !await sendOne(next.submission, 'replay')) break;
+      }
+    } finally { submitting.current = false; setBusy(false); setResending(false); }
+  }
+  async function readAfterReplay(submission: ScoreSubmission, response: Response, message: string) {
+    if (response.ok) replayReadback.current = submission;
+    const view = await poll();
+    if (!response.ok && response.status !== 409 &&
+        outbox.snapshot().entries.some(e => e.submission.requestId === submission.requestId)) {
+      setError({ kind: 'server', message: message || '成績儲存失敗，請找裁判。' });
+    }
+    return !!view;
+  }
+  async function sendOne(submission: Submission, mode: 'direct' | 'initial' | 'replay') {
+    const { confirm } = submission;
+    const link = context.current;
+    const queued = mode !== 'direct';
+    const stillQueued = () => outbox.snapshot().entries.some(e => e.submission.requestId === submission.requestId);
+    try {
+      const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(link.id)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}` },
         body: JSON.stringify(submission),
       });
+      if (link !== context.current) return;
+      if (queued && !confirm) {
+        if (mode === 'initial') setCorrectingAssignment(undefined);
+        if (!stillQueued()) {
+          // A concurrent poll already established delivery or invalidation.
+          if (mode === 'initial') setEditor(null);
+          return true;
+        }
+        if (response.status >= 500 || response.status === 408 || response.status === 429 ||
+            (response.ok && response.status !== 200)) throw new Error(connectionFailed);
+        outbox.settle(submission.requestId, response.ok ? undefined : response.status === 409 ? 'conflict' : 'rejected');
+        // A stale board cannot be edited or confirmed, but other boards can
+        // still be saved offline. One fresh card covers all preceding writes.
+        refreshAfter.current = requested.current + 1;
+        setRefreshBoards(boards => [...boards, submission.result.board]);
+        if (mode === 'replay') return readAfterReplay(submission, response, serverMessage(body?.error));
+        if (!response.ok) setEditor(current => current && { ...current, resolving: submission.requestId });
+      }
       if (!response.ok) {
         const message = serverMessage(body?.error);
         if (submission.localRevision !== undefined && response.status === 409 && body?.code === 'stage-revision') {
@@ -330,7 +472,8 @@ export default function ClubPage() {
           setError({ kind: response.status === 409 ? 'conflict' : 'server',
             message: message || `成績儲存失敗，請重試。（HTTP ${response.status}）` });
         }
-        void read().catch(() => {});
+        if (queued) await poll();
+        else void read().catch(() => {});
         return;
       }
       if (confirm) {
@@ -338,6 +481,7 @@ export default function ClubPage() {
           ? { ...view, accepted: true, locked: true } : view);
         setConfirmationRetry(null);
       }
+      if (!confirm && !queued && editor?.resolving) outbox.settle(editor.resolving);
       const refreshed = await poll();
       // A deduplicated POST only acknowledges the original write. Check the
       // latest card against that submission even if the GET said unchanged.
@@ -347,8 +491,16 @@ export default function ClubPage() {
       }
       setEditor(null);
       setCorrectingAssignment(undefined);
-      setNotice(confirm ? { message: '本桌本圈成績已認可，雙方均已鎖定。', success: true } : scoreSaved);
+      if (!outbox.snapshot().entries.length) {
+        setNotice(confirm ? { message: '本桌本圈成績已認可，雙方均已鎖定。', success: true } : scoreSaved);
+      }
     } catch (e) {
+      if (link !== context.current) return;
+      if (mode === 'initial') {
+        setEditor(null);
+        setCorrectingAssignment(undefined);
+      }
+      if (queued && !stillQueued()) return true;
       // Only start a new outage after a successful read. A GET started during
       // the current outage can still establish recovery when this POST fails.
       if (failedAtRequest.current < applied.current.request) {
@@ -358,18 +510,18 @@ export default function ClubPage() {
       if (confirm) {
         setConfirmationRetry({ submission, confirmed: retry?.confirmed ?? false, error: message, network: true });
       } else {
-        setEditor(current => current && { ...current, failure: { result: submission.result, retry: submission } });
+        if (!queued) setEditor(current => current && { ...current, failure: { result: submission.result, retry: submission } });
         setError({ kind: 'connection', message });
       }
     }
-    finally { submitting.current = false; setBusy(false); }
   }
   const active = !!data && data.status === 'live' && !locked && !retry && !data.finalized && data.phase !== 'break' && data.round > 0;
-  const missing = data?.boards.filter(b => !b.result).length ?? 0;
-  const sharedReady = active && !!data?.assignment && data.role === 'shared' && missing === 0 && !draft;
+  const missing = data?.boards.filter(b => !b.result || entries.some(e => e.submission.result.board === b.number)).length ?? 0;
+  const canReview = !entries.length && !refreshBoards.length && !replayChanges.length;
+  const sharedReady = canReview && active && !!data?.assignment && data.role === 'shared' && missing === 0 && !draft;
   const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
   const reviewing = sharedReady && !correcting;
-  const showConfirmation = !!data?.assignment && !retry && (data.role === 'confirm' || reviewing);
+  const showConfirmation = canReview && !!data?.assignment && !retry && (data.role === 'confirm' || reviewing);
   const canConfirm = showConfirmation && active && missing === 0;
   const dialogOutdated = dialogReviewVersion !== null && dialogReviewVersion !== data?.reviewVersion;
   const confirmationOpen = canConfirm && dialogReviewVersion !== null && !dialogOutdated;
@@ -423,14 +575,28 @@ export default function ClubPage() {
       </nav>
       </div>
     </header>
-    {error && !retry?.network && <div className="alert error" role="alert">{error.message}</div>}
+    {discarded.length > 0 && <div className="alert" role="status">
+      <span>第 {discarded.join(', ')} 圈已結算、換圈或桌次安排已變更，待送成績未補送，請通知裁判核對。</span>
+      <button type="button" className="button subtle" onClick={outbox.dismiss}>知道了</button>
+    </div>}
+    {pendingCount > 0 && <div className="alert" role="status">
+      <span>{resending ? '補送中 · ' : error?.kind === 'connection' ? '連線中斷 · ' : ''}{pendingCount} 筆待送</span>
+      <button type="button" className="button subtle" disabled={busy || !active} onClick={() => void resend(true)}>重送</button>
+    </div>}
+    {error && !retry?.network && !(pendingCount && error.kind === 'connection') &&
+      <div className="alert error" role="alert">{error.message}</div>}
     {retry && <div className={retry.error ? 'alert error' : 'alert'}>
       {retry.error && <span role="alert" ref={confirmationAlert} tabIndex={-1}>{retry.error}</span>}
-      <button type="button" className="button subtle" disabled={busy} onClick={() => void send(retry.submission)}>
+      <button type="button" className="button subtle" disabled={busy || !canReview} onClick={() => void send(retry.submission)}>
         {retry.confirmed ? '重試結算' : '重試確認'}
       </button>
     </div>}
-    {notice && <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
+    {data && replayChanges.length > 0 && <div className="alert" role="status">
+      <span>{updatedScore(data, ...replayChanges).message}</span>
+      <button type="button" className="button subtle" disabled={busy} onClick={dismissReplayChanges}>知道了</button>
+    </div>}
+    {notice && !(notice.success && (entries.length || replayChanges.length)) &&
+      <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">
         裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
@@ -489,12 +655,31 @@ export default function ClubPage() {
             </div>)}
           </div>
           {!tableRoundActive && entryHint}
-          <div className="club-board-list">{data.boards.map(b => <div key={b.number} className="club-board-result">
-            <strong>牌 {displayBoardNumber(b.number)}</strong><span>{!b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
-            {isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
-            {b.result && <HcpSummary hcp={b.result.hcp} />}
-            {(data.role === 'input' || data.role === 'shared') && <button className="button subtle" disabled={!editable || busy || (b.result && !isPlayed(b.result)) || !!b.result?.split} title={draft?.board === b.number ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined} aria-expanded={draft?.board === b.number} aria-controls={draft?.board === b.number ? 'club-score-editor' : undefined} onClick={() => draft?.board === b.number ? setDraft(null) : edit(b.number)}>{draft?.board === b.number ? '關閉' : b.result ? '更正' : '輸入'}</button>}
-          </div>)}</div>
+          <div className="club-board-list">{data.boards.map(b => {
+            const entry = entries.find(e => e.submission.result.board === b.number);
+            const pending = entry?.state === 'pending' ? entry.submission.result : null;
+            const editing = draft?.board === b.number;
+            const disabled = !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
+            return <div key={b.number} className="club-board-result">
+              <strong>牌 {displayBoardNumber(b.number)}</strong>
+              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
+              {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
+                : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
+              <HcpSummary hcp={(pending ?? b.result)?.hcp} />
+              {entry && !pending ? <>
+                <small>{entry.state === 'conflict' ? '衝突' : '未送達'}</small>
+                <button type="button" className="button subtle" disabled={busy} onClick={() => discard(entry)}>放棄</button>
+                <button type="button" className="button subtle"
+                  disabled={disabled || !!entry.submission.result.miniBridge !== (data.gameMode === 'minibridge')}
+                  onClick={() => edit(b.number, entry)}>重新輸入</button>
+              </> : (data.role === 'input' || data.role === 'shared') && <button className="button subtle"
+                disabled={disabled || !!pending} title={editing ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined}
+                aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
+                onClick={() => editing ? setDraft(null) : edit(b.number)}>
+                {pending ? '更正' : editing ? '關閉' : b.result ? '更正' : '輸入'}
+              </button>}
+            </div>;
+          })}</div>
           {tableRoundActive && entryHint}
           <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
@@ -507,7 +692,7 @@ export default function ClubPage() {
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })} showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
         <label className="field">首引（選填，如 S2）<input maxLength={4} value={draft.choice.lead} autoCapitalize="characters" autoCorrect="off" spellCheck={false} onChange={e => setDraft({ ...draft, choice: { ...draft.choice, lead: e.target.value.toUpperCase() } })} /></label>
         <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
-        <div className="button-row"><button className="button primary" disabled={busy || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
+        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
         {showConfirmation && (reviewing
