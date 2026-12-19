@@ -1,4 +1,10 @@
 import { AdminEvent } from '../scoreboard-shared';
+import { useState } from 'react';
+import { Modal } from '../event-dialogs';
+import { KnockoutView } from '../knockout-view';
+import { ScoreValue } from '../score-value';
+import { displayedTeamScore } from '@/lib/scoring';
+import { participantNumber } from '@/lib/participant-number';
 import { allRoundsComplete, isInReview, roundProgress } from '@/lib/round-progress';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { roundLabel } from '@/lib/team-movement';
@@ -21,6 +27,7 @@ type Props = {
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
 export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, onOpenReviewPublication, entered, roundActive }: Props) {
+  const [finishRevision, setFinishRevision] = useState<number | null>(null);
   const round = event.club?.enabled ? (event.currentRound ?? 0) : roundProgress(event, entered).round;
   const progress = roundProgress({ ...event, currentRound: round }, entered);
   const settled = event.club?.enabled
@@ -35,6 +42,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
     roundStartProblem(event, next) ??
     (unsettledRoundsBefore(event, next).length ? '請先處理前圈未完成桌次並結算。' : null);
   const locked = busy || !event.canDirect;
+  const canFinish = !finished && reviewing && event.canDirect && allRoundsComplete(event);
   const change = (target: number, phase: 'playing' | 'break', reason: string) =>
     save({ action: 'round-control', round: target, phase, reason });
   const canWithdraw = round > 0 && !settled && !(roundActive ?? roundHasActivity(event, round));
@@ -154,16 +162,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
           <button
             type="button"
             className="button subtle"
-            disabled={locked || !allRoundsComplete(event, entered)}
-            onClick={() => {
-              if (
-                !window.confirm(
-                  '完成覆核並結束賽段？成績將正式定案，不再接受更正，也無法重新開放。',
-                )
-              )
-                return;
-              return save({ action: 'settings', status: 'finished', reason: '完成覆核並結束賽段' });
-            }}
+            disabled={busy || !canFinish}
+            aria-haspopup="dialog"
+            onClick={() => setFinishRevision(event.revision)}
           >
             完成覆核並結束賽段
           </button>
@@ -216,11 +217,60 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
           </>
         ) : null}
       </div>
+      {canFinish && finishRevision === event.revision && (
+        <Modal title="核對定案排名" onClose={() => !busy && setFinishRevision(null)}>
+          <FinishStandings event={event} />
+          <p>成績定案後不再接受更正，也無法重新開放賽段。</p>
+          <div className="button-row">
+            <button type="button" className="button subtle" disabled={busy} onClick={() => setFinishRevision(null)}>返回</button>
+            <button type="button" className="button primary" disabled={busy} onClick={() => {
+              setFinishRevision(null);
+              void save({ action: 'settings', status: 'finished', reason: '完成覆核並結束賽段' });
+            }}>確認定案</button>
+          </div>
+        </Modal>
+      )}
       {!finished && !reviewing && (round === 0 || settled) && nextProblem && (
         <p className="footnote" role="status">
           {nextProblem}
         </p>
       )}
     </section>
+  );
+}
+
+// Public standings can omit unpublished results. Review the complete projection
+// from the same admin snapshot that authorizes the irreversible write.
+function FinishStandings({ event }: { event: AdminEvent }) {
+  if (event.knockout) return <KnockoutView event={event} />;
+  const teams = event.kind === 'teams';
+  const mp = !teams && (event.pairMethod ?? 'mp') === 'mp';
+  return (
+    <div className="table-scroll">
+      <table>
+        <caption>裁判版總排名 · 版本 {event.revision}</caption>
+        <thead>
+          <tr>
+            <th scope="col">排名</th>
+            <th scope="col">{teams ? '隊伍' : '搭檔'}</th>
+            <th scope="col">扣分</th>
+            <th scope="col">{teams ? '累計 VP' : mp ? '總百分比' : '總 IMP'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {event.projection.standings.map(row => (
+            <tr key={row.id}>
+              <td>{row.group === 'NS' ? '南北 ' : row.group === 'EW' ? '東西 ' : ''}{row.rank}</td>
+              <th scope="row">{participantNumber(row.id, event.kind)} · {row.name}</th>
+              <td><ScoreValue value={row.penalty ?? 0} /></td>
+              <td>
+                <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />
+                {row.provisional && <small>（含暫定）</small>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

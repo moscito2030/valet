@@ -9,16 +9,18 @@ import { listenForOutsideDismiss } from '@/lib/outside-dismiss';
 import { EventCalendar } from './event-calendar';
 import { ArrowLeft, ArrowRight, CalendarDays, ClipboardPaste, Eye, EyeOff, MapPin, Plus, Trophy, Users } from 'lucide-react';
 import { CreateCompetitionDialog, CreateDialog, Modal } from './event-dialogs';
+import { isWriteConflict, reportWriteError } from './admin/write-conflict';
+import { api } from './scoreboard-shared';
 import { dateRangeLabel, includesDate } from '@/lib/date-range';
 import { pasteStageItems, type Include } from '@/lib/paste-stage-input';
-import { competitionStatusLabel, type Competition } from '@/lib/competitions';
+import { competitionStatusLabel, mergeDirectorCatalog, type Competition } from '@/lib/competitions';
 
-async function request<T>(url: string, body?: object, method = 'POST'): Promise<T> {
-  const r = await fetch(url, body ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error ?? '讀取失敗');
-  return data;
+function request<T>(url: string, body: object, method = 'POST'): Promise<T> {
+  return api<T>(url, { method, body: JSON.stringify(body) });
 }
+const stageVersions = (competition: Competition) => competition.stages.map(({ id, revision }) => ({ id, revision }));
+type Refresh = (signal?: AbortSignal) => Promise<void>;
+
 const competitionDateLabel = (c: Competition) => c.date ? dateRangeLabel(c) : '日期未定';
 const format = (s: Competition['stages'][number]) => (s.gameMode === 'minibridge' ? '迷你橋牌 · ' : '') + (s.kind === 'teams' ? (s.teamMethod === 'bam' ? '隊制賽 · Board-A-Match' : s.teamFormat === 'knockout' ? '隊制賽 · 純 IMP 淘汰賽' : '隊制賽 · IMP/VP') : `雙人賽 · ${s.pairMethod === 'mp' ? 'MP' : s.pairMethod === 'butler' ? 'ButlerIMP' : 'CrossIMP'}`);
 
@@ -26,7 +28,9 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [session, setSession] = useState({ admin: false, director: false });
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [writeError, setWriteError] = useState('');
+  const [readError, setReadError] = useState('');
+  const error = readError || writeError;
   const [busy, setBusy] = useState(false);
   const [login, setLogin] = useState(false);
   const [loginError, setLoginError] = useState('');
@@ -45,16 +49,45 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
   const [date, setDate] = useState('');
-  const load = useCallback(async () => {
-    await Promise.all([
-      request<{ competitions: Competition[] }>('/api/competitions').then((list) => {
-        setCompetitions(list.competitions);
-        setLoading(false);
-      }),
-      request<{ admin: boolean; director: boolean }>('/api/session').then(setSession),
-    ]);
+  const reads = useRef({ issued: 0, settled: 0, applied: 0, lastPublic: 0 });
+  const load = useCallback(async (signal?: AbortSignal, standalone = false) => {
+    const state = reads.current;
+    const request = ++state.issued;
+    try {
+      const [list, session] = await Promise.all([
+        api<{ competitions: Competition[] }>('/api/competitions', { cache: 'no-store', signal }),
+        api<{ admin: boolean; director: boolean }>('/api/session', { cache: 'no-store', signal }),
+      ]);
+      signal?.throwIfAborted();
+      // Request order decides unversioned permissions and which competitions
+      // still exist. Either director read may have newer competition/stage data.
+      if (request < state.applied) {
+        if (session.director && request > state.lastPublic)
+          setCompetitions(previous => mergeDirectorCatalog(list.competitions, previous));
+        return;
+      }
+      const merge = session.director && state.applied > state.lastPublic;
+      if (!session.director) state.lastPublic = request;
+      state.applied = request;
+      setCompetitions(previous => merge ? mergeDirectorCatalog(previous, list.competitions) : list.competitions);
+      setSession(session);
+      setLoading(false);
+      // A failed newer read owns the alert even if an older conflict reload succeeds.
+      if (request > state.settled) {
+        state.settled = request;
+        setReadError('');
+      }
+    } catch (error) {
+      if (request <= state.applied) return;
+      if (request > state.settled) {
+        state.settled = request;
+        setReadError(standalone ? (error as Error).message : '');
+      }
+      if (!standalone) throw error;
+    }
   }, []);
-  useEffect(() => { void load().catch(e => setError(e.message)).finally(() => setLoading(false)); }, [load]);
+  const refresh = useCallback(() => load(undefined, true), [load]);
+  useEffect(() => { void refresh().finally(() => setLoading(false)); }, [refresh]);
   const competition = competitions.find(c => c.id === competitionId);
   const matches = competitions.filter(c => (!date || c.stages.some(s => includesDate(s, date))) && (`${c.name} ${c.organizerName ?? ''} ${c.venue} ${c.stages.map(s => `${s.venue} ${dateRangeLabel(s)}`).join(' ')}`.toLowerCase().includes(query.toLowerCase()) || (/^\d{4}-\d{2}-\d{2}$/.test(query.trim()) && c.stages.some(s => includesDate(s, query.trim())))));
   return <div className={`app-shell competition-hub${competitionId ? ' competition-home' : ''}`}>
@@ -78,8 +111,10 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             try {
               const response = await fetch('/api/session', { method: 'DELETE' });
               if (!response.ok) throw new Error('登出失敗，請再試一次。');
+              const state = reads.current;
+              state.lastPublic = state.applied = state.settled = ++state.issued;
               setCompetitions(previous => previous.filter(c => !c.archived)); setSession({ admin: false, director: false }); setSessionExpanded(false); setCreating(false); setAddingStage(false); setPasting(false); setEditing(false); setDeleting(false);
-            } catch (e) { setError((e as Error).message); }
+            } catch (e) { setWriteError((e as Error).message); }
           }} />
           {sessionExpanded && <div id="hub-account-menu" className="hub-account-menu">
             {session.director && <button type="button" onClick={() => { setSessionExpanded(false); if (competition) setEditing(true); else setCreating(true); }}>{competition ? '編輯賽事資訊' : '建立賽事'}</button>}
@@ -89,7 +124,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
       </header>
       <main>
         {notice && <div className="alert success" role="status">{notice}</div>}
-        {error && <div className="alert error" role="alert">{error}<button onClick={() => { setError(''); void load().catch(e => setError(e.message)); }}>重新載入</button></div>}
+        {error && <div className="alert error" role="alert">{error}<button onClick={() => { setWriteError(''); setReadError(''); void refresh(); }}>重新載入</button></div>}
         {login && !session.admin && <Modal title="裁判/賽務登入" onClose={() => { setLogin(false); setLoginError(''); setShowPassword(false); }}><form onSubmit={async e => {
           e.preventDefault(); const form = new FormData(e.currentTarget); setBusy(true); setLoginError('');
           try { await request('/api/session', { password: String(form.get('password')) }); await load(); setLogin(false); setShowPassword(false); }
@@ -101,19 +136,19 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             <h1>{competition.name}</h1>{competition.archived && <p role="status">已封存 · 僅裁判可見</p>}
             <div className="competition-facts"><span><CalendarDays size={17} />{competitionDateLabel(competition)}</span><span><MapPin size={17} />{competition.venue || '地點未公布'}</span></div>
             <div className="button-row"><a className="button subtle" href="/"><ArrowLeft size={16} />瀏覽其他賽事</a>{session.director && <><button className="button subtle" onClick={() => setEditing(!editing)}>編輯賽事資訊</button><button className="button subtle" onClick={() => setAddingStage(true)}><Plus size={16} />新增賽段</button><button className="button subtle" disabled={busy || !competitions.some(c => c.stages.length)} onClick={() => setPasting(true)}><ClipboardPaste size={16} />貼上賽段</button><button className="button subtle" disabled={busy} onClick={async () => {
-              setBusy(true); setError('');
+              setBusy(true); setWriteError(''); setReadError(''); setNotice('');
               try {
-                await request(`/api/competitions/${competition.id}`, { name: competition.name, venue: competition.venue, revision: competition.revision, requestId: crypto.randomUUID(), archived: !competition.archived }, 'PATCH');
+                await request(`/api/competitions/${competition.id}`, { name: competition.name, venue: competition.venue, revision: competition.revision, requestId: crypto.randomUUID(), archived: !competition.archived, stages: stageVersions(competition) }, 'PATCH');
                 await load(); setNotice(competition.archived ? '已解除封存。' : '已封存，所有賽段僅裁判可見。');
-              } catch (e) { setError((e as Error).message); await load().catch(() => {}); } finally { setBusy(false); }
+              } catch (e) { await reportWriteError(e, load, setWriteError); } finally { setBusy(false); }
             }}>{competition.archived ? '解除封存' : '封存賽事'}</button></>}</div>
           </section>
           {editing && session.director && <form className="panel hub-form" key={competition.revision} onSubmit={async e => {
-            e.preventDefault(); const form = new FormData(e.currentTarget); setBusy(true); setError('');
+            e.preventDefault(); const form = new FormData(e.currentTarget); setBusy(true); setWriteError(''); setReadError('');
             try {
               await request(`/api/competitions/${competition.id}`, { revision: competition.revision, requestId: crypto.randomUUID(), name: String(form.get('name')), venue: String(form.get('venue')), disableAutoRefresh: form.has('disableAutoRefresh') }, 'PATCH');
               await load(); setEditing(false);
-            } catch (e) { setError((e as Error).message); await load().catch(() => {}); } finally { setBusy(false); }
+            } catch (e) { await reportWriteError(e, load, setWriteError); } finally { setBusy(false); }
           }}><h3>賽事共用資訊</h3><label className="field">名稱<input name="name" minLength={2} maxLength={80} required defaultValue={competition.name} /></label><div className="form-grid"><label className="field">場館<input name="venue" maxLength={80} placeholder="例如：臺灣大學 第二學生活動中心" defaultValue={competition.venue} /></label></div><label className="checkbox-label"><input type="checkbox" name="disableAutoRefresh" defaultChecked={competition.disableAutoRefresh} />禁用瀏覽器端自動更新</label><button className="button primary" disabled={busy}>儲存共用資訊</button></form>}
           <section aria-label="選擇賽段">
             <div className="hub-section-heading"><h2>選擇賽段</h2><p>各賽段的日期、名單、賽制與成績各自獨立。</p></div>
@@ -146,60 +181,66 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
       </main>
     </div>
     {creating && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}
-    {pasting && competition && session.director && <PasteStageDialog competition={competition} competitions={competitions} onClose={() => setPasting(false)} onPasted={() => {
+    {pasting && competition && session.director && <PasteStageDialog competition={competition} competitions={competitions} onRefresh={load} onClose={() => setPasting(false)} onPasted={() => {
       setPasting(false);
       setNotice('已貼上賽段。');
-      void load().catch(e => setError(e.message));
+      void refresh();
     }} />}
-    {addingStage && competition && <CreateDialog competition={competition} onClose={() => { setAddingStage(false); void load().catch(e => setError(e.message)); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
-    {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onClose={() => setDeleting(false)} onDeleted={async rootDeleted => { setDeleting(false); if (rootDeleted) location.assign('/'); else { setNotice('已刪除賽段。'); await load(); } }} />}
+    {addingStage && competition && <CreateDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
+    {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async rootDeleted => { setDeleting(false); if (rootDeleted) location.assign('/'); else { setNotice('已刪除賽段。'); await load(); } }} />}
     {deleting && session.director && !competitionId && <DeleteCompetitionsDialog competitions={competitions} onClose={() => setDeleting(false)} onRefresh={load} onDeleted={async count => {
       setDeleting(false); setNotice(`已刪除 ${count} 場比賽。`); await load();
     }} />}
   </div>;
 }
 
-function PasteStageDialog({ competition, competitions, onClose, onPasted }: {
+function PasteStageDialog({ competition, competitions, onClose, onPasted, onRefresh }: {
   competition: Competition;
   competitions: Competition[];
+  onRefresh: Refresh;
   onClose: () => void;
   onPasted: () => void;
 }) {
   const sourceSelectId = useId();
-  const [sourceId, setSourceId] = useState('');
+  const [selection, setSelection] = useState<{
+    source: Competition['stages'][number];
+    targetRevision: number;
+  } | null>(null);
   const [name, setName] = useState('');
   const [include, setInclude] = useState<Include>({ setup: true, roster: true, boards: false, results: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const source = competitions.flatMap(c => c.stages).find(stage => stage.id === sourceId);
+  // A late catalog refresh cannot replace either half of an existing choice.
+  const source = selection?.source;
   const options = (c: Competition) => c.stages.map(stage =>
     <option key={stage.id} value={stage.id}>{stage.name}{(stage.stageArchived || c.archived) && '（已封存）'}</option>,
   );
   return <Modal title="貼上賽段" onClose={() => { if (!busy) onClose(); }}>
     <form className="paste-stage-form" onSubmit={async e => {
       e.preventDefault();
-      if (busy || !source || !name.trim()) return;
+      if (busy || !selection || !source || !name.trim()) return;
       setBusy(true);
       setError('');
       try {
         await request(`/api/competitions/${encodeURIComponent(competition.id)}/stages/paste`, {
-          sourceId: source.id, sourceRevision: source.revision, name, include, revision: competition.revision,
+          sourceId: source.id, sourceRevision: source.revision, name, include, revision: selection.targetRevision,
         });
         onPasted();
       } catch (e) {
-        setError((e as Error).message);
+        if (isWriteConflict(e)) setSelection(null);
+        await reportWriteError(e, onRefresh, setError);
       } finally {
         setBusy(false);
       }
     }}>
       <div className="field">
         <label htmlFor={sourceSelectId}>來源賽段</label>
-        <select id={sourceSelectId} aria-describedby={source ? `${sourceSelectId}-format` : undefined} required disabled={busy} value={sourceId} onChange={e => {
+        <select id={sourceSelectId} aria-describedby={source ? `${sourceSelectId}-format` : undefined} required disabled={busy} value={source?.id ?? ''} onChange={e => {
           const id = e.target.value;
           const owner = competitions.find(c => c.stages.some(stage => stage.id === id));
           const selected = owner?.stages.find(stage => stage.id === id);
           const suffix = owner?.id === competition.id ? '（副本）' : '';
-          setSourceId(id);
+          setSelection(selected ? { source: selected, targetRevision: competition.revision } : null);
           setName(selected ? selected.name.slice(0, 80 - suffix.length) + suffix : '');
           setError('');
         }}>
@@ -233,8 +274,9 @@ function PasteStageDialog({ competition, competitions, onClose, onPasted }: {
   </Modal>;
 }
 
-function DeleteStagesDialog({ competition, onClose, onDeleted }: {
+function DeleteStagesDialog({ competition, onClose, onDeleted, onRefresh }: {
   competition: Competition;
+  onRefresh: Refresh;
   onClose: () => void;
   onDeleted: (rootDeleted: boolean) => Promise<void>;
 }) {
@@ -248,7 +290,10 @@ function DeleteStagesDialog({ competition, onClose, onDeleted }: {
     try {
       await request(`/api/admin/events/${encodeURIComponent(selected.id)}`, { confirmStageName: confirmation, revision: selected.revision }, 'DELETE');
       await onDeleted(false);
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      if (isWriteConflict(e)) { setSelected(null); setConfirmation(''); }
+      await reportWriteError(e, onRefresh, setError);
+    }
     finally { setBusy(false); }
   }
   return <Modal title={selected ? '確認刪除賽段' : '刪除賽段'} onClose={() => { if (!busy) onClose(); }}>
@@ -269,29 +314,30 @@ function DeleteStagesDialog({ competition, onClose, onDeleted }: {
 function DeleteCompetitionsDialog({ competitions, onClose, onRefresh, onDeleted }: {
   competitions: Competition[];
   onClose: () => void;
-  onRefresh: () => Promise<void>;
+  onRefresh: Refresh;
   onDeleted: (count: number) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmations, setConfirmations] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
-  const [confirming, setConfirming] = useState(false);
+  const [confirmedSelection, setConfirmedSelection] = useState<Competition[] | null>(null);
+  const confirming = confirmedSelection !== null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const visible = competitions.filter(c => `${c.name} ${c.organizerName ?? ''} ${c.date}`.toLowerCase().includes(query.toLowerCase()));
-  const chosen = competitions.filter(c => selected.includes(c.id));
+  const chosen = confirmedSelection ?? competitions.filter(c => selected.includes(c.id));
   const namesMatch = chosen.every(c => confirmations[c.id] === c.name);
   async function remove() {
     if (busy || !chosen.length || !namesMatch) return;
     setBusy(true); setError('');
     try {
       const result = await request<{ deleted: number }>('/api/admin/competitions', {
-        competitions: chosen.map(c => ({ id: c.id, revision: c.revision, confirmName: confirmations[c.id], stages: c.stages.map(s => ({ id: s.id, revision: s.revision })) })),
+        competitions: chosen.map(c => ({ id: c.id, revision: c.revision, confirmName: confirmations[c.id], stages: stageVersions(c) })),
       }, 'DELETE');
       await onDeleted(result.deleted);
     } catch (e) {
-      setError((e as Error).message); setConfirming(false); setSelected([]); setConfirmations({});
-      await onRefresh().catch(() => {});
+      setConfirmedSelection(null); setSelected([]); setConfirmations({});
+      await reportWriteError(e, onRefresh, setError);
     } finally { setBusy(false); }
   }
   return <Modal title={confirming ? '確認刪除比賽' : '刪除比賽'} onClose={() => { if (!busy) onClose(); }}>
@@ -309,8 +355,8 @@ function DeleteCompetitionsDialog({ competitions, onClose, onRefresh, onDeleted 
       {!visible.length && !confirming && <p>沒有符合的比賽。</p>}
     </div>
     <div className="button-row">
-      <button type="button" className="button subtle" disabled={busy} onClick={() => confirming ? setConfirming(false) : onClose()}>{confirming ? '返回勾選' : '取消'}</button>
-      <button type="button" className="button danger" disabled={busy || !chosen.length || (confirming && !namesMatch)} onClick={() => confirming ? void remove() : (setConfirmations({}), setConfirming(true))}>{busy ? '刪除中…' : confirming ? `確認刪除 ${chosen.length} 場` : `刪除所選 ${chosen.length} 場`}</button>
+      <button type="button" className="button subtle" disabled={busy} onClick={() => confirming ? setConfirmedSelection(null) : onClose()}>{confirming ? '返回勾選' : '取消'}</button>
+      <button type="button" className="button danger" disabled={busy || !chosen.length || (confirming && !namesMatch)} onClick={() => confirming ? void remove() : (setConfirmations({}), setConfirmedSelection(chosen))}>{busy ? '刪除中…' : confirming ? `確認刪除 ${chosen.length} 場` : `刪除所選 ${chosen.length} 場`}</button>
     </div>
   </Modal>;
 }

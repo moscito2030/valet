@@ -106,7 +106,8 @@ try {
   assert.equal((await req('/api/events/' + second.id)).venue, '再改總館');
   // Archive is competition-wide and cannot be bypassed via stage or staff endpoints.
   c = await catalog(id);
-  const archive = {name:c.name,venue:c.venue,revision:c.revision,requestId:randomUUID(),archived:true};
+  const archive = {name:c.name,venue:c.venue,revision:c.revision,requestId:randomUUID(),archived:true,
+    stages:c.stages.map(({ id, revision }: { id: string; revision: number }) => ({ id, revision }))};
   await req('/api/competitions/' + id,'PATCH',archive,401,'');
   await req('/api/competitions/' + id,'PATCH',archive,403,staff);
   await req('/api/competitions/' + id,'PATCH',archive);

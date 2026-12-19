@@ -17,6 +17,7 @@ import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirm
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
+import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 
 function PendingReview({ reload, revision }: { reload: Reload; revision: number }) {
   return usePendingSnapshot(reload, { revision: revision + 1 });
@@ -27,6 +28,8 @@ export function ClubAdmin({
   status,
   stageRefresh,
   reload,
+  writeFailed,
+  writeError,
   save,
   disabled = false,
   onOpenReviewPublication,
@@ -39,6 +42,8 @@ export function ClubAdmin({
   stageRefresh?: ReactNode;
   status?: ClubStatus | null;
   reload: Reload;
+  writeFailed?: (error: unknown, tableEdit: boolean) => Promise<void>;
+  writeError?: string;
   disabled?: boolean;
   onOpenReviewPublication?: () => void;
   onReviewChange?: (id: string | null) => void;
@@ -61,17 +66,22 @@ export function ClubAdmin({
   const [working, setBusy] = useState(false);
   const busy = working || disabled;
   const [error, setError] = useState('');
+  const modalError = error || writeError;
   const [notice, setNotice] = useState('');
   const [link, setLink] = useState('');
   const [qr, setQr] = useState('');
   const [pair, setPair] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showTables, setShowTables] = useState(false);
-  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
-  const [forceRound, setForceRound] = useState<number | null>(null);
+  const [force, setForce] = useState<{ round: number; revision: number; acknowledged: boolean } | null>(null);
+  const forceRound = force?.round ?? null;
+  const reviewAcknowledged = force?.revision === event.revision && force.acknowledged;
+  function setForceRound(round: number | null, acknowledged = false) {
+    setForce(round === null ? null : { round, revision: event.revision, acknowledged });
+  }
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
-  const reviewPublication = useReviewPublication(event.id, !!stageRefresh);
+  const reviewPublication = useReviewPublication(event, !!stageRefresh);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -115,12 +125,10 @@ export function ClubAdmin({
     setError('');
     setNotice('');
     try {
-      const progressAction = body.action === 'finalize' || body.action === 'complete-table';
-      const revision = progressAction && live ? live.revision : sourceRevision;
       let published = false;
       const result = await reviewPublication.request(
-        event.canDirect === true && event.status === 'live',
-        (choice) => {
+        body.action === 'complete-table' && live ? live.revision : sourceRevision,
+        (revision, choice) => {
           published = typeof choice === 'object' && choice.publishGroups.length > 0;
           return api<{ path?: string }>(`/api/admin/club/${event.id}`, {
             method: 'POST',
@@ -147,8 +155,14 @@ export function ClubAdmin({
       setForceRound(null);
       await reload();
     } catch (e) {
-      setError((e as Error).message);
-      await reload().catch(() => {});
+      if (isWriteConflict(e)) {
+        setForceRound(null);
+        if (writeFailed) await writeFailed(e, body.action === 'input-table');
+        else await reportWriteError(e, reload, setError, body.action === 'input-table');
+      } else {
+        setError((e as Error).message);
+        await reload().catch(() => {});
+      }
     } finally {
       setBusy(false);
       onBusyChange?.(false);
@@ -186,7 +200,7 @@ export function ClubAdmin({
       {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
-          key={stageRefresh ? 'refreshing' : 'ready'}
+          key={stageRefresh ? 'refreshing' : event.revision}
           busy={busy}
           event={event}
           save={save}
@@ -205,7 +219,6 @@ export function ClubAdmin({
                   toggle: () => setShowTables(!showTables),
                   finish: () => {
                     setError('');
-                    setReviewAcknowledged(false);
                     setForceRound(round);
                   },
                 }
@@ -248,7 +261,7 @@ export function ClubAdmin({
                 return (
                   <tr key={a.id}>
                     <th scope="row">{tableDeviceLabel(event, a)}</th>
-                    <td>{missing.length ? missing.join('、') : '無；由裁判代為確認'}</td>
+                    <td>{missing.length ? missing.join(', ') : '無，由裁判代為確認'}</td>
                   </tr>
                 );
               })}
@@ -265,7 +278,7 @@ export function ClubAdmin({
           </p>
           {forceRound === event.rounds && (
             <label className="club-review-acknowledgment">
-              <span><input type="checkbox" checked={reviewAcknowledged} disabled={busy} onChange={(e) => setReviewAcknowledged(e.target.checked)} /> 我已核對待處理桌次與取消牌號，確認進入成績覆核。</span>
+              <span><input type="checkbox" checked={reviewAcknowledged} disabled={busy} onChange={(e) => setForceRound(forceRound, e.target.checked)} /> 我已核對待處理桌次與取消牌號，確認進入成績覆核。</span>
             </label>
           )}
           <div className="button-row">
@@ -290,7 +303,7 @@ export function ClubAdmin({
                   force: true,
                   advance,
                   reason: '裁判核對待處理桌次後強制結算',
-                })
+                }, force?.revision)
               }
             >
               {forceLabel}
@@ -317,6 +330,7 @@ export function ClubAdmin({
           .map((r) => {
             const ready = clubRoundReady(event, r, isAccepted);
             if (r === round && (!ready || !event.canDirect)) return null;
+            // Polling can reveal the button, but only the full screen authorizes settlement.
             return (
               <div className="alert" key={r}>
                 <span>第 {roundLabel(event, r)} 圈{r === round ? '全桌已確認，尚未結算。' : '尚未結算，成績尚未發布至排名。'}</span>
@@ -333,7 +347,7 @@ export function ClubAdmin({
                           advance: false,
                           reason: r === round ? '補結算已確認圈次' : '補結算已完成圈次，保留目前收分狀態',
                         })
-                      : (setReviewAcknowledged(false), setForceRound(r))
+                      : setForceRound(r)
                   }
                 >
                   {r === round ? '補結算' : `${ready ? '補結算' : '處理未完成桌次'} · 第 ${roundLabel(event, r)} 圈`}
@@ -349,9 +363,9 @@ export function ClubAdmin({
               onClose={() => setShowTables(false)}
             >
               {!reviewAssignment && stageRefresh}
-              {error && (
+              {modalError && (
                 <p className="alert error" role="alert">
-                  {error}
+                  {modalError}
                 </p>
               )}
               {notice && (
@@ -396,7 +410,7 @@ export function ClubAdmin({
                           {received < a.boards.length && (
                             <span>
                               缺牌：
-                              {a.boards.filter((b) => !hasBoard(a, b)).join('、')}
+                              {a.boards.filter((b) => !hasBoard(a, b)).join(', ')}
                             </span>
                           )}
                           <span>
@@ -510,9 +524,9 @@ export function ClubAdmin({
         {settingsOpen && (
           <Modal title="收分詳細設定" onClose={() => setSettingsOpen(false)}>
             {stageRefresh}
-            {error && (
+            {modalError && (
               <p className="alert error" role="alert">
-                {error}
+                {modalError}
               </p>
             )}
             {notice && (
@@ -676,8 +690,8 @@ export function ClubAdmin({
                 disabled={busy || !event.club?.enabled || event.status === 'finished'}
                 onChange={(e) => void act({ action: 'input-rule', inputRule: e.target.value })}
               >
-                <option value="ns">總是 NS 輸入</option>
-                <option value="ew">總是 EW 輸入</option>
+                <option value="ns">總是南北輸入</option>
+                <option value="ew">總是東西輸入</option>
                 <option value="lower">參賽編號較小者輸入</option>
                 <option value="higher">參賽編號較大者輸入</option>
               </select>
@@ -732,8 +746,8 @@ export function ClubAdmin({
                       }}
                     >
                       <option value="">依全局規則</option>
-                      <option value={a.ns}>NS · {label(a.ns)}</option>
-                      <option value={a.ew}>EW · {label(a.ew)}</option>
+                      <option value={a.ns}>南北 · {label(a.ns)}</option>
+                      <option value={a.ew}>東西 · {label(a.ew)}</option>
                     </select>
                     <small>
                       輸入：{label(roles.inputPair)} / 確認：{label(roles.confirmPair)}

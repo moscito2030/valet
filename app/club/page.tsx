@@ -4,6 +4,7 @@ import { isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
+import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
@@ -26,7 +27,8 @@ const settlementFailed = '本桌已確認，但本圈結算失敗。請按重試
 const requestTimedOut = '連線逾時，請重試';
 const connectionFailed = '確認失敗。請檢查連線後重試，仍失敗請找裁判。';
 
-type Submission = { requestId: string; round: number } & (
+type Scorecard = ClubView & { localRevision?: number };
+type Submission = { requestId: string; round: number; localRevision?: number } & (
   | { confirm: true; reviewVersion: string }
   | { confirm: false; result: ResultInput; baseUpdatedAt: string }
 );
@@ -69,7 +71,7 @@ function passingLocationLabel(location: BoardPassingLocation) {
 }
 
 export default function ClubPage() {
-  const [data, setData] = useState<ClubView | null>(null);
+  const [data, setData] = useState<Scorecard | null>(null);
   const [draft, setDraft] = useState<ScoreFormState | null>(null);
   const [draftRound, setDraftRound] = useState(0);
   const [error, setError] = useState('');
@@ -88,8 +90,12 @@ export default function ClubPage() {
   const autoFollow = useRef(createClubAutoFollow((key, value) => localStorage.setItem(key, value)));
   const version = useRef('');
   const latestReviewVersion = useRef('');
+  // Background polls may advance the data version while an editor or a
+  // confirmation is open. Keep the version of the card the player reviewed.
+  const editRevision = useRef<number | undefined>(undefined);
+  const dialogRevision = useRef<number | undefined>(undefined);
   const requested = useRef(0);
-  const applied = useRef(0);
+  const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
   const retry = confirmationRetry && data && !data.finalized &&
     data.round === confirmationRetry.submission.round &&
     data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
@@ -101,10 +107,15 @@ export default function ClubPage() {
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     if (!response.ok) throw new Error(body?.error || '無法更新收分卡，請重新整理。');
     if (body.unchanged) return;
-    // A slow poll must not replace a newer view (e.g. bring back last round's departures).
-    if (request < applied.current) return;
-    const view = body as ClubView;
-    applied.current = request;
+    const view = body as Scorecard;
+    // A conflict reload can see a newer local card than a poll started later.
+    // Keep request order for ties and for cards without a comparable revision.
+    const previous = applied.current;
+    if (view.localRevision !== undefined && previous.localRevision !== undefined &&
+        view.localRevision !== previous.localRevision) {
+      if (view.localRevision < previous.localRevision) return;
+    } else if (request < previous.request) return;
+    applied.current = { request: Math.max(request, previous.request), localRevision: view.localRevision };
     version.current = body.v ?? '';
     // Block an old dialog even before React renders the poll response.
     latestReviewVersion.current = view.reviewVersion;
@@ -140,6 +151,7 @@ export default function ClubPage() {
   function edit(number: number) {
     if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || locked) return;
     const r = data.boards.find(b => b.number === number)?.result;
+    editRevision.current = data.localRevision;
     const miniBridge = data.gameMode === 'minibridge';
     setDraft(r ? { ...scoreFormFromResult(r), miniBridge } : emptyScoreForm(data.assignment.id, number, miniBridge));
     setDraftRound(data.round);
@@ -159,12 +171,13 @@ export default function ClubPage() {
       return;
     }
     if (confirm) {
-      void send({ confirm: true, requestId: crypto.randomUUID(), round: data.round, reviewVersion: data.reviewVersion });
+      void send({ confirm: true, requestId: crypto.randomUUID(), round: data.round,
+        reviewVersion: data.reviewVersion, localRevision: dialogRevision.current });
     } else if (result) {
       const previous = timedOutScore.current;
       void send(previous?.round === draftRound && JSON.stringify(previous.result) === JSON.stringify(result)
         ? previous
-        : { confirm: false, requestId: crypto.randomUUID(), round: draftRound, result,
+        : { confirm: false, requestId: crypto.randomUUID(), round: draftRound, result, localRevision: editRevision.current,
           baseUpdatedAt: data.boards.find((b) => b.number === result.board)?.result?.updatedAt ?? '' });
     }
   }
@@ -182,6 +195,12 @@ export default function ClubPage() {
       });
       if (!response.ok) {
         const message = typeof body?.error === 'string' ? body.error.trim() : '';
+        if (submission.localRevision !== undefined && response.status === 409 && body?.code === 'stage-revision') {
+          setConfirmationRetry(null);
+          setDraft(null);
+          await reloadWriteConflict(read, confirm ? setConfirmationError : setError);
+          return;
+        }
         if (confirm) {
           if (body?.code === 'club-settle-failed' || message === settlementFailed) {
             setConfirmationRetry({ submission, confirmed: true, error: settlementFailed });
@@ -375,6 +394,7 @@ export default function ClubPage() {
         {showConfirmation && <div className="button-row">
           <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
             setConfirmationError('');
+            dialogRevision.current = data.localRevision;
             setDialogReviewVersion(data.reviewVersion);
           }}>確認並鎖定</button>
           {reviewing && <button className="button subtle" disabled={busy} onClick={() => {

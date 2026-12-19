@@ -42,12 +42,11 @@ test('director PBN import controls', async (context) => {
   function Panel() {
     const [importType, setImportType] = useState('pbn');
     const [importReason, setImportReason] = useState('');
-    const [preview, setPreview] = useState('');
     const [text, setText] = useState('');
     const [, setError] = useState('');
     return createElement(ImportPanel, {
       event: admin, busy: false, importType, setImportType, importReason, setImportReason,
-      preview, setPreview, text, setText, setError,
+      text, setText, setError,
       save: async (payload) => { saved.push(payload); return true; },
     });
   }

@@ -15,6 +15,7 @@ const bodySchema = z.object({
   requestId: z.string().uuid(),
   round: z.number().int().min(1),
   confirm: z.boolean(),
+  localRevision: z.number().int().positive().optional(),
   reviewVersion: z.string().max(32000).optional(),
   baseUpdatedAt: z.string().max(40).optional(),
   result: resultSchema.optional(),
@@ -34,7 +35,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const { event } = await getEvent(id);
     const pair = Object.entries(event.club?.tokens ?? {}).find(([, h]) => h === tokenHash)?.[0];
     if (!event.club?.enabled || !pair) throw new DomainError('連結已失效或收分模式未開啟', 403);
-    return NextResponse.json(clubView(event, pair), { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ...clubView(event, pair), localRevision: event.revision }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) { return errorResponse(e); }
 }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -44,31 +45,30 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     checkOrigin(request);
     if (!tokenHash) throw new DomainError('請使用裁判提供的專屬連結', 401);
     readingBody = readJson(request);
-    const body = bodySchema.parse(await readingBody);
+    const { localRevision, baseUpdatedAt, ...play } = bodySchema.parse(await readingBody);
     const id = (await params).id;
     const sql = normalizedSql();
+    const command = { ...play, action: 'club-play' as const, tokenHash,
+      reason: play.confirm ? '搭檔確認本圈' : '搭檔輸入/更正' };
     if (sql) {
-      const { baseUpdatedAt, ...play } = body;
-      await submitTablet(sql, id, { ...play, action: 'club-play', tokenHash, revision: 0,
-        reason: body.confirm ? '搭檔確認本圈' : '搭檔輸入/更正' }, await isDirector(), baseUpdatedAt);
+      await submitTablet(sql, id, { ...command, revision: 0 }, await isDirector(), baseUpdatedAt);
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    // Retry only when the stage revision moved and this score cell is unchanged.
-    // Settled tables, closed rounds, and a cell edited since the phone loaded it are not retryable.
+    // The local lock checks only this table's dependencies against the version
+    // captured on the card. Only older clients without it use the legacy retry.
     let seen: string | undefined;
     for (let attempt = 0; attempt < 5; attempt++) {
       const { event } = await getEvent(id);
-      const current = resultUpdatedAt(event, body.result);
-      const base = body.baseUpdatedAt ?? (seen === undefined ? undefined : seen);
+      const current = resultUpdatedAt(event, play.result);
+      const base = baseUpdatedAt ?? seen;
       if (staleClubResult(current, base))
-        throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
-      if (body.result) seen ??= current;
+        throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409, localRevision === undefined ? undefined : 'stage-revision');
+      if (play.result) seen ??= current;
       try {
-        const { baseUpdatedAt: _base, ...command } = body;
-        await mutateEvent(id, { ...command, action: 'club-play', tokenHash, revision: event.revision, reason: body.confirm ? '搭檔確認本圈' : '搭檔輸入/更正' });
+        await mutateEvent(id, { ...command, revision: localRevision ?? event.revision });
         return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
       } catch (e) {
-        if (!isStageRevisionConflict(e) || attempt === 4) throw e;
+        if (localRevision !== undefined || !isStageRevisionConflict(e) || attempt === 4) throw e;
         await new Promise((resolve) => setTimeout(resolve, 15 + Math.floor(Math.random() * 35)));
       }
     }

@@ -52,6 +52,11 @@ export function stageSummary(event: IndexEvent) {
   return { stageArchived: event.stageArchived, id: event.id, revision: event.revision, name: event.stageName ?? event.name, date: event.date, endDate: event.endDate || event.date, kind: event.kind, gameMode: event.gameMode ?? 'bridge', teamMethod: event.teamMethod, teamFormat: event.teamFormat, bam: event.bam, pairMethod: event.pairMethod ?? 'mp', status: event.status, participants: event.participants.length, rounds: event.rounds, boards: event.boards.length };
 }
 
+function catalogDates(stages: { date: string; endDate: string }[]) {
+  const dates = [...new Set(stages.map(s => s.date))].sort();
+  return { date: dates[0] ?? '', endDate: stages.map(s => s.endDate).sort().at(-1) ?? '', dates };
+}
+
 export function competitionCatalog(data: EventIndex[], records: StoredCompetition[] = [], includeArchivedStages = true, organizerNames: ReadonlyMap<string, string> = new Map()) {
   const roots = new Map(data.filter(s => !s.event.parentEventId).map(s => [s.event.id, competitionInfo(s.event)]));
   for (const { competition } of records) roots.set(competition.id, competition);
@@ -60,15 +65,14 @@ export function competitionCatalog(data: EventIndex[], records: StoredCompetitio
     const ordered = family.some(s => typeof s.event.stageOrder === 'number')
       ? [...family].sort((a, b) => (a.event.stageOrder ?? 1e9) - (b.event.stageOrder ?? 1e9) || a.event.date.localeCompare(b.event.date) || a.event.id.localeCompare(b.event.id))
       : family;
-    const allStages = ordered.map(s => ({ ...stageSummary(s.event), venue: stageVenue(root.venue, s.event.venueOverride) }));
+    const allStages = ordered.map(({ event }) => ({
+      ...stageSummary(event), venueOverride: event.venueOverride, venue: stageVenue(root.venue, event.venueOverride),
+    }));
     const stages = includeArchivedStages ? allStages : allStages.filter(s => !s.stageArchived);
-    const dates = [...new Set(stages.map(s => s.date))].sort();
     return {
       ...competitionInfo(root, resolveCompetitionOrganizer(family.map(({ event }) => event.organizerId), organizerNames).name),
       ...(root.disableAutoRefresh !== undefined ? { disableAutoRefresh: root.disableAutoRefresh } : {}),
-      date: dates[0] ?? '',
-      endDate: stages.map(s => s.endDate).sort().at(-1) ?? '',
-      dates,
+      ...catalogDates(stages),
       stages,
       statusLabel: competitionStatusLabel(root, allStages),
     };
@@ -76,6 +80,26 @@ export function competitionCatalog(data: EventIndex[], records: StoredCompetitio
 }
 
 export type Competition = ReturnType<typeof competitionCatalog>[number];
+
+// The director catalog reads membership/metadata and stage summaries in
+// parallel. Keep membership from the newer competition, then choose each
+// retained stage independently and derive the display from those same rows.
+export function mergeDirectorCatalog(previous: Competition[], incoming: Competition[]) {
+  const current = new Map(previous.map(c => [c.id, c]));
+  return incoming.map(next => {
+    const old = current.get(next.id);
+    if (!old) return next;
+    const root = old.revision > next.revision ? old : next;
+    const other = root === next ? old : next;
+    const candidates = new Map(other.stages.map(s => [s.id, s]));
+    const stages = root.stages.map(stage => {
+      const candidate = candidates.get(stage.id);
+      if (!candidate || candidate.revision <= stage.revision) return stage;
+      return { ...candidate, venue: stageVenue(root.venue, candidate.venueOverride) };
+    });
+    return { ...root, ...catalogDates(stages), stages, statusLabel: competitionStatusLabel(root, stages) };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+}
 
 export function inheritCompetition(stored: StoredEvent, root: CompetitionSource, organizerName?: string): StoredEvent {
   const { prefix: _legacyPrefix, ...event } = stored.event as BridgeEvent & { prefix?: unknown };

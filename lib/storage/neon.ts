@@ -31,6 +31,6 @@ export function createNeonRepository(query: Sql): EventRepository {
     getCompetition: async (id) => (await ready()).getCompetition(id),
     insertCompetition: async (stored) => (await ready()).insertCompetition(stored),
     mutateCompetition: async (id, input) => (await ready()).mutateCompetition(id, input),
-    insertStage: async (parentId, stage, revision) => (await ready()).insertStage(parentId, stage, revision),
+    insertStage: async (...args) => (await ready()).insertStage(...args),
   };
 }

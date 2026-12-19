@@ -5,34 +5,33 @@ import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import { boardGroups, boardRange } from '@/lib/board-groups';
 import { teamBoardPublication } from '@/lib/board-publication';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 
 import { AdminEvent, api } from '../scoreboard-shared';
 
 type Props = {
   section?: 'information' | 'boards' | 'all';
   busy: boolean;
-  deleteName: string;
   event: AdminEvent;
   eventId: string;
   onDeleted: () => Promise<void>;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   setBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  setDeleteName: React.Dispatch<React.SetStateAction<string>>;
   setError: React.Dispatch<React.SetStateAction<string>>;
+  writeFailed: (error: unknown) => Promise<void>;
 };
 export function PublicationPanel({
   section = 'all',
   busy,
-  deleteName,
   event,
   eventId,
   onDeleted,
   save,
   setBusy,
-  setDeleteName,
   setError,
+  writeFailed,
 }: Props) {
+  const [deleteName, setDeleteName] = useState('');
   const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const groups = boardGroups(event.boards, event.boardsPerRound);
@@ -280,11 +279,11 @@ export function PublicationPanel({
           }}>{event.stageArchived ? '解除封存賽段' : '封存賽段'}</button>
           <h4>清除所有成績</h4>
           <p>清除全部成績、判罰扣分、收分確認與結算狀態，回到尚未開始收分；保留賽程、入座名單、牌型與操作紀錄。</p>
-          <ArrangementPanel busy={busy} event={event} save={save} />
+          <ArrangementPanel key={event.revision} busy={busy} event={event} save={save} />
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (busy) return;
+            if (busy || deleteName !== (event.stageName ?? event.name)) return;
             setBusy(true);
             setError('');
             try {
@@ -294,7 +293,7 @@ export function PublicationPanel({
               });
               await onDeleted();
             } catch (error) {
-              setError((error as Error).message);
+              await writeFailed(error);
             } finally {
               setBusy(false);
             }

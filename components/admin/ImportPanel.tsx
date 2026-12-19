@@ -14,6 +14,7 @@ import { exportRosters, parseRosters } from '@/lib/roster-import';
 import { exportRoundTimes, parseRoundTimes } from '@/lib/round-times-import';
 import { isInterleaved, roundLabel, teamByes } from '@/lib/team-movement';
 import { ArrowDownToLine } from 'lucide-react';
+import { useState } from 'react';
 import { MovementPanel } from '../movement-panel';
 import { PbnImportReview, usePbnImport } from '../pbn-import-review';
 import { RandomDealsPanel } from '../random-deals-panel';
@@ -26,12 +27,10 @@ type Props = {
   event: AdminEvent;
   importReason: string;
   importType: string;
-  preview: string;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   setError: React.Dispatch<React.SetStateAction<string>>;
   setImportReason: React.Dispatch<React.SetStateAction<string>>;
   setImportType: React.Dispatch<React.SetStateAction<string>>;
-  setPreview: React.Dispatch<React.SetStateAction<string>>;
   setText: React.Dispatch<React.SetStateAction<string>>;
   text: string;
 };
@@ -40,15 +39,14 @@ export function ImportPanel({
   event,
   importReason,
   importType,
-  preview,
   save,
   setError,
   setImportReason,
   setImportType,
-  setPreview,
   setText,
   text,
 }: Props) {
+  const [preview, setPreview] = useState('');
   const pbn = usePbnImport(event);
   const pbnBoards = pbn.preview?.boards;
 
@@ -222,7 +220,9 @@ export function ImportPanel({
                   setError('檔案超過 200 KB');
                   return;
                 }
-                changeText(await file.text());
+                const input = e.target;
+                const contents = await file.text();
+                if (input.isConnected && input.files?.[0] === file) changeText(contents);
               }
             }}
           />

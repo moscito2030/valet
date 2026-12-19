@@ -2,11 +2,11 @@
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
-import type { BridgeEvent } from '@/lib/model';
+import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '@/lib/scoring-context';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AuditPanel } from './admin/AuditPanel';
 import { ImportPanel } from './admin/ImportPanel';
 import { KnockoutPanel } from './knockout-panel';
@@ -15,6 +15,8 @@ import { PublicationPanel } from './admin/PublicationPanel';
 import { ScorePanel } from './admin/ScorePanel';
 import { useReviewPublication, useReviewPublicationDialog } from './admin/use-review-publication';
 import { coversSnapshot, usePendingSnapshot } from './admin/use-pending-snapshot';
+import { isWriteConflict } from './admin/write-conflict';
+import { useAdminResource, type AdminSnapshot, type UpdateAudience } from './admin/use-admin-resource';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -46,19 +48,42 @@ function newCorrectionDraft(key: string, input: ScoreFormState, fingerprint: str
   };
 }
 
-type SaveResponse = AdminEvent | Pick<AdminEvent, 'revision'>;
-
-export function AdminPanel({
-  eventId,
-  onSaved,
-  onDeleted,
-}: {
+type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
+type AdminProps = {
   eventId: string;
   onSaved: (reload?: Promise<void>) => void;
   onDeleted: () => Promise<void>;
+  onSnapshot?: UpdateAudience;
+  active?: boolean;
+};
+
+export function AdminPanel({ active = true, onSnapshot, ...props }: AdminProps) {
+  const resource = useAdminResource(props.eventId, onSnapshot);
+  const { conflict, recover, dismiss } = resource;
+  const alert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (conflict) alert.current?.focus();
+  }, [conflict]);
+  return <>
+    {conflict && (
+      <div className="alert error" role="alert" tabIndex={-1} ref={alert}>
+        {conflict.message}
+        {conflict.state === 'failed' && <button onClick={() => void recover(conflict.tableEdit)}>重新載入</button>}
+        {conflict.state === 'reloaded' && <button onClick={dismiss}>關閉訊息</button>}
+      </div>
+    )}
+    {active && <AdminEditor {...props} resource={resource} />}
+  </>;
+}
+
+function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
+  resource: ReturnType<typeof useAdminResource>;
 }) {
-  const [event, setEvent] = useState<AdminEvent | null>(null),
-    [error, setError] = useState(''),
+  const { load, acceptSnapshot, conflict, recover, dismiss } = resource;
+  // Recheck access on each entry before displaying the retained private data.
+  const [ready, setReady] = useState(false);
+  const event = ready ? resource.snapshot : null;
+  const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [section, setSection] = useState('publish');
   const [assignment, setAssignment] = useState(''),
@@ -68,42 +93,38 @@ export function AdminPanel({
   const [correctionReset, setCorrectionReset] = useState<CorrectionReset | null>(null);
   const [importType, setImportType] = useState('results'),
     [importReason, setImportReason] = useState(''),
-    [text, setText] = useState(''),
-    [preview, setPreview] = useState('');
-  const [deleteName, setDeleteName] = useState('');
+    [text, setText] = useState('');
+  const [conflicts, setConflicts] = useState(0);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
   const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache', signal });
-    if (!signal?.aborted) setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
-    return e;
-  }, [eventId]);
   useEffect(() => {
     let alive = true;
-    setEvent(null);
+    setReady(false);
     setClubStatus(null);
     setRequired(null);
     load()
       .then((e) => {
-        if (alive && e.assignments.length) {
+        if (!alive) return;
+        setReady(true);
+        if (e.assignments.length) {
           setRound(e.assignments[0].round);
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
         }
       })
-      .catch((e) => setError(e.message));
-    return () => {
-      alive = false;
-    };
+      .catch((e) => { if (alive) setError(e.message); });
+    return () => { alive = false; };
   }, [load]);
   const revision = event?.revision;
   const stageRevision = event?.stageRevision ?? revision;
   const pendingStage = required && event && !coversSnapshot(event, required) ? required : null;
   const stageRefresh = usePendingSnapshot(load, pendingStage);
+  // A reopened editor may already have a newer complete snapshot than an
+  // earlier conflict read that is still in flight.
   const disabled = busy || !!pendingStage;
-  const reviewPublication = useReviewPublication(eventId, !!pendingStage);
-  const reviewDialog = useReviewPublicationDialog(event, disabled, save);
+  const reviewPublication = useReviewPublication(event, !!pendingStage);
+  const reviewDialog = useReviewPublicationDialog(event, disabled, save, !!error || !!conflict);
   const canDirect = event?.canDirect;
   const status = event?.status;
   const [correctionAttempt, setCorrectionAttempt] = useState(0);
@@ -171,7 +192,14 @@ export function AdminPanel({
     };
   }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
-  const draftKey = `${eventId}:${selectedKey}`;
+  const selected = event?.assignments.find(a => a.id === assignment);
+  const deal = event?.boards.find(b => b.number === board);
+  const draftKey = canonical([
+    eventId, selectedKey, selected, event && scoringRulesKey(event),
+    participantIdentityKey(event?.participants.find(p => p.id === selected?.ns)),
+    participantIdentityKey(event?.participants.find(p => p.id === selected?.ew)),
+    event && deal && scoringBoardKey(event, deal),
+  ]);
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
   const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
@@ -223,33 +251,42 @@ export function AdminPanel({
       setBusy(false);
     }
   }
-  async function save(payload: Record<string, unknown>, sourceRevision = event?.revision) {
+  async function writeFailed(error: unknown, tableEdit = false) {
+    if (!isWriteConflict(error)) {
+      setError((error as Error).message);
+      return;
+    }
+    setConflicts(n => n + 1);
+    await recover(tableEdit);
+  }
+  async function save(payload: Record<string, unknown>, sourceRevision?: number) {
     if (!event || disabled) return;
+    if (conflict?.state === 'reloaded') dismiss();
     setBusy(true);
     setError('');
+    const request = resource.beginRequest();
     let updated: SaveResponse | undefined;
     try {
       const body = {
         ...payload,
-        revision: sourceRevision,
         requestId: crypto.randomUUID(),
         reason: payload.reason ?? draft.reason,
       };
       updated = await reviewPublication.request(
-        event.canDirect === true && event.status === 'live',
-        (choice) =>
+        sourceRevision ?? event.revision,
+        (revision, choice) =>
           api<SaveResponse>(`/api/events/${eventId}`, {
             method: 'PATCH',
-            body: JSON.stringify({ ...body, reviewPublication: choice }),
+            body: JSON.stringify({ ...body, revision, reviewPublication: choice }),
           }),
       );
     } catch (e) {
-      setError((e as Error).message);
+      await writeFailed(e, payload.action === 'table-lineup');
       return false;
     } finally {
       setBusy(false);
     }
-    if (!updated) return;
+    if (!updated || !resource.mounted.current) return;
     if (['results', 'ruling', 'clear-result', 'adjusted-score', 'split-contract'].some(action => action === payload.action)) {
       // Some saves return only a revision. Wait until a snapshot includes the write.
       setCorrectionReset({ key: draftKey, revision: updated.revision, cause: 'saved' });
@@ -265,8 +302,7 @@ export function AdminPanel({
       }
     }
     if ('id' in updated && updated.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
-      setEvent(current => current && current.id === updated.id && current.revision > updated.revision ? current : updated);
-      applySelection(updated);
+      applySelection(acceptSnapshot(updated, request).next);
       onSaved();
     } else {
       onSaved(load().then(applySelection));
@@ -274,6 +310,9 @@ export function AdminPanel({
     return true;
   }
   if (!event) return <section className="panel empty">{error || '載入賽事資料中…'}</section>;
+  // Retain pasted text, never consent to replace data. A conflict invalidates
+  // the preview and destructive confirmations even if reloading fails.
+  const formKey = `${event.revision}:${conflicts}`;
   return (
     <section className="panel admin-panel">
       <div className="panel-heading admin-panel-heading">
@@ -315,8 +354,9 @@ export function AdminPanel({
           <div className="alert error" role="alert">
             {error}
             <button
+              disabled={busy}
               onClick={() => {
-                load()
+                load(AbortSignal.timeout(15000))
                   .then(() => setError(''))
                   .catch((e) => setError(e.message));
               }}
@@ -335,9 +375,17 @@ export function AdminPanel({
               onReviewChange={setReviewId}
               save={save}
               reload={load}
+              writeFailed={writeFailed}
+              writeError={error || conflict?.message}
+              onBusyChange={working => {
+                if (working) {
+                  setError('');
+                  if (conflict?.state === 'reloaded') dismiss();
+                }
+                setBusy(working);
+              }}
               disabled={disabled}
               onOpenReviewPublication={reviewDialog.open}
-              onBusyChange={setBusy}
               onPublished={() => onSaved()}
             />
           </>
@@ -359,7 +407,7 @@ export function AdminPanel({
             correctionVersion={draft.version}
             event={event}
             existing={selectedResult}
-            saveResult={payload => save(payload, correction?.revision ?? event.revision)}
+            saveResult={payload => save(payload, correction?.revision)}
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}
@@ -374,36 +422,35 @@ export function AdminPanel({
         )}
         {section === 'import' && event.canDirect && (
           <ImportPanel
+            key={formKey}
             busy={disabled}
             event={event}
             importReason={importReason}
             importType={importType}
-            preview={preview}
             save={save}
             setError={setError}
             setImportReason={setImportReason}
             setImportType={setImportType}
-            setPreview={setPreview}
             setText={setText}
             text={text}
           />
         )}
         {(section === 'publish' || (section === 'import' && event.canDirect)) && (
           <PublicationPanel
+            key={`${section}:${formKey}`}
             section={section === 'publish' ? 'information' : 'boards'}
             busy={disabled}
-            deleteName={deleteName}
             event={event}
             eventId={eventId}
             onDeleted={onDeleted}
             save={save}
             setBusy={setBusy}
-            setDeleteName={setDeleteName}
             setError={setError}
+            writeFailed={writeFailed}
           />
         )}
-        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={event as BridgeEvent} busy={disabled} save={save} />}
-        {section === 'penalty' && <PenaltyPanel busy={disabled} event={event} save={save} />}
+        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={{ ...event, audit: [] }} busy={disabled} save={save} />}
+        {section === 'penalty' && <PenaltyPanel key={formKey} busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>
     </section>

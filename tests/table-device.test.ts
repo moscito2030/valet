@@ -530,9 +530,17 @@ test('the shared scorecard opens review after the last save and keeps it after a
   let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | 'timeout' | 'settlement' | undefined;
   let settlementRequestId: string | undefined;
   let pendingView: ClubView | undefined;
+  let localRevision: number | undefined;
+  const localSubmissions: number[] = [];
+  const delayedReads: Promise<Response>[] = [];
   const clubFetch = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
-    if (options?.method !== 'POST') return Response.json(pendingView ?? view());
-    const { baseUpdatedAt: _base, ...body } = JSON.parse(options.body as string);
+    if (options?.method !== 'POST') return delayedReads.shift() ?? Response.json({ ...(pendingView ?? view()), localRevision });
+    const { baseUpdatedAt: _base, localRevision: original, ...body } = JSON.parse(options.body as string);
+    if (localRevision !== undefined) {
+      localSubmissions.push(original);
+      return Response.json({ code: 'stage-revision' }, { status: 409 });
+    }
+    assert.equal(original, undefined);
     if (body.confirm) {
       versions.push(body.reviewVersion);
       requestIds.push(body.requestId);
@@ -602,6 +610,20 @@ test('the shared scorecard opens review after the last save and keeps it after a
   };
   try {
     await render();
+    await t.test('local edits keep the revision from opening the editor across a background poll', async () => {
+      localRevision = 10;
+      await reload();
+      await click('輸入');
+      await click('Pass');
+      localRevision = 11;
+      await act(async () => { t.mock.timers.tick(10_000); });
+      await click('儲存這副成績');
+      assert.deepEqual(localSubmissions, [10]);
+      assert.equal(container.querySelector('#club-score-editor'), null);
+      assert.match(container.textContent!, /賽事已有新進度，已重新載入最新資料/);
+      localRevision = undefined;
+      await reload();
+    });
     await t.test('shared entry instructions give way to review instructions after the last save', async () => {
       const inputHint = /請由指定方輸入本圈成績/;
       const oldHandoff = /交給對方(?:核對|確認)|請由確認方核對上方全部成績/;
@@ -642,6 +664,53 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.equal(dialog(), null);
       assert.equal(clubFetch.mock.callCount(), before);
     }
+
+    await t.test('local confirmations keep the revision the player reviewed, even if the score text is unchanged', async () => {
+      localRevision = 12;
+      await reload();
+      const opened = await openConfirmation();
+      localRevision = 13;
+      await act(async () => { t.mock.timers.tick(10_000); });
+      await click(confirmationLabel, opened);
+      assert.deepEqual(localSubmissions, [10, 12]);
+      assert.match(alert()?.textContent ?? '', /賽事已有新進度，已重新載入最新資料/);
+      assert.equal(button(confirmationLabel)?.disabled, false);
+      localRevision = undefined;
+      await reload();
+    });
+
+    for (const pollFirst of [true, false]) {
+      await t.test(`local 409 reload keeps v15 when a later poll returns v14 ${pollFirst ? 'first' : 'last'}`, async () => {
+        localRevision = 13;
+        await reload();
+        const recovery = Promise.withResolvers<Response>();
+        const poll = Promise.withResolvers<Response>();
+        delayedReads.push(recovery.promise, poll.promise);
+        await click(confirmationLabel, await openConfirmation());
+        assert.match(alert()?.textContent ?? '', /正在重新載入/);
+        await act(async () => { t.mock.timers.tick(10_000); });
+        const older = () => act(async () => { poll.resolve(Response.json({ ...view(), localRevision: 14, name: '舊賽名' })); });
+        const newer = () => act(async () => { recovery.resolve(Response.json({ ...view(), localRevision: 15, name: '新賽名' })); });
+        if (pollFirst) await older();
+        await newer();
+        if (!pollFirst) await older();
+        assert.match(alert()?.textContent ?? '', /已重新載入最新資料/);
+        assert.equal(container.querySelector('.club-event-name')?.textContent, '新賽名');
+        localRevision = 15;
+        await click(confirmationLabel, await openConfirmation());
+        assert.equal(localSubmissions.at(-1), 15);
+      });
+    }
+    localRevision = undefined;
+    await reload();
+    await t.test('unversioned cards still ignore a slow earlier poll', async () => {
+      const slow = Promise.withResolvers<Response>();
+      delayedReads.push(slow.promise);
+      await act(async () => { t.mock.timers.tick(10_000); });
+      await act(async () => { t.mock.timers.tick(10_000); });
+      await act(async () => { slow.resolve(Response.json({ ...view(), name: '舊賽名' })); });
+      assert.equal(container.querySelector('.club-event-name')?.textContent, view().name);
+    });
 
     await openConfirmation();
     const versionBeforePoll = view().reviewVersion;

@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { CompetitionDeletion } from '../competition-deletion';
-import type { StoredCompetition, competitionUpdateSchema } from '../competition-record';
+import type { StageVersion, StoredCompetition, competitionUpdateSchema } from '../competition-record';
 import type { EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import type { ClubConfirmationFailure } from '../club-submit';
@@ -30,5 +30,5 @@ export interface EventRepository {
     id: string,
     input: z.infer<typeof competitionUpdateSchema>,
   ): Promise<StoredCompetition>;
-  insertStage(parentId: string, stage: BridgeEvent, revision: number): Promise<StoredEvent>;
+  insertStage(parentId: string, stage: BridgeEvent, revision: number, source?: StageVersion): Promise<StoredEvent>;
 }

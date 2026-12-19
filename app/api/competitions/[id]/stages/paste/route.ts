@@ -37,7 +37,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       .filter(({ event }) => stageCompetitionId(event) === targetId)
       .map(({ event }) => event.organizerId);
     stage.organizerId = resolveCompetitionOrganizer(organizerIds, new Map()).id;
-    const saved = await insertStage(targetId, stage, input.revision);
+    const saved = await insertStage(targetId, stage, input.revision, {
+      id: input.sourceId, revision: input.sourceRevision,
+    });
     return NextResponse.json({ id: saved.event.id }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return errorResponse(error);

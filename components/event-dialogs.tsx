@@ -5,6 +5,7 @@ import { Info, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { EventCalendar } from './event-calendar';
 import { api } from './scoreboard-shared';
+import { reportWriteError } from './admin/write-conflict';
 export function Modal({
   title,
   children,
@@ -57,10 +58,12 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
 export function CreateDialog({
   onClose,
   onCreated,
+  onRefresh,
   competition,
 }: {
   onClose: () => void;
   onCreated: (id: string) => Promise<void>;
+  onRefresh?: (signal?: AbortSignal) => Promise<void>;
   competition?: import('@/lib/model').CompetitionInfo;
 }) {
   const [kind, setKind] = useState<Kind>('teams'),
@@ -110,7 +113,8 @@ export function CreateDialog({
       );
       await onCreated(res.id);
     } catch (e) {
-      setError((e as Error).message);
+      if (onRefresh) await reportWriteError(e, onRefresh, setError);
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
     }
