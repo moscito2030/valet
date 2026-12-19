@@ -17,7 +17,10 @@ function normalizeLead(lead: string) {
 }
 
 export function hasLeadComparisonDeal(deal?: Board['deal']): deal is Board['deal'] {
-  return !!deal && seats.every((seat) => deal[seat]?.length === 13);
+  return !!deal && seats.every((seat) => {
+    const hand = deal[seat];
+    return (Array.isArray(hand) || typeof hand === 'string') && hand.length === 13;
+  });
 }
 
 type LeadComparison = Pick<BridgeEvent, 'assignments' | 'results'> & {
@@ -56,4 +59,14 @@ export function openingLeadMismatches({ assignments, results, boards }: LeadComp
     tableOrder.compare(String(a.assignment.table), String(b.assignment.table)) ||
     a.result.board - b.result.board,
   );
+}
+
+export function compactLeadMismatches(event: LeadComparison) {
+  return openingLeadMismatches(event).map(({ assignment, result, kind, lead, leader }) => {
+    const { board, level, strain, doubled, declarer, tricks, split } = result;
+    return {
+      assignmentId: assignment.id, kind, lead, leader,
+      result: { board, level, strain, doubled, declarer, tricks, split: !!split },
+    };
+  });
 }

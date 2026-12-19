@@ -14,7 +14,7 @@ function reviewKey(eventId: string, groups: number[][]) {
   return JSON.stringify([eventId, groups]);
 }
 
-export function useReviewPublication(eventId: string) {
+export function useReviewPublication(eventId: string, blocked = false) {
   const mounted = useRef(false);
   const cancel = useRef<(() => void) | null>(null);
   const [pending, setPending] = useState<{
@@ -22,12 +22,16 @@ export function useReviewPublication(eventId: string) {
     resolve: (publishGroups: number[] | null) => void;
   } | null>(null);
   useEffect(() => {
+    if (blocked) {
+      setPending(null);
+      return;
+    }
     mounted.current = true;
     return () => {
       mounted.current = false;
       cancel.current?.();
     };
-  }, []);
+  }, [blocked]);
 
   async function request<T>(
     enabled: boolean,
@@ -59,7 +63,7 @@ export function useReviewPublication(eventId: string) {
 
   return {
     request,
-    dialog: pending && (
+    dialog: !blocked && pending && (
       <BoardPublicationDialog
         mode="enter-review"
         groups={pending.groups}

@@ -9,7 +9,8 @@ import {
   storedContract,
   type ScoreFormState,
 } from '@/lib/contract-choice';
-import { adjustedGrades, resultKey } from '@/lib/model';
+import { canonical } from '@/lib/canonical-json';
+import { adjustedGrades, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
 import { dealHcp } from '@/lib/recorded-hcp';
@@ -33,9 +34,14 @@ type Props = {
   assignment: string;
   board: number;
   busy: boolean;
+  correctionPending: boolean;
+  refreshingStage: boolean;
+  retryCorrection?: () => void;
   correctionConflict: boolean;
   correctionVersion: number;
   event: AdminEvent;
+  existing?: Result;
+  saveResult: Props['save'];
   input: ScoreFormState;
   reason: string;
   reloadCorrection: () => Promise<void>;
@@ -51,9 +57,14 @@ export function ScorePanel({
   assignment,
   board,
   busy,
+  correctionPending,
+  refreshingStage,
+  retryCorrection,
   correctionConflict,
   correctionVersion,
   event,
+  existing,
+  saveResult,
   input,
   reason,
   reloadCorrection,
@@ -65,8 +76,9 @@ export function ScorePanel({
   setReason,
   setRound,
 }: Props) {
-  const selected = event.assignments.find((a) => a.id === assignment),
-    existing = event.results[resultKey(assignment, board)];
+  const selected = event.assignments.find((a) => a.id === assignment);
+  // Auxiliary editors initialize from this result, independent of other tables' writes.
+  const editorKey = `${assignment}:${board}:${canonical(existing)}`;
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const adjusted = existing?.status === 'adjusted';
   const adjustmentLocked = busy || event.status === 'finished' || !!existing?.split ||
@@ -93,8 +105,8 @@ export function ScorePanel({
         onSubmit={async (e) => {
           e.preventDefault();
           const result = parsedResult({ ...input, assignmentId: assignment, board, miniBridge: event.gameMode === 'minibridge' });
-          if (!result || adjusted) return;
-          await save({ action: 'results', results: [result] });
+          if (correctionPending || !result || adjusted || correctionConflict) return;
+          await saveResult({ action: 'results', results: [result] });
         }}
       >
         <div className="form-grid">
@@ -218,6 +230,14 @@ export function ScorePanel({
             </select>
           </label>
         </div>
+        {retryCorrection && (
+          <div role="alert">
+            成績載入逾時，請重試。
+            <button type="button" onClick={retryCorrection}>重試載入成績</button>
+          </div>
+        )}
+        {correctionPending && !refreshingStage && !retryCorrection && <p role="status">載入成績中…</p>}
+        {!correctionPending && <>
         {correctionConflict && (
           <div className="alert">
             <span role="alert">這副成績剛被其他裝置更新，表單仍保留未存檔的內容。重新載入會捨棄草稿並帶入最新成績。</span>
@@ -276,7 +296,7 @@ export function ScorePanel({
           <button
             className="button subtle"
             disabled={
-              busy || !savable ||
+              busy || correctionConflict || !savable ||
               event.status === 'finished' ||
               !!existing?.split ||
               existing?.status === 'cancelled'
@@ -288,9 +308,9 @@ export function ScorePanel({
           <button
             type="button"
             className={existing?.status === 'cancelled' ? 'button subtle' : 'button danger'}
-            disabled={busy || event.status === 'finished' || !!existing?.split}
+            disabled={busy || correctionConflict || event.status === 'finished' || !!existing?.split}
             onClick={() =>
-              save({
+              saveResult({
                 action: 'ruling',
                 assignmentId: assignment,
                 board,
@@ -305,10 +325,10 @@ export function ScorePanel({
             <button
               type="button"
               className="button danger"
-              disabled={busy || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
+              disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
                 if (!window.confirm('清除此桌第 ' + board + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
-                void save({ action: 'clear-result', assignmentId: assignment, board, reason });
+                void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
               }}
             >清除此副成績，回到未收分</button>
           )}
@@ -321,10 +341,11 @@ export function ScorePanel({
         {event.status === 'finished' && (
           <p className="footnote">賽段已結束，成績已定案，不再接受更正。</p>
         )}
+        </>}
       </form>
-      {event.canDirect && selected?.boards.includes(board) && (
+      {!correctionPending && event.canDirect && selected?.boards.includes(board) && (
         <form
-          key={`${assignment}:${board}:${event.revision}`}
+          key={`adjusted:${editorKey}`}
           onSubmit={(e) => {
             e.preventDefault();
             const submitter = (e.nativeEvent as SubmitEvent).submitter;
@@ -332,7 +353,7 @@ export function ScorePanel({
             const clear = submitter instanceof HTMLButtonElement && submitter.value === 'clear';
             const reason = String(form.get('reason') ?? '').trim();
             if (adjustmentLocked || reason.length < 2) return;
-            void save({
+            void saveResult({
               action: 'adjusted-score', assignmentId: assignment, board, reason,
               award: clear ? null : { ns: form.get('ns'), ew: form.get('ew') },
             });
@@ -361,7 +382,7 @@ export function ScorePanel({
           </fieldset>
         </form>
       )}
-      {event.canDirect &&
+      {!correctionPending && event.canDirect &&
         !adjusted &&
         event.kind === 'teams' &&
         existing &&
@@ -369,13 +390,13 @@ export function ScorePanel({
         existing.status !== 'average' &&
         selected && (
           <SplitContractEditor
-            key={assignment + ':' + board + ':' + event.revision}
+            key={`split:${editorKey}`}
             result={existing}
             names={{ ns: name(selected.ns), ew: name(selected.ew) }}
             vulnerability={event.boards.find((b) => b.number === board)?.vulnerability ?? 'None'}
             miniBridge={event.gameMode === 'minibridge'}
             disabled={busy || event.status === 'finished'}
-            save={save}
+            save={saveResult}
           />
         )}
     </>

@@ -22,6 +22,7 @@ export function normalizedSql() {
 const local = createLocalRepository(
   process.env.VALET_LOCAL_DATA_DIR ?? path.join(process.cwd(), '.data'),
 );
+export const readLocalClubStatus = local.readClubStatus;
 const demo = createDemoRepository();
 function repository(): EventRepository {
   const mode = storageMode();

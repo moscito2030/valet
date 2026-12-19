@@ -12,12 +12,13 @@ import { clubConfirmationKey, clubReviewVersion } from '../lib/club-confirmation
 import { clubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
-import { openingLeadMismatches } from '../lib/lead-mismatches';
+import { exportPbn, parsePbn } from '../lib/imports';
+import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismatches';
 import { mutationSchema, resultKey, type Assignment, type Mutation } from '../lib/model';
-import { createNormalizedRepository, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
+import { createNormalizedRepository, mutationResponse, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
 import { mergeEventProgress } from '../lib/round-progress';
-import { readClubStatus } from '../lib/storage/club-status';
+import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
 import { readProgress } from '../lib/storage/progress';
 import { cachedProjection } from '../lib/storage/projection';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
@@ -95,6 +96,39 @@ test('per-table storage', async t => {
     assert.match(batches[0][1], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
     assert.doesNotMatch(batches[0].join(' '), /UPDATE bridge_stages|FOR UPDATE/);
   });
+  await t.test('PATCH includes a second table committed between load and lock', async () => {
+    const stage = fixture();
+    const { event: before } = await repo.insertEvent(stage);
+    const [first, second] = before.assignments.filter(row => row.round === 1);
+    const score = (row: Assignment, tricks: number, revision = before.revision) => mutationSchema.parse({
+      action: 'results', requestId: randomUUID(), revision, results: [{ ...play(row).result, tricks }],
+    });
+    let interleaved = false;
+    const delayed: Sql = (strings, ...values) => sql(strings, ...values);
+    delayed.transaction = async queries => {
+      if (!interleaved && queries[0].text.includes('pg_advisory_xact_lock')) {
+        interleaved = true;
+        await repo.mutateEvent(stage.id, score(second, 8));
+      }
+      return sql.transaction!(queries);
+    };
+    const competition = (await repo.getEvent(stage.id)).event.competition;
+    const saved = await createNormalizedRepository(delayed).mutateEvent(stage.id, score(first, 7));
+    assert.ok(interleaved);
+    const patch = await mutationResponse(saved, true, competition).json();
+    const fresh = await (await readAdmin(sql, stage.id, null, true)).json();
+    assert.equal(patch.revision, fresh.revision);
+    assert.deepEqual(patch.results, fresh.results);
+    assert.deepEqual(patch.projection, fresh.projection);
+    const key = resultKey(second.id, second.boards[0]);
+    assert.equal(patch.results[key].tricks, 8);
+    assert.equal(patch.results[resultKey(first.id, first.boards[0])].tricks, 7);
+    const correction = (tag: number) => readClubStatus(sql, stage.id, `"${tag}"`, second.id);
+    assert.equal((await correction(patch.revision)).status, 304);
+    assert.equal((await (await correction(before.revision)).json()).correction.results[key].tricks, 8);
+    await assert.rejects(repo.mutateEvent(stage.id, score(second, 9)), { status: 409 });
+    assert.equal((await repo.getEvent(stage.id)).event.results[key].tricks, 8);
+  });
   await t.test('director and tablet on different assignments both succeed', async () => {
     const before = (await repo.getEvent(id)).event;
     const command = mutationSchema.parse({ action: 'results', requestId: randomUUID(), revision: before.revision,
@@ -139,6 +173,22 @@ test('per-table storage', async t => {
     assert.doesNotMatch([...statements, ...batches.flat()].join(' '), /bridge_(competition_)?(audit|requests)/);
     assert.deepEqual(await readAdminAudit(sql, id), [...before.audit].reverse());
   });
+  await t.test('a stale director cannot overwrite another director’s input pair on the same table', async () => {
+    const configured = fixture();
+    configured.club!.mode = 'pair';
+    const { event: saved } = await repo.insertEvent(configured);
+    const table = saved.assignments[0];
+    const change = (inputPair: string) => repo.mutateEvent(saved.id, mutationSchema.parse({
+      action: 'club-config', enabled: true, assignmentId: table.id, inputPair,
+      revision: saved.revision, requestId: randomUUID(), reason: '設定輸入方',
+    }));
+    await change(table.ew);
+    const status = await (await readClubStatus(sql, saved.id, null)).json();
+    assert.equal(status.stageRevision, saved.revision);
+    assert.ok(status.assignments[table.id].version > saved.revision);
+    await assert.rejects(change(table.ns), { status: 409 });
+    assert.equal((await repo.getEvent(saved.id)).event.club?.inputOverrides?.[table.id], table.ew);
+  });
   await t.test('club status validates once and returns receipts and acceptance for current and unfinalized rounds', async () => {
     const e = fixture();
     const [early, current] = [e.assignments[0], e.assignments.find(a => a.round === 2)!];
@@ -152,6 +202,7 @@ test('per-table storage', async t => {
     const first = await readClubStatus(sql, e.id, null);
     const body = await first.json();
     assert.equal(body.status, e.status);
+    assert.deepEqual(body.leadMismatches, []);
     assert.deepEqual([body.currentRound, body.finalized, body.stageRevision], [4, [3], saved.revision]);
     assert.deepEqual(Object.keys(body.assignments).sort(), e.assignments.filter(a => a.round <= 4 && a.round !== 3).map(a => a.id).sort());
     assert.deepEqual(body.assignments[early.id], { version: saved.revision, boards: early.boards, confirmed: true, accepted: true });
@@ -168,19 +219,181 @@ test('per-table storage', async t => {
     assert.equal(changed.stageRevision, body.stageRevision);
     assert.deepEqual(changed.assignments[early.id], { version: changed.revision, boards: early.boards, confirmed: true, accepted: false });
   });
-  await t.test('only the admin snapshot supports checking an unpublished opening lead', async () => {
+  await t.test('lead list includes finalized tables in schedule order and excludes matching leads', async () => {
+    const e = fixture();
+    e.currentRound = 2;
+    e.club!.finalized = [1];
+    e.boards = e.boards.map(b => makeBoard(b.number));
+    const [first, second, current] = e.assignments;
+    for (const a of [current, second, first]) {
+      const board = e.boards.find(b => b.number === a.boards[0])!;
+      e.results[resultKey(a.id, board.number)] = {
+        ...play(a).result!, lead: a === second ? board.deal.E[0] : board.deal.N[0],
+        nsScore: 90, updatedAt: e.updatedAt,
+      };
+    }
+    await repo.insertEvent(e);
+    const status = await (await readClubStatus(sql, e.id, null)).json();
+    assert.ok(!(first.id in status.assignments));
+    const review = await (await readClubStatus(sql, e.id, null, null, first.id)).json();
+    assert.deepEqual(review.assignments[first.id].boards, first.boards);
+    assert.ok(!(second.id in review.assignments));
+    assert.deepEqual(status.leadMismatches.map((row: { assignmentId: string }) => row.assignmentId), [first.id, current.id]);
+  });
+  await t.test('a newer correction receipt does not authorize a stale director lineup', async () => {
+    const e = createEvent({ name: 'Lineup race', kind: 'teams', names: ['A', 'B'],
+      date: '2026-12-01', venue: '', rounds: 1, boardsPerRound: 1 });
+    for (const p of e.participants) p.players = p.id + '甲、' + p.id + '乙';
+    const a = e.assignments[0];
+    const { event: snapshot } = await repo.insertEvent(e);
+    const lineup = (name: string) => mutationSchema.parse({ action: 'table-lineup', assignmentId: a.id,
+      revision: snapshot.revision, reason: '更新名單', requestId: randomUUID(), playerNames: { N: a.ns + name, E: '', S: '', W: '' } });
+    await repo.mutateEvent(e.id, lineup('甲'));
+    const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
+    assert.ok(status.revision > snapshot.revision);
+    assert.equal(status.stageRevision, snapshot.revision);
+    await assert.rejects(repo.mutateEvent(e.id, lineup('乙')), { status: 409 });
+    assert.equal((await repo.getEvent(e.id)).event.assignments[0].playerNames?.N, a.ns + '甲');
+  });
+  await t.test('legacy average is cancelled in admin, local and SQL corrections', async () => {
+    const e = fixture(), a = e.assignments[0];
+    const key = resultKey(a.id, a.boards[0]);
+    e.results[key] = { ...play(a).result!, nsScore: 0, updatedAt: e.updatedAt, status: 'average' };
+    await repo.insertEvent(e);
+    const admin = await (await readAdmin(sql, e.id, null, true)).json();
+    const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
+    assert.equal(admin.results[key].status, 'cancelled');
+    assert.deepEqual(status.correction.results, admin.results);
+    assert.deepEqual(localClubStatus(e, a.id).correction?.results, admin.results);
+  });
+  await t.test('SQL lead prefilter agrees with the shared comparison for all seats and legacy formats', async () => {
+    const e = fixture();
+    e.boards = e.boards.map(b => makeBoard(b.number));
+    const a = e.assignments[0], board = e.boards[0], key = resultKey(a.id, board.number);
+    e.results[key] = { ...play(a).result!, nsScore: 90, updatedAt: e.updatedAt };
+    await repo.insertEvent(e);
+    async function compare(result: typeof e.results[string]) {
+      e.results[key] = result;
+      await sql`UPDATE bridge_results SET document = ${JSON.stringify(result)}::jsonb WHERE event_id = ${e.id}`;
+      const status = await (await readClubStatus(sql, e.id, null)).json();
+      assert.deepEqual(status.leadMismatches, localClubStatus(e).leadMismatches);
+    }
+    for (const [declarer, leader] of [['N', 'E'], ['E', 'S'], ['S', 'W'], ['W', 'N']] as const) {
+      for (const lead of [board.deal[leader][0], board.deal[declarer][0], '♠︎10', 'Ｓ１', 'ＡＨ', '2♡']) {
+        await compare({ ...e.results[key], declarer, lead });
+      }
+    }
+    const mismatch = { ...e.results[key], lead: 'Ｓ１' };
+    for (const status of ['cancelled', 'average', 'adjusted'] as const) await compare({ ...mismatch, status });
+    await compare({ ...mismatch, level: 0, tricks: 0 });
+  });
+  async function checkCandidates(e: ReturnType<typeof fixture>, expected: number) {
+    let candidates = -1;
+    const inspect: Sql = async (strings, ...values) => {
+      const rows = await sql(strings, ...values);
+      const { comparison } = rows[0].status as { comparison: { results: object } };
+      candidates = Object.keys(comparison.results).length;
+      return rows;
+    };
+    const status = await (await readClubStatus(inspect, e.id, null)).json();
+    assert.deepEqual(status.leadMismatches, compactLeadMismatches(e));
+    assert.equal(candidates, expected);
+  }
+
+  await t.test('only complete deals reach comparison, even with hundreds of leads and missing board rows', async () => {
+    const e = createEvent({ name: 'Deals', kind: 'pairs', names: Array.from({ length: 20 }, (_, i) => 'P' + i),
+      date: '2026-11-28', venue: '', rounds: 9, boardsPerRound: 4 });
+    for (const a of e.assignments) for (const board of a.boards) {
+      e.results[resultKey(a.id, board)] = { ...play(a).result!, board, lead: makeBoard(board).deal.N[0],
+        nsScore: 90, updatedAt: e.updatedAt };
+    }
+    assert.ok(Object.keys(e.results).length >= 300);
+    await repo.insertEvent(e);
+    await checkCandidates(e, 0);
+    const { N, E, S, W } = makeBoard(1).deal;
+    const deals = [null, { N, E }, { N, E, S, W: W.slice(1) }, { N, E, S, W: [...W, 'SA'] },
+      { N, E, S, W: {} }, { N, E: false, S, W }, { N, E, S: 'bad', W }, { N, E, S, W: null },
+      { N, E, S, W: '1234567890123' }, makeBoard(10).deal,
+      { N, E: { length: 13 }, S, W }, { N, E: '1234567890123', S, W }];
+    for (const [index, deal] of deals.entries()) {
+      const board = e.boards[index];
+      board.deal = deal as typeof board.deal;
+      await sql`UPDATE bridge_boards SET document_json = ${JSON.stringify(board)}
+        WHERE event_id = ${e.id} AND board_number = ${board.number}`;
+    }
+    const missing = e.boards.pop()!;
+    await sql`DELETE FROM bridge_boards WHERE event_id = ${e.id} AND board_number = ${missing.number}`;
+    assert.ok(compactLeadMismatches(e).length > 0);
+    await checkCandidates(e, compactLeadMismatches(e).length);
+  });
+
+  await t.test('SQL drops held cards in common spellings and preserves unparsed and mismatched leads', async () => {
+    const e = createEvent({ name: 'Spellings', kind: 'pairs', names: Array.from({ length: 20 }, (_, i) => 'P' + i),
+      date: '2026-11-28', venue: '', rounds: 9, boardsPerRound: 4 });
+    e.boards = e.boards.map(b => makeBoard(b.number));
+    const spell = [
+      'ST', 'st', 'ＳＴ', 'ｓ１０', 'S10', '10s', 'ＴＳ', '♠10', '♤t', '♠\uFE0ET', '10♤\uFE0F',
+      ' \tst\n', '\uFEFF　１０♠\uFE0F　', '♥A', 'a♡', '♦K', 'k♢', '♣Q', 'q♧',
+    ];
+    const held = ['ST', 'HA', 'DK', 'CQ'];
+    for (const b of e.boards) {
+      for (const [i, card] of held.entries()) {
+        const hand = Object.values(b.deal).find(h => h.includes(card))!;
+        const index = hand.indexOf(card);
+        [hand[index], b.deal.E[i]] = [b.deal.E[i], hand[index]];
+      }
+    }
+    let n = 0;
+    for (const a of e.assignments) for (const board of a.boards) {
+      const lead = n < 3 ? ['???', 'Ｓ１', e.boards[board - 1].deal.N[0].toLowerCase()][n] : spell[n % spell.length];
+      e.results[resultKey(a.id, board)] = { ...play(a).result!, board, lead, nsScore: 90, updatedAt: e.updatedAt };
+      n++;
+    }
+    await repo.insertEvent(e);
+    assert.equal(compactLeadMismatches(e).length, 3);
+    await checkCandidates(e, 3);
+  });
+
+  await t.test('director status returns only compact mismatches and revalidates lead edits and deal imports', async () => {
     const e = fixture();
     const assignment = e.assignments[0];
-    const board = makeBoard(assignment.boards[0]);
-    e.boards[0] = board;
-    await repo.insertEvent(e);
+    const pbn = exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) });
+    const board = parsePbn(pbn).find(b => b.number === assignment.boards[0])!;
+    const inserted = await repo.insertEvent(e);
+    const before = await readClubStatus(sql, e.id, null);
+    await repo.mutateEvent(e.id, mutationSchema.parse({ action: 'pbn', requestId: randomUUID(),
+      revision: inserted.event.revision, pbn }));
     const initialAdmin = await readAdmin(sql, e.id, null, true);
-    const initialStatus = await (await readClubStatus(sql, e.id, null)).json();
+    const initialStatus = await (await readClubStatus(sql, e.id, before.headers.get('etag'))).json();
+    assert.ok(initialStatus.stageRevision > inserted.event.revision);
+    assert.deepEqual(initialStatus.leadMismatches, []);
     const command = play(assignment);
     const lead = board.deal.N[0];
     await submitTablet(sql, e.id, { ...command, result: { ...command.result!, lead } }, false);
 
-    const status = await (await readClubStatus(sql, e.id, null)).json();
+    const response = await readClubStatus(sql, e.id, `"${initialStatus.revision}"`);
+    const status = await response.json();
+    assert.deepEqual(status.leadMismatches, [{
+      assignmentId: assignment.id, kind: 'mismatch', lead, leader: 'E',
+      result: { board: board.number, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, split: false },
+    }]);
+    assert.doesNotMatch(JSON.stringify(status), /"(deal|comparison|results|correction|updatedAt|nsScore)"/);
+    const tag = response.headers.get('etag');
+    const explain: Sql = async (strings, ...values) => {
+      const query = [...strings];
+      query[0] = 'EXPLAIN (ANALYZE, FORMAT JSON) ' + query[0];
+      const [plan] = await sql(Object.assign(query, { raw: query }), ...values);
+      const scans: string[] = [];
+      function inspect(node: Record<string, unknown>) {
+        if (node['Actual Loops'] && node['Relation Name']) scans.push(String(node['Relation Name']));
+        for (const child of (node.Plans ?? []) as Record<string, unknown>[]) inspect(child);
+      }
+      inspect((plan['QUERY PLAN'] as { Plan: Record<string, unknown> }[])[0].Plan);
+      assert.ok(scans.includes('bridge_stages'));
+      assert.ok(!scans.includes('bridge_results') && !scans.includes('bridge_boards'));
+      return sql(strings, ...values);
+    };
+    assert.equal((await readClubStatus(explain, e.id, tag, assignment.id)).status, 304);
     assert.equal(status.stageRevision, initialStatus.stageRevision);
     assert.ok(status.revision > initialStatus.revision);
     const updated = await readAdmin(sql, e.id, initialAdmin.headers.get('etag'), true);
@@ -200,6 +413,18 @@ test('per-table storage', async t => {
       assert.ok(view.boards.length > 0);
       for (const board of view.boards) assert.ok(!('deal' in board));
     }
+    await submitTablet(sql, e.id, { ...play(assignment), result: { ...command.result!, lead: board.deal.E[0] } }, false);
+    const corrected = await readClubStatus(sql, e.id, tag, assignment.id);
+    const receipt = await corrected.json();
+    assert.equal(receipt.stageRevision, status.stageRevision);
+    assert.deepEqual(receipt.leadMismatches, []);
+    assert.equal(receipt.correction.results[resultKey(assignment.id, board.number)].lead, board.deal.E[0]);
+    await repo.mutateEvent(e.id, mutationSchema.parse({ action: 'results', requestId: randomUUID(),
+      revision: receipt.revision, results: [{ ...command.result, lead }] }));
+    const director = await readClubStatus(sql, e.id, corrected.headers.get('etag'));
+    const edited = await director.json();
+    assert.equal(edited.stageRevision, status.stageRevision);
+    assert.deepEqual(edited.leadMismatches, status.leadMismatches);
   });
   await t.test('scoreboard reads the published snapshot and validates with one scalar query', async () => {
     statements.length = 0;

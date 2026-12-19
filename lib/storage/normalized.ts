@@ -21,7 +21,7 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
 import { applyMutation } from '../mutations/apply';
-import { canonical, seedResultWrites } from './cell-write';
+import { canonical, checkClubTableVersion, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
 import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
@@ -245,6 +245,7 @@ export function createNormalizedRepository(query: Sql) {
       const stored = materializeStoredPublication(loaded.stored);
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
+      checkClubTableVersion(command, loaded.stageVersion, loaded.assignmentVersions);
       const cap = captureSql();
       const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true, command.revision);
       try {
@@ -264,6 +265,12 @@ export function createNormalizedRepository(query: Sql) {
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
+        const previous = batches.find(rows => rows[0]?.previous_version !== undefined)?.[0];
+        if (Number(previous?.previous_version) !== stored.event.revision) {
+          // Another table committed after loadStage. Rebuild the response from
+          // one repeatable-read snapshot without replaying the successful write.
+          return getEvent(id, true, false);
+        }
         next.event.revision = Number(version.data_version);
         next.event.audit.at(-1)!.revision = next.event.revision;
         return Object.assign(next, { stageRevision: Number(version.stage_revision) });
