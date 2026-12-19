@@ -1,14 +1,14 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
-import { isPlayed } from '@/lib/result-status';
+import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
-import type { ResultInput } from '@/lib/model';
+import { seats, type Result, type ResultInput } from '@/lib/model';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
 import type { BoardPassingLocation } from '@/lib/board-passing';
@@ -25,17 +25,58 @@ const reviewChanged = '成績剛有變動，請再核對一次後確認。';
 const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
 const settlementFailed = '本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。';
 const requestTimedOut = '連線逾時，請重試';
-const connectionFailed = '確認失敗。請檢查連線後重試，仍失敗請找裁判。';
+const connectionFailed = '連線中斷，請重試';
+const readFailed = '無法更新收分卡，請重新整理。';
+const scoreSaved = { message: '成績已儲存。', success: true };
+
+function serverMessage(value: unknown) {
+  if (typeof value !== 'string' || !/\p{Script=Han}/u.test(value)) return '';
+  return /failed to fetch|load failed|networkerror|aborterror|typeerror/i.test(value) ? '' : value.trim();
+}
+
+function connectionMessage(error: unknown) {
+  return error instanceof Error && error.message === requestTimedOut ? requestTimedOut : connectionFailed;
+}
+
+class CardReadError extends Error {}
+type CardError = { kind: 'connection' | 'conflict' | 'server'; message: string };
 
 type Scorecard = ClubView & { localRevision?: number };
 type Submission = { requestId: string; round: number; localRevision?: number } & (
   | { confirm: true; reviewVersion: string }
   | { confirm: false; result: ResultInput; baseUpdatedAt: string }
 );
+type ScoreSubmission = Extract<Submission, { confirm: false }>;
+type Editor = {
+  form: ScoreFormState;
+  round: number;
+  roundLabel: string;
+  localRevision?: number;
+  base: Result | null;
+  failure?: { result: ResultInput | null; retry?: ScoreSubmission; stageRevision?: boolean };
+  verifyRetry?: boolean;
+};
+
+function openEditor(view: Scorecard, row: Scorecard['boards'][number]): Editor {
+  const miniBridge = view.gameMode === 'minibridge';
+  const form = row.result ? { ...scoreFormFromResult(row.result), miniBridge }
+    : emptyScoreForm(view.assignment!.id, row.number, miniBridge);
+  return { form, round: view.round, roundLabel: view.roundLabel, localRevision: view.localRevision, base: row.result };
+}
+
+// Compare only input fields. Stored results also have a timestamp, score and status.
+function sameScore(a: ResultInput, b: ResultInput) {
+  return a.assignmentId === b.assignmentId && a.board === b.board && a.level === b.level &&
+    a.strain === b.strain && a.doubled === b.doubled && a.declarer === b.declarer &&
+    a.tricks === b.tricks && a.lead === b.lead && !!a.miniBridge === !!b.miniBridge &&
+    seats.every(seat => a.hcp?.[seat] === b.hcp?.[seat]);
+}
+
 type ConfirmationRetry = {
   submission: Extract<Submission, { confirm: true }>;
   confirmed: boolean;
   error: string;
+  network?: boolean;
 };
 
 async function fetchClub(url: string, init: RequestInit) {
@@ -72,17 +113,16 @@ function passingLocationLabel(location: BoardPassingLocation) {
 
 export default function ClubPage() {
   const [data, setData] = useState<Scorecard | null>(null);
-  const [draft, setDraft] = useState<ScoreFormState | null>(null);
-  const [draftRound, setDraftRound] = useState(0);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const draft = editor?.form;
+  const [error, setError] = useState<CardError | null>(null);
+  const [notice, setNotice] = useState<{ message: string; success?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [correctingAssignment, setCorrectingAssignment] = useState<string>();
   const [dialogReviewVersion, setDialogReviewVersion] = useState<string | null>(null);
   const [confirmationError, setConfirmationError] = useState('');
   const [confirmationRetry, setConfirmationRetry] = useState<ConfirmationRetry | null>(null);
   const confirmationAlert = useRef<HTMLElement>(null);
-  const timedOutScore = useRef<Extract<Submission, { confirm: false }> | null>(null);
   const context = useRef({ id: '', token: '' });
   const submitting = useRef(false);
   const preview = useRef(false);
@@ -90,13 +130,12 @@ export default function ClubPage() {
   const autoFollow = useRef(createClubAutoFollow((key, value) => localStorage.setItem(key, value)));
   const version = useRef('');
   const latestReviewVersion = useRef('');
-  // Background polls may advance the data version while an editor or a
-  // confirmation is open. Keep the version of the card the player reviewed.
-  const editRevision = useRef<number | undefined>(undefined);
   const dialogRevision = useRef<number | undefined>(undefined);
   const requested = useRef(0);
+  const failedAtRequest = useRef(0);
   const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
   const retry = confirmationRetry && data && !data.finalized &&
+    (!data.accepted || confirmationRetry.confirmed) &&
     data.round === confirmationRetry.submission.round &&
     data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
   const accepted = data?.accepted || retry?.confirmed;
@@ -105,8 +144,17 @@ export default function ClubPage() {
     const { id, token } = context.current;
     const request = ++requested.current;
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
-    if (!response.ok) throw new Error(body?.error || '無法更新收分卡，請重新整理。');
-    if (body.unchanged) return;
+    if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
+    if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
+    // A late response from before the outage cannot establish reconnection.
+    if (request > failedAtRequest.current && request >= applied.current.request) {
+      setError(previous => previous?.kind === 'connection' ? null : previous);
+      setConfirmationRetry(previous => previous?.network ? { ...previous, error: '', network: false } : previous);
+    }
+    if (body.unchanged) {
+      applied.current.request = Math.max(request, applied.current.request);
+      return;
+    }
     const view = body as Scorecard;
     // A conflict reload can see a newer local card than a poll started later.
     // Keep request order for ties and for cards without a comparable revision.
@@ -124,39 +172,101 @@ export default function ClubPage() {
     setData(view);
     return view;
   }
+  async function poll() {
+    const reading = read();
+    const request = requested.current;
+    try {
+      await reading;
+      return true;
+    } catch (e) {
+      if (request < applied.current.request || request <= failedAtRequest.current) return;
+      const message = e instanceof CardReadError ? e.message : connectionMessage(e);
+      const kind = e instanceof CardReadError && message !== readFailed ? 'server' : 'connection';
+      if (kind === 'connection') failedAtRequest.current = request;
+      setError(previous => previous && previous.kind !== 'connection' ? previous : { kind, message });
+    }
+  }
   useEffect(() => {
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).get('preview') === 'minibridge') {
       preview.current = true;
       void import('@/lib/mini-club-preview').then(({miniClubPreview}) => {
         const view = miniClubPreview(new URLSearchParams(location.search).get('mode') === 'pair');
         latestReviewVersion.current = view.reviewVersion;
-        setData(view); setDraftRound(view.round);
-        const first = view.boards[0].result!; setDraft({ ...scoreFormFromResult(first), miniBridge: true });
+        setData(view);
+        setEditor(openEditor(view, view.boards[0]));
       });
       return;
     }
     context.current = { id: new URLSearchParams(location.search).get('event') ?? '', token: location.hash.slice(1) };
-    void read().catch(e => setError(e.message));
-    const timer = setInterval(() => { if (!finished.current) void read().catch(e => setError(e.message)); }, 10000);
+    void poll();
+    const timer = setInterval(() => { if (!finished.current) void poll(); }, 10000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => { if (data && draftRound !== data.round) setDraft(null); }, [data?.round, draftRound]);
-  useEffect(() => { if ((data?.role !== 'input' && data?.role !== 'shared') || locked || data?.finalized || draft && draft.assignmentId !== data?.assignment?.id) setDraft(null); }, [data?.role, locked, data?.finalized, data?.assignment?.id, draft]);
+  useLayoutEffect(() => {
+    // Reconcile before showing new rows beside an old form. Wait for the POST
+    // because a poll can see this tablet's own write before the response.
+    if (!editor || !data || busy) return;
+    const { form, base, failure } = editor;
+    const row = data.boards.find(b => b.number === form.board);
+    const latest = row?.result;
+    const sameTable = editor.round === data.round && form.assignmentId === data.assignment?.id;
+    const checkScore = editor.verifyRetry || (latest && base
+      ? latest.updatedAt !== base.updatedAt || latest.nsScore !== base.nsScore || !sameScore(latest, base)
+      : !!latest !== !!base);
+    const blocked = !!latest && (!isPlayed(latest) || !!latest.split);
+    if (sameTable && row && (checkScore || blocked)) {
+      setError(previous => previous?.kind === 'server' ? previous : null);
+    }
+    if (sameTable && checkScore && latest && !blocked && failure?.result && sameScore(latest, failure.result)) {
+      setEditor(null);
+      setCorrectingAssignment(undefined);
+      setError(null);
+      setNotice(scoreSaved);
+    } else if (!sameTable || !row || locked || data.finalized || isCancelled(latest)) {
+      setEditor(null);
+      setNotice({ message: `第 ${editor.roundLabel} 圈已結算，這副未送出的成績已作廢` });
+    } else if (data.role !== 'input' && data.role !== 'shared') {
+      setEditor(null);
+      setNotice({ message: '輸入方已變更，這副未送出的成績已作廢' });
+    } else if (checkScore || blocked) {
+      setEditor(blocked ? null : openEditor(data, row));
+      setNotice({ message: `第 ${displayedBoardNumber(form.board, data)} 副成績已由裁判或其他裝置更新，已載入最新成績。` });
+    } else if (failure?.stageRevision) {
+      // The local stage changed outside this board. Require a fresh edit as before.
+      setEditor(null);
+    }
+  }, [data, editor, busy, locked]);
   useEffect(() => {
     if (confirmationRetry && !retry) setConfirmationRetry(null);
   }, [confirmationRetry, retry]);
+  useEffect(() => {
+    if (data?.accepted || data?.finalized) setConfirmationError('');
+  }, [data?.accepted, data?.finalized, confirmationError]);
   useEffect(() => {
     if (confirmationError || retry?.error) confirmationAlert.current?.focus();
   }, [confirmationError, retry]);
   function edit(number: number) {
     if (!data?.assignment || (data.role !== 'input' && data.role !== 'shared') || locked) return;
-    const r = data.boards.find(b => b.number === number)?.result;
-    editRevision.current = data.localRevision;
-    const miniBridge = data.gameMode === 'minibridge';
-    setDraft(r ? { ...scoreFormFromResult(r), miniBridge } : emptyScoreForm(data.assignment.id, number, miniBridge));
-    setDraftRound(data.round);
-    setNotice('');
+    const row = data.boards.find(b => b.number === number);
+    if (!row || (row.result && (!isPlayed(row.result) || row.result.split))) return;
+    setEditor(openEditor(data, row));
+    setError(null);
+    setNotice(null);
     setConfirmationError('');
+  }
+  function setDraft(form: ScoreFormState | null) {
+    if (submitting.current) return;
+    if (!form) { setEditor(null); return; }
+    setEditor(current => {
+      if (!current) return null;
+      const { failure } = current;
+      if (failure?.retry) {
+        if (JSON.stringify(current.form) === JSON.stringify(form)) return current;
+        // Keep the attempted score for readback, but never reuse its ID after an edit.
+        return { ...current, form, failure: { result: failure.result } };
+      }
+      return { ...current, form };
+    });
   }
   function submit(confirm: boolean) {
     if (!data || submitting.current) return;
@@ -166,27 +276,23 @@ export default function ClubPage() {
     if (preview.current) {
       setDialogReviewVersion(null);
       setCorrectingAssignment(undefined);
-      if (confirm) { setData({...data, accepted:true, locked:true}); setNotice('預覽：本圈已確認，未寫入賽事。'); }
+      if (confirm) { setData({...data, accepted:true, locked:true}); setNotice({ message: '預覽：本圈已確認，未寫入賽事。', success: true }); }
       else if (result) { setData({...data, boards:data.boards.map(b => b.number === result.board ? {...b,result:{...result,nsScore:contractScore(result,'None',data.gameMode === 'minibridge'),updatedAt:new Date().toISOString()}} : b)}); setDraft(null); }
       return;
     }
     if (confirm) {
       void send({ confirm: true, requestId: crypto.randomUUID(), round: data.round,
         reviewVersion: data.reviewVersion, localRevision: dialogRevision.current });
-    } else if (result) {
-      const previous = timedOutScore.current;
-      void send(previous?.round === draftRound && JSON.stringify(previous.result) === JSON.stringify(result)
-        ? previous
-        : { confirm: false, requestId: crypto.randomUUID(), round: draftRound, result, localRevision: editRevision.current,
-          baseUpdatedAt: data.boards.find((b) => b.number === result.board)?.result?.updatedAt ?? '' });
+    } else if (result && editor) {
+      void send(editor.failure?.retry ?? { confirm: false, requestId: crypto.randomUUID(), round: editor.round, result,
+        localRevision: editor.localRevision, baseUpdatedAt: editor.base?.updatedAt ?? '' });
     }
   }
   async function send(submission: Submission) {
     if (submitting.current) return;
     const { confirm } = submission;
-    submitting.current = true; setBusy(true); setError(''); setNotice('');
+    submitting.current = true; setBusy(true); setError(null); setNotice(null);
     setConfirmationError('');
-    timedOutScore.current = null;
     if (confirm) setDialogReviewVersion(null);
     try {
       const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(context.current.id)}`, {
@@ -194,25 +300,35 @@ export default function ClubPage() {
         body: JSON.stringify(submission),
       });
       if (!response.ok) {
-        const message = typeof body?.error === 'string' ? body.error.trim() : '';
+        const message = serverMessage(body?.error);
         if (submission.localRevision !== undefined && response.status === 409 && body?.code === 'stage-revision') {
           setConfirmationRetry(null);
-          setDraft(null);
-          await reloadWriteConflict(read, confirm ? setConfirmationError : setError);
+          if (confirm) await reloadWriteConflict(read, setConfirmationError);
+          else {
+            setEditor(current => current && { ...current, failure: { result: submission.result, stageRevision: true } });
+            await reloadWriteConflict(read, (text, state) => setError({
+              kind: 'conflict', message: state === 'loading' ? text : message || text,
+            }));
+          }
           return;
         }
         if (confirm) {
           if (body?.code === 'club-settle-failed' || message === settlementFailed) {
             setConfirmationRetry({ submission, confirmed: true, error: settlementFailed });
           } else if (retry && response.status >= 500) {
-            setConfirmationRetry({ ...retry, error: message || confirmationFailed });
+            setConfirmationRetry({ ...retry, network: false, error: message || confirmationFailed });
           } else {
             setConfirmationRetry(null);
             setConfirmationError(body?.code === 'club-review-version' ? reviewChanged
               : message || `${confirmationFailed}（HTTP ${response.status}）`);
           }
         } else {
-          setError(message || `成績儲存失敗，請重試。（HTTP ${response.status}）`);
+          // A 409 rejects this ID, but the original write may have reached the table.
+          const failure = response.status >= 500 ? { result: submission.result, retry: submission }
+            : { result: response.status === 409 ? submission.result : null };
+          setEditor(current => current && { ...current, failure });
+          setError({ kind: response.status === 409 ? 'conflict' : 'server',
+            message: message || `成績儲存失敗，請重試。（HTTP ${response.status}）` });
         }
         void read().catch(() => {});
         return;
@@ -222,22 +338,29 @@ export default function ClubPage() {
           ? { ...view, accepted: true, locked: true } : view);
         setConfirmationRetry(null);
       }
-      await read().catch(() => setError('無法更新收分卡，請重新整理。'));
-      setDraft(null);
-      setCorrectingAssignment(undefined);
-      setNotice(confirm ? '本桌本圈成績已認可，雙方均已鎖定。' : '成績已儲存。');
-    } catch (e) {
-      const message = (e as Error).message;
-      if (confirm) {
-        if (message === requestTimedOut || retry) {
-          setConfirmationRetry({ submission, confirmed: retry?.confirmed ?? false,
-            error: message === requestTimedOut ? message : connectionFailed });
-        } else setConfirmationError(connectionFailed);
-      } else {
-        if (message === requestTimedOut) timedOutScore.current = submission;
-        setError(message);
+      const refreshed = await poll();
+      // A deduplicated POST only acknowledges the original write. Check the
+      // latest card against that submission even if the GET said unchanged.
+      if (editor?.failure?.retry?.requestId === submission.requestId) {
+        if (refreshed) setEditor({ ...editor, verifyRetry: true });
+        return;
       }
-      void read().catch(() => {});
+      setEditor(null);
+      setCorrectingAssignment(undefined);
+      setNotice(confirm ? { message: '本桌本圈成績已認可，雙方均已鎖定。', success: true } : scoreSaved);
+    } catch (e) {
+      // Only start a new outage after a successful read. A GET started during
+      // the current outage can still establish recovery when this POST fails.
+      if (failedAtRequest.current < applied.current.request) {
+        failedAtRequest.current = requested.current;
+      }
+      const message = connectionMessage(e);
+      if (confirm) {
+        setConfirmationRetry({ submission, confirmed: retry?.confirmed ?? false, error: message, network: true });
+      } else {
+        setEditor(current => current && { ...current, failure: { result: submission.result, retry: submission } });
+        setError({ kind: 'connection', message });
+      }
     }
     finally { submitting.current = false; setBusy(false); }
   }
@@ -300,14 +423,14 @@ export default function ClubPage() {
       </nav>
       </div>
     </header>
-    {error && <div className="alert error" role="alert">{error}</div>}
-    {retry && <div className="alert error">
-      <span role="alert" ref={confirmationAlert} tabIndex={-1}>{retry.error}</span>
+    {error && !retry?.network && <div className="alert error" role="alert">{error.message}</div>}
+    {retry && <div className={retry.error ? 'alert error' : 'alert'}>
+      {retry.error && <span role="alert" ref={confirmationAlert} tabIndex={-1}>{retry.error}</span>}
       <button type="button" className="button subtle" disabled={busy} onClick={() => void send(retry.submission)}>
         {retry.confirmed ? '重試結算' : '重試確認'}
       </button>
     </div>}
-    {notice && <div className="alert success" role="status">{notice}</div>}
+    {notice && <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">
         裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
@@ -377,7 +500,8 @@ export default function ClubPage() {
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
-      {draft && editable && <form id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+      {draft && editable && <form inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+        {editor.failure && <div className="alert" role="status">未確認送達</div>}
         <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })} showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />

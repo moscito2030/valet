@@ -1,6 +1,7 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
@@ -503,14 +504,7 @@ test('failed tablet confirmations reach the admin audit without changing polling
   assert.equal(history.filter((entry) => entry.action === '收分卡確認失敗').length, failures.length);
 });
 
-test('the shared scorecard opens review after the last save and keeps it after a version conflict', async (t) => {
-  const { s, tables: [a, ...otherTables] } = howell();
-  const view = () => clubView(s.e, s.key(a));
-  const save = (board: number, tricks: number) => s.apply({
-    action: 'club-play', tokenHash: s.hash(a), round: 1, confirm: false,
-    result: { ...s.result(a, board), tricks },
-  });
-  save(a.boards[0], 9);
+function tabletPage(t: TestContext) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
   const { window } = dom;
   // JSDOM exposes <dialog> without implementing showModal().
@@ -524,6 +518,575 @@ test('the shared scorecard opens review after the last save and keeps it after a
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   }
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const container = window.document.getElementById('root')!;
+  let root = createRoot(container);
+  const button = (label: string, scope: Element = container) =>
+    [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
+  const click = async (label: string, scope?: Element) => {
+    const control = button(label, scope);
+    assert.ok(control && !control.disabled, label);
+    await act(async () => { control.click(); });
+  };
+  const render = () => act(async () => { root.render(createElement(ClubPage)); });
+  const reload = async () => {
+    await act(async () => { root.unmount(); });
+    root = createRoot(container);
+    await render();
+  };
+  const tick = (ms = 10_000) => act(async () => { t.mock.timers.tick(ms); });
+  const close = async () => {
+    await act(async () => { root.unmount(); });
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  };
+  return { window, container, button, click, render, reload, tick, close };
+}
+
+type ScorePost = { requestId: string; round: number; baseUpdatedAt: string; result: ResultInput; localRevision?: number };
+const saveScore = '儲存這副成績';
+const updatedScore = '第 1 副成績已由裁判或其他裝置更新，已載入最新成績。';
+const discardedScore = '第 1 圈已結算，這副未送出的成績已作廢';
+
+function scoreTablet(t: TestContext) {
+  const page = tabletPage(t);
+  t.after(page.close);
+  const { s, tables } = howell();
+  const a = tables.find(row => row.boards[0] > 1)!;
+  s.apply({ action: 'results', results: [s.result(a)] });
+  const card: ClubView & { localRevision?: number; v: string } = {
+    ...clubView(s.e, s.key(a)), maxBoardNumber: a.boards[0] - 1, v: 'initial',
+  };
+  const [first, second] = card.boards;
+  const posts: ScorePost[] = [];
+  const server = {
+    read: (): Response | Promise<Response> => Response.json(card),
+    save: (_post: ScorePost, _options: RequestInit): Response | Promise<Response> => { throw new TypeError('Failed to fetch'); },
+  };
+  const requests = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
+    if (options?.method !== 'POST') return server.read();
+    const post: ScorePost = JSON.parse(options.body as string);
+    posts.push(post);
+    return server.save(post, options);
+  });
+  const editor = () => page.container.querySelector('#club-score-editor');
+  const preview = () => editor()?.querySelector('.score-preview strong')?.textContent;
+  const pending = () => editor()?.querySelector('.alert[role="status"]')?.textContent;
+  const alert = () => page.container.querySelector('[role="alert"]')?.textContent;
+  const notice = () => page.container.querySelector('main > [role="status"]')?.textContent;
+  return { ...page, card, first, second, server, posts, requests, editor, preview, pending, alert, notice };
+}
+
+test('A06 reloads only the edited board on timestamp or content changes and freezes both versions', async t => {
+  const { card, first, second, render, tick, click, editor, preview, notice, server, posts, requests } = scoreTablet(t);
+  card.localRevision = 10;
+  await render();
+  await click('更正');
+  await click('Pass');
+  card.localRevision++;
+  second.result = { ...first.result!, board: second.number };
+  await tick();
+  assert.equal(preview(), 'Pass');
+  assert.equal(notice(), undefined);
+
+  card.localRevision++;
+  first.result!.updatedAt = '2026-12-18T10:00:00.000Z';
+  await tick();
+  assert.equal(preview(), '3NT N · 9 墩');
+  assert.equal(notice(), updatedScore);
+  await click('+2');
+  card.localRevision++;
+  first.result!.tricks = 10;
+  first.result!.lead = 'S2';
+  await tick();
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠2');
+  assert.equal(editor()?.querySelector('input')?.value, 'S2');
+  assert.equal(notice(), updatedScore);
+
+  await click('+2');
+  card.localRevision++;
+  await tick();
+  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠2');
+  server.save = ({ result }) => {
+    first.result = { ...first.result!, ...result, updatedAt: '2026-12-18T10:01:00.000Z' };
+    return Response.json({ ok: true });
+  };
+  const before = requests.mock.callCount();
+  await click(saveScore);
+  assert.equal(requests.mock.callCount(), before + 2);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].baseUpdatedAt, '2026-12-18T10:00:00.000Z');
+  assert.equal(posts[0].localRevision, 13);
+  assert.equal(posts[0].result.tricks, 11);
+  assert.equal(editor(), null);
+  assert.equal(notice(), '成績已儲存。');
+});
+
+for (const local of [false, true]) {
+  const conflict = () => Response.json({
+    error: '本桌成績已更新，請重新檢查後再提交', code: local ? 'stage-revision' : undefined,
+  }, { status: 409 });
+
+  test(`A06 ${local ? 'local stage' : 'tablet'} 409 refreshes an early save without overwriting the correction`, async t => {
+    const { card, first, server, render, click, posts, alert, notice, pending, preview, requests } = scoreTablet(t);
+    if (local) card.localRevision = 5;
+    await render();
+    await click('更正');
+    await click('Pass');
+    const original = first.result!.updatedAt;
+    const corrected = { ...first.result!, tricks: 8, updatedAt: '2026-12-18T12:00:00.000Z' };
+    first.result = corrected;
+    if (local) card.localRevision = 6;
+    server.save = ({ baseUpdatedAt, result }) => {
+      if (baseUpdatedAt !== first.result!.updatedAt) return conflict();
+      first.result = { ...first.result!, ...result };
+      return Response.json({ ok: true });
+    };
+    await click(saveScore);
+    assert.equal(requests.mock.callCount(), 3);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].baseUpdatedAt, original);
+    assert.equal(posts[0].result.level, 0);
+    assert.equal(first.result, corrected);
+    assert.equal(preview(), '3NT N · 8 墩');
+    assert.equal(alert(), undefined);
+    assert.equal(pending(), undefined);
+    assert.equal(notice(), updatedScore);
+    await click(saveScore);
+    assert.notEqual(posts[1].requestId, posts[0].requestId);
+    assert.equal(posts[1].baseUpdatedAt, corrected.updatedAt);
+    assert.equal(posts[1].localRevision, local ? 6 : undefined);
+    assert.equal(posts[1].result.tricks, 8);
+    assert.equal(notice(), '成績已儲存。');
+  });
+
+  test(`A06/S1 ${local ? 'local stage' : 'tablet'} retry 409 recognizes the original save on readback`, async t => {
+    const { card, first, render, click, server, posts, requests, pending, editor, alert, notice, tick } = scoreTablet(t);
+    if (local) card.localRevision = 5;
+    await render();
+    await click('更正');
+    await click('+1');
+    await click(saveScore);
+    assert.equal(pending(), '未確認送達');
+
+    server.save = () => {
+      // The original write lands between the retry's ID lookup and its version check.
+      first.result = { ...first.result!, ...posts[0].result, updatedAt: 'delivered', nsScore: 430 };
+      if (local) card.localRevision = 6;
+      return conflict();
+    };
+    await click(saveScore);
+    assert.deepEqual(posts, [posts[0], posts[0]]);
+    assert.equal(requests.mock.callCount(), 4);
+    assert.equal(notice(), '成績已儲存。');
+    assert.equal(editor(), null);
+    assert.equal(pending(), undefined);
+    assert.equal(alert(), undefined);
+    await tick();
+    assert.equal(posts.length, 2);
+    assert.equal(notice(), '成績已儲存。');
+  });
+}
+
+test('S1/S3/S4 network errors, abort and timeout keep the same score request until the draft changes', async t => {
+  const { render, window, server, click, tick, posts, editor, pending, notice, alert, container, button } = scoreTablet(t);
+  const style = window.document.createElement('style');
+  style.textContent = readFileSync('app/styles/collection.css', 'utf8');
+  window.document.head.append(style);
+  await render();
+  await click('輸入');
+  await click('Pass');
+  await click(saveScore);
+  assert.equal(posts[0].baseUpdatedAt, '');
+  assert.equal(alert(), '連線中斷，請重試');
+  assert.equal(pending(), '未確認送達');
+  assert.equal(editor()?.firstElementChild?.textContent, '未確認送達');
+  assert.equal(window.getComputedStyle(editor()!.firstElementChild!).fontSize, '12px');
+  assert.doesNotMatch(container.textContent!, /Failed to fetch/);
+  server.read = () => Response.json({ unchanged: true });
+  await tick();
+  assert.equal(alert(), undefined);
+  assert.equal(pending(), '未確認送達');
+  assert.equal(posts.length, 1);
+
+  server.save = () => { throw new DOMException('Load failed', 'AbortError'); };
+  await click(saveScore);
+  assert.deepEqual(posts[1], posts[0]);
+  assert.equal(alert(), '連線中斷，請重試');
+  assert.doesNotMatch(container.textContent!, /Load failed|AbortError/);
+  server.save = (_, options) => new Promise<Response>((_, reject) => {
+    options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  });
+  await click(saveScore);
+  await tick(19_999);
+  assert.equal(button(saveScore)?.disabled, true);
+  await tick(1);
+  assert.equal(alert(), '連線逾時，請重試');
+  assert.equal(pending(), '未確認送達');
+  assert.deepEqual(posts[2], posts[0]);
+  await tick();
+  assert.equal(alert(), undefined);
+  server.save = () => { throw new Error('NetworkError'); };
+  await click(saveScore);
+  assert.deepEqual(posts[3], posts[0]);
+  assert.equal(alert(), '連線中斷，請重試');
+  await click('1 階');
+  await click('黑桃');
+  await click('北');
+  await click('=');
+  assert.equal(pending(), '未確認送達');
+  server.save = () => Response.json({ ok: true });
+  await click(saveScore);
+  assert.notEqual(posts[4].requestId, posts[0].requestId);
+  assert.equal(posts[4].result.strain, 'S');
+  assert.equal(posts[4].baseUpdatedAt, '');
+  assert.equal(editor(), null);
+  assert.equal(alert(), undefined);
+  assert.equal(notice(), '成績已儲存。');
+});
+
+test('S3/S4 initial read failures are localized and successful GETs clear only connection errors', async t => {
+  const { render, card, tick, server, alert, container } = scoreTablet(t);
+  server.read = () => { throw new TypeError('Load failed'); };
+  await render();
+  assert.equal(alert(), '連線中斷，請重試');
+  server.read = () => new Response('Service unavailable', { status: 503 });
+  await tick();
+  assert.equal(alert(), '無法更新收分卡，請重新整理。');
+  server.read = () => Response.json(card);
+  await tick();
+  assert.equal(alert(), undefined);
+  server.read = () => new Response('<html>Bad gateway</html>');
+  await tick();
+  assert.equal(alert(), '連線中斷，請重試');
+  server.read = () => Response.json({ error: '連結已失效' }, { status: 403 });
+  await tick();
+  server.read = () => Response.json({ unchanged: true });
+  await tick();
+  assert.equal(alert(), '連結已失效');
+  assert.doesNotMatch(container.textContent!, /Load failed|Service unavailable|Bad gateway|SyntaxError/);
+});
+
+for (const failure of ['poll', 'save']) {
+  test(`S3 a slow successful poll cannot clear a newer ${failure} failure`, async t => {
+    const { render, server, click, tick, alert } = scoreTablet(t);
+    await render();
+    await click('更正');
+    await click('+1');
+    const slow = Promise.withResolvers<Response>();
+    server.read = () => slow.promise;
+    await tick();
+    if (failure === 'save') await click(saveScore);
+    else {
+      server.read = () => { throw new TypeError('Failed to fetch'); };
+      await tick();
+    }
+    assert.equal(alert(), '連線中斷，請重試');
+    await act(async () => { slow.resolve(Response.json({ unchanged: true })); });
+    assert.equal(alert(), '連線中斷，請重試');
+    server.read = () => Response.json({ unchanged: true });
+    await tick();
+    assert.equal(alert(), undefined);
+  });
+}
+
+test('S1/S3 recovery ignores a late failed poll and manual retry saves the original request once', async t => {
+  const { render, card, first, server, posts, click, tick, pending, alert, editor, notice } = scoreTablet(t);
+  card.localRevision = 17;
+  await render();
+  await click('更正');
+  await click('+1');
+  await click(saveScore);
+  const slow = Promise.withResolvers<Response>();
+  server.read = () => slow.promise;
+  await tick();
+  server.read = () => Response.json({ unchanged: true });
+  await tick();
+  await act(async () => { slow.reject(new TypeError('Failed to fetch')); });
+  assert.equal(alert(), undefined);
+  assert.equal(pending(), '未確認送達');
+  card.localRevision++;
+  server.read = () => Response.json(card);
+  await tick();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].localRevision, 17);
+  assert.equal(posts[0].baseUpdatedAt, first.result!.updatedAt);
+  server.save = ({ result }) => {
+    first.result = { ...first.result!, ...result, updatedAt: 'delivered' };
+    return Response.json({ ok: true });
+  };
+  await click(saveScore);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+  assert.equal(editor(), null);
+  assert.equal(notice(), '成績已儲存。');
+  await tick();
+  assert.equal(posts.length, 2);
+  assert.equal(notice(), '成績已儲存。');
+});
+
+test('A06/S1 a deduplicated retry shows the correction made after a lost save response', async t => {
+  const { render, first, click, server, posts, requests, preview, notice, pending, alert } = scoreTablet(t);
+  await render();
+  await click('更正');
+  await click('+1');
+  server.save = ({ result }) => {
+    first.result = { ...first.result!, ...result, updatedAt: 'delivered' };
+    throw new TypeError('Failed to fetch');
+  };
+  await click(saveScore);
+  assert.equal(first.result!.tricks, 10);
+  assert.equal(pending(), '未確認送達');
+
+  first.result = { ...first.result!, tricks: 8, updatedAt: 'corrected' };
+  server.save = () => Response.json({ ok: true });
+  await click(saveScore);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+  assert.equal(requests.mock.callCount(), 4);
+  assert.equal(preview(), '3NT N · 8 墩');
+  assert.equal(notice(), updatedScore);
+  assert.equal(alert(), undefined);
+  assert.equal(pending(), undefined);
+
+  await click(saveScore);
+  assert.notEqual(posts[2].requestId, posts[0].requestId);
+  assert.equal(posts[2].baseUpdatedAt, 'corrected');
+  assert.equal(posts[2].result.tricks, 8);
+});
+
+test('A06/S1 a retry can confirm an identical score even when the card is unchanged', async t => {
+  const { render, click, server, posts, editor, notice, pending, tick } = scoreTablet(t);
+  await render();
+  await click('更正');
+  await click(saveScore);
+  server.read = () => Response.json({ unchanged: true });
+  await tick();
+  assert.equal(pending(), '未確認送達');
+  server.save = () => Response.json({ ok: true });
+  await click(saveScore);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+  assert.equal(notice(), '成績已儲存。');
+  assert.ok(!editor());
+});
+
+test('A06/S1 a lost response is acknowledged only when the changed board matches the failed submission', async t => {
+  const { render, first, click, tick, posts, editor, server, preview, notice, pending, alert } = scoreTablet(t);
+  await render();
+  await click('更正');
+  await click('+1');
+  await click(saveScore);
+  await tick();
+  assert.equal(preview(), '3NT N · 10 墩');
+  assert.equal(pending(), '未確認送達');
+  assert.equal(alert(), undefined);
+  first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
+  await tick();
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥5');
+  assert.equal(notice(), updatedScore);
+  assert.equal(pending(), undefined);
+  await click('+2');
+  await click(saveScore);
+  assert.equal(posts[1].baseUpdatedAt, 'corrected');
+  assert.notEqual(posts[1].requestId, posts[0].requestId);
+  first.result = { ...first.result!, ...posts[1].result, updatedAt: 'delivered', nsScore: 460 };
+  await tick();
+  assert.equal(editor(), null);
+  assert.equal(alert(), undefined);
+  assert.equal(notice(), '成績已儲存。');
+  assert.equal(posts.length, 2);
+
+  // A poll may see the write before the connection drops.
+  await click('更正');
+  await click('Pass');
+  const response = Promise.withResolvers<Response>();
+  server.save = () => response.promise;
+  await click(saveScore);
+  first.result = { ...first.result!, ...posts[2].result, updatedAt: 'pass', nsScore: 0 };
+  await tick();
+  assert.equal(notice(), undefined);
+  await act(async () => { response.reject(new TypeError('Failed to fetch')); });
+  assert.equal(editor(), null);
+  assert.equal(alert(), undefined);
+  assert.equal(notice(), '成績已儲存。');
+  assert.equal(posts.length, 3);
+});
+
+test('A06/S3/S4 retain unresolved 409 and 403 errors, discard rejected IDs and hide non-Chinese errors', async t => {
+  const { render, card, click, server, posts, alert, pending, tick, container } = scoreTablet(t);
+  await render();
+  await click('更正');
+  await click('Pass');
+  await click(saveScore);
+  server.save = () => Response.json({ error: '本圈已結算' }, { status: 409 });
+  server.read = () => { throw new Error('Failed to fetch'); };
+  await click(saveScore);
+  assert.deepEqual(posts[1], posts[0]);
+  assert.equal(alert(), '本圈已結算');
+  assert.equal(pending(), '未確認送達');
+  await tick();
+  assert.equal(alert(), '本圈已結算');
+  server.read = () => Response.json(card);
+  await tick();
+  assert.equal(alert(), '本圈已結算');
+  await click(saveScore);
+  assert.notEqual(posts[2].requestId, posts[1].requestId);
+  assert.equal(alert(), '本圈已結算');
+  server.save = () => Response.json({ error: '輸入方不可確認' }, { status: 403 });
+  await click(saveScore);
+  server.read = () => Response.json({ unchanged: true });
+  await tick();
+  assert.equal(alert(), '輸入方不可確認');
+  server.save = () => new Response('<h1>Unavailable</h1>', { status: 503 });
+  await click(saveScore);
+  assert.equal(alert(), '成績儲存失敗，請重試。（HTTP 503）');
+  server.save = () => Response.json({ error: 'Internal Server Error' }, { status: 500 });
+  await click(saveScore);
+  assert.equal(alert(), '成績儲存失敗，請重試。（HTTP 500）');
+  server.save = () => Response.json({ error: '暫時無法處理，請稍後重試。' }, { status: 503 });
+  await click(saveScore);
+  assert.equal(alert(), '暫時無法處理，請稍後重試。');
+  server.save = () => new Response('Not JSON');
+  await click(saveScore);
+  assert.equal(alert(), '連線中斷，請重試');
+  assert.equal(pending(), '未確認送達');
+  assert.doesNotMatch(container.textContent!, /Failed to fetch|Unavailable|Internal Server Error|Not JSON|SyntaxError/);
+});
+
+test('S6 invalidating a draft announces its original round once, while closing it manually stays silent', async t => {
+  const { card, render, tick, click, posts, notice, container, editor, button, pending } = scoreTablet(t);
+  const initial = structuredClone(card);
+  await render();
+  await click('輸入');
+  await click('Pass');
+  await click('關閉', editor()!);
+  card.round++;
+  await tick();
+  assert.equal(notice(), undefined);
+  for (const invalidate of [
+    () => { card.finalized = true; },
+    () => { card.round = 2; card.roundLabel = '2'; },
+    () => { card.locked = true; card.accepted = true; },
+    () => { card.assignment = undefined; card.boards = []; },
+    () => { card.boards[0].result!.status = 'cancelled'; },
+  ]) {
+    Object.assign(card, structuredClone(initial));
+    await tick();
+    await click('更正');
+    await click('Pass');
+    await click(saveScore);
+    assert.equal(pending(), '未確認送達');
+    const before = posts.length;
+    invalidate();
+    await tick();
+    assert.equal(editor(), null);
+    assert.equal(notice(), discardedScore);
+    assert.doesNotMatch(container.textContent!, /未確認送達|連線中斷/);
+    await tick();
+    assert.equal(container.querySelectorAll('main > [role="status"]').length, 1);
+    assert.equal(posts.length, before);
+    if (card.boards[0]?.result?.status === 'cancelled') assert.equal(button('更正')?.disabled, true);
+  }
+  Object.assign(card, initial);
+  await tick();
+  await click('更正');
+  assert.equal(notice(), undefined);
+  assert.equal(pending(), undefined);
+  const result = card.boards[0].result!;
+  card.boards[0].result = { ...result, split: { ns: result, ew: { ...result, tricks: 10 } } };
+  await tick();
+  assert.equal(editor(), null);
+  assert.equal(button('更正')?.disabled, true);
+  assert.equal(notice(), updatedScore);
+});
+
+test('S6 changing the input pair alone does not announce settlement', async t => {
+  const { card, render, click, tick, editor, notice } = scoreTablet(t);
+  card.mode = 'pair';
+  card.role = 'input';
+  await render();
+  await click('更正');
+  await click('+1');
+  card.role = 'confirm';
+  await tick();
+  assert.equal(notice(), '輸入方已變更，這副未送出的成績已作廢');
+  assert.ok(!editor());
+});
+
+for (const action of ['save', 'confirm', 'retry confirmation']) {
+  test(`S3 a poll after disconnection clears a ${action} failure reported mid-poll`, async t => {
+    const { render, first, second, server, tick, click, button, container, posts, alert, pending } = scoreTablet(t);
+    const confirm = async () => {
+      await click('確認並鎖定');
+      await click('確認並鎖定', container.querySelector('dialog')!);
+    };
+    if (action !== 'save') second.result = { ...first.result!, board: second.number };
+    await render();
+    if (action === 'save') {
+      await click('更正');
+      await click('+1');
+    }
+    server.read = () => { throw new TypeError('Failed to fetch'); };
+    await tick();
+    assert.equal(alert(), '連線中斷，請重試');
+    if (action === 'retry confirmation') await confirm();
+
+    await tick(9_000);
+    const post = Promise.withResolvers<Response>();
+    server.save = () => post.promise;
+    if (action === 'confirm') await confirm();
+    else await click(action === 'save' ? saveScore : '重試確認');
+    const recovery = Promise.withResolvers<Response>();
+    server.read = () => recovery.promise;
+    await tick(1_000);
+    await act(async () => { post.reject(new TypeError('Failed to fetch')); });
+    assert.equal(alert(), '連線中斷，請重試');
+    await act(async () => { recovery.resolve(Response.json({ unchanged: true })); });
+    assert.equal(alert(), undefined);
+    if (action === 'save') assert.equal(pending(), '未確認送達');
+    else assert.equal(button('重試確認')?.disabled, false);
+    if (action === 'retry confirmation') assert.deepEqual(posts[1], posts[0]);
+  });
+}
+
+for (const recovery of ['unchanged', 'accepted', 'finalized']) {
+  test(`S3/S5 a recovering ${recovery} poll clears the outage even if confirmation times out mid-poll`, async t => {
+    const { render, card, first, second, server, tick, click, button, container, alert } = scoreTablet(t);
+    second.result = { ...first.result!, board: second.number };
+    server.save = (_, options) => new Promise<Response>((_, reject) => {
+      options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+    await render();
+    await tick(500);
+    await click('確認並鎖定');
+    await click('確認並鎖定', container.querySelector('dialog')!);
+    server.read = () => { throw new TypeError('Failed to fetch'); };
+    await tick(9_500);
+    assert.equal(alert(), '連線中斷，請重試');
+    const response = Promise.withResolvers<Response>();
+    server.read = () => response.promise;
+    await tick();
+    await tick(500);
+    assert.equal(alert(), '連線逾時，請重試');
+    assert.ok(button('重試確認'));
+    await act(async () => {
+      response.resolve(Response.json(recovery === 'unchanged' ? { unchanged: true }
+        : { ...card, accepted: recovery === 'accepted', finalized: recovery === 'finalized', locked: true }));
+    });
+    assert.equal(alert(), undefined);
+    assert.equal(!!button('重試確認'), recovery === 'unchanged');
+  });
+}
+
+test('the shared scorecard opens review after the last save and keeps it after a version conflict', async (t) => {
+  const { s, tables: [a, ...otherTables] } = howell();
+  const view = () => clubView(s.e, s.key(a));
+  const save = (board: number, tricks: number) => s.apply({
+    action: 'club-play', tokenHash: s.hash(a), round: 1, confirm: false,
+    result: { ...s.result(a, board), tricks },
+  });
+  save(a.boards[0], 9);
+  const { window, container, button, click, render, reload, tick, close } = tabletPage(t);
   const nativeConfirm = t.mock.method(window, 'confirm', () => false);
   const versions: string[] = [];
   const requestIds: string[] = [];
@@ -571,15 +1134,6 @@ test('the shared scorecard opens review after the last save and keeps it after a
     }
   });
 
-  const container = window.document.getElementById('root')!;
-  let root = createRoot(container);
-  const button = (label: string, scope: Element = container) =>
-    [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
-  const click = async (label: string, scope?: Element) => {
-    const control = button(label, scope);
-    assert.ok(control && !control.disabled, label);
-    await act(async () => { control.click(); });
-  };
   const confirmationLabel = '確認並鎖定';
   const confirmationSection = () => container.querySelector('[aria-label="本圈確認"]');
   const alert = () => confirmationSection()?.querySelector('[role="alert"]');
@@ -601,12 +1155,6 @@ test('the shared scorecard opens review after the last save and keeps it after a
     await click(confirmationLabel, await openConfirmation());
     assert.equal(versions.length, before + 1);
     assert.equal(dialog(), null);
-  };
-  const render = () => act(async () => { root.render(createElement(ClubPage)); });
-  const reload = async () => {
-    await act(async () => { root.unmount(); });
-    root = createRoot(container);
-    await render();
   };
   try {
     await render();
@@ -733,13 +1281,70 @@ test('the shared scorecard opens review after the last save and keeps it after a
     assert.equal(button(confirmationLabel)?.disabled, false);
 
     for (const [kind, message] of [
-      ['unavailable', /HTTP 503/], ['blank', /HTTP 403/], ['network', /請檢查連線/],
+      ['unavailable', /HTTP 503/], ['blank', /HTTP 403/],
     ] as const) {
       failure = kind;
       await confirm();
+      await tick();
       assert.match(alert()?.textContent ?? '', message);
       assert.equal(button(confirmationLabel)?.disabled, false);
     }
+    await t.test('S3/S5 retry a disconnected confirmation until acceptance or settlement', async () => {
+      for (const finalized of [false, true]) {
+        failure = 'network';
+        await confirm();
+        const id = requestIds.at(-1);
+        assert.equal(container.querySelector('[role="alert"]')?.textContent, '連線中斷，請重試');
+        assert.doesNotMatch(container.textContent!, /Failed to fetch/);
+        assert.equal(button(confirmationLabel), undefined);
+        assert.equal(button('重試確認')?.disabled, false);
+        delayedReads.push(Promise.resolve(Response.json({ unchanged: true })));
+        await tick();
+        assert.equal(container.querySelector('[role="alert"]'), null);
+        assert.equal(button('重試確認')?.disabled, false);
+        await click('重試確認');
+        assert.equal(requestIds.at(-1), id);
+        assert.equal(versions.at(-1), view().reviewVersion);
+        pendingView = { ...view(), accepted: !finalized, locked: true, finalized };
+        await tick();
+        assert.match(container.textContent!, finalized ? /本圈已結算/ : /本桌成績已認可/);
+        assert.doesNotMatch(container.textContent!, /確認失敗|連線中斷|重試確認/);
+        assert.equal(container.querySelector('[role="alert"]'), null);
+        pendingView = undefined;
+        await tick();
+        assert.equal(button(confirmationLabel)?.disabled, false);
+      }
+    });
+    await t.test('S5 acceptance observed before a confirmation timeout suppresses the late failure', async () => {
+      failure = 'timeout';
+      await confirm();
+      pendingView = { ...view(), accepted: true, locked: true };
+      await tick();
+      assert.match(container.textContent!, /本桌成績已認可/);
+      await tick();
+      assert.equal(button('重試確認'), undefined);
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      pendingView = undefined;
+      await tick();
+    });
+    await t.test('S5 a successful manual confirmation retry sends the original request once', async () => {
+      failure = 'network';
+      await confirm();
+      const id = requestIds.at(-1);
+      const calls = clubFetch.mock.callCount();
+      failure = undefined;
+      await click('重試確認');
+      assert.equal(clubFetch.mock.callCount(), calls + 2);
+      assert.equal(requestIds.at(-1), id);
+      assert.equal(view().accepted, true);
+      assert.equal(button('重試確認'), undefined);
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.match(container.textContent!, /本桌本圈成績已認可/);
+
+      s.apply({ action: 'results', results: [{ ...s.result(a), tricks: 11 }] });
+      await tick();
+      assert.equal(button(confirmationLabel)?.disabled, false);
+    });
     await t.test('a timed-out confirmation retries the same request and a settlement failure keeps the table locked', async () => {
       for (const other of otherTables) {
         s.enter(other);
@@ -777,12 +1382,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
     });
     assert.equal(nativeConfirm.mock.callCount(), 0);
   } finally {
-    await act(async () => { root.unmount(); });
-    window.close();
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    await close();
   }
 });
 
