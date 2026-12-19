@@ -8,7 +8,7 @@ import { normalizeResults } from '../result-status';
 import { clubAccepted, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { interleavedSize } from '../team-movement';
 import { tableDeviceKey, tableDevices } from '../table-device';
-import { stageCompetitionId, type StoredCompetition } from '../competition-record';
+import { stageCompetitionId, type StageVersion, type StoredCompetition } from '../competition-record';
 import {
   resultKey,
   type Assignment,
@@ -17,11 +17,11 @@ import {
   type BridgeEvent,
   type Participant,
   type Result,
-  type Mutation,
+  type InteractiveMutation,
   type StoredEvent,
 } from '../model';
 import { storedWithProjection } from '../scoring';
-import { canonical, type ResultWrites } from './cell-write';
+import { affectedTables, canonical, independentWrite, type ResultWrites } from './cell-write';
 import { captureSql, commitSql, queueDataVersion } from './batch';
 import type { Sql } from './neon';
 
@@ -52,27 +52,22 @@ export async function saveStage(
   await commitSql(sql, cap.batches);
 }
 
-export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, prior?: LoadedStage, command?: Mutation) {
+export function queueStage(
+  sql: Sql, stored: StoredEvent, writes: ResultWrites, prior?: LoadedStage,
+  command?: InteractiveMutation, agent = false,
+) {
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
   const clientRevision = command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id);
-  // A separate statement sees commits made while waiting for the advisory lock.
-  if (command)
-    sql`SELECT greatest(revision,
-      (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
-      (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS previous_version
-      FROM bridge_stages WHERE id = ${event.id}`;
   if (!prior) {
     sql`INSERT INTO bridge_stages (id, revision, competition_id, settings, projection, updated_at)
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;
   } else {
     const settingsChanged = canonical(settings) !== canonical(stageSettings(prior.stored.event));
-    const tableCommand = command && (['results', 'clear-result', 'adjusted-score', 'ruling', 'split-contract',
-      'table-lineup', 'club-play', 'club-complete-table', 'penalty'].includes(command.action) ||
-      (command.action === 'club-config' && command.assignmentId !== undefined));
+    const tableCommand = command && independentWrite(prior.stored.event, command);
     stageChanged = !tableCommand || settingsChanged ||
       canonical(before!.participants) !== canonical(event.participants) ||
       canonical(before!.boards) !== canonical(event.boards) ||
@@ -80,12 +75,16 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
       canonical(before!.assignments.map(a => a.id)) !== canonical(event.assignments.map(a => a.id));
     if (stageChanged) {
       rejectStale(prior.stageVersion, clientRevision);
-      const maxAssignment = Math.max(0, ...Object.values(prior.assignmentVersions));
+      // This statement gets a fresh snapshot after the advisory lock. Explicit
+      // stage writes must match the screen. Automatic settlement can recompute
+      // from a newer snapshot on retry, but must commit exactly the one it used.
+      const expected = command && !tableCommand ? command.revision : prior.stored.event.revision;
       sql`WITH upd AS (UPDATE bridge_stages SET revision = current_setting('valet.data_version')::int,
         competition_id = ${stageCompetitionId(event)}, updated_at = ${event.updatedAt}
-        WHERE id = ${event.id} AND revision = ${prior.stageVersion} AND
-        (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = ${event.id}) = ${maxAssignment}
-        RETURNING 1) SELECT 1 / (SELECT count(*)::int FROM upd)`;
+        WHERE id = ${event.id} AND revision = ${prior.stageVersion} AND greatest(revision,
+          (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
+          (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) = ${expected}
+        RETURNING 1) SELECT 1 / count(*)::int, ${expected}::bigint AS previous_version FROM upd`;
       if (settingsChanged) sql`UPDATE bridge_stages SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${event.id}`;
     }
   }
@@ -96,10 +95,13 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
   }
   if (prior && command && !stageChanged) {
     // Recheck under the event lock, including writes without changed score cells.
-    sql`SELECT 1 / count(*)::int FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}`;
-    const tables = command.action === 'results' ? command.results.map(r => r.assignmentId)
-      : 'assignmentId' in command && command.assignmentId ? [command.assignmentId] : [];
-    for (const id of tables) rejectStale(prior.assignmentVersions[id] ?? 0, clientRevision);
+    // The agent API additionally promises exact revision matching even for a single score.
+    sql`SELECT 1 / count(*)::int, max(version) AS previous_version FROM (
+      SELECT greatest(revision,
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
+        (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS version
+      FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}
+    ) head WHERE NOT ${agent}::boolean OR version = ${command.revision}`;
   }
   for (const row of before?.participants ?? [])
     if (!event.participants.some(p => p.id === row.id))
@@ -115,12 +117,15 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
       sql`DELETE FROM bridge_assignments WHERE event_id = ${event.id} AND assignment_id = ${row.id}`;
   const changedCells = [...new Set([...Object.keys(before?.results ?? {}), ...Object.keys(event.results)])]
     .filter(key => canonical(before?.results[key]) !== canonical(event.results[key]));
-  const changedResults = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).assignmentId));
+  const changedTables = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).assignmentId));
+  // A fresh request still records a write when the chosen value is unchanged.
+  if (!stageChanged && command)
+    for (const id of affectedTables(event, command)) changedTables.add(id);
   if (prior && changedCells.length && !stageChanged) {
     if (!event.club?.enabled) {
       // In director scoring the last result from another table can release the same board.
       const boards = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).board));
-      const peers = event.assignments.filter(a => !changedResults.has(a.id) && a.boards.some(b => boards.has(b)));
+      const peers = event.assignments.filter(a => !changedTables.has(a.id) && a.boards.some(b => boards.has(b)));
       if (peers.length) sql`SELECT 1 / (NOT EXISTS (SELECT 1 FROM bridge_assignments WHERE event_id = ${event.id}
         AND assignment_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(peers.map(a => a.id))}::jsonb))
         AND version > ${before!.revision}))::int`;
@@ -143,7 +148,7 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
       !!event.provisionalVp?.[row.matchId] === !!before.provisionalVp?.[row.matchId] &&
       (!confirmation || clubRoles(event, row).inputPair === clubRoles(before, old).inputPair) &&
       canonical(confirmation) === canonical(before.club?.confirmations[clubConfirmationKey(before, old)]);
-    if (unchanged && !changedResults.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
+    if (unchanged && !changedTables.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
     if (prior && prior.assignmentVersions[row.id] !== undefined) {
       const version = prior.assignmentVersions[row.id];
       if (!stageChanged) rejectStale(version, clientRevision);
@@ -192,7 +197,7 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
   for (const [key, amount] of Object.entries(event.penalties ?? {})) {
     const previous = prior?.penaltyVersions[key];
     if (command?.action === 'penalty' && command.participantId === key) rejectStale(previous ?? 0, clientRevision);
-    if (before?.penalties?.[key] === amount) continue;
+    else if (before?.penalties?.[key] === amount) continue;
     if (previous === undefined)
       sql`INSERT INTO bridge_penalties(event_id, participant_id, amount, version)
         VALUES (${event.id}, ${key}, ${JSON.stringify(amount)}::jsonb, current_setting('valet.data_version')::bigint)`;
@@ -377,8 +382,27 @@ export function queueCompetitionOrganizer(sql: Sql, competitionId: string) {
     ) WHERE id = ${competitionId}`;
 }
 
-export function queueDeleteStage(sql: Sql, id: string, revision?: number) {
+// Read-only dependencies of a competition write (archive or paste). Lock in a
+// stable order, then check just the indexed version columns in the same batch.
+export function queueStageChecks(sql: Sql, stages: StageVersion[]) {
+  if (!stages.length) return;
+  const expected = JSON.stringify(stages);
+  sql`SELECT pg_advisory_xact_lock(hashtextextended(id, 0))
+      FROM jsonb_to_recordset(${expected}::jsonb) AS e(id text) ORDER BY id`;
+  sql`SELECT 1 / (count(*) = ${stages.length})::int
+      FROM jsonb_to_recordset(${expected}::jsonb) AS e(id text, revision bigint)
+      JOIN bridge_stages s ON s.id = e.id
+      WHERE greatest(s.revision,
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
+        (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) = e.revision`;
+}
+
+export function queueDeleteStage(sql: Sql, id: string, revision?: number, legacyRoot = false) {
   sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+  // Adding the first child materializes competition metadata without changing
+  // the old root's scores. A legacy whole-competition deletion must see that.
+  if (legacyRoot)
+    sql`SELECT 1 / (NOT EXISTS (SELECT 1 FROM bridge_competitions WHERE id = ${id}))::int`;
   if (revision === undefined) sql`DELETE FROM bridge_stages WHERE id = ${id}`;
   else
     sql`WITH del AS (

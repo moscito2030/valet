@@ -1,23 +1,33 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { act, createElement, type ReactElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { act, createElement, StrictMode, type ReactElement } from 'react';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
+import { AdminPanel } from '../components/admin-panel';
+import CompetitionHub from '../components/competition-hub';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
+import Scoreboard from '../components/scoreboard';
 import { BoardsView } from '../components/scoreboard/BoardsView';
 import { InterleavedRound } from '../components/interleaved-round';
 import { MatchVpScale } from '../components/match-vp-scale';
 import { PlayersView } from '../components/scoreboard/PlayersView';
 import { RoundsView } from '../components/scoreboard/RoundsView';
 import { StandingsView } from '../components/scoreboard/StandingsView';
+import { useEventResource } from '../components/scoreboard/use-event-resource';
 import { audienceEvent } from '../lib/club-view';
+import { createCompetition } from '../lib/competition-record';
+import { competitionCatalog } from '../lib/competitions';
 import { directionalDatum } from '../lib/datum';
 import { applyMutation, createEvent } from '../lib/events';
+import { createFinishedEventCache } from '../lib/finished-event-cache';
 import { mutationSchema, resultKey, type Mutation, type StoredEvent } from '../lib/model';
+import { publicTag, publicVersion } from '../lib/public-version';
+import { publicSnapshot } from '../lib/read-models/public-event';
+import { eventProgress } from '../lib/round-progress';
 import { project } from '../lib/scoring';
+import { adminResponse } from '../lib/storage/normalized';
 import { interleavedAssignments } from '../lib/team-movement';
 
 const noop = () => {};
@@ -28,10 +38,16 @@ async function withRenderedView(run: (view: {
   button: (label: string) => HTMLButtonElement | undefined;
 }) => Promise<void>) {
   const dom = new JSDOM('<!doctype html><div id="test-root"></div>', { url: 'http://localhost' });
-  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  Object.defineProperty(dom.window.HTMLDialogElement.prototype, 'showModal', {
+    value(this: HTMLDialogElement) { this.open = true; },
+  });
+  const globals = { window: dom.window, document: dom.window.document, location: dom.window.location,
+    history: dom.window.history, localStorage: dom.window.localStorage, FormData: dom.window.FormData,
+    IS_REACT_ACT_ENVIRONMENT: true };
   const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
   const container = dom.window.document.getElementById('test-root')!;
+  const { createRoot } = await import('react-dom/client');
   const root = createRoot(container);
   try {
     await run({
@@ -62,6 +78,1167 @@ function fixture() {
   event.participants[0].players = '賽員一;賽員二';
   return event;
 }
+
+test('archiving sends all displayed stage revisions and refreshes the catalog once on conflict', async t => {
+  const first = fixture();
+  const second = { ...fixture(), parentEventId: first.id, stageArchived: true, revision: 4 };
+  const writes: { stages: { id: string; revision: number }[] }[] = [];
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') return Response.json({ admin: true, director: true });
+    if (url === '/api/competitions') {
+      reads++;
+      const competitions = competitionCatalog([first, second].map(event => ({ event, projection: project(event) })));
+      return Response.json({ competitions });
+    }
+    assert.equal(url, '/api/competitions/' + first.id);
+    assert.equal(options?.method, 'PATCH');
+    writes.push(JSON.parse(String(options.body)));
+    second.revision++;
+    second.name = '更新後的賽段';
+    return Response.json({ error: '賽段已更新' }, { status: 409 });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(CompetitionHub, { competitionId: first.id }));
+    await act(async () => { button('封存賽事')!.click(); });
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].stages, [{ id: first.id, revision: first.revision }, { id: second.id, revision: 4 }]);
+    assert.equal(reads, 2);
+    assert.match(document.querySelector('[role=alert]')!.textContent!, /賽事已有新進度，已重新載入最新資料/);
+    assert.match(document.body.textContent!, /更新後的賽段/);
+  });
+});
+
+test('an earlier catalog response cannot replace the stage list or session after an archive conflict', async t => {
+  const event = fixture();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  let sessions = 0;
+  const writes: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') {
+      const stale = ++sessions === 2;
+      if (stale) await gate.promise;
+      return Response.json({ admin: !stale, director: !stale });
+    }
+    if (url === '/api/competitions') {
+      const response = Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
+      if (++reads === 2) await gate.promise;
+      return response;
+    }
+    assert.equal(options?.method, 'PATCH');
+    writes.push(JSON.parse(String(options.body)).stages[0].revision);
+    event.revision++;
+    event.stageName = '已更新的賽段';
+    return Response.json({ error: '賽事已更新' }, { status: 409 });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(StrictMode, null, createElement(CompetitionHub, { competitionId: event.id })));
+    const archive = () => act(async () => button('封存賽事')!.click());
+    await archive();
+    assert.equal(reads, 3);
+    assert.match(document.body.textContent!, /已重新載入最新資料/);
+    await act(async () => gate.resolve());
+    assert.match(document.body.textContent!, /已更新的賽段/);
+    assert.ok(button('封存賽事'));
+    await archive();
+    assert.deepEqual(writes, [1, 2]);
+  });
+});
+
+for (const [rootA, stageA, rootB, stageB] of [[3, 3, 2, 2], [2, 3, 3, 2], [3, 2, 2, 3]]) {
+  test(`archive conflict reload v${rootA}/${stageA} arriving after dialog reload v${rootB}/${stageB} keeps both newest versions`, async t => {
+    const { id } = fixture();
+    const child = { ...fixture(), parentEventId: id, stageOrder: 1 };
+    const added = { ...fixture(), parentEventId: id, stageOrder: 2, stageName: '加賽' };
+    const catalog = (revision: number, stageRevision: number) => {
+      const record = createCompetition({ name: '賽事' + revision, venue: '場館' + revision }, id);
+      Object.assign(record.competition, { revision, disableAutoRefresh: revision === 3 });
+      const stage = { ...child, stageName: '賽段' + stageRevision, revision: stageRevision,
+        status: stageRevision === 3 ? 'finished' as const : 'review' as const };
+      const stages = revision === 3 ? [stage, added] : [stage];
+      return Response.json({ competitions: competitionCatalog(stages.map(event => ({ event, projection: project(event) })), [record]) });
+    };
+    const conflict = Promise.withResolvers<Response>();
+    const writes: { revision: number; stages: { id: string; revision: number }[] }[] = [];
+    let reads = 0;
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/competitions') {
+        if (++reads === 1) return catalog(1, 1);
+        if (reads === 2) return conflict.promise;
+        return catalog(rootB, stageB);
+      }
+      assert.equal(options?.method, 'PATCH');
+      writes.push(JSON.parse(String(options.body)));
+      return Response.json({ error: '賽事已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      await render(createElement(CompetitionHub, { competitionId: id }));
+      await act(async () => button('封存賽事')!.click());
+      await act(async () => button('新增賽段')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label=關閉]')!.click());
+      assert.equal(reads, 3);
+      assert.equal(document.querySelector('h1')?.textContent, '賽事' + rootB);
+      await act(async () => conflict.resolve(catalog(rootA, stageA)));
+      assert.match(document.querySelector('[role=alert]')!.textContent!, /已重新載入最新資料/);
+      assert.equal(document.querySelector('h1')?.textContent, '賽事3');
+      assert.match(document.querySelector('.competition-card')!.textContent!, /賽段3.*場館3.*已結束/);
+      assert.match(document.body.textContent!, /加賽/);
+      await act(async () => button('編輯賽事資訊')!.click());
+      assert.ok(document.querySelector<HTMLInputElement>('[name=disableAutoRefresh]')!.checked);
+      assert.equal(writes.length, 1);
+      await act(async () => button('封存賽事')!.click());
+      assert.equal(writes[1].revision, 3);
+      assert.deepEqual(writes[1].stages, [{ id: child.id, revision: 3 }, { id: added.id, revision: added.revision }]);
+    });
+  });
+}
+
+for (const outcome of ['deleted', 'signed out', 'HTTP 503', 'network error'] as const) {
+  test(`a late archive conflict reload respects the newer catalog result (${outcome})`, async t => {
+    const event = fixture();
+    const conflict = Promise.withResolvers<void>();
+    let reads = 0;
+    let sessions = 0;
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') {
+        const director = ++sessions !== 3 || outcome !== 'signed out';
+        return Response.json({ admin: director, director });
+      }
+      if (url === '/api/competitions') {
+        const read = ++reads;
+        if (read === 2) await conflict.promise;
+        if (read === 3 && outcome === 'deleted') return Response.json({ competitions: [] });
+        if (read === 3 && outcome === 'HTTP 503') return Response.json({ error: '清單暫時無法取得' }, { status: 503 });
+        if (read === 3 && outcome === 'network error') throw new TypeError('清單暫時無法取得');
+        const revision = read === 2 ? 3 : read === 3 ? 2 : 1;
+        const item = { ...event, name: '賽事' + revision, revision };
+        return Response.json({ competitions: competitionCatalog([{ event: item, projection: project(item) }]) });
+      }
+      assert.equal(options?.method, 'PATCH');
+      return Response.json({ error: '賽事已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      await render(createElement(CompetitionHub, { competitionId: event.id }));
+      await act(async () => button('封存賽事')!.click());
+      await act(async () => button('新增賽段')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label=關閉]')!.click());
+      await act(async () => conflict.resolve());
+      if (outcome === 'HTTP 503' || outcome === 'network error') {
+        assert.equal(document.querySelector('h1')?.textContent, '賽事3');
+        assert.match(document.querySelector('[role=alert]')!.textContent!, /清單暫時無法取得/);
+      } else {
+        assert.equal(button('封存賽事'), undefined);
+        if (outcome === 'deleted') assert.match(document.body.textContent!, /找不到賽事/);
+        else assert.equal(document.querySelector('h1')?.textContent, '賽事2');
+      }
+    });
+  });
+}
+
+test('a later catalog request with an older child stage cannot lower the archive revision', async t => {
+  const root = fixture();
+  const child = { ...fixture(), parentEventId: root.id };
+  let reads = 0;
+  let sent: { revision: number }[] = [];
+  const gate = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') return Response.json({ admin: true, director: true });
+    if (url === '/api/competitions') {
+      const stale = ++reads === 2;
+      if (stale) await gate.promise;
+      const events = [root, { ...child, revision: stale ? 8 : 9, stageName: stale ? '舊賽段名稱' : '新賽段名稱' }];
+      return Response.json({ competitions: competitionCatalog(events.map(event => ({ event, projection: project(event) }))) });
+    }
+    sent = JSON.parse(String(options?.body)).stages;
+    return Response.json({ error: '賽事已更新' }, { status: 409 });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(StrictMode, null, createElement(CompetitionHub, { competitionId: root.id })));
+    assert.match(document.body.textContent!, /新賽段名稱/);
+    await act(async () => gate.resolve());
+    assert.match(document.body.textContent!, /新賽段名稱/);
+    await act(async () => button('封存賽事')!.click());
+    assert.deepEqual(sent.map(s => s.revision), [root.revision, 9]);
+  });
+});
+
+for (const newer of ['competition', 'stage'] as const) {
+  test(`a catalog response with only a newer ${newer} preserves both sets of revisions and summaries`, async t => {
+    const { id } = fixture();
+    const child = { ...fixture(), parentEventId: id, stageOrder: 1 };
+    const added = { ...fixture(), parentEventId: id, stageOrder: 2, stageName: '加賽',
+      date: '2026-11-03', status: 'finished' as const };
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    const writes: { revision: number; stages: { id: string; revision: number }[] }[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/competitions') {
+        // The API reads competition records and stage summaries independently.
+        const second = ++reads === 2;
+        const newCompetition = second === (newer === 'competition');
+        const record = createCompetition(newCompetition
+          ? { name: '新賽名', venue: '新場館' } : { name: '舊賽名', venue: '舊場館' }, id);
+        record.competition.revision = newCompetition ? 2 : 1;
+        record.competition.disableAutoRefresh = newCompetition;
+        const event = newCompetition
+          ? { ...child, revision: 8, stageName: '舊賽段', venueOverride: '二樓' }
+          : { ...child, revision: 9, stageName: '新賽段', venueOverride: '三樓', status: 'finished' as const,
+              date: '2026-11-02', endDate: '2026-11-03' };
+        if (second) await gate.promise;
+        const stages = newCompetition ? [event, added] : [event];
+        return Response.json({ competitions: competitionCatalog(stages.map(event => ({ event, projection: project(event) })), [record]) });
+      }
+      assert.equal(options?.method, 'PATCH');
+      writes.push(JSON.parse(String(options.body)));
+      return Response.json({ error: '賽事已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      const show = (competitionId?: string) =>
+        render(createElement(StrictMode, null, createElement(CompetitionHub, { competitionId })));
+      await show(id);
+      assert.equal(reads, 2);
+      await act(async () => gate.resolve());
+      assert.equal(document.querySelector('h1')?.textContent, '新賽名');
+      assert.match(document.querySelector('.competition-card')!.textContent!, /新賽段.*新場館 三樓.*已結束/);
+      assert.match(document.querySelector('.competition-facts')!.textContent!, /2026-11-02 ～ 2026-11-03/);
+      await act(async () => button('編輯賽事資訊')!.click());
+      assert.ok(document.querySelector<HTMLInputElement>('[name=disableAutoRefresh]')!.checked);
+      await show();
+      assert.equal(document.querySelector('.competition-status')?.textContent, '已結束');
+      assert.equal(document.querySelector('.competition-card time')?.textContent, '2026-11-02 ～ 2026-11-03');
+      await show(id);
+      await act(async () => button('封存賽事')!.click());
+      assert.equal(writes[0].revision, 2);
+      assert.deepEqual(writes[0].stages, [{ id: child.id, revision: 9 }, { id: added.id, revision: added.revision }]);
+    });
+  });
+}
+
+for (const operation of ['paste', 'delete'] as const) {
+  test(`a late catalog refresh cannot upgrade the selected revisions for ${operation}`, async t => {
+    const event = fixture();
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    const writes: Record<string, unknown>[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/competitions') {
+        // Strict Mode starts two catalog reads. Deliver the newer one only
+        // after the director has made the selection and confirmed the name.
+        if (++reads === 2) await gate.promise;
+        return Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
+      }
+      assert.equal(url, operation === 'paste' ? '/api/competitions/' + event.id + '/stages/paste' : '/api/admin/competitions');
+      writes.push(JSON.parse(String(options!.body)));
+      return Response.json({ error: '賽事已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      await render(createElement(StrictMode, null, createElement(CompetitionHub, {
+        competitionId: operation === 'paste' ? event.id : undefined,
+      })));
+      assert.equal(reads, 2);
+      const click = (label: string) => act(async () => button(label)!.click());
+      if (operation === 'paste') {
+        await click('貼上賽段');
+        const select = document.querySelector<HTMLSelectElement>('dialog select')!;
+        await act(async () => {
+          select.value = event.id;
+          select.dispatchEvent(new window.Event('change', { bubbles: true }));
+        });
+      } else {
+        await click('登入身分');
+        await click('刪除比賽');
+        await click('全選搜尋結果');
+        await click('刪除所選 1 場');
+        const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
+          input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+      }
+      const reviewed = event.revision++;
+      await act(async () => { gate.resolve(); });
+      const submit = document.querySelector<HTMLButtonElement>('dialog .button.primary, dialog .button.danger')!;
+      assert.equal(submit.disabled, false);
+      await act(async () => submit.click());
+      assert.equal(writes.length, 1);
+      if (operation === 'paste') {
+        assert.equal(writes[0].revision, reviewed);
+        assert.equal(writes[0].sourceRevision, reviewed);
+      } else {
+        assert.deepEqual(writes[0].competitions, [{
+          id: event.id, revision: reviewed, confirmName: event.name, stages: [{ id: event.id, revision: reviewed }],
+        }]);
+      }
+      assert.equal(reads, 3);
+      assert.match(document.querySelector('dialog [role=alert]')!.textContent!, /已重新載入最新資料/);
+    });
+  });
+}
+
+function reviewedPairs() {
+  const event = createEvent({ name: '覆核排名', kind: 'pairs', date: '2026-12-01', venue: '',
+    names: ['甲搭檔', '乙搭檔', '丙搭檔', '丁搭檔'], rounds: 1, boardsPerRound: 1 });
+  event.revision = 6;
+  event.boards[0].published = true;
+  return applyMutation({ event, projection: project(event), requests: [] }, mutationSchema.parse({
+    action: 'results', revision: 6, requestId: randomUUID(), reason: '收齊成績',
+    results: event.assignments.map(a => ({ assignmentId: a.id, board: 1, level: 1, strain: 'NT',
+      doubled: 1, declarer: 'N', tricks: 7, lead: '' })),
+  }));
+}
+
+for (const navigation of [
+  'stay in admin', 'leave before 409', 'leave before 409 and retry', 'log out before 409', 'log out during reload',
+] as const) {
+  test(`a finish conflict respects the director session and refreshes stale standings (${navigation})`, async t => {
+    const reply = Promise.withResolvers<void>();
+    const reload = Promise.withResolvers<void>();
+    let reloads = 0;
+    let failReload = navigation === 'leave before 409 and retry';
+    const cached = reviewedPairs();
+    const { event } = cached;
+    let current = cached;
+    const writes: number[] = [];
+    const tag = publicTag(cached.event.revision);
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      const { pathname } = new URL(url, 'http://localhost');
+      if (pathname === '/api/session') return Response.json(options?.method === 'DELETE' ? {} : { admin: true, director: true });
+      if (pathname === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
+      if (pathname === `/api/admin/events/${event.id}`) {
+        if (options?.cache === 'no-store') {
+          reloads++;
+          if (navigation === 'log out during reload') await reload.promise;
+          if (failReload) {
+            failReload = false;
+            return Response.json({ error: '載入失敗' }, { status: 503 });
+          }
+        }
+        return adminResponse(current, true, null);
+      }
+      if (pathname === `/api/events/${event.id}/progress`)
+        return Response.json({ ...eventProgress(cached.event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false });
+      if (pathname === `/api/events/${event.id}/standings/${tag}`)
+        return Response.json(audienceEvent(cached.event, cached.projection), {
+          headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' },
+        });
+      assert.equal(pathname, `/api/events/${event.id}`);
+      assert.equal(options?.method, 'PATCH');
+      writes.push(JSON.parse(String(options.body)).revision);
+      await reply.promise;
+      return Response.json({ code: 'stage-revision', error: '賽段版本已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      history.replaceState(null, '', '?event=' + event.id);
+      t.mock.method(window, 'confirm', () => true);
+      const click = async (label: string) => {
+        const control = button(label);
+        assert.ok(control, 'Missing button ' + label);
+        await act(async () => { control.click(); });
+      };
+      const leader = () => document.querySelector('.ranking-table .standing-name')?.textContent;
+      await render(createElement(Scoreboard));
+      assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+      assert.equal(leader(), '甲搭檔');
+      await click('裁判功能表');
+      await click('圈次與裝置收分');
+      await click('完成覆核並結束賽段');
+      assert.deepEqual(writes, []);
+      current = applyMutation(cached, mutationSchema.parse({
+        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+      }));
+      await click('確認定案');
+      assert.deepEqual(writes, [7]);
+      const alert = () => document.querySelector('[role=alert]')?.textContent ?? '';
+      if (navigation === 'log out before 409' || navigation === 'log out during reload') {
+        if (navigation === 'log out during reload') {
+          await act(async () => reply.resolve());
+          assert.match(alert(), /正在重新載入/);
+        }
+        await click('登入身分：裁判');
+        await click('裁判登出');
+        await act(async () => { reply.resolve(); reload.resolve(); });
+        assert.ok(button('賽事管理'));
+        assert.equal(alert(), '');
+        assert.equal(reloads, navigation === 'log out during reload' ? 1 : 0);
+        assert.equal(leader(), '甲搭檔');
+        assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+        return;
+      }
+      if (navigation !== 'stay in admin') await click('總排名');
+      await act(async () => reply.resolve());
+      if (navigation === 'leave before 409 and retry') {
+        assert.match(alert(), /賽事已有新進度，重新載入失敗/);
+        assert.equal(leader(), '甲搭檔');
+        await click('重新載入');
+        assert.doesNotMatch(alert(), /重新載入失敗/);
+      } else {
+        assert.match(alert(), /賽事已有新進度，已重新載入最新資料，請確認後再操作。/);
+      }
+      if (navigation === 'stay in admin') {
+        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 8');
+        await click('總排名');
+      }
+      assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
+      assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+      assert.equal(leader(), '乙搭檔');
+      assert.match(document.querySelector('#standing-p1')!.textContent!, /調整 MP：1/);
+      // The public endpoint can still be serving the old tag after switching tabs.
+      await click('手動更新');
+      assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+      assert.equal(leader(), '乙搭檔');
+    });
+  });
+}
+
+for (const source of [
+  'admin tab', 'status poll', 'manual refresh', 'retry', 'reopening the director panel', 'reopening and leaving again',
+] as const) {
+  test(`a delayed v8 finish-conflict reload cannot undo v9 received via ${source}`, async t => {
+    let current = reviewedPairs();
+    const { id } = current.event;
+    const gate = Promise.withResolvers<void>();
+    let delayed = false;
+    let failed = false;
+    let writes = 0;
+    const deduct = (participantId: string) => {
+      current = applyMutation(current, mutationSchema.parse({
+        action: 'penalty', participantId, amount: 1, revision: current.event.revision,
+        requestId: randomUUID(), reason: '覆核前判罰',
+      }));
+    };
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      const { pathname } = new URL(url, 'http://localhost');
+      if (pathname === '/api/session') return Response.json({ admin: true, director: true });
+      if (pathname === '/api/events') return Response.json({ events: [{ id, status: 'review' }] });
+      if (pathname === `/api/admin/club/${id}/status`) {
+        const { revision } = current.event;
+        return Response.json({ revision, stageRevision: revision });
+      }
+      if (pathname === `/api/admin/events/${id}`) {
+        const response = adminResponse(current, true, null);
+        if (options?.cache === 'no-store' && !delayed) {
+          if (source === 'retry' && !failed) {
+            failed = true;
+            return Response.json({ error: '載入失敗' }, { status: 503 });
+          }
+          delayed = true;
+          await gate.promise;
+        }
+        return response;
+      }
+      const tag = publicTag(current.event.revision, current.event.competition?.revision);
+      if (pathname === `/api/events/${id}/progress`)
+        return Response.json({ ...eventProgress(current.event), snapshotTag: `"${tag}"`,
+          autoRefreshDisabled: !!current.event.competition?.disableAutoRefresh });
+      if (pathname === `/api/events/${id}/standings/${tag}`)
+        return Response.json(audienceEvent(current.event, current.projection), {
+          headers: { 'X-Valet-Public-Version': publicVersion },
+        });
+      assert.equal(pathname, `/api/events/${id}`);
+      assert.equal(options?.method, 'PATCH');
+      writes++;
+      return Response.json({ code: 'stage-revision', error: '賽段版本已更新' }, { status: 409 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      history.replaceState(null, '', '?event=' + id);
+      const click = async (label: string) => {
+        const control = button(label);
+        assert.ok(control, 'Missing button ' + label);
+        await act(async () => control.click());
+      };
+      await render(createElement(Scoreboard));
+      await click('裁判功能表');
+      await click('圈次與裝置收分');
+      await click('完成覆核並結束賽段');
+      deduct('p1');
+      await click('確認定案');
+      if (source === 'retry') {
+        assert.match(document.body.textContent!, /重新載入失敗/);
+        await click('重新載入');
+      }
+      assert.ok(delayed);
+      deduct('p2');
+      current.event.competition = { id, revision: 2, name: '新賽事名稱', venue: '', hasStages: true, disableAutoRefresh: true };
+      if (source === 'manual refresh') {
+        await click('手動更新');
+        assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
+      } else if (source === 'reopening the director panel' || source === 'reopening and leaving again') {
+        await click('總排名');
+        await click('裁判功能表');
+      } else if (source === 'status poll') {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+        await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+      } else {
+        await click('判罰調整');
+      }
+      if (source !== 'manual refresh')
+        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+      if (source === 'reopening and leaving again') {
+        await click('圈次與裝置收分');
+        await click('完成覆核並結束賽段');
+        assert.match(document.querySelector('dialog tbody th')!.textContent!, /丙搭檔/);
+        await click('返回');
+        await click('總排名');
+      }
+      await act(async () => gate.resolve());
+      assert.equal(writes, 1);
+      if (source !== 'reopening and leaving again') {
+        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+        if (source !== 'retry') assert.match(document.body.textContent!, /已重新載入最新資料/);
+        await click('總排名');
+      }
+      assert.match(document.querySelector('.table-footer')!.textContent!, /· v9/);
+      assert.equal(document.querySelector('.ranking-table .standing-name')!.textContent, '丙搭檔');
+      assert.match(document.querySelector('#standing-p2')!.textContent!, /調整 MP：1/);
+      assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
+      assert.match(document.body.textContent!, /新賽事名稱/);
+      if (source === 'reopening and leaving again')
+        assert.match(document.body.textContent!, /已重新載入最新資料/);
+    });
+  });
+}
+
+for (const source of ['read', 'save'] as const) {
+  test(`a late director ${source} can advance data without restoring permissions after re-entry`, async t => {
+    const stored = reviewedPairs();
+    const gate = Promise.withResolvers<Response>();
+    let reads = 0;
+    let delayed = false;
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (options?.method === 'PATCH' || (++reads === 2 && source === 'read')) {
+        delayed = true;
+        return gate.promise;
+      }
+      assert.equal(url, '/api/admin/events/' + stored.event.id);
+      return adminResponse(stored, reads === 1, null);
+    });
+    await withRenderedView(async ({ render, button }) => {
+      const show = (active: boolean) => render(createElement(AdminPanel, {
+        eventId: stored.event.id, active, onSaved: noop, onDeleted: async () => {},
+      }));
+      await show(true);
+      assert.ok(button('操作紀錄'));
+      await act(async () => button(source === 'read' ? '判罰調整' : '儲存 K 棒與彈幕設定')!.click());
+      assert.ok(delayed);
+      await show(false);
+      await show(true);
+      assert.equal(button('操作紀錄'), undefined);
+      await act(async () => gate.resolve(adminResponse({
+        ...stored, event: { ...stored.event, revision: 8 },
+      }, true, null)));
+      assert.equal(document.querySelector('.admin-version')?.textContent, '版本 8');
+      assert.equal(document.querySelector('.admin-panel-heading h3')?.textContent, '賽務後台');
+      assert.equal(button('操作紀錄'), undefined);
+    });
+  });
+}
+
+function audienceRefreshFixture() {
+  const { event } = reviewedPairs();
+  const info = (revision: number) => ({ id: event.id, revision, name: '觀眾賽事', venue: '', hasStages: true });
+  function progress(revision: number, competitionRevision: number, disabled = false, receipt = revision) {
+    const tag = publicTag(revision, competitionRevision);
+    const results = receipt === 7 ? {} : event.results;
+    return Response.json({ ...eventProgress({ ...event, results }), snapshotTag: `"${tag}"`, autoRefreshDisabled: disabled },
+      { headers: { ETag: `"${receipt}.${tag}"` } });
+  }
+  function standings(revision: number, competitionRevision: number) {
+    return Response.json(publicSnapshot({ ...event, revision, competition: info(competitionRevision) }),
+      { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
+  }
+  return { event, info, progress, standings };
+}
+
+for (const result of ['503', 'network', 'success', '404'] as const) {
+  test(`a progress disable stops polling even while standings are pending and after ${result}`, async t => {
+    const { event, info, progress, standings } = audienceRefreshFixture();
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    let message = '';
+    const report = (text: string) => { message = text; };
+    let resource!: ReturnType<typeof useEventResource>;
+    function View() {
+      resource = useEventResource(event.id, 'standings', report);
+      return null;
+    }
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/progress?')) {
+        reads++;
+        return reads === 1 ? progress(7, 1) : progress(8, 3, true, 10);
+      }
+      if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
+      await gate.promise;
+      if (result === 'success') return standings(8, 3);
+      if (result === 'network') throw new TypeError('無法連線');
+      return Response.json({ error: result === '404' ? '找不到賽事' : '排名暫時無法載入' }, { status: Number(result) });
+    });
+    await withRenderedView(async ({ render }) => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+      t.mock.method(document, 'hasFocus', () => true);
+      await render(createElement(View));
+      await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+      await act(async () => t.mock.timers.tick(30000));
+      assert.equal(reads, 2);
+      assert.equal(resource.autoRefreshDisabled, true, 'do not wait for the standings download');
+      assert.equal(resource.event?.revision, 7);
+      assert.equal(resource.event?.collectionProgress?.received, 2);
+      await act(async () => gate.resolve());
+      if (result === '404') {
+        assert.equal(resource.event, null);
+        assert.match(message, /找不到賽事/);
+      } else {
+        assert.equal(resource.event?.revision, result === 'success' ? 8 : 7);
+        assert.equal(resource.autoRefreshDisabled, true);
+        assert.equal(resource.autoRefresh, false);
+        if (result !== 'success') {
+          assert.match(message, /手動更新/);
+          // A full read advances the ranking but cannot undo the newer partial response.
+          await act(async () => { resource.applyConflictSnapshot(audienceEvent({
+            ...event, results: {}, revision: 9, competition: info(2),
+          }), false); });
+          assert.equal(resource.event?.revision, 9);
+          assert.equal(resource.event?.collectionProgress?.received, 2);
+          assert.equal(resource.autoRefreshDisabled, true);
+          assert.match(message, /手動更新/);
+        }
+      }
+      await act(async () => t.mock.timers.tick(240000));
+      assert.equal(reads, 2);
+    });
+  });
+}
+
+test('a ranking download started before logout cannot replace the public view afterwards', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  const gate = Promise.withResolvers<Response>();
+  let reads = 0;
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') return Response.json(options?.method === 'DELETE' ? {} : { admin: true, director: true });
+    if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
+    if (url.includes('/progress?')) return progress([7, 9, 8][reads++], 1);
+    if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
+    if (url.endsWith(publicTag(8, 1))) return standings(8, 1);
+    return gate.promise;
+  });
+  await withRenderedView(async ({ render, button }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    await act(async () => button('手動更新')!.click());
+    assert.equal(reads, 2);
+    await act(async () => button('登入身分：裁判')!.click());
+    await act(async () => button('裁判登出')!.click());
+    assert.ok(button('賽事管理'));
+    await act(async () => t.mock.timers.tick(30000));
+    await act(async () => gate.resolve(standings(9, 1)));
+    assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+    await act(async () => button('手動更新')!.click());
+    assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+  });
+});
+
+test('stopping the timer still lets an in-flight poll supply a newer ranking independently of the policy', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop);
+    return null;
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/progress?')) {
+      if (++reads === 1) return progress(7, 1);
+      if (reads === 2) { await gate.promise; return progress(9, 1); }
+      return progress(8, 2, true);
+    }
+    if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
+    return url.endsWith(publicTag(9, 1)) ? standings(9, 1) : standings(8, 2);
+  });
+  await withRenderedView(async ({ render }) => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
+    await render(createElement(View));
+    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => t.mock.timers.tick(30000));
+    await act(async () => resource.refreshEvent(undefined, true));
+    assert.equal(resource.autoRefreshDisabled, true);
+    await act(async () => gate.resolve());
+    assert.equal(resource.event?.revision, 9);
+    assert.equal(resource.event?.competition?.revision, 2);
+    assert.equal(resource.autoRefreshDisabled, true);
+    await act(async () => t.mock.timers.tick(120000));
+    assert.equal(reads, 3);
+  });
+});
+
+test('progress settings have their own version even before the first competition snapshot arrives', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  let reads = 0;
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop);
+    return null;
+  }
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/progress?')) {
+      if (++reads === 1) return progress(7, 1);
+      return reads === 2 ? progress(8, 3, true) : progress(9, 2);
+    }
+    if (reads === 1) return Response.json(publicSnapshot(event), { headers: { 'X-Valet-Public-Version': publicVersion } });
+    if (reads === 2) return new Response(null, { status: 503 });
+    return standings(9, 2);
+  });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(View));
+    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => assert.rejects(resource.refreshEvent(), { status: 503 }));
+    assert.equal(resource.autoRefreshDisabled, true);
+    await act(async () => resource.refreshEvent());
+    assert.equal(resource.event?.revision, 9);
+    assert.equal(resource.autoRefreshDisabled, true);
+    assert.equal(resource.autoRefresh, false);
+  });
+});
+
+test('the polling timer cannot overtake a manual update waiting for its catalog', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  const catalog = Promise.withResolvers<[]>();
+  let reads = 0;
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop);
+    return null;
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (!url.includes('/progress?')) return standings(7, 1);
+    if (++reads === 1) return progress(7, 1);
+    return Response.json({ error: '找不到賽事' }, { status: 404 });
+  });
+  await withRenderedView(async ({ render }) => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
+    await render(createElement(View));
+    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    let manual!: Promise<void>;
+    await act(async () => { manual = resource.refreshEvent(undefined, true, () => catalog.promise); });
+    await act(async () => t.mock.timers.tick(30000));
+    assert.equal(reads, 1);
+    await act(async () => {
+      catalog.resolve([]);
+      await assert.rejects(manual, /找不到賽事/);
+    });
+    assert.equal(reads, 2);
+    assert.equal(resource.event, null);
+  });
+});
+
+for (const failure of [404, 503, 'network'] as const) {
+  test(`an obsolete ${failure} cannot replace a newer successful audience refresh`, async t => {
+    const { event, progress, standings } = audienceRefreshFixture();
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    let message = '';
+    const report = (text: string) => { message = text; };
+    let resource!: ReturnType<typeof useEventResource>;
+    function View() {
+      resource = useEventResource(event.id, 'standings', report);
+      return null;
+    }
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (!url.includes('/progress?')) return standings(8, 2);
+      if (++reads !== 1) return progress(8, 2);
+      await gate.promise;
+      if (failure === 'network') throw new TypeError('無法連線');
+      return new Response(null, { status: failure });
+    });
+    await withRenderedView(async ({ render }) => {
+      await render(createElement(View));
+      let old!: Promise<void>;
+      await act(async () => { old = resource.refreshEvent(); });
+      await act(async () => resource.refreshEvent(undefined, true));
+      await act(async () => { gate.resolve(); await old; });
+      assert.equal(resource.event?.revision, 8);
+      assert.equal(message, '');
+    });
+  });
+}
+
+for (const order of ['ahead', 'allow', 'disable'] as const) {
+  test(`overlapping progress settings follow competition revision even on partial failure (${order})`, async t => {
+    const { event, progress, standings } = audienceRefreshFixture();
+    const first = Promise.withResolvers<Response>(), second = Promise.withResolvers<Response>();
+    let reads = 0, downloads = 0;
+    let resource!: ReturnType<typeof useEventResource>;
+    function View() {
+      resource = useEventResource(event.id, 'standings', noop);
+      return null;
+    }
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/progress?')) {
+        if (++reads === 1) return progress(7, 1);
+        if (reads === 2) return order === 'disable' ? progress(8, 3, true) : progress(8, 2, true);
+        return order === 'allow' ? progress(9, 3) : progress(9, 2, order === 'ahead');
+      }
+      if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
+      return ++downloads === 1 ? first.promise : second.promise;
+    });
+    await withRenderedView(async ({ render }) => {
+      await render(createElement(View));
+      await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+      const refresh = () => resource.refreshEvent(undefined, true).catch((e: Error) => e.message);
+      let a!: ReturnType<typeof refresh>, b!: ReturnType<typeof refresh>;
+      await act(async () => { a = refresh(); });
+      await act(async () => { b = refresh(); });
+      assert.equal(downloads, 2);
+      const failure = () => Response.json({ error: '排名暫時無法載入' }, { status: 503 });
+      await act(async () => {
+        if (order === 'ahead') {
+          const newer = standings(9, 3);
+          newer.headers.set('Cache-Control', 'no-store');
+          first.resolve(newer);
+        } else first.resolve(failure());
+        await a;
+      });
+      await act(async () => {
+        second.resolve(order === 'ahead' ? failure() : standings(9, order === 'allow' ? 3 : 2));
+        await b;
+      });
+      assert.equal(resource.event?.revision, 9);
+      assert.equal(resource.autoRefreshDisabled, order === 'disable');
+      assert.equal(resource.autoRefresh, order !== 'disable');
+    });
+  });
+}
+
+for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'network', 'catalog 503', 'catalog 404'] as const) {
+  for (const pollFirst of [true, false]) {
+    test(`manual ${failure} survives a successful audience poll arriving ${pollFirst ? 'first' : 'last'}`, async t => {
+      const { event, progress, standings } = audienceRefreshFixture();
+      const poll = Promise.withResolvers<void>(), manual = Promise.withResolvers<void>();
+      let reads = 0, catalogs = 0;
+      const denied = failure.includes('404') || failure === '401' || failure === '403';
+      const unavailable = () => Response.json({ error: '更新暫時失敗' }, { status: 503 });
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+      t.mock.method(globalThis, 'fetch', async (url: string) => {
+        if (url === '/api/session') return Response.json({ admin: false, director: false });
+        if (url === '/api/events') {
+          if (++catalogs === 2 && failure.startsWith('catalog')) {
+            await manual.promise;
+            return failure === 'catalog 404' ? new Response(null, { status: 404 }) : unavailable();
+          }
+          return Response.json({ events: [{ id: event.id, status: 'review' }] });
+        }
+        if (url.includes('/progress?')) {
+          if (++reads === 1) return progress(7, 1);
+          if (reads === 2) { await poll.promise; return progress(8, 2); }
+          if (reads > 3 || catalogs > 2) return progress(10, 4);
+          if (failure === 'standings 404') return progress(9, 3);
+          await manual.promise;
+          if (failure === 'network') throw new TypeError('無法連線');
+          if (failure === '401' || failure === '403') return Response.json({ error: '無權存取' }, { status: Number(failure) });
+          if (failure === 'progress 404') return Response.json({ error: '找不到賽事' }, { status: 404 });
+          return unavailable();
+        }
+        if (url.endsWith(publicTag(9, 3))) { await manual.promise; return new Response(null, { status: 404 }); }
+        if (url.endsWith(publicTag(8, 2))) return standings(8, 2);
+        if (url.endsWith(publicTag(10, 4))) return standings(10, 4);
+        return standings(7, 1);
+      });
+      await withRenderedView(async ({ render, button }) => {
+        history.replaceState(null, '', '?event=' + event.id);
+        Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+        t.mock.method(document, 'hasFocus', () => true);
+        await render(createElement(Scoreboard));
+        await act(async () => {
+          button('手動更新')!.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+          t.mock.timers.tick(500);
+          button('手動更新')!.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
+          button('手動更新')!.click();
+        });
+        await act(async () => t.mock.timers.tick(30000));
+        assert.equal(reads, 2);
+        await act(async () => button('自動更新')!.click());
+        assert.equal(catalogs, 2);
+        for (const gate of pollFirst ? [poll, manual] : [manual, poll]) await act(async () => gate.resolve());
+        const error = document.querySelector('[role=alert]')?.textContent ?? '';
+        assert.match(error, denied ? /找不到賽事|無權存取/ : /更新暫時失敗|無法連線/);
+        if (denied) assert.equal(document.querySelector('.ranking-table'), null);
+        else assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+        await act(async () => button('重新載入')!.click());
+        assert.equal(document.querySelector('[role=alert]'), null);
+        assert.match(document.querySelector('.table-footer')!.textContent!, /· v10/);
+      });
+    });
+  }
+}
+
+for (const ahead of [false, true]) {
+  test(`public v5 can update competition details and polling after a full v7 reload${ahead ? ' (no-store standings ahead of progress)' : ''}`, async t => {
+    const { event } = reviewedPairs();
+    event.boards[0].published = false;
+    const competition = (revision: number) => ({
+      id: event.id, revision, hasStages: true,
+      name: revision >= 3 ? '新賽名' : '舊賽名', venue: revision >= 3 ? '新場館' : '舊場館',
+    });
+    const full = audienceEvent({ ...event, competition: competition(1), venue: '舊場館 三樓', venueOverride: '三樓' });
+    const published = audienceEvent({ ...event, revision: 5, status: 'live', results: {} });
+    const gate = Promise.withResolvers<void>();
+    let delayOlder = false, competitionRevision = 1;
+    let resource!: ReturnType<typeof useEventResource>;
+    function View() {
+      resource = useEventResource(event.id, 'standings', noop);
+      return null;
+    }
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/progress?')) {
+        const tag = publicTag(5, competitionRevision);
+        // A delayed response has newer receipts but older competition details.
+        const delayed = delayOlder && competitionRevision === 1;
+        const progress = delayed
+          ? eventProgress({ ...event, results: Object.fromEntries(Object.entries(event.results).slice(0, 1)) })
+          : eventProgress(event);
+        const response = Response.json({ ...progress, snapshotTag: `"${tag}"`, autoRefreshDisabled: [2, 3].includes(competitionRevision) },
+          { headers: { ETag: `"${delayed ? 8 : 7}.${tag}"` } });
+        if (delayed) await gate.promise;
+        return response;
+      }
+      const old = url.endsWith(publicTag(5, 1));
+      const metadata = competition(old ? 1 : url.endsWith(publicTag(5, 4)) ? 4 : 3);
+      return Response.json({
+        ...published, competition: metadata, venue: metadata.venue,
+      }, { headers: {
+        'X-Valet-Public-Version': publicVersion,
+        'Cache-Control': url.endsWith(publicTag(5, 2)) ? 'no-store' : 'public, immutable',
+      } });
+    });
+    await withRenderedView(async ({ render }) => {
+      await render(createElement(View));
+      await act(async () => resource.refreshEvent());
+      assert.equal(resource.event?.revision, 5);
+      await act(async () => {
+        resource.setAutoRefresh(true);
+        resource.applyConflictSnapshot(full, false);
+      });
+      assert.equal(resource.event?.revision, 7);
+      assert.equal(resource.autoRefresh, true);
+      delayOlder = true;
+      let older!: Promise<void>;
+      await act(async () => { older = resource.refreshEvent(undefined, true); });
+      if (ahead) {
+        competitionRevision = 2;
+        await act(async () => resource.refreshEvent(undefined, true));
+        assert.equal(resource.event?.competition?.revision, 3);
+        assert.equal(resource.autoRefresh, true, 'a stale progress policy cannot speak for a newer competition');
+      }
+      competitionRevision = 3;
+      for (const step of ['manual refresh', 'late response', 'manual refresh again']) {
+        if (step === 'late response') await act(async () => { gate.resolve(); await older; });
+        else await act(async () => resource.refreshEvent(undefined, true));
+        assert.equal(resource.event?.competition?.name, '新賽名', step);
+        assert.equal(resource.event?.venue, '新場館 三樓', step);
+        assert.equal(resource.autoRefreshDisabled, true, step);
+        assert.equal(resource.autoRefresh, false, step);
+        assert.equal(resource.event?.revision, 7, step);
+        assert.equal(resource.event?.status, 'review', step);
+        assert.deepEqual(resource.event?.results, {}, 'unpublished scores must remain private');
+        assert.equal(resource.event?.collectionProgress?.received, step === 'manual refresh' ? 2 : 1, step);
+      }
+      competitionRevision = 4;
+      await act(async () => resource.refreshEvent(undefined, true));
+      assert.equal(resource.autoRefreshDisabled, false);
+      assert.equal(resource.autoRefresh, false, 'allowing polling again must not silently opt the viewer in');
+    });
+  });
+}
+
+test('a late audience poll cannot undo a conflict reload, but newer unpublished receipts still advance progress', async t => {
+  const { event, projection } = reviewedPairs();
+  const full = audienceEvent(event, projection);
+  const empty = eventProgress({ ...event, results: {} });
+  const gate = Promise.withResolvers<void>();
+  let published = 7, receipt = 7, waiting = false;
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop);
+    return null;
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const tag = publicTag(published, 1);
+    if (url.includes('/progress?')) {
+      const progress = receipt === 10 ? eventProgress({
+        ...event, results: Object.fromEntries(Object.entries(event.results).slice(0, 1)),
+      }) : empty;
+      return Response.json({ ...progress, snapshotTag: `"${tag}"`, autoRefreshDisabled: published === 8 },
+        { headers: { ETag: `"${receipt}.${tag}"` } });
+    }
+    const response = Response.json({ ...full, revision: published }, { headers: { 'X-Valet-Public-Version': publicVersion } });
+    if (published === 8 && !waiting) {
+      waiting = true;
+      await gate.promise;
+    }
+    return response;
+  });
+  await withRenderedView(async ({ render }) => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
+    await render(createElement(View));
+    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    published = receipt = 8;
+    await act(async () => { t.mock.timers.tick(30000); });
+    assert.ok(waiting);
+    assert.equal(resource.autoRefresh, true);
+    await act(async () => { resource.applyConflictSnapshot({ ...full, revision: 9 }, false); });
+    await act(async () => gate.resolve());
+    assert.equal(resource.event?.revision, 9);
+    assert.equal(resource.event?.collectionProgress?.received, 2);
+    assert.equal(resource.autoRefreshDisabled, false);
+    assert.equal(resource.autoRefresh, true);
+
+    // A stale public tag alone says nothing about the age of unpublished receipts.
+    for (const [version, received] of [[8, 2], [10, 1], [8, 1]]) {
+      receipt = version;
+      await act(async () => resource.refreshEvent());
+      assert.equal(resource.event?.revision, 9);
+      assert.equal(resource.event?.collectionProgress?.received, received);
+      assert.equal(resource.autoRefreshDisabled, false);
+      assert.equal(resource.autoRefresh, true);
+    }
+  });
+});
+
+for (const root of ['stored', 'implicit'] as const) {
+  test(`an immutable migrated snapshot retains its revision, progress and both caches (${root} root)`, async t => {
+    const { event } = reviewedPairs();
+    const competition = { id: event.id, revision: root === 'implicit' ? 50 : 2, name: event.name, venue: '', hasStages: true };
+    const snapshot = publicSnapshot({ ...event, status: 'finished', revision: 50, competition });
+    // migratePerTable allocates a separate publication number after the last table version.
+    const tag = publicTag(51, root === 'implicit' ? 51 : competition.revision);
+    const summary = { ...event, status: 'finished', competitionRevision: root === 'implicit' ? 50 : 2,
+      participants: 4, boards: 1, received: 2, expected: 2 };
+    let resource!: ReturnType<typeof useEventResource>;
+    function View() {
+      resource = useEventResource(event.id, 'standings', noop, summary);
+      return null;
+    }
+    let reads = 0;
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/progress?')) return Response.json(
+        { ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false },
+        { headers: { ETag: `"50.${tag}"` } },
+      );
+      reads++;
+      return Response.json(snapshot, { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
+    });
+    await withRenderedView(async ({ render }) => {
+      await render(createElement(View));
+      await act(async () => resource.refreshEvent());
+      await act(async () => resource.refreshEvent(undefined, true));
+      assert.equal(reads, 1);
+      assert.equal(resource.event?.revision, 50);
+      const cached = createFinishedEventCache(() => localStorage).read(event.id, JSON.stringify(summary));
+      assert.equal(cached?.revision, 50);
+      assert.equal(cached?.collectionProgress?.received, 2);
+      const updated = { ...competition, revision: competition.revision + 1, name: '更名後的賽事' };
+      await act(async () => { resource.applyConflictSnapshot({ ...snapshot, revision: 52, competition: updated }, true); });
+      await act(async () => resource.refreshEvent(undefined, true));
+      assert.equal(resource.event?.competition?.name, updated.name);
+      assert.equal(resource.autoRefreshDisabled, true);
+    });
+  });
+}
+
+test('a newer in-flight public refresh wins over a conflict, and stale responses cannot evict its finished cache', async t => {
+  const { event, projection } = reviewedPairs();
+  const full = audienceEvent(event, projection);
+  const summary = { ...event, participants: 4, boards: 1, received: 2, expected: 2, status: 'finished' };
+  const gate = Promise.withResolvers<void>();
+  let revision = 7, reads = 0;
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop, summary);
+    return null;
+  }
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const tag = publicTag(revision, 1);
+    if (url.includes('/progress?')) return Response.json({
+      ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: revision === 9,
+    });
+    reads++;
+    const response = Response.json({ ...full, revision, status: revision === 9 ? 'finished' : 'review' },
+      { headers: { 'X-Valet-Public-Version': publicVersion } });
+    if (revision === 9) await gate.promise;
+    return response;
+  });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(View));
+    const cache = createFinishedEventCache(() => localStorage);
+    const version = JSON.stringify(summary);
+    await act(async () => resource.refreshEvent());
+    revision = 9;
+    let ongoing!: Promise<void>;
+    await act(async () => { ongoing = resource.refreshEvent(undefined, true); });
+    assert.equal(reads, 2);
+    await act(async () => { resource.applyConflictSnapshot({ ...full, revision: 8 }, false); });
+    await act(async () => { gate.resolve(); await ongoing; });
+    assert.equal(resource.event?.revision, 9);
+    assert.equal(cache.read(event.id, version)?.revision, 9);
+    await act(async () => { resource.applyConflictSnapshot({ ...full, revision: 8 }, false); });
+    revision = 7;
+    await act(async () => resource.refreshEvent(undefined, true));
+    assert.equal(resource.event?.status, 'finished');
+    assert.equal(resource.autoRefreshDisabled, true);
+    assert.equal(cache.read(event.id, version)?.revision, 9);
+    revision = 9;
+    await act(async () => resource.refreshEvent(undefined, true));
+    assert.equal(reads, 3, 'the accepted immutable snapshot is still in memory');
+  });
+});
+
+test('an old competition version cannot reset the venue or refresh policy of a newer ranking', async t => {
+  const { event, projection } = reviewedPairs();
+  const full = audienceEvent(event, projection);
+  const competition = { id: event.id, revision: 2, name: '最新賽事', venue: '新場館', hasStages: true };
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop);
+    return null;
+  }
+  let revision = 8;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/progress?')) return Response.json({
+      ...eventProgress(event), snapshotTag: `"${publicTag(7, 1)}"`, autoRefreshDisabled: false,
+    });
+    // The stale URL returns a newer stage, potentially with newer competition
+    // metadata too. Its older progress response must not re-enable polling.
+    const root = revision === 10 ? competition : { ...competition, revision: 1, venue: '舊場館' };
+    return Response.json({
+      ...full, revision, competition: root, venueOverride: '二樓', venue: root.venue + ' 二樓',
+    }, { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'no-store' } });
+  });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(View));
+    await act(async () => resource.refreshEvent());
+    await act(async () => {
+      resource.applyConflictSnapshot({ ...full, revision: 8, competition, venue: competition.venue }, true);
+    });
+    for (revision of [8, 9, 10]) {
+      await act(async () => resource.refreshEvent());
+      assert.equal(resource.event?.revision, revision);
+      assert.equal(resource.event?.competition?.revision, 2);
+      assert.equal(resource.event?.venue, revision === 8 ? '新場館' : '新場館 二樓');
+      assert.equal(resource.autoRefreshDisabled, true);
+    }
+  });
+});
 
 test('standings search finds captains and players without showing the empty state', () => {
   const raw = fixture(),
@@ -401,13 +1578,12 @@ test('publication panel keeps director-only identity and deletion controls out o
         section,
         event: { ...event, canDirect, ...overrides },
         busy: false,
-        deleteName: '',
         eventId: event.id,
         onDeleted: async () => {},
         save: async () => true,
         setBusy: noop,
-        setDeleteName: noop,
         setError: noop,
+        writeFailed: async () => {},
       }),
     );
   assert.match(render(true), /儲存賽段資訊/);
@@ -498,7 +1674,7 @@ test('finish-review button submits a valid audited command without a score corre
   for (const board of raw.boards) Object.assign(board, { published: true, publishedContract: true, publishedVp: true });
   const state: StoredEvent = { event: raw, projection: project(raw), requests: [] };
   let updated = state;
-  const panel = RoundControlPanel({
+  const panel = createElement(RoundControlPanel, {
     event: { ...audienceEvent(raw, state.projection), canDirect: true },
     busy: false,
     save: async (payload) => {
@@ -511,15 +1687,16 @@ test('finish-review button submits a valid audited command without a score corre
       return true;
     },
   });
-  const button = findAction(panel, '完成覆核並結束賽段');
-  assert.equal(button.props.disabled, false);
-  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', { configurable: true, value: { confirm: () => true } });
-  try { await button.props.onClick(); }
-  finally {
-    if (oldWindow) Object.defineProperty(globalThis, 'window', oldWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-  }
+  await withRenderedView(async ({ render, button }) => {
+    await render(panel);
+    const finish = button('完成覆核並結束賽段')!;
+    assert.equal(finish.disabled, false);
+    await act(async () => finish.click());
+    assert.equal(updated.event.status, 'review');
+    assert.equal(document.querySelectorAll('dialog[open] tbody tr').length, raw.participants.length);
+    assert.match(document.querySelector('dialog[open]')!.textContent!, /累計 VP/);
+    await act(async () => button('確認定案')!.click());
+  });
   assert.equal(updated.event.status, 'finished');
   assert.deepEqual(updated.event.results, raw.results);
   assert.equal(updated.event.audit.at(-1)?.reason, '完成覆核並結束賽段');

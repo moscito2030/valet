@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { DomainError } from '../lib/domain-error';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type StoredEvent } from '../lib/model';
+import { exportMovement, exportPbn } from '../lib/imports';
+import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type PublicEvent, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { readyBoardGroups } from '../lib/board-publication-ready';
@@ -313,6 +314,7 @@ async function withReviewAdmin(
     render: (mounted: boolean) => Promise<void>;
     poll: () => Promise<void>;
     writes: Record<string, unknown>[];
+    standingsReloads: PublicEvent[];
   }) => Promise<void>,
   fixedStageRevision?: number,
   intercept?: (target: URL, response: Response, signal?: AbortSignal | null) => Promise<Response>,
@@ -330,6 +332,7 @@ async function withReviewAdmin(
     value(this: HTMLDialogElement) { this.open = true; },
   });
   const writes: Record<string, unknown>[] = [];
+  const standingsReloads: PublicEvent[] = [];
   const eventId = s.state.event.id;
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     const target = new URL(url, window.location.origin);
@@ -349,8 +352,10 @@ async function withReviewAdmin(
       try {
         s.apply(payload);
       } catch (error) {
+        if (error instanceof ReviewPublicationRequired)
+          return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
         if (!(error instanceof DomainError)) throw error;
-        return Response.json({ error: error.message }, { status: error.status });
+        return Response.json({ error: error.message, code: error.code }, { status: error.status });
       }
       return Response.json({ revision: s.state.event.revision });
     }
@@ -358,17 +363,15 @@ async function withReviewAdmin(
       assert.equal(url, `/api/admin/club/${eventId}`);
       const { action, ...payload } = JSON.parse(String(options.body));
       try {
-        if (action === 'input-table') {
-          writes.push({ ...payload, action });
-          s.apply({ ...payload, action: 'club-config', enabled: true });
-          return Response.json({ ok: true });
-        }
-        s.apply({ ...payload, action: `club-${action}` });
+        s.apply(action === 'input-table'
+          ? { ...payload, action: 'club-config', enabled: true }
+          : { ...payload, action: `club-${action}` });
       } catch (error) {
-        if (error instanceof DomainError && !(error instanceof ReviewPublicationRequired))
-          return Response.json({ error: error.message }, { status: error.status });
-        if (!(error instanceof ReviewPublicationRequired)) throw error;
-        return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
+        if (error instanceof ReviewPublicationRequired)
+          return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
+        if (!(error instanceof DomainError)) throw error;
+        writes.push({ ...payload, action });
+        return Response.json({ error: error.message, code: error.code }, { status: error.status });
       }
       writes.push({ ...payload, action });
       return Response.json({ ok: true });
@@ -384,7 +387,10 @@ async function withReviewAdmin(
   const root = createRoot(container);
   const render = async (mounted: boolean) => {
     await act(async () => {
-      root.render(mounted ? createElement(AdminPanel, { eventId, onSaved() {}, async onDeleted() {} }) : null);
+      root.render(mounted ? createElement(AdminPanel, {
+        eventId, onSaved() {}, async onDeleted() {},
+        onSnapshot(snapshot, _disabled, source) { if (source === 'conflict') standingsReloads.push(snapshot); },
+      }) : null);
     });
   };
   const button = (label: string, scope: ParentNode = container) => [...scope.querySelectorAll('button')]
@@ -403,6 +409,7 @@ async function withReviewAdmin(
       render,
       poll: async () => { await act(async () => { t.mock.timers.tick(10000); }); },
       writes,
+      standingsReloads,
     });
   } finally {
     await act(async () => { root.unmount(); });
@@ -414,7 +421,7 @@ async function withReviewAdmin(
   }
 }
 
-test('the director can settle the current round using the last tablet confirmations from status polling', async (t) => {
+test('last tablet confirmations reveal recovery but settlement requires the refreshed full screen', async (t) => {
   const s = setup();
   s.start(1);
   for (const board of s.state.event.boards) board.deal = { N: [], E: [], S: [], W: [] };
@@ -433,11 +440,18 @@ test('the director can settle the current round using the last tablet confirmati
     assert.match(recovery?.closest('.alert')?.textContent ?? '', /第 1 圈全桌已確認，尚未結算/);
     assert.match(container.querySelector('.admin-version')?.textContent ?? '', new RegExp(`版本 ${before}$`));
 
+    const confirmed = s.state.event.revision;
     await click('補結算');
-    assert.equal(writes.length, 1);
-    assert.deepEqual(writes[0], {
+    assert.deepEqual(writes.map(w => w.revision), [before]);
+    assert.deepEqual(s.state.event.club?.finalized, []);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + confirmed);
+
+    await click('補結算');
+    assert.equal(writes.length, 2);
+    assert.deepEqual(writes[1], {
       action: 'finalize', round: 1, force: false, advance: false,
-      reason: '補結算已確認圈次', revision: s.state.event.revision - 1,
+      reason: '補結算已確認圈次', revision: confirmed,
       reviewPublication: 'prompt',
     });
     assert.equal(s.state.event.currentRound, 1);
@@ -1266,4 +1280,541 @@ test('audience refresh setting validates bounds and reaches public event data', 
   for (const value of [0, 14, 121, 15.5]) {
     assert.equal(mutationSchema.safeParse({action: 'settings', status: 'live', revision: 1, requestId: randomUUID(), reason: '刷新間隔測試', audienceRefreshSeconds: value}).success, false);
   }
+});
+
+const reloadedProgress = /賽事已有新進度，已重新載入最新資料，請確認後再操作/;
+
+async function editField(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const win = field.ownerDocument.defaultView!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value);
+    field.dispatchEvent(new win.Event('input', { bubbles: true }));
+  });
+}
+
+for (const action of ['complete-table', 'ruling'] as const) {
+  for (const publish of [true, false]) {
+    test(`last ${action} cannot ${publish ? 'publish' : 'skip publication'} with a penalty revision from a partial poll`, async t => {
+      const s = beforeFinalSettlement();
+      if (action === 'complete-table') {
+        const a = s.state.event.assignments.find(a => a.round === 3)!;
+        s.apply({ action: 'club-complete-table', assignmentId: a.id, round: 3 });
+      } else {
+        s.apply({ action: 'club-config', enabled: false });
+        const rows = s.state.event.assignments.filter(a => a.round === 3)
+          .flatMap(a => a.boards.map(board => ({ assignmentId: a.id, board, level: 1,
+            strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' })));
+        s.apply({ action: 'results', results: rows.slice(1) });
+      }
+      const displayed = s.state.event.revision;
+      let reads = 0;
+      await withReviewAdmin(t, s, true, async ({ container, click, poll, button, writes, standingsReloads }) => {
+        t.mock.method(window, 'confirm', () => true);
+        if (action === 'complete-table') {
+          await click('圈次與裝置收分');
+          await click('待處理 1');
+        } else {
+          await click('裁判更正成績');
+          const round = container.querySelector('select')!;
+          await act(async () => {
+            round.value = '3';
+            round.dispatchEvent(new window.Event('change', { bubbles: true }));
+          });
+        }
+        const beforePoll = reads;
+        s.apply({ action: 'penalty', participantId: 'p1', amount: 5 });
+        await poll();
+        const latest = structuredClone(s.state);
+        await click(action === 'complete-table' ? '取消本桌未登分牌局並確認成績' : '取消此副');
+        assert.ok(button('公開並進入覆核'));
+        assert.equal(reads, beforePoll);
+        assert.equal(s.state.event.status, 'live');
+        await click(publish ? '公開並進入覆核' : '暫不公開');
+        const decision = writes.at(-1)!;
+        assert.equal(decision.action, action);
+        assert.deepEqual(decision.reviewPublication, { publishGroups: publish ? [1, 3, 5] : [] });
+        assert.equal(decision.revision, displayed);
+        assert.deepEqual(s.state, latest);
+        assert.equal(reads, beforePoll + 1);
+        assert.equal(standingsReloads[0].revision, latest.event.revision);
+        assert.match(container.textContent!, reloadedProgress);
+        assert.equal(button('公開並進入覆核'), undefined);
+      }, displayed, async (target, response) => {
+        if (target.pathname.includes('/admin/events/')) reads++;
+        return response;
+      });
+    });
+  }
+}
+
+test('background reload invalidates CSV preview, clear and stage deletion, while keeping CSV text for a new preview', async t => {
+  const s = setup();
+  s.start(1);
+  const [a] = s.state.event.assignments;
+  const csv = (tricks: number) => `assignmentId,board,level,strain,doubled,declarer,tricks,lead\n${a.id},1,1,NT,1,N,${tricks},`;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, button, writes }) => {
+    await click('賽程與牌局管理');
+    const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="assignmentId,board"]')!;
+    const deletion = () => button('永久刪除賽段')!.closest('form')!.querySelector('input')!;
+    const clear = () => container.querySelector<HTMLInputElement>('.clear-results-control input')!;
+    await editField(text(), csv(7));
+    await click('驗證並預覽');
+    await editField(deletion(), s.state.event.name);
+    await editField(clear(), s.state.event.name);
+    const labels = ['確認匯入', '永久刪除賽段', '確認清除所有成績'];
+    for (const label of labels) assert.equal(button(label)?.disabled, false, label);
+    s.apply({ action: 'results-import', csv: csv(10) });
+    await poll();
+    for (const label of labels) {
+      assert.equal(button(label)?.disabled, true, label);
+      await click(label);
+    }
+    assert.equal(text().value, csv(7));
+    assert.equal(container.querySelector('pre.import-preview'), null);
+    assert.equal(deletion().value, '');
+    assert.equal(clear().value, '');
+    assert.equal(s.state.event.results[a.id + ':1'].tricks, 10);
+    assert.equal(writes.length, 0);
+    const revision = s.state.event.revision;
+    await click('驗證並預覽');
+    await click('確認匯入');
+    assert.deepEqual(writes.map(w => w.revision), [revision]);
+    assert.equal(s.state.event.results[a.id + ':1'].tricks, 7);
+  });
+});
+
+test('a late full reload also invalidates a round-time preview made while switching tabs', async t => {
+  const s = setup();
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  await withReviewAdmin(t, s, true, async ({ container, click, button, writes }) => {
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await click('賽程與牌局管理');
+    const type = container.querySelector('input[accept=".csv"]')!.closest('section')!.querySelector('select')!;
+    await act(async () => {
+      type.value = 'round-times';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await editField(container.querySelector('textarea[placeholder^="round,startAt"]')!, 'round,startAt,endAt\n1,10:00,11:00');
+    await click('驗證並預覽');
+    assert.equal(button('確認匯入')?.disabled, false);
+    await act(async () => { gate.resolve(); });
+    assert.equal(button('確認匯入')?.disabled, true);
+    assert.deepEqual(writes, []);
+  }, undefined, async (target, response) => {
+    if (target.pathname.includes('/admin/events/') && ++reads === 2) await gate.promise;
+    return response;
+  });
+});
+
+test('refreshing the stage invalidates both a PBN preview and its nonstandard dealer acknowledgement', async t => {
+  const s = setup();
+  await withReviewAdmin(t, s, true, async ({ container, click, button, poll, writes }) => {
+    await click('賽程與牌局管理');
+    const type = container.querySelector('input[accept=".csv"]')!.closest('section')!.querySelector('select')!;
+    await act(async () => {
+      type.value = 'pbn';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    const pbn = exportPbn(s.state.event).replace('[Dealer "N"]', '[Dealer "E"]');
+    const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="[Board"]')!;
+    const confirmation = () => container.querySelector<HTMLInputElement>('.import-preview input[type=checkbox]');
+    await editField(text(), pbn);
+    await click('驗證並預覽');
+    await act(async () => confirmation()!.click());
+    assert.equal(button('確認匯入')?.disabled, false);
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await poll();
+    assert.equal(text().value, pbn);
+    assert.equal(confirmation(), null);
+    assert.equal(button('確認匯入')?.disabled, true);
+    await click('驗證並預覽');
+    assert.equal(confirmation()?.checked, false);
+    assert.equal(button('確認匯入')?.disabled, true);
+    assert.equal(writes.length, 0);
+  });
+});
+
+test('a background update cancels a standalone publication even when the board groups are unchanged', async t => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  await withReviewAdmin(t, s, true, async ({ dialog, click, poll, writes }) => {
+    assert.match(dialog()!.textContent!, /公開全部成績與牌型/);
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await poll();
+    assert.equal(dialog(), null);
+    assert.equal(writes.length, 0);
+    const current = s.state.event.revision;
+    await click('圈次與裝置收分');
+    await click('公開全部成績與牌型');
+    await click('公開全部成績與牌型', dialog()!);
+    assert.deepEqual(writes.map(w => w.revision), [current]);
+  });
+});
+
+test('a refreshed last round requires a new acknowledgement and cancels a pending review choice', async t => {
+  const s = beforeFinalSettlement();
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, button, writes }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    const checkbox = () => container.querySelector<HTMLInputElement>('.club-review-acknowledgment input')!;
+    const confirm = () => button('確認結算並進入覆核')!;
+    await act(async () => checkbox().click());
+    assert.equal(confirm().disabled, false);
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await poll();
+    assert.equal(checkbox().checked, false);
+    assert.equal(confirm().disabled, true);
+    await act(async () => checkbox().click());
+    await click('確認結算並進入覆核');
+    assert.ok(button('公開並進入覆核'));
+    s.apply({ action: 'penalty', participantId: 'p2', amount: 1 });
+    await poll();
+    assert.equal(button('公開並進入覆核'), undefined);
+    assert.equal(checkbox().checked, false);
+    assert.equal(checkbox().disabled, false);
+    assert.equal(s.state.event.status, 'live');
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('a delayed tab refresh closes next-round publication before the stage can advance', async t => {
+  const s = setup();
+  s.start(1);
+  s.complete(1);
+  const gate = Promise.withResolvers<void>();
+  let reads = 0;
+  await withReviewAdmin(t, s, true, async ({ click, dialog, writes }) => {
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    await click('圈次與裝置收分');
+    await click('開始第 2 圈');
+    assert.match(dialog()!.textContent!, /公開並進入下一圈/);
+    await act(async () => { gate.resolve(); });
+    assert.equal(dialog(), null);
+    assert.deepEqual(writes, []);
+    assert.equal(s.state.event.currentRound, 1);
+  }, undefined, async (target, response) => {
+    if (target.pathname.includes('/admin/events/') && ++reads === 2) await gate.promise;
+    return response;
+  });
+});
+
+test('forced settlement keeps the version from opening the checklist through a full refresh', async t => {
+  const s = setup();
+  s.start(1);
+  const displayed = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ click, poll, container, dialog, writes }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    const latest = structuredClone(s.state);
+    await poll();
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    await click('結算並開始第 2 圈');
+    assert.deepEqual(writes.map(w => w.revision), [displayed]);
+    assert.deepEqual(s.state, latest);
+    assert.equal(dialog(), null);
+    assert.match(container.textContent!, reloadedProgress);
+  });
+});
+
+test('a single-room correction poll cannot authorize an adjustment of the unobserved other room', async t => {
+  const s = setup('table', 'teams');
+  s.start(1);
+  const displayed = s.state.event.revision;
+  const [first, other] = s.state.event.assignments;
+  assert.equal(other.matchId, first.matchId);
+  await withReviewAdmin(t, s, true, async ({ click, poll, container, writes }) => {
+    await click('裁判更正成績');
+    const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
+    reason().value = '調整兩室成績';
+    s.apply({ action: 'results', results: [{
+      assignmentId: other.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9, lead: '',
+    }] });
+    await poll();
+    assert.equal(reason().value, '調整兩室成績');
+    const latest = structuredClone(s.state);
+    await click('儲存調整分');
+    assert.deepEqual(writes.map(w => w.revision), [displayed]);
+    assert.deepEqual(s.state, latest);
+    assert.equal(reason().value, '');
+    assert.match(container.textContent!, reloadedProgress);
+  }, displayed);
+});
+
+test('reassigning the same table ID clears correction and adjustment drafts for the previous teams', async t => {
+  const s = setup('table', 'teams');
+  s.start(1);
+  await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
+    await click('裁判更正成績');
+    const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
+    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
+    await editField(lead(), 'SA');
+    reason().value = '原對戰調整分';
+    const { event } = s.state;
+    const csv = exportMovement({ ...event, assignments: event.assignments.filter(a => a.round === 1)
+      .map(a => ({ ...a, table: a.table === 1 ? 2 : 1 })) });
+    s.apply({ action: 'movement', csv });
+    await poll();
+    assert.equal(lead().value, '');
+    assert.equal(reason().value, '');
+    assert.deepEqual(writes, []);
+  });
+});
+
+for (const change of ['pair name', 'scoring method', 'team roster', 'other room lineup', 'unrelated pair'] as const) {
+  test(`a late full read reconciles correction and adjustment drafts after changing the ${change}`, async t => {
+    const teams = change === 'team roster' || change === 'other room lineup';
+    const s = teams ? setup('table', 'teams') : setup();
+    s.start(1);
+    const [selected, other] = s.state.event.assignments;
+    if (change === 'other room lineup')
+      s.apply({ action: 'team-roster', participantId: other.ns, players: ['賽員甲'], captain: '' });
+    const gate = Promise.withResolvers<void>();
+    let reads = 0;
+    // Simulate a tab read arriving after typing. Hold the status poll until
+    // then, so a loading placeholder cannot accidentally reset the form.
+    await withReviewAdmin(t, s, true, async ({ container, click, writes }) => {
+      if (change === 'scoring method') s.apply({ action: 'settings', status: 'live', pairMethod: 'butler' });
+      else if (change === 'team roster')
+        s.apply({ action: 'team-roster', participantId: selected.ew, players: ['賽員乙'], captain: '' });
+      else if (change === 'other room lineup')
+        s.apply({ action: 'table-lineup', assignmentId: other.id, playerNames: { N: '賽員甲', S: '', E: '', W: '' } });
+      else s.apply({ action: 'pair-name', participantId: change === 'pair name' ? selected.ns : other.ns, name: '更正姓名' });
+      await click('裁判更正成績');
+      const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
+      const grade = () => container.querySelector<HTMLSelectElement>('select[name=ns]')!;
+      const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
+      await editField(lead(), 'SA');
+      reason().value = '調整分原草稿';
+      grade().value = 'A+';
+      await act(async () => gate.resolve());
+      const unrelated = change === 'unrelated pair';
+      assert.equal(reason().value, unrelated ? '調整分原草稿' : '');
+      assert.equal(grade().value, unrelated ? 'A+' : 'A');
+      assert.equal(lead().value, unrelated || change === 'other room lineup' ? 'SA' : '');
+      assert.deepEqual(writes, []);
+    }, undefined, async (target, response) => {
+      if (target.pathname.endsWith('/status') || ++reads === 2) await gate.promise;
+      return response;
+    });
+  });
+}
+
+test('replacing the deal under the same board number cancels a pending adjustment draft', async t => {
+  const s = setup('table', 'teams');
+  await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
+    await click('裁判更正成績');
+    const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
+    reason().value = '原牌型調整分';
+    const boards = s.state.event.boards.map(b => ({ ...b, deal: makeBoard(b.number + 16).deal }));
+    s.apply({ action: 'pbn', pbn: exportPbn({ boards }) });
+    await poll();
+    assert.equal(reason().value, '');
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('background reload discards an unfinished replacement of an updated penalty', async t => {
+  const s = setup();
+  await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
+    await click('判罰調整');
+    const form = () => container.querySelector('form')!;
+    const amount = () => form().querySelector<HTMLInputElement>('input[name=amount]')!;
+    const reason = () => form().querySelector<HTMLInputElement>('input[name=reason]')!;
+    amount().value = '1';
+    reason().value = '先前扣分';
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 4 });
+    await poll();
+    assert.match(form().textContent!, /目前扣分 4/);
+    assert.equal(amount().value, '0');
+    assert.equal(reason().value, '');
+    assert.deepEqual(writes, []);
+  });
+});
+
+test('clear uses the full screen revision, reloads on 409 and resets destructive confirmation', async t => {
+  const s = setup();
+  s.start(1);
+  const displayed = s.state.event.revision;
+  let reads = 0;
+  await withReviewAdmin(t, s, true, async ({ container, click, writes, standingsReloads }) => {
+    await click('賽程與牌局管理');
+    const controls = () => container.querySelector('.clear-results-control')!;
+    const input = controls().querySelector('input')!;
+    const win = container.ownerDocument.defaultView!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(input, s.state.event.name);
+      input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    });
+    const [a] = s.state.event.assignments;
+    s.apply({ action: 'results', results: [{
+      assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: '',
+    }] });
+    const latest = structuredClone(s.state);
+    const count = reads;
+    await click('確認清除所有成績', controls());
+    assert.equal(reads, count + 1);
+    assert.deepEqual(writes.map(w => [w.action, w.revision]), [['clear-results', displayed]]);
+    assert.deepEqual(s.state, latest);
+    const [ranking] = standingsReloads;
+    assert.equal(ranking.revision, latest.event.revision);
+    assert.equal(ranking.enteredBoards?.[a.id], 1);
+    assert.deepEqual(ranking.results, {});
+    assert.ok(ranking.boards.every(board => !('deal' in board)));
+    assert.ok(!('club' in ranking) && !('audit' in ranking));
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.match(controls().textContent!, /全部 1 筆成績/);
+    assert.equal(controls().querySelector('input')!.value, '');
+    assert.equal(controls().querySelector<HTMLButtonElement>('button[type=submit]')!.disabled, true);
+  }, displayed, async (target, response) => {
+    if (target.pathname.includes('/admin/events/')) reads++;
+    return response;
+  });
+});
+
+test('a tab refresh shows the new leader before finishing and a background reload cancels the reviewed ranking', async t => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  assert.equal(s.state.projection.standings[0].name, '甲乙');
+  let reads = 0;
+  await withReviewAdmin(t, s, true, async ({ click, dialog, poll, writes, button }) => {
+    t.mock.method(window, 'confirm', () => true);
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    await click('圈次與裝置收分');
+    const count = reads;
+    await click('完成覆核並結束賽段');
+    assert.equal(writes.length, 0);
+    assert.equal(reads, count);
+    const leader = () => dialog()?.querySelector('tbody tr')?.textContent;
+    assert.match(leader()!, /丙丁/);
+    assert.equal(dialog()!.querySelectorAll('tbody tr').length, 4);
+    s.apply({ action: 'penalty', participantId: 'p2', amount: 4 });
+    await poll();
+    assert.equal(button('確認定案'), undefined);
+    assert.equal(writes.length, 0);
+    await click('判罰調整');
+    await click('圈次與裝置收分');
+    await click('完成覆核並結束賽段');
+    assert.match(leader()!, /戊己/);
+    const reviewed = s.state.event.revision;
+    await click('確認定案');
+    assert.deepEqual(writes.map(w => w.revision), [reviewed]);
+    assert.equal(s.state.event.status, 'finished');
+  }, undefined, async (target, response) => {
+    if (target.pathname.includes('/admin/events/')) reads++;
+    return response;
+  });
+});
+
+test('finish cannot adopt a newer compact poll, reloads the changed ranking and never resubmits', async t => {
+  const s = beforeFinalSettlement();
+  s.complete(3);
+  s.apply({ action: 'review-publication', publishGroups: [1, 3, 5] });
+  const displayed = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, writes, standingsReloads }) => {
+    t.mock.method(container.ownerDocument.defaultView!, 'confirm', () => true);
+    await click('圈次與裝置收分');
+    await click('完成覆核並結束賽段');
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    await poll();
+    const latest = structuredClone(s.state);
+    await click('確認定案');
+    assert.deepEqual(writes.map(w => [w.status, w.revision]), [['finished', displayed]]);
+    assert.equal(standingsReloads.length, 1);
+    assert.deepEqual(s.state, latest);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    await click('完成覆核並結束賽段');
+    await click('確認定案');
+    assert.equal(s.state.event.status, 'finished');
+    assert.equal(writes.length, 2);
+    assert.equal(standingsReloads.length, 1);
+  }, displayed);
+});
+
+test('settlement recovery cannot adopt a penalty preceding the last tablet confirmations', async t => {
+  const s = setup();
+  s.start(1);
+  const displayed = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, writes }) => {
+    await click('圈次與裝置收分');
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.complete(1);
+    // Simulate the last tablet confirmation landing without automatic settlement.
+    s.state.event.club!.finalized = [];
+    s.state.event.roundPhase = 'playing';
+    await poll();
+    const latest = structuredClone(s.state);
+    assert.equal(latest.event.revision, displayed + 3);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + displayed);
+    await click('補結算');
+    assert.deepEqual(writes.map(w => [w.action, w.revision]), [['finalize', displayed]]);
+    assert.deepEqual(s.state, latest);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+  }, displayed);
+});
+
+test('settlement recovery cannot adopt a later penalty from a compact poll', async t => {
+  const s = setup();
+  s.start(1);
+  const displayed = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, standingsReloads }) => {
+    await click('圈次與裝置收分');
+    s.complete(1);
+    s.state.event.club!.finalized = [];
+    s.state.event.roundPhase = 'playing';
+    await poll();
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await poll();
+    const latest = structuredClone(s.state);
+    await click('補結算');
+    assert.deepEqual(s.state, latest);
+    assert.equal(standingsReloads.length, 1);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+  }, displayed);
+});
+
+test('forced settlement does not authorize cancellation from a partial poll and dismisses stale confirmation', async t => {
+  const s = setup();
+  s.start(1);
+  const displayed = s.state.event.revision;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, dialog }) => {
+    await click('圈次與裝置收分');
+    await click('提前結束本圈');
+    assert.match(dialog()!.textContent!, /1, 2/);
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 4 });
+    await poll();
+    const latest = structuredClone(s.state);
+    await click('結算並開始第 2 圈');
+    assert.deepEqual(s.state, latest);
+    assert.equal(dialog(), null);
+    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+  }, displayed);
+});
+
+test('a failed conflict reload reports the failure and allows manual retry', async t => {
+  const s = setup();
+  s.start(1);
+  let fail = false;
+  await withReviewAdmin(t, s, true, async ({ container, click, writes, standingsReloads }) => {
+    await click('圈次與裝置收分');
+    s.apply({ action: 'penalty', participantId: 'p1', amount: 5 });
+    fail = true;
+    await click('暫停收分');
+    const alert = container.querySelector('[role=alert]')!;
+    assert.match(alert.textContent!, /賽事已有新進度，重新載入失敗/);
+    assert.doesNotMatch(alert.textContent!, /已重新載入最新資料/);
+    assert.equal(standingsReloads.length, 0);
+    fail = false;
+    await click('重新載入', alert);
+    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + s.state.event.revision);
+    assert.equal(standingsReloads[0].revision, s.state.event.revision);
+    assert.equal(writes.length, 1);
+  }, undefined, async (target, response) => fail && target.pathname.includes('/admin/events/')
+    ? Response.json({ error: '暫時失敗' }, { status: 503 }) : response);
 });

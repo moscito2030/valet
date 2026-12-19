@@ -28,14 +28,16 @@ export function ClearResults({
           onSubmit={async (e) => {
             e.preventDefault();
             if (confirmation !== name || busy) return;
-            if (
-              await save({
-                action: 'clear-results',
-                confirmName: confirmation,
-                reason: '裁判清除所有成績',
-              })
-            )
+            const popover = e.currentTarget.closest<HTMLElement>('[popover]');
+            const saved = await save({
+              action: 'clear-results',
+              confirmName: confirmation,
+              reason: '裁判清除所有成績',
+            });
+            if (saved !== undefined) {
               setConfirmation('');
+              if (popover?.isConnected) popover.hidePopover?.();
+            }
           }}
         >
           <label className="field">

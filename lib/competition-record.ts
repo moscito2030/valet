@@ -7,8 +7,14 @@ export const competitionSchema = z.object({
   name: z.string().trim().min(2).max(80),
   venue: z.string().trim().max(80).default(''),
 }).strict();
+const stageVersionSchema = z.object({
+  id: z.string().min(1).max(100), revision: z.number().int().positive(),
+}).strict();
+export const stageVersionsSchema = z.array(stageVersionSchema).max(32);
+export type StageVersion = z.infer<typeof stageVersionSchema>;
 export const competitionUpdateSchema = competitionSchema.extend({
   archived: z.boolean().optional(),
+  stages: stageVersionsSchema.optional(),
   disableAutoRefresh: z.boolean().optional(),
   revision: z.number().int().positive(), requestId: z.string().uuid(),
 }).strict();
@@ -18,6 +24,12 @@ export const isStage = (d: StoredDocument): d is StoredEvent => 'event' in d;
 export const competitionKey = (id: string) => `competition:${id}`;
 export const documentKey = (d: StoredDocument) => isStage(d) ? d.event.id : competitionKey(d.competition.id);
 export const stageCompetitionId = (e: { id: string; parentEventId?: string }) => e.parentEventId ?? e.id;
+
+export function assertStageVersions(stages: StoredEvent[], expected: StageVersion[] | undefined) {
+  if (!expected || stages.length !== expected.length || new Set(expected.map(s => s.id)).size !== expected.length ||
+      stages.some(({ event }) => !expected.some(s => s.id === event.id && s.revision === event.revision)))
+    throw new DomainError('賽事或賽段已更新，請重新載入清單後再確認。', 409, 'stage-revision');
+}
 
 // Fence concurrent legacy-stage writes when its metadata is first extracted.
 // Results, IDs and credentials stay byte-for-byte unchanged.

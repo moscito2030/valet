@@ -6,6 +6,7 @@ import type { z } from 'zod';
 import { deletionTargets, type CompetitionDeletion } from '../competition-deletion';
 import {
   advanceCompetition,
+  assertStageVersions,
   competitionKey,
   competitionUpdateSchema,
   findCompetition,
@@ -13,6 +14,7 @@ import {
   saveCompetitionRecord,
   stageCompetitionId,
   updateCompetition,
+  type StageVersion,
   type StoredCompetition,
   type StoredDocument,
 } from '../competition-record';
@@ -23,8 +25,7 @@ import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
-import { applyMutation } from '../mutations/apply';
-import { canonical, checkClubTableVersion, seedResultWrites } from './cell-write';
+import { applyVersionedMutation, canonical, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
 import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
@@ -44,6 +45,7 @@ import {
   queueDeleteCompetition,
   queueDeleteStage,
   queueStage,
+  queueStageChecks,
   type LoadedStage,
 } from './rows';
 
@@ -207,11 +209,12 @@ export function createNormalizedRepository(query: Sql) {
   async function deleteCompetitions(input: CompetitionDeletion) {
     const families = await Promise.all(input.competitions.map(c => family(sql(), c.id)));
     const targets = deletionTargets(families.flatMap(f => documentsOf(f.stages, f.competitions)), input);
+    const legacyRoots = new Set(input.competitions.filter((_, i) => !families[i].competitions.length).map(c => c.id));
     const conflict = await writeOnce(sql(), (cap) => {
       for (const target of targets) {
         if (target.id.startsWith('competition:'))
           queueDeleteCompetition(cap, target.id.slice(competitionKey('').length), target.revision);
-        else queueDeleteStage(cap, target.id, target.revision);
+        else queueDeleteStage(cap, target.id, target.revision, legacyRoots.has(target.id));
       }
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
@@ -244,13 +247,15 @@ export function createNormalizedRepository(query: Sql) {
     }
     for (let attempt = 0; attempt < 6; attempt++) {
       const loaded = await loadStage(sql(), id);
+      if (!loaded && attempt > 0) throw new DomainError('賽段已變更，請重新載入。', 409, 'stage-revision');
       if (!loaded) throw new DomainError('找不到賽事', 404);
       const stored = materializeStoredPublication(loaded.stored);
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
-      checkClubTableVersion(command, loaded.stageVersion, loaded.assignmentVersions);
       const cap = captureSql();
-      const next = applyMutation(stored, { ...command, revision: stored.event.revision }, true, command.revision);
+      const next = applyVersionedMutation(stored, command, true, {
+        stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions,
+      });
       try {
         const raw = loaded.stored.event;
         const persisted = { ...next.event, results: { ...next.event.results } };
@@ -264,7 +269,7 @@ export function createNormalizedRepository(query: Sql) {
         for (const [key, old] of Object.entries(raw.results))
           if (old.status === 'average' && canonical({ ...old, status: 'cancelled' }) === canonical(persisted.results[key]))
             persisted.results[key] = old;
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command);
+        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
@@ -304,13 +309,17 @@ export function createNormalizedRepository(query: Sql) {
       const previous = findCompetition(data, id);
       const next = updateCompetition(previous, input, true);
       if (next === previous) return next;
-      const conflict = await writeOnce(sql(), (cap) =>
+      const stages = input.archived === undefined ? undefined : input.stages;
+      if (input.archived !== undefined)
+        assertStageVersions(data.filter(isStage).filter(s => stageCompetitionId(s.event) === id), stages);
+      const conflict = await writeOnce(sql(), (cap) => {
+        if (stages) queueStageChecks(cap, stages);
         queueSaved(cap, current.stages, saveCompetitionRecord(data, next), {
           id,
           revision: previous.competition.revision,
           existed: current.competitions.some((item) => item.competition.id === id),
-        }),
-      );
+        });
+      });
       if (!conflict) return next;
     }
     throw new DomainError('賽事已更新，請重新載入', 409);
@@ -334,7 +343,7 @@ export function createNormalizedRepository(query: Sql) {
         ORDER BY a.ordinal LIMIT 1
       ) seat ON true`;
   }
-  async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
+  async function insertStage(parentId: string, stage: BridgeEvent, revision: number, source?: StageVersion) {
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = storedWithProjection(child, []);
@@ -347,19 +356,16 @@ export function createNormalizedRepository(query: Sql) {
       const next = advanceCompetition(previous, revision, '新增賽段');
       const conflict = await writeOnce(sql(), (cap) => {
         const existing = current.competitions.length > 0;
-        if (!existing) {
-          // Legacy competition metadata shares the root stage data version.
-          cap`WITH root AS (
-            SELECT id FROM bridge_stages WHERE id = ${parentId} AND greatest(revision,
-              (SELECT max(version) FROM bridge_assignments WHERE event_id = ${parentId}),
-              (SELECT max(version) FROM bridge_penalties WHERE event_id = ${parentId})) = ${revision} FOR UPDATE
-          ) SELECT 1 / (SELECT count(*)::int FROM root)`;
-        }
+        // Legacy competition metadata shares the root stage data version.
+        const checks = source ? [source] : [];
+        if (!existing) checks.push({ id: parentId, revision });
+        queueStageChecks(cap, checks);
         queueCompetition(cap, next, existing ? revision : null);
         queueStage(cap, stored, seedResultWrites(child));
         if (!existing) queueCompetitionOrganizer(cap, parentId);
       });
       if (!conflict) return (await loadStage(sql(), child.id))!.stored;
+      if (source) throw new DomainError('來源賽段或目標賽事已更新，請重新載入後再貼上。', 409);
     }
     throw new DomainError('賽事或賽段已更新，或已達 32 個賽段上限，請重新載入', 409);
   }
@@ -422,7 +428,9 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     }
   }
   const root = row.competition as CompetitionInfo ?? { ...snapshot, hasStages: true };
-  const competition = competitionInfo({ ...root, revision: Number(row.revision ?? row.public_version) },
+  // Before a competition record is extracted the root stage provides its
+  // metadata. A migration can assign a separate, newer publication number.
+  const competition = competitionInfo({ ...root, revision: Number(row.revision ?? snapshot.revision) },
     row.organizer as string | undefined);
   const headers: HeadersInit = urlTag === undefined
     ? { ETag: `"${tag}"`, 'Cache-Control': 'private, no-cache' }

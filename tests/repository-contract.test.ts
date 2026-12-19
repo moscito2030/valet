@@ -280,7 +280,8 @@ for (const kind of ['local', 'normalized'] as const)
         await repo.insertStage(root.competition.id,e,root.competition.revision);
         const before = await repo.getEvent(e.id);
         let c = (await repo.getCompetition(root.competition.id)).competition;
-        const input = {name:c.name,venue:c.venue,revision:c.revision,requestId:randomUUID(),archived:true};
+        const input = {name:c.name,venue:c.venue,revision:c.revision,requestId:randomUUID(),archived:true,
+          stages: [{ id: e.id, revision: before.event.revision }]};
         await repo.mutateCompetition(c.id,input);
         assert.equal((await repo.getEvent(e.id)).event.competition?.archived,true);
         c = (await repo.getCompetition(c.id)).competition;

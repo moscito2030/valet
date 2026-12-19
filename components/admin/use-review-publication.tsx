@@ -14,44 +14,46 @@ function reviewKey(eventId: string, groups: number[][]) {
   return JSON.stringify([eventId, groups]);
 }
 
-export function useReviewPublication(eventId: string, blocked = false) {
-  const mounted = useRef(false);
+export function useReviewPublication(event: AdminEvent | null, blocked = false) {
+  const revision = blocked ? undefined : event?.revision;
+  const activeRevision = useRef<number | undefined>(undefined);
   const cancel = useRef<(() => void) | null>(null);
   const [pending, setPending] = useState<{
+    revision: number;
     groups: number[][];
     resolve: (publishGroups: number[] | null) => void;
   } | null>(null);
   useEffect(() => {
-    if (blocked) {
-      setPending(null);
-      return;
-    }
-    mounted.current = true;
+    activeRevision.current = revision;
+    setPending(null);
     return () => {
-      mounted.current = false;
+      activeRevision.current = undefined;
       cancel.current?.();
     };
-  }, [blocked]);
+  }, [revision]);
 
   async function request<T>(
-    enabled: boolean,
-    send: (reviewPublication?: ReviewPublication) => Promise<T>,
+    sourceRevision: number,
+    send: (revision: number, reviewPublication?: ReviewPublication) => Promise<T>,
   ) {
+    const enabled = event?.canDirect && event.status === 'live';
     try {
-      return await send(enabled ? 'prompt' : undefined);
+      return await send(sourceRevision, enabled ? 'prompt' : undefined);
     } catch (error) {
       const response = error as { code?: string; reviewPublicationGroups?: number[][] };
       const groups = response.reviewPublicationGroups;
       if (!enabled || response.code !== 'review-publication-required' || !groups?.length) throw error;
-      if (!mounted.current) return;
+      if (revision === undefined || activeRevision.current !== revision) return;
       const publishGroups = await new Promise<number[] | null>((resolve) => {
         cancel.current = () => resolve(null);
-        setPending({ groups, resolve });
+        setPending({ revision, groups, resolve });
       });
       cancel.current = null;
-      if (publishGroups === null) return;
-      const result = await send({ publishGroups });
-      if (!publishGroups.length) promptedReviews.add(reviewKey(eventId, groups));
+      if (publishGroups === null || activeRevision.current !== revision) return;
+      // The initial table edit can use a single-table poll. Both explicit
+      // review choices require the complete snapshot from before the prompt.
+      const result = await send(revision, { publishGroups });
+      if (!publishGroups.length) promptedReviews.add(reviewKey(event.id, groups));
       return result;
     }
   }
@@ -63,7 +65,7 @@ export function useReviewPublication(eventId: string, blocked = false) {
 
   return {
     request,
-    dialog: !blocked && pending && (
+    dialog: pending && pending.revision === revision && (
       <BoardPublicationDialog
         mode="enter-review"
         groups={pending.groups}
@@ -82,32 +84,36 @@ export function useReviewPublicationDialog(
   event: AdminEvent | null,
   busy: boolean,
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>,
+  suppressPrompt = false,
 ) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const groups = useMemo(() => event?.canDirect && isInReview(event)
     ? reviewBoardGroups(event).map((group) => group.map((board) => board.number))
     : [], [event]);
   const key = event && groups.length ? reviewKey(event.id, groups) : null;
+  // Dismissal is remembered per group list, but an open confirmation is valid
+  // only for the exact version shown when the director opened it.
+  const confirmation = key && `${event?.revision}:${key}`;
 
   useEffect(() => {
-    if (key && !busy && !promptedReviews.has(key)) {
+    if (key && !busy && !suppressPrompt && !promptedReviews.has(key)) {
       promptedReviews.add(key);
-      setOpenKey(key);
+      setOpenKey(confirmation);
     } else {
-      setOpenKey((current) => current === key ? current : null);
+      setOpenKey((current) => current === confirmation ? current : null);
     }
-  }, [key, busy]);
+  }, [key, confirmation, busy, suppressPrompt]);
 
   function close() {
-    setOpenKey((current) => current === key ? null : current);
+    setOpenKey((current) => current === confirmation ? null : current);
   }
 
   return {
     open: key ? () => {
       promptedReviews.add(key);
-      setOpenKey(key);
+      setOpenKey(confirmation);
     } : undefined,
-    dialog: key && openKey === key && (
+    dialog: key && openKey === confirmation && (
       <BoardPublicationDialog
         mode="review"
         groups={groups}

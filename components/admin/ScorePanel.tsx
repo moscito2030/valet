@@ -10,7 +10,7 @@ import {
   type ScoreFormState,
 } from '@/lib/contract-choice';
 import { canonical } from '@/lib/canonical-json';
-import { adjustedGrades, type Result } from '@/lib/model';
+import { adjustedGrades, resultKey, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
 import { dealHcp } from '@/lib/recorded-hcp';
@@ -78,7 +78,11 @@ export function ScorePanel({
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
   // Auxiliary editors initialize from this result, independent of other tables' writes.
-  const editorKey = `${assignment}:${board}:${canonical(existing)}`;
+  const editorKey = canonical([correctionVersion, assignment, board, existing]);
+  const otherRoom = event.kind === 'teams' && selected && event.assignments.find(a =>
+    a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
+  const adjustmentKey = otherRoom
+    ? canonical([editorKey, otherRoom, event.results[resultKey(otherRoom.id, board)]]) : editorKey;
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const adjusted = existing?.status === 'adjusted';
   const adjustmentLocked = busy || event.status === 'finished' || !!existing?.split ||
@@ -345,7 +349,7 @@ export function ScorePanel({
       </form>
       {!correctionPending && event.canDirect && selected?.boards.includes(board) && (
         <form
-          key={`adjusted:${editorKey}`}
+          key={`adjusted:${adjustmentKey}`}
           onSubmit={(e) => {
             e.preventDefault();
             const submitter = (e.nativeEvent as SubmitEvent).submitter;
@@ -353,7 +357,9 @@ export function ScorePanel({
             const clear = submitter instanceof HTMLButtonElement && submitter.value === 'clear';
             const reason = String(form.get('reason') ?? '').trim();
             if (adjustmentLocked || reason.length < 2) return;
-            void saveResult({
+            // The correction poll carries one room. A team award writes both.
+            const saveAdjustment = event.kind === 'teams' ? save : saveResult;
+            void saveAdjustment({
               action: 'adjusted-score', assignmentId: assignment, board, reason,
               award: clear ? null : { ns: form.get('ns'), ew: form.get('ew') },
             });

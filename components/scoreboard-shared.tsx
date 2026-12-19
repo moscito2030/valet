@@ -1,6 +1,7 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { seatNames } from '@/lib/board-labels';
+import { stageVenue } from '@/lib/competitions';
 import { formatScore, pairScoreFormat } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
 import type { Audit, Board, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
@@ -23,6 +24,20 @@ export type EventSummary = {
   expected: number;
 };
 export type Tab = 'standings' | 'rounds' | 'boards' | 'players' | 'admin';
+
+// The two revisions are independent in both directions. PATCH may have read
+// the competition before a rename, and public standings can lag private scores.
+export function latestSnapshot<T extends Pick<PublicEvent, 'id' | 'revision' | 'competition' | 'venue' | 'venueOverride'>>(
+  current: T | null, incoming: T,
+): T {
+  if (!current || current.id !== incoming.id) return incoming;
+  const stage = incoming.revision < current.revision ? current : incoming;
+  const other = stage === current ? incoming : current;
+  const { competition } = other;
+  if (!competition || competition.revision <= (stage.competition?.revision ?? 0)) return stage;
+  if (stage.revision === other.revision) return other;
+  return { ...stage, competition, venue: stageVenue(competition.venue, stage.venueOverride) };
+}
 export type AdminEvent = Omit<PublicEvent, "boards"> & { boards: (Omit<import("@/lib/model").Board, "deal"> & { deal?: import("@/lib/model").Board["deal"] })[]; stageRevision?: number; audit?: Audit[]; canDirect?: boolean; publicTiming?: import("@/lib/model").BridgeEvent["publicTiming"]; club?: import("@/lib/model").BridgeEvent["club"] };
 export const methodNames = { mp: 'MP', crossimp: 'CrossIMP', butler: 'ButlerIMP' };
 export function pairValue(value: number | null | undefined, top: number, method = 'mp') {
@@ -57,6 +72,16 @@ export function resultText(r: Pick<ResultInput, 'level' | 'tricks'>) {
   const delta = r.tricks - r.level - 6;
   return r.level === 0 ? '—' : delta === 0 ? '=' : signed(delta);
 }
+export async function responseError(response: Response) {
+  // An empty or non-JSON gateway response must not hide the HTTP status.
+  const body = await response.json().catch(() => null);
+  const fallback = response.status === 404 ? '找不到賽事' : '連線失敗，請再試一次。';
+  return Object.assign(new Error(body?.error || fallback), {
+    status: response.status,
+    code: body?.code,
+    reviewPublicationGroups: body?.reviewPublicationGroups,
+  });
+}
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...options,
@@ -65,13 +90,8 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  const json = await res.json();
-  if (!res.ok) throw Object.assign(new Error(json.error ?? '連線失敗'), {
-    status: res.status,
-    code: json.code,
-    reviewPublicationGroups: json.reviewPublicationGroups,
-  });
-  return json;
+  if (!res.ok) throw await responseError(res);
+  return res.json();
 }
 export function download(name: string, text: string, type = 'text/plain') {
   const url = URL.createObjectURL(new Blob(['\uFEFF' + text], { type }));

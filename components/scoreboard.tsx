@@ -109,6 +109,7 @@ export default function Scoreboard() {
     [configured, setConfigured] = useState(false),
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
+  const [adminOpened, setAdminOpened] = useState(false);
   const { privateDeal, setPrivateDeal, previewing, previewDeal } = usePrivatePreview(
     id,
     board,
@@ -137,16 +138,22 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, setEvent, requestGeneration, refreshEvent, autoRefresh, setAutoRefresh, autoRefreshDisabled } = useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
+  const { event, resetEvent, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+    useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
   const firstLoad = useRef(true);
   const requestedResults = useRef<URLSearchParams | null>(null);
+  const listRequest = useRef(0);
   const refreshList = useCallback(async () => {
+    const request = ++listRequest.current;
     const data = await api<{ events: EventSummary[]; storage: string }>('/api/events');
-    setEvents(data.events);
-    setMode(data.storage);
+    if (request === listRequest.current) {
+      setEvents(data.events);
+      setMode(data.storage);
+    }
     return data.events;
   }, []);
   useEffect(() => {
+    let active = true;
     Promise.all([
       refreshList(),
       api<{ admin: boolean; director: boolean; configured: boolean; storage: string }>(
@@ -154,6 +161,7 @@ export default function Scoreboard() {
       ),
     ])
       .then(([list, session]) => {
+        if (!active) return;
         setAdmin(session.admin);
         setDirector(session.director);
         setConfigured(session.configured);
@@ -168,8 +176,9 @@ export default function Scoreboard() {
         const b = Number(params.get('board'));
         if (Number.isSafeInteger(b) && b > 0) setBoard(b);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((e) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [refreshList]);
   useEffect(() => {
     const syncFollow = () => {
@@ -191,7 +200,7 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    setEvent(null);
+    resetEvent();
     setError('');
     setQuery('');
     setPerson('');
@@ -203,9 +212,9 @@ export default function Scoreboard() {
     });
     return () => {
       controller.abort();
-      requestGeneration.current++;
+      resetEvent();
     };
-  }, [refreshEvent]);
+  }, [refreshEvent, resetEvent]);
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
     const selection = resultsSelection(requestedResults.current, event);
@@ -232,8 +241,7 @@ export default function Scoreboard() {
   async function refresh() {
     setRefreshing(true);
     try {
-      await refreshList();
-      await refreshEvent(undefined, true);
+      await refreshEvent(undefined, true, refreshList);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -257,7 +265,10 @@ export default function Scoreboard() {
     setShowPassword(false);
     if (!admin) setShowLogin(true);
     else if (!id && director) location.assign('/');
-    else setTab('admin');
+    else {
+      setAdminOpened(true);
+      setTab('admin');
+    }
   }
   async function login(e: React.FormEvent) {
     e.preventDefault();
@@ -269,6 +280,7 @@ export default function Scoreboard() {
         body: JSON.stringify({ password }),
       });
       setAdmin(true);
+      setAdminOpened(true);
       setDirector(session.director);
       setPassword('');
       setShowPassword(false);
@@ -378,8 +390,11 @@ export default function Scoreboard() {
                   try {
                     await api('/api/session', { method: 'DELETE' });
                     setAdmin(false);
+                    setAdminOpened(false);
                     setDirector(false);
-                    if (event?.competition?.archived) { setEvent(null); location.assign('/'); return; }
+                    listRequest.current++;
+                    if (event?.competition?.archived) { resetEvent(); location.assign('/'); return; }
+                    invalidateRequests();
                     setTab('standings');
                   } catch (e) {
                     setError((e as Error).message);
@@ -660,6 +675,29 @@ export default function Scoreboard() {
                       </button>
                     ))}
                   </div>
+                  {admin && adminOpened && (
+                    <AdminPanel
+                      key={id}
+                      eventId={id}
+                      active={tab === 'admin'}
+                      onSnapshot={applyConflictSnapshot}
+                      onSaved={(reload) => {
+                        const message = '已儲存並重新計分。';
+                        setNotice(message);
+                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
+                          setNotice(message + '重新載入失敗，請手動更新。');
+                        });
+                      }}
+                      onDeleted={async () => {
+                        resetEvent();
+                        location.assign(
+                          `/?competition=${encodeURIComponent(event.competition?.id ?? event.parentEventId ?? event.id)}`,
+                        );
+                        setTab('standings');
+                        setNotice('賽段已刪除。');
+                      }}
+                    />
+                  )}
                   {tab === 'standings' && (
                     <StandingsView
                       event={event}
@@ -724,28 +762,6 @@ export default function Scoreboard() {
                       setSelectedResult={setSelectedResult}
                       setTab={setTab}
                       setTravellerSide={setTravellerSide}
-                    />
-                  )}
-                  {tab === 'admin' && admin && (
-                    <AdminPanel
-                      key={id}
-                      eventId={id}
-                      onSaved={(reload) => {
-                        const message = '已儲存並重新計分。';
-                        setNotice(message);
-                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
-                          setNotice(message + '重新載入失敗，請手動更新。');
-                        });
-                      }}
-                      onDeleted={async () => {
-                        requestGeneration.current++;
-                        setEvent(null);
-                        location.assign(
-                          `/?competition=${encodeURIComponent(event.competition?.id ?? event.parentEventId ?? event.id)}`,
-                        );
-                        setTab('standings');
-                        setNotice('賽段已刪除。');
-                      }}
                     />
                   )}
                   <footer className="page-footer">

@@ -1,0 +1,32 @@
+import { displayedBoardNumber } from './board-navigation';
+import { canonical } from './canonical-json';
+import type { Board, BridgeEvent, Participant } from './model';
+import { defaultBam } from './team-method';
+
+type ScoringRules = Pick<BridgeEvent,
+  'kind' | 'gameMode' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' |
+  'teamMethod' | 'bam' | 'teamFormat' | 'knockout' | 'byeVp'>;
+
+// Compare the effective rules, including defaults in older files. Both table
+// scores and deductions depend on these, even before the first result exists.
+export function scoringRulesKey(event: ScoringRules) {
+  const rules = event.kind === 'pairs'
+    ? [event.pairMethod ?? 'mp', event.trim ?? 'none', !!event.neuberg, event.adjustedSession !== false]
+    : [event.teamMethod ?? 'imp', event.teamMethod === 'bam' && (event.bam ?? defaultBam),
+        event.teamFormat === 'knockout' || !!event.knockout, event.byeVp ?? 12];
+  return canonical([event.kind, event.gameMode ?? 'bridge', ...rules]);
+}
+
+// Lineups draw from the roster. Renaming a participant or changing its group
+// can also change who receives an award without changing the assignment ID.
+export function participantIdentityKey(participant: Participant | undefined) {
+  if (!participant) return '';
+  return canonical([participant.id, participant.name, participant.group,
+    participant.players ?? '', participant.captain ?? '']);
+}
+
+// Publication flags do not change a score. The number printed on the board
+// can change independently of the internal number used as the result key.
+export function scoringBoardKey(event: Pick<BridgeEvent, 'kind' | 'maxBoardNumber'>, board: Board) {
+  return canonical([displayedBoardNumber(board.number, event), board.dealer, board.vulnerability, board.deal, board.group]);
+}
