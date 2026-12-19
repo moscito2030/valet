@@ -8,7 +8,7 @@ import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import { KnockoutMatchSummary } from '../knockout-match-summary';
-import { awardedResult, imps, teamBoardPoints, teamStandingsThroughRound, vp } from '@/lib/scoring';
+import { awardedResult, canEstimateVp, displayedTeamScore, imps, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { ChevronDown } from 'lucide-react';
 import { InterleavedRound } from '../interleaved-round';
@@ -112,10 +112,12 @@ export function PlayersView({
       );
       const openResult = event?.results[resultKey(a.id, b)];
       const closedResult = closed ? event?.results[resultKey(closed.id, b)] : undefined;
-      const points = openResult && closedResult &&
-        openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
-        ? teamBoardPoints(openResult, closedResult, event)
-        : undefined;
+      const points = event.teamMethod === 'bam'
+        ? event.projection.matches.find((match) => match.id === a.matchId)?.bamBoards?.[b]
+        : openResult && closedResult &&
+          openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
+          ? teamBoardImps(openResult, closedResult)
+          : undefined;
       const ownIndex = a.ns === playerId ? 0 : 1;
       const impDiff = points?.[ownIndex] ?? null;
       const adjusted = openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
@@ -163,7 +165,6 @@ export function PlayersView({
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
   const cumulativePlayerStandings =
     event?.kind === 'teams' ? teamStandingsThroughRound(event, playerRound) : [];
-  const playerImpTotal = teamPlayerRows.reduce((total, row) => total + (row.impDiff ?? 0), 0);
   const playerImpFor = teamPlayerRows.reduce(
     (total, row) => total + Math.max(0, row.impDiff ?? 0),
     0,
@@ -175,18 +176,27 @@ export function PlayersView({
   const playerMatchScore = event?.projection.matches.find(
     (match) => match.id === playerMatch?.matchId,
   );
-  const provisionalVp = !event.knockout && !!playerMatchScore &&
-    (playerMatchScore.vpA === null || playerMatchScore.vpB === null) &&
-    playerMatchScore.completed < playerMatchScore.total && playerMatchScore.total > 0 &&
-    teamPlayerRows.some(({ a, b, closed }) => closed && [a, closed].every((assignment) => {
-      const result = event.results[resultKey(assignment.id, b)];
-      return result && result.status !== 'cancelled' && result.status !== 'average';
-    }));
+  const homeFirst = playerMatchScore?.a === playerId;
+  const matchTotals = event.teamMethod === 'bam'
+    ? playerMatchScore
+      ? (homeFirst ? [playerMatchScore.bamA, playerMatchScore.bamB] : [playerMatchScore.bamB, playerMatchScore.bamA])
+          .map((value) => number(value ?? null))
+      : ['—', '—']
+    : !teamPlayerRows.some((row) => row.impDiff !== null)
+      ? ['—', '—']
+      : playerMatchScore?.split
+        ? [signed(homeFirst ? playerMatchScore.marginA : playerMatchScore.marginB),
+           signed(homeFirst ? playerMatchScore.marginB : playerMatchScore.marginA)]
+        : [playerImpFor, playerImpAgainst];
+  const playerVpMargin = playerMatchScore
+    ? playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB
+    : 0;
+  const provisionalVp = !event.knockout && !!playerMatchScore && canEstimateVp(playerMatchScore);
   const vpA = playerMatchScore && provisionalVp
-    ? event.teamMethod === 'bam' ? playerMatchScore.bamA ?? 0 : vp(playerMatchScore.marginA, playerMatchScore.total)
+    ? event.teamMethod === 'bam' ? playerMatchScore.bamA ?? null : vp(playerMatchScore.marginA, playerMatchScore.total)
     : playerMatchScore?.vpA ?? null;
   const vpB = playerMatchScore && provisionalVp
-    ? event.teamMethod === 'bam' ? playerMatchScore.bamB ?? 0 : vp(playerMatchScore.marginB, playerMatchScore.total)
+    ? event.teamMethod === 'bam' ? playerMatchScore.bamB ?? null : vp(playerMatchScore.marginB, playerMatchScore.total)
     : playerMatchScore?.vpB ?? null;
   const playerMatchVp = playerMatchScore
     ? playerMatchScore.a === playerId
@@ -339,7 +349,7 @@ export function PlayersView({
                       return (
                         <div key={id}>
                           {i === 0 ? '我方' : '對手'} · {name(id)}：
-                          <span className="mono">{number(playerRound === 1 ? 0 : standing?.score ?? null)} → {number(after?.score ?? null)} VP</span>
+                          <span className="mono">{number(displayedTeamScore(event, id, playerRound === 1 ? 0 : standing?.score, playerRound - 1))} → {number(displayedTeamScore(event, id, after?.score, playerRound))} VP</span>
                         </div>
                       );
                     },
@@ -350,7 +360,7 @@ export function PlayersView({
             ) : (
               <div>
                 {playerBye
-                  ? `本圈輪空：${number(playerBye.vp)} VP（${playerBye.awarded ? '已計入排名' : '待本圈收分完成'}），不計 IMP 或實打牌數。`
+                  ? `本圈輪空：${number(playerBye.awarded ? playerBye.vp : null)} VP（${playerBye.awarded ? '已計入排名' : '待本圈收分完成'}），不計 IMP 或實打牌數。`
                   : '本圈無對戰安排'}
               </div>
             )}
@@ -481,11 +491,7 @@ export function PlayersView({
                       title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
                       onClick={(e) => positionDetail(e.currentTarget)}
                     >
-                      {(teamPlayerRows.some((row) => row.impDiff !== null)
-                        ? event.teamMethod === 'bam' ? `${number(playerMatchScore?.a === playerId ? playerMatchScore?.bamA ?? null : playerMatchScore?.bamB ?? null)} : ${number(playerMatchScore?.a === playerId ? playerMatchScore?.bamB ?? null : playerMatchScore?.bamA ?? null)}` : playerMatchScore?.split
-                          ? `${signed(playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB)} : ${signed(playerMatchScore.a === playerId ? playerMatchScore.marginB : playerMatchScore.marginA)}`
-                          : `${playerImpFor} : ${playerImpAgainst}`
-                        : '— : —').split(' : ').map((value, index) => <span key={index}>{value}</span>)}
+                      {matchTotals.map((value, index) => <span key={index}>{value}</span>)}
                     </button>
                     {!event.knockout && <><button
                       type="button"
@@ -545,7 +551,7 @@ export function PlayersView({
                     <p>
                       {playerMatchVp === null
                         ? '成績未齊，尚未換算 VP'
-                        : event.teamMethod === 'bam' ? `我方本圈 ${number(playerMatchVp)} VP` : `我方 ${signed(playerImpTotal)} IMP → ${number(playerMatchVp)} VP`}
+                        : event.teamMethod === 'bam' ? `我方本圈 ${number(playerMatchVp)} VP` : `我方 ${signed(playerVpMargin)} IMP → ${number(playerMatchVp)} VP`}
                     </p>
                     {playerVpScale.length ? (
                       <div className="vp-scale-scroll">
@@ -563,7 +569,7 @@ export function PlayersView({
                                 key={entry.margin}
                                 className={
                                   playerMatchVp !== null &&
-                                  Math.min(Math.abs(playerImpTotal), playerVpScale.length - 1) ===
+                                  Math.min(Math.abs(playerVpMargin), playerVpScale.length - 1) ===
                                     entry.margin
                                     ? 'vp-scale-current'
                                     : undefined

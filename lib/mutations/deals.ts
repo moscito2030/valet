@@ -29,7 +29,7 @@ export function applyDealsCommand(
     const controlled = publication && group.filter(board => publication.requiresFlag(board.number, item));
     const targets = controlled?.length ? controlled : group;
     const wasPublished = publication && controlled?.length
-      ? targets.every(board => publication.isPublic(board, item)) : (b[flag] ?? b.published) === true;
+      ? targets.every(board => publication.isPublic(board, item)) : b[flag] === true;
     detail = `${targets.map((board) => `B${board.number}`).join('、')}: ${wasPublished ? '公開' : '隱藏'} → ${command.published ? '公開' : '隱藏'}`;
     for (const target of targets) target[flag] = command.published;
   } else if (command.action === 'pbn') {

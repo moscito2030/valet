@@ -3,7 +3,7 @@ import { boardRange } from '@/lib/board-groups';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { pairStandingsBeforeRound, teamStandingsThroughRound } from '@/lib/scoring';
+import { displayedTeamScore, pairStandingsBeforeRound, rankStandings, teamStandingsThroughRound } from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
 import { ArrowRight } from 'lucide-react';
 import { MatchVpScale } from '../match-vp-scale';
@@ -40,7 +40,11 @@ export function RoundsView({
         : m.round === round,
     ) ?? [];
   const roundPairStandings = event?.kind === 'pairs' ? pairStandingsBeforeRound(event, round) : [];
-  const roundTeamStandings = event?.kind === 'teams' ? teamStandingsThroughRound(event, round) : [];
+  const roundTeamStandings = event?.kind === 'teams'
+    ? rankStandings(teamStandingsThroughRound(event, round).map(row => ({
+        ...row, score: displayedTeamScore(event, row.id, row.score, round),
+      })))
+    : [];
 
   return (
     <section className="panel">
@@ -77,7 +81,7 @@ export function RoundsView({
         ?.filter((b) => b.round === round)
         .map((b) => (
           <p key={b.participantId} className="footnote team-bye-note">
-            {name(b.participantId)}：輪空，{number(b.vp)} VP（
+            {name(b.participantId)}：輪空，{number(b.awarded ? b.vp : null)} VP（
             {b.awarded ? '已計入排名' : '本圈收分完成後計入'}）。不計 IMP 或實打牌數。
           </p>
         ))}
@@ -113,7 +117,7 @@ export function RoundsView({
                     </button>
                     <b>
                       {event.teamMethod === 'bam'
-                        ? `${number(index === 0 ? (m.bamA ?? 0) : (m.bamB ?? 0))} VP`
+                        ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
                         : m.split
                           ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
                           : index === 0

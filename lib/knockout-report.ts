@@ -1,5 +1,5 @@
 import type { BridgeEvent, Projection } from './model';
-import { knockoutLegs, knockoutMatchId, knockoutScore } from './knockout';
+import { hasBamTotals, knockoutLegs, knockoutMatchId, knockoutScore } from './knockout';
 import { csvCell } from './csv-cell';
 import type { KnockoutSource } from './knockout-schema';
 
@@ -65,6 +65,7 @@ export function knockoutReportRows(event: ReportEvent) {
       source(node.b),
       node.table,
     ];
+    let hasTotal = event.teamMethod !== 'bam';
     let a = 0,
       b = 0;
     for (const leg of knockoutLegs(event, node)) {
@@ -72,6 +73,8 @@ export function knockoutReportRows(event: ReportEvent) {
       const assignment = event.assignments.find((x) => x.matchId === m?.id);
       const x = event.teamMethod === 'bam' ? (m?.bamA ?? 0) : (m?.marginA ?? 0);
       const y = event.teamMethod === 'bam' ? (m?.bamB ?? 0) : (m?.marginB ?? 0);
+      const hasLeg = m && (event.teamMethod !== 'bam' || hasBamTotals(m));
+      if (hasLeg) hasTotal = true;
       a += x;
       b += y;
       rows.push([
@@ -87,10 +90,10 @@ export function knockoutReportRows(event: ReportEvent) {
           (leg.extra
             ? (ko.extraLegs?.[node.id]?.find((l) => l.round === leg.round)?.boards.length ?? 0)
             : node.boardsPerRound),
-        m ? x : '',
-        m ? y : '',
-        a,
-        b,
+        hasLeg ? x : '',
+        hasLeg ? y : '',
+        hasTotal ? a : '',
+        hasTotal ? b : '',
         '',
         '',
         '',
@@ -113,10 +116,10 @@ export function knockoutReportRows(event: ReportEvent) {
       unit,
       '',
       '',
-      total.rawA,
-      total.rawB,
-      total.a,
-      total.b,
+      total.hasScore ? total.rawA : '',
+      total.hasScore ? total.rawB : '',
+      total.hasScore ? total.a : '',
+      total.hasScore ? total.b : '',
       adjustment?.a ?? 0,
       adjustment?.b ?? 0,
       name(d?.winner),

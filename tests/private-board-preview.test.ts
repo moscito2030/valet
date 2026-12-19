@@ -6,7 +6,10 @@ import { privateBoardPreview } from '../lib/private-board-preview';
 
 test('private board preview includes unpublished scores without changing audience data', () => {
   for (const { event } of seedEvents()) {
-    event.boards.forEach(b => b.published = false);
+    for (const b of event.boards) {
+      b.published = false;
+      if (event.kind === 'teams') b.publishedContract = b.publishedVp = false;
+    }
     event.club = { enabled: true, tokens: {}, confirmations: {}, finalized: [] };
     const before = structuredClone(event);
     const publicBefore = audienceEvent(event);

@@ -22,9 +22,9 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
       </strong>
       <p>
         {name(p?.a)}{' '}
-        <ScoreValue value={score.a} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} /> :{' '}
+        <ScoreValue value={score.hasScore ? score.a : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} /> :{' '}
         {name(p?.b)}{' '}
-        <ScoreValue value={score.b} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} />
+        <ScoreValue value={score.hasScore ? score.b : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} />
       </p>
       {adjustment && (
         <p>

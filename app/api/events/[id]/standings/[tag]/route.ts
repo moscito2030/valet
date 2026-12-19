@@ -1,3 +1,4 @@
+import { publicVersion } from '@/lib/public-version';
 import { isDirector } from '@/lib/auth';
 import { getAccessibleEvent } from '@/lib/event-access';
 import { errorResponse } from '@/lib/http';
@@ -12,7 +13,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     const sql = normalizedSql();
     if (sql) return await readScoreboard(sql, id, null, await isDirector(), tag);
     const { event, projection } = await getAccessibleEvent(id);
-    return Response.json(publicSnapshot(event, projection), { headers: { 'Cache-Control': 'private, no-cache' } });
+    return Response.json(publicSnapshot(event, projection), { headers: { 'Cache-Control': 'private, no-cache', 'X-Valet-Public-Version': publicVersion } });
   } catch (error) {
     return errorResponse(error);
   }

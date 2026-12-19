@@ -1,3 +1,6 @@
+import { publicVersion } from '../public-version';
+import { publicHead, publicationState, rebuiltSnapshots } from './progress';
+import { publicSnapshot } from '../read-models/public-event';
 import { missingStorage } from './switch';
 import type { z } from 'zod';
 import { deletionTargets, type CompetitionDeletion } from '../competition-deletion';
@@ -27,7 +30,7 @@ import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
 import { competitionInfo, stageVenue } from '../competitions';
 import type { PublicEvent, CompetitionInfo } from '../model';
-import { cachedProjection, checkStage, scoreboardVersion } from './projection';
+import { adminTag, cachedProjection, checkStage, adminVersion } from './projection';
 import { readOrganizerNames } from './organizer-names';
 import { resolveCompetitionOrganizer } from '../competitions';
 import type { Sql } from './neon';
@@ -379,12 +382,16 @@ export function createNormalizedRepository(query: Sql) {
 
 
 export async function readScoreboard(sql: Sql, id: string, validator: string | null, director: boolean, urlTag?: string) {
-  if (urlTag === undefined) {
-    const version = await scoreboardVersion(sql, id, director);
+  if (urlTag === undefined && validator) {
+    const { publication } = publicationState(await publicHead(sql, id, director));
+    const version = `"${publication}"`;
     if (validator === version)
       return new Response(null, { status: 304, headers: { ETag: version, 'Cache-Control': 'private, no-cache' } });
   }
   const [row] = await sql`SELECT sw.mode, sw.per_table_at, s.id, p.projection, s.public_version, s.archived OR c.archived AS archived,
+      s.settings->>'kind' AS kind, s.settings->'publicTiming' AS timing,
+      CASE WHEN s.settings->>'kind' = 'teams' THEN
+        (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) END AS version,
       c.document AS competition, c.revision, o.document->>'name' AS organizer
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_projection_cache p ON p.event_id = s.id AND p.audience = 'public'
@@ -393,16 +400,39 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
   if (!row.projection) throw new DomainError('找不到賽事', 404);
-  const snapshot = row.projection as PublicEvent;
+  const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
+  const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
+  let snapshot: PublicEvent = stored;
+  const legacyTeam = storedVersion !== publicVersion && (row.kind === 'teams' || stored.kind === 'teams');
+  if (live || legacyTeam) {
+    // Old snapshots cannot tell an explicit release from the former hands fallback.
+    // Only the original boards and scores can establish what may be published.
+    const key = JSON.stringify([id, tag]);
+    const cached = rebuiltSnapshots(sql, key);
+    if (cached) snapshot = cached;
+    else {
+      const stage = await loadStage(sql, id, false);
+      if (!stage) throw new DomainError('找不到賽事', 404);
+      if (stage.publicVersion !== Number(row.public_version) ||
+          Math.max(0, ...Object.values(stage.assignmentVersions)) !== Number(row.version))
+        return readScoreboard(sql, id, validator, director, urlTag);
+      snapshot = { ...publicSnapshot(materializeStoredPublication(stage.stored).event),
+        revision: Number(live ? row.version : row.public_version) };
+      rebuiltSnapshots(sql, key, snapshot);
+    }
+  }
   const root = row.competition as CompetitionInfo ?? { ...snapshot, hasStages: true };
   const competition = competitionInfo({ ...root, revision: Number(row.revision ?? row.public_version) },
     row.organizer as string | undefined);
-  const tag = `${row.public_version}.${row.revision ?? row.public_version}`;
   const headers: HeadersInit = urlTag === undefined
     ? { ETag: `"${tag}"`, 'Cache-Control': 'private, no-cache' }
     : { 'Cache-Control': row.archived ? 'private, no-store' : urlTag === tag
       ? 'public, max-age=31536000, s-maxage=86400, immutable' : 'no-store' };
-  return Response.json({ ...snapshot, competition, venue: stageVenue(competition.venue, snapshot.venueOverride) }, { headers });
+  return Response.json({
+    ...snapshot,
+    competition,
+    venue: stageVenue(competition.venue, snapshot.venueOverride),
+  }, { headers: { ...headers, 'X-Valet-Public-Version': publicVersion } });
 }
 
 export async function readPublishedPbn(sql: Sql, id: string) {
@@ -427,7 +457,7 @@ export async function readMutationCompetition(sql: Sql, id: string, director: bo
 export function adminResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, validator: string | null) {
   const { audit, ...event } = stored.event;
   if ((event.stageArchived || event.competition?.archived) && !director) throw new DomainError('找不到賽事', 404);
-  const ETag = `"${event.revision}.${event.competition?.revision ?? event.revision}"`;
+  const ETag = adminTag(event.revision, event.competition?.revision);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
   return Response.json({ ...event, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
@@ -445,7 +475,7 @@ export function mutationResponse(stored: StoredEvent & { stageRevision?: number 
 }
 
 export async function readAdmin(sql: Sql, id: string, validator: string | null, director: boolean) {
-  const ETag = await scoreboardVersion(sql, id, director, true);
+  const ETag = await adminVersion(sql, id, director);
   if (ETag === validator) return new Response(null, {
     status: 304, headers: { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' },
   });

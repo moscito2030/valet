@@ -56,13 +56,27 @@ export function trimScores(values: number[], trim: Trim = 'none') {
           : 0;
   return n ? ordered.slice(n, -n) : ordered;
 }
+// An initial zero is not a published team score. Awarded byes also count.
+export function displayedTeamScore(
+  event: Pick<BridgeEvent, 'kind' | 'teamMethod' | 'teamFormat' | 'knockout'> & { projection: Projection },
+  id: string,
+  score: number | null | undefined,
+  round = Infinity,
+) {
+  if (event.kind !== 'teams' || isImpKnockout(event)) return score ?? null;
+  const scored = event.projection.matches.some((m) =>
+    m.round <= round && (m.a === id || m.b === id) && m.vpA != null && m.vpB != null,
+  ) || event.projection.byes?.some((b) => b.round <= round && b.participantId === id && b.awarded);
+  return scored ? score ?? null : null;
+}
+
 export function teamStandingsThroughRound(
   event: Pick<BridgeEvent, 'participants' | 'penalties'> & { projection: Projection },
   round: number,
 ) {
   const rows = event.participants.map((p) => ({ ...p, score: 0, rank: 0 }));
   for (const bye of event.projection.byes ?? [])
-    if (bye.awarded && bye.round <= round)
+    if (bye.awarded && bye.vp != null && bye.round <= round)
       rows.find((p) => p.id === bye.participantId)!.score += bye.vp;
   for (const match of event.projection.matches.filter((m) => m.round <= round)) {
     if (match.vpA === null || match.vpB === null) continue;
@@ -141,6 +155,11 @@ export function contractScore(
   }
   return score * (ns ? 1 : -1);
 }
+export function canEstimateVp(match: MatchScore) {
+  return match.hasComparedScore === true && match.completed > 0 && match.completed < match.total &&
+    (match.vpA === null || match.vpB === null);
+}
+
 const vpTables = new Map<number, number[]>();
 // WBF continuous 20–0 scale, including the official 0.01 concavity correction.
 // https://www.worldbridge.org/wp-content/uploads/2019/06/VP-Scale-Functiondetails.pdf
@@ -237,9 +256,12 @@ export function teamMatchScores(e: ProjectionInput) {
         match.completed++;
         continue;
       }
+      // The public projection uses VP-visible results, independently of visible contracts.
+      if (x.status !== 'average' && y.status !== 'average') match.hasComparedScore = true;
       const [imp, otherImp] = teamBoardImps(x, y);
       if (e.teamMethod === 'bam') {
         const [a, b] = bamBoardPoints(x, y, e);
+        (match.bamBoards ??= {})[board] = [a, b];
         match.bamA! += a;
         match.bamB! += b;
       }
@@ -251,14 +273,10 @@ export function teamMatchScores(e: ProjectionInput) {
       match.completed++;
     }
     const provisionalVp = pending?.vp;
-    if (e.publicTiming?.vp === 'board' && match.completed > 0 && match.completed < match.total) {
-      match.vpA = vp(match.marginA, match.total);
-      match.vpB = vp(match.marginB, match.total);
-      match.provisional = true;
-    } else if (provisionalVp && match.completed < match.total) {
-      [match.vpA, match.vpB] = provisionalVp;
-      match.provisional = true;
-    } else if (!isImpKnockout(e) && match.completed === match.total && cancelled < match.total) {
+    const partial = match.completed < match.total;
+    const perBoard = e.publicTiming?.vp === 'board' && match.hasComparedScore;
+    if (!isImpKnockout(e) && (partial ? perBoard : cancelled < match.total)) {
+      if (partial) match.provisional = true;
       match.vpA =
         e.teamMethod === 'bam'
           ? Math.round(match.bamA! * 100) / 100
@@ -267,6 +285,9 @@ export function teamMatchScores(e: ProjectionInput) {
         e.teamMethod === 'bam'
           ? Math.round(match.bamB! * 100) / 100
           : vp(match.marginB, match.total);
+    } else if (partial && provisionalVp) {
+      [match.vpA, match.vpB] = provisionalVp;
+      match.provisional = true;
     }
     matches.push(match);
   }
@@ -311,8 +332,8 @@ export function project(e: ProjectionInput): Projection {
         byId[match.a].provisional = true;
         byId[match.b].provisional = true;
       } else {
-        byId[match.a].secondary += e.teamMethod === 'bam' ? match.vpA - match.vpB : match.marginA;
-        byId[match.b].secondary += e.teamMethod === 'bam' ? match.vpB - match.vpA : match.marginB;
+        byId[match.a].secondary! += e.teamMethod === 'bam' ? match.vpA - match.vpB : match.marginA;
+        byId[match.b].secondary! += e.teamMethod === 'bam' ? match.vpB - match.vpA : match.marginB;
       }
     }
     for (const row of standing) row.total /= 2;
@@ -468,28 +489,30 @@ export function project(e: ProjectionInput): Projection {
   const grouped = e.kind === 'pairs' && standing.length > 0 && standing.every((s) => s.group);
   const groups = grouped ? (['NS', 'EW'] as const) : [undefined];
   projection.standings = groups.flatMap((group) => {
-    const rows = standing
-      .filter((s) => !grouped || s.group === group)
-      .sort(
-        (a, b) =>
-          (a.score === null
-            ? b.score === null
-              ? 0
-              : 1
-            : b.score === null
-              ? -1
-              : b.score - a.score) || a.id.localeCompare(b.id, 'en', { numeric: true }),
-      );
-    rows.forEach((row, i) => {
-      const previous = rows[i - 1];
-      row.rank =
-        previous &&
-        (row.score === null) === (previous.score === null) &&
-        Math.abs((row.score ?? 0) - (previous.score ?? 0)) <= 1e-8
-          ? previous.rank
-          : i + 1;
-    });
-    return rows;
+    return rankStandings(standing.filter((s) => !grouped || s.group === group));
   });
   return projection;
+}
+
+export function rankStandings<T extends Pick<Standing, 'id' | 'score' | 'rank'>>(rows: T[]) {
+  rows.sort(
+    (a, b) =>
+      (a.score === null
+        ? b.score === null
+          ? 0
+          : 1
+        : b.score === null
+          ? -1
+          : b.score - a.score) || a.id.localeCompare(b.id, 'en', { numeric: true }),
+  );
+  rows.forEach((row, i) => {
+    const previous = rows[i - 1];
+    row.rank =
+      previous &&
+      (row.score === null) === (previous.score === null) &&
+      Math.abs((row.score ?? 0) - (previous.score ?? 0)) <= 1e-8
+        ? previous.rank
+        : i + 1;
+  });
+  return rows;
 }

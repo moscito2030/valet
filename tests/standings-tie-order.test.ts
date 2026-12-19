@@ -39,7 +39,12 @@ test('existing persisted name-sorted standings normalize on read without mutatin
  const stored={event,projection,requests:[]};const before=JSON.stringify(stored);
  const read=hydrateEvent(stored,competitionInfo(event));
  assert.deepEqual(read.projection.standings,expected.standings);
- assert.deepEqual(audienceEvent(read.event,read.projection).projection.standings,expected.standings);
+ const visible=audienceEvent(read.event,read.projection).projection.standings;
+ if(kind==='pairs') assert.deepEqual(visible,expected.standings);
+ else {
+   assert.deepEqual(visible.map(row=>row.id),event.participants.map(p=>p.id));
+   assert.ok(visible.every(row=>row.score===null && row.secondary===null && row.rank===1));
+ }
  assert.equal(read.event.revision,event.revision);
  assert.equal(JSON.stringify(stored),before);
  }
