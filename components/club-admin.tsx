@@ -1,10 +1,10 @@
 'use client';
 import { displayedBoardNumber } from '@/lib/board-navigation';
-import { hasLeadComparisonDeal, openingLeadMismatches } from '@/lib/lead-mismatches';
+import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -13,26 +13,35 @@ import { resultKey, type Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
 import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
-import { clubRoles, clubAccepted } from '@/lib/club-confirmation';
+import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
+import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
+
+function PendingReview({ reload, revision }: { reload: Reload; revision: number }) {
+  return usePendingSnapshot(reload, { revision: revision + 1 });
+}
 
 export function ClubAdmin({
   event,
   status,
+  stageRefresh,
   reload,
   save,
   disabled = false,
   onOpenReviewPublication,
+  onReviewChange,
   onBusyChange,
   onPublished,
 }: {
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
+  stageRefresh?: ReactNode;
   status?: ClubStatus | null;
-  reload: () => Promise<unknown>;
+  reload: Reload;
   disabled?: boolean;
   onOpenReviewPublication?: () => void;
+  onReviewChange?: (id: string | null) => void;
   onBusyChange?: (busy: boolean) => void;
   onPublished?: () => void;
 }) {
@@ -40,7 +49,11 @@ export function ClubAdmin({
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
   const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
-  const entered = enteredBoardCounts(event);
+  const roleSource = live && event.club ? { club: { ...event.club, inputOverrides: live.inputOverrides } } : event;
+  const roleRevision = live?.revision ?? event.revision;
+  const editingInput = useRef<{ id: string; revision: number } | null>(null);
+  const snapshotCounts = enteredBoardCounts(event);
+  const entered = { ...snapshotCounts };
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
   const hasBoard = (a: Assignment, b: number) =>
     live?.assignments[a.id]?.boards.includes(b) ?? !!event.results[`${a.id}:${b}`];
@@ -58,7 +71,7 @@ export function ClubAdmin({
   const [forceRound, setForceRound] = useState<number | null>(null);
   const [base, setBase] = useState('');
   const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
-  const reviewPublication = useReviewPublication(event.id);
+  const reviewPublication = useReviewPublication(event.id, !!stageRefresh);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
@@ -66,9 +79,10 @@ export function ClubAdmin({
   const devices = tableDevices(event);
   const { assignments: schedule, boards, canDirect, results } = event;
   const hasLeadDeals = !!canDirect && boards.some(({ deal }) => hasLeadComparisonDeal(deal));
+  const byId = useMemo(() => new Map(schedule.map(a => [a.id, a])), [schedule]);
   const leadMismatches = useMemo(
-    () => hasLeadDeals ? openingLeadMismatches({ assignments: schedule, boards, results }) : [],
-    [hasLeadDeals, schedule, boards, results],
+    () => hasLeadDeals ? live?.leadMismatches ?? compactLeadMismatches({ assignments: schedule, boards, results }) : [],
+    [hasLeadDeals, live, schedule, boards, results],
   );
   const emptyLeadList = canDirect && (
     <p className="footnote">{hasLeadDeals ? '沒有首引不符的成績' : '尚未上傳牌型，無法比對首引。'}</p>
@@ -77,25 +91,32 @@ export function ClubAdmin({
     setBase(location.origin);
   }, []);
 
-  async function openReview(assignmentId: string) {
-    if (live && live.assignments[assignmentId]?.version > event.revision) {
-      try {
-        await reload();
-      } catch (e) {
-        setError((e as Error).message);
-        return;
-      }
-    }
-    setReviewId(assignmentId);
+  // Request a receipt even for a finalized round while its review is open.
+  useEffect(() => {
+    if (!reviewAssignment || (reviewAssignment.round === event.currentRound ||
+      (reviewAssignment.round < (event.currentRound ?? 0) && !event.club?.finalized.includes(reviewAssignment.round)))) return;
+    onReviewChange?.(reviewAssignment.id);
+    return () => onReviewChange?.(null);
+  }, [reviewAssignment, event.currentRound, event.club, onReviewChange]);
+
+  function needsRefresh(assignment: Assignment) {
+    const table = live?.assignments[assignment.id];
+    return !!live && (!table || table.version > event.revision ||
+      table.boards.length !== (snapshotCounts[assignment.id] ?? 0) ||
+      assignment.boards.some(b => table.boards.includes(b) !== !!results[resultKey(assignment.id, b)]) ||
+      table.confirmed !== !!event.club?.confirmations[clubConfirmationKey(event, assignment)] ||
+      table.accepted !== clubAccepted(event, assignment));
   }
 
-  async function act(body: Record<string, unknown>) {
+  async function act(body: Record<string, unknown>, sourceRevision = event.revision) {
+    if (busy) return;
     setBusy(true);
     onBusyChange?.(true);
     setError('');
     setNotice('');
     try {
-      const revision = live?.revision ?? event.revision;
+      const progressAction = body.action === 'finalize' || body.action === 'complete-table';
+      const revision = progressAction && live ? live.revision : sourceRevision;
       let published = false;
       const result = await reviewPublication.request(
         event.canDirect === true && event.status === 'live',
@@ -153,6 +174,7 @@ export function ClubAdmin({
   if (!event.participants.length || !event.assignments.length)
     return (
       <>
+        {stageRefresh}
         {save && <RoundControlPanel busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
         {emptyLeadList}
@@ -160,9 +182,11 @@ export function ClubAdmin({
     );
   return (
     <div className="club-admin">
+      {!reviewAssignment && !showTables && !settingsOpen && forceRound === null && stageRefresh}
       {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
+          key={stageRefresh ? 'refreshing' : 'ready'}
           busy={busy}
           event={event}
           save={save}
@@ -194,14 +218,17 @@ export function ClubAdmin({
           title={`第 ${roundLabel(event, reviewAssignment.round)} 圈 · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
           onClose={() => setReviewId(null)}
         >
-          <TableScoreReview event={event} assignment={reviewAssignment} />
+          {stageRefresh ?? (needsRefresh(reviewAssignment) ? (
+            <PendingReview key={`${reviewAssignment.id}:${event.revision}`} reload={reload} revision={event.revision} />
+          ) : <TableScoreReview event={event} assignment={reviewAssignment} />)}
         </Modal>
       )}
       {forceRound !== null && (
         <Modal
           title={`第 ${roundLabel(event, forceRound)} 圈 · 強制結算`}
-          onClose={() => !busy && setForceRound(null)}
+          onClose={() => !working && setForceRound(null)}
         >
+          {stageRefresh}
           {error && (
             <p className="alert error" role="alert">
               {error}
@@ -245,7 +272,7 @@ export function ClubAdmin({
             <button
               type="button"
               className="button subtle"
-              disabled={busy}
+              disabled={working}
               onClick={() => setForceRound(null)}
             >
               返回
@@ -321,6 +348,7 @@ export function ClubAdmin({
               title={`第 ${roundLabel(event, round)} 圈 · ${pending.length ? '待處理 ' + pending.length + ' 桌' : '桌次成績'}`}
               onClose={() => setShowTables(false)}
             >
+              {!reviewAssignment && stageRefresh}
               {error && (
                 <p className="alert error" role="alert">
                   {error}
@@ -335,7 +363,7 @@ export function ClubAdmin({
                 {(pending.length ? pending : assignments).map((a) => {
                   const accepted = isAccepted(a);
                   const received = entered[a.id] ?? 0;
-                  const roles = clubRoles(event, a);
+                  const roles = clubRoles(roleSource, a);
                   return (
                     <div key={a.id} className="club-progress-row">
                       <button
@@ -343,7 +371,7 @@ export function ClubAdmin({
                         className="club-progress-info club-progress-trigger"
                         aria-haspopup="dialog"
                         aria-label={`${tableDeviceLabel(event, a)} 成績核對`}
-                        onClick={() => void openReview(a.id)}
+                        onClick={() => setReviewId(a.id)}
                       >
                         <div className="club-progress-heading">
                           <strong>{tableDeviceLabel(event, a)}</strong>
@@ -433,7 +461,9 @@ export function ClubAdmin({
                 </tr>
               </thead>
               <tbody>
-                {leadMismatches.map(({ assignment, result, lead, leader, kind }) => {
+                {leadMismatches.map(({ assignmentId, result, lead, leader, kind }) => {
+                  const assignment = byId.get(assignmentId);
+                  if (!assignment) return null;
                   const round = roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
@@ -447,7 +477,7 @@ export function ClubAdmin({
                           className="club-progress-trigger"
                           aria-haspopup="dialog"
                           aria-label={`第 ${round} 圈 · ${table} · 第 ${board} 副成績核對`}
-                          onClick={() => void openReview(assignment.id)}
+                          onClick={() => setReviewId(assignment.id)}
                         >
                           <strong>{board}</strong>
                         </button>
@@ -479,6 +509,7 @@ export function ClubAdmin({
         </button>}
         {settingsOpen && (
           <Modal title="收分詳細設定" onClose={() => setSettingsOpen(false)}>
+            {stageRefresh}
             {error && (
               <p className="alert error" role="alert">
                 {error}
@@ -670,27 +701,35 @@ export function ClubAdmin({
             {event.assignments
               .filter((a) => a.round === settingsRound)
               .map((a) => {
-                const roles = clubRoles(event, a);
+                const roles = clubRoles(roleSource, a);
+                const beginEdit = () => { editingInput.current = { id: a.id, revision: roleRevision }; };
                 const label = (pair: string) =>
                   `${pair.toUpperCase()} ${event.participants.find((p) => p.id === pair)?.name ?? ''}`;
                 return (
                   <label key={a.id} className="field">
                     {tableDeviceLabel(event, a)} · 輸入方
                     <select
-                      value={event.club?.inputOverrides?.[a.id] ?? ''}
+                      value={roleSource.club?.inputOverrides?.[a.id] ?? ''}
+                      onPointerDown={beginEdit}
+                      onFocus={beginEdit}
+                      onBlur={() => { editingInput.current = null; }}
                       disabled={
                         busy ||
                         !event.club?.enabled ||
                         event.status === 'finished' ||
                         event.club?.finalized.includes(a.round)
                       }
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        // A native menu can stay open across polls. Keep the revision
+                        // the director saw when starting this edit.
+                        const edit = editingInput.current;
+                        editingInput.current = null;
                         void act({
                           action: 'input-table',
                           assignmentId: a.id,
                           inputPair: e.target.value || null,
-                        })
-                      }
+                        }, edit?.id === a.id ? edit.revision : event.revision);
+                      }}
                     >
                       <option value="">依全局規則</option>
                       <option value={a.ns}>NS · {label(a.ns)}</option>

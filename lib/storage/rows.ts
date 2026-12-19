@@ -59,6 +59,12 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
   const clientRevision = command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id);
+  // A separate statement sees commits made while waiting for the advisory lock.
+  if (command)
+    sql`SELECT greatest(revision,
+      (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
+      (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS previous_version
+      FROM bridge_stages WHERE id = ${event.id}`;
   if (!prior) {
     sql`INSERT INTO bridge_stages (id, revision, competition_id, settings, projection, updated_at)
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;
@@ -89,6 +95,8 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
   if (prior && command && !stageChanged) {
+    // Recheck under the event lock, including writes without changed score cells.
+    sql`SELECT 1 / count(*)::int FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}`;
     const tables = command.action === 'results' ? command.results.map(r => r.assignmentId)
       : 'assignmentId' in command && command.assignmentId ? [command.assignmentId] : [];
     for (const id of tables) rejectStale(prior.assignmentVersions[id] ?? 0, clientRevision);
@@ -109,8 +117,6 @@ export function queueStage(sql: Sql, stored: StoredEvent, writes: ResultWrites, 
     .filter(key => canonical(before?.results[key]) !== canonical(event.results[key]));
   const changedResults = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).assignmentId));
   if (prior && changedCells.length && !stageChanged) {
-    // Publication settings may have changed since this table was read.
-    sql`SELECT 1 / count(*)::int FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}`;
     if (!event.club?.enabled) {
       // In director scoring the last result from another table can release the same board.
       const boards = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).board));

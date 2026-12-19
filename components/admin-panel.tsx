@@ -2,7 +2,6 @@
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
-import { hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import type { BridgeEvent } from '@/lib/model';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
@@ -15,6 +14,7 @@ import { PenaltyPanel } from './admin/PenaltyPanel';
 import { PublicationPanel } from './admin/PublicationPanel';
 import { ScorePanel } from './admin/ScorePanel';
 import { useReviewPublication, useReviewPublicationDialog } from './admin/use-review-publication';
+import { coversSnapshot, usePendingSnapshot } from './admin/use-pending-snapshot';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -71,9 +71,9 @@ export function AdminPanel({
     [text, setText] = useState(''),
     [preview, setPreview] = useState('');
   const [deleteName, setDeleteName] = useState('');
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
-  const reviewPublication = useReviewPublication(eventId);
-  const reviewDialog = useReviewPublicationDialog(event, busy, save);
+  const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
   const load = useCallback(async (signal?: AbortSignal) => {
     const e = await api<AdminEvent>(`/api/admin/events/${eventId}`, { cache: 'no-cache', signal });
     if (!signal?.aborted) setEvent(current => current && current.id === e.id && current.revision > e.revision ? current : e);
@@ -82,6 +82,8 @@ export function AdminPanel({
   useEffect(() => {
     let alive = true;
     setEvent(null);
+    setClubStatus(null);
+    setRequired(null);
     load()
       .then((e) => {
         if (alive && e.assignments.length) {
@@ -97,45 +99,95 @@ export function AdminPanel({
   }, [load]);
   const revision = event?.revision;
   const stageRevision = event?.stageRevision ?? revision;
+  const pendingStage = required && event && !coversSnapshot(event, required) ? required : null;
+  const stageRefresh = usePendingSnapshot(load, pendingStage);
+  const disabled = busy || !!pendingStage;
+  const reviewPublication = useReviewPublication(eventId, !!pendingStage);
+  const reviewDialog = useReviewPublicationDialog(event, disabled, save);
   const canDirect = event?.canDirect;
-  const hasLeadDeals = !!event?.canDirect && event.boards.some(({ deal }) => hasLeadComparisonDeal(deal));
   const status = event?.status;
+  const [correctionAttempt, setCorrectionAttempt] = useState(0);
+  const [fetchingCorrection, setFetchingCorrection] = useState('');
+  const [correctionTimedOut, setCorrectionTimedOut] = useState(false);
+  const correctionId = section === 'score' ? assignment : '';
   useEffect(() => {
     if (!canDirect || revision === undefined || status === 'finished') return;
-    const controller = new AbortController();
+    let controller = new AbortController();
+    // A different table's status ETag cannot validate this selection.
     let seenRevision = revision;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      if (document.hidden) return;
       const { signal } = controller;
+      if (correctionId) setFetchingCorrection(correctionId);
       try {
-        const response = await fetch(`/api/admin/club/${eventId}/status`, {
+        const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}`
+          : reviewId ? `?review=${encodeURIComponent(reviewId)}` : '';
+        const response = await fetch(`/api/admin/club/${eventId}/status${query}`, {
           headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
         });
         if (response.status === 304) return;
         if (!response.ok) throw new Error((await response.json()).error);
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
-        if (next.stageRevision === stageRevision && section === 'club') {
-          setClubStatus(next);
+        if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
+          setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
-        // Settlement changes the stage revision. A table can edit its opening lead
-        // without changing the stage revision or receipt counts.
-        if (next.stageRevision !== stageRevision || hasLeadDeals) {
-          await load(signal);
-        }
+        // While waiting for a full snapshot, follow even a return to the
+        // original local tag (A → B → A). A delayed B must not unlock writes.
+        setRequired(current => {
+          if (current && current.revision >= next.revision) return current;
+          if (next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
+          return { stageRevision: next.stageRevision, revision: next.revision };
+        });
         seenRevision = next.revision;
       } catch (e) {
         if (!signal.aborted) setError((e as Error).message);
       } finally {
-        if (!signal.aborted) timer = setTimeout(poll, 10000);
+        if (!signal.aborted) {
+          if (correctionId) setFetchingCorrection('');
+          timer = setTimeout(poll, 10000);
+        }
       }
     }
-    timer = setTimeout(poll, 10000);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [canDirect, eventId, hasLeadDeals, load, revision, section, stageRevision, status]);
+    function stop() {
+      clearTimeout(timer);
+      controller.abort();
+      if (correctionId) setFetchingCorrection('');
+    }
+    function visibilityChanged() {
+      stop();
+      if (!document.hidden) {
+        controller = new AbortController();
+        void poll();
+      }
+    }
+    if (correctionId) void poll();
+    else if (!document.hidden) timer = setTimeout(poll, 10000);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      stop();
+    };
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status]);
   const selectedKey = resultKey(assignment, board);
   const draftKey = `${eventId}:${selectedKey}`;
-  const selectedResult = event?.results[selectedKey];
+  // Only the selected table is current. Keep the full snapshot's validator for other tables.
+  const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
+    clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
+    ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
+  const correctionPending = !!pendingStage || !!(event && correctionId && !correction && clubStatus &&
+    clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision &&
+    (clubStatus.assignments[correctionId]?.version ?? clubStatus.revision) > event.revision);
+  // Time both a stalled request and a stale selection across multiple responses.
+  const waitingForCorrection = !pendingStage && (correctionPending || (!!correctionId && fetchingCorrection === correctionId));
+  useEffect(() => {
+    setCorrectionTimedOut(false);
+    if (!waitingForCorrection) return;
+    const timer = setTimeout(() => setCorrectionTimedOut(true), 15000);
+    return () => clearTimeout(timer);
+  }, [waitingForCorrection, correctionId, correctionAttempt, eventId]);
+  const selectedResult = (correction ?? event)?.results[selectedKey];
   const fingerprint = useMemo(() => canonical(selectedResult), [selectedResult]);
   const selectionChanged = draft.key !== draftKey;
   const resetReady = correctionReset?.key === draftKey && revision !== undefined && revision >= correctionReset.revision;
@@ -171,15 +223,15 @@ export function AdminPanel({
       setBusy(false);
     }
   }
-  async function save(payload: Record<string, unknown>) {
-    if (!event) return;
+  async function save(payload: Record<string, unknown>, sourceRevision = event?.revision) {
+    if (!event || disabled) return;
     setBusy(true);
     setError('');
     let updated: SaveResponse | undefined;
     try {
       const body = {
         ...payload,
-        revision: event.revision,
+        revision: sourceRevision,
         requestId: crypto.randomUUID(),
         reason: payload.reason ?? draft.reason,
       };
@@ -226,7 +278,7 @@ export function AdminPanel({
     <section className="panel admin-panel">
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {event.revision}</span>
+        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[
@@ -248,7 +300,7 @@ export function AdminPanel({
             onClick={() => {
               if (k === section) return;
               setSection(k);
-              if (event.canDirect) void load().catch(e => setError(e.message));
+              if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
               setError('');
             }}
           >
@@ -258,7 +310,7 @@ export function AdminPanel({
       </div>
       <div className="admin-content">
         {reviewPublication.dialog}
-        {reviewDialog.dialog}
+        {!pendingStage && reviewDialog.dialog}
         {error && (
           <div className="alert error" role="alert">
             {error}
@@ -273,14 +325,17 @@ export function AdminPanel({
             </button>
           </div>
         )}
+        {section !== 'club' && stageRefresh}
         {section === 'club' && event.canDirect && (
           <>
             <ClubAdmin
               event={event}
               status={clubStatus}
+              stageRefresh={stageRefresh}
+              onReviewChange={setReviewId}
               save={save}
               reload={load}
-              disabled={busy}
+              disabled={disabled}
               onOpenReviewPublication={reviewDialog.open}
               onBusyChange={setBusy}
               onPublished={() => onSaved()}
@@ -296,10 +351,15 @@ export function AdminPanel({
           <ScorePanel
             assignment={assignment}
             board={board}
-            busy={busy}
+            busy={disabled}
+            correctionPending={correctionPending}
+            refreshingStage={!!pendingStage}
+            retryCorrection={!pendingStage && correctionTimedOut ? () => setCorrectionAttempt(n => n + 1) : undefined}
             correctionConflict={draft.baselineFingerprint !== draft.latestFingerprint}
             correctionVersion={draft.version}
             event={event}
+            existing={selectedResult}
+            saveResult={payload => save(payload, correction?.revision ?? event.revision)}
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}
@@ -314,7 +374,7 @@ export function AdminPanel({
         )}
         {section === 'import' && event.canDirect && (
           <ImportPanel
-            busy={busy}
+            busy={disabled}
             event={event}
             importReason={importReason}
             importType={importType}
@@ -331,7 +391,7 @@ export function AdminPanel({
         {(section === 'publish' || (section === 'import' && event.canDirect)) && (
           <PublicationPanel
             section={section === 'publish' ? 'information' : 'boards'}
-            busy={busy}
+            busy={disabled}
             deleteName={deleteName}
             event={event}
             eventId={eventId}
@@ -342,8 +402,8 @@ export function AdminPanel({
             setError={setError}
           />
         )}
-        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={event as BridgeEvent} busy={busy} save={save} />}
-        {section === 'penalty' && <PenaltyPanel busy={busy} event={event} save={save} />}
+        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={event as BridgeEvent} busy={disabled} save={save} />}
+        {section === 'penalty' && <PenaltyPanel busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>
     </section>

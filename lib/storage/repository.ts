@@ -17,11 +17,11 @@ export type AgentWrite = {
 export interface EventRepository {
   listEvents(): Promise<StoredEvent[]>;
   listEventIndex(): Promise<EventIndex[]>;
-  getEvent(id: string): Promise<StoredEvent>;
+  getEvent(id: string): Promise<StoredEvent & { stageRevision?: number }>;
   deleteEvent(id: string, revision: number): Promise<void>;
   deleteCompetitions(input: CompetitionDeletion): Promise<number>;
   insertEvent(event: BridgeEvent): Promise<StoredEvent>;
-  mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent>;
+  mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent & { stageRevision?: number }>;
   appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure): Promise<void>;
   listCompetitionRecords(): Promise<StoredCompetition[]>;
   getCompetition(id: string): Promise<StoredCompetition>;
