@@ -715,6 +715,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .optional()
         .transform((value) => value || '匯入牌型'),
       pbn: z.string().min(1).max(200000),
+      confirmNonstandard: z.boolean().optional(),
     })
     .strict(),
   z

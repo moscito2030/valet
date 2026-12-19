@@ -416,11 +416,14 @@ test('new overtime deals import separately after regular scores; scored deals ar
   const number = e.knockout!.extraLegs!.s1m1[0].boards[0];
   const board = seedEvents()[0].event.boards[0];
   const results = structuredClone(e.results);
-  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: [{ ...board, number }] }) });
+  const pbn = exportPbn({ boards: [{ ...board, number }] });
+  assert.throws(() => apply(e, { action: 'pbn', pbn }), /牌盒標準不符/);
+  e = apply(e, { action: 'pbn', pbn, confirmNonstandard: true });
   assert.equal(e.boards.find((b) => b.number === number)!.deal.N.length, 13);
   assert.deepEqual(e.results, results);
+  assert.match(e.audit.at(-1)!.detail!, /匯入未打牌號：3；保留已收分牌局；特殊賽制.*流水牌號 3/);
   assert.throws(
-    () => apply(e, { action: 'pbn', pbn: exportPbn({ boards: [{ ...board, number: 1 }] }) }),
+    () => apply(e, { action: 'pbn', pbn: exportPbn({ boards: [{ ...board, number: 1 }] }), confirmNonstandard: true }),
     /已收分牌號/,
   );
 });

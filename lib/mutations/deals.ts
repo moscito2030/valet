@@ -1,15 +1,15 @@
 import { boardGroups } from '../board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
-import { parsePbn } from '../imports';
-import { Board, Mutation } from '../model';
+import { previewPbnImport } from '../imports';
+import type { Mutation } from '../model';
 import type { MutationContext } from './context';
 
 export function applyDealsCommand(
   context: MutationContext,
   command: Extract<Mutation, { action: 'board-publication' | 'public-timing' | 'pbn' }>,
 ) {
-  const { event: e, at, changes } = context;
+  const { event: e } = context;
   let detail: string | undefined;
   if (command.action === 'public-timing') {
     if (e.kind !== 'teams') throw new DomainError('只有隊制賽可設定公開時機');
@@ -33,16 +33,21 @@ export function applyDealsCommand(
     detail = `${targets.map((board) => `B${board.number}`).join('、')}: ${wasPublished ? '公開' : '隱藏'} → ${command.published ? '公開' : '隱藏'}`;
     for (const target of targets) target[flag] = command.published;
   } else if (command.action === 'pbn') {
-    if (!e.knockout && Object.keys(e.results).length)
-      throw new DomainError('已有成績時不可更換牌型與身價。請在收分前匯入。');
-    let boards: Board[];
-    const warnings: string[] = [];
+    let preview;
     try {
-      boards = parsePbn(command.pbn, warnings);
+      preview = previewPbnImport(command.pbn, e);
     } catch (error) {
       throw new DomainError((error as Error).message);
     }
-    if (warnings.length) detail = warnings.join('；');
+    const { boards, mismatches, nonstandardFields } = preview;
+    if (!e.knockout && Object.keys(e.results).length)
+      throw new DomainError('已有成績時不可更換牌型與身價。請在收分前匯入。');
+    if (mismatches.length) {
+      const list = mismatches.join('；');
+      if (command.confirmNonstandard !== true)
+        throw new DomainError(`PBN ${nonstandardFields}與牌盒標準不符，僅特殊賽制可由裁判確認後匯入。${list}`);
+      detail = `特殊賽制：裁判已確認採用 PBN 的非標準${nonstandardFields}。${list}`;
+    }
     if (e.knockout) {
       if (boards.some((b) => !e.boards.some((old) => old.number === b.number)))
         throw new DomainError('PBN 包含尚未安排的牌號，請先追加加賽');
@@ -54,9 +59,12 @@ export function applyDealsCommand(
           published: old.published === true,
           publishedContract: old.publishedContract,
           publishedVp: old.publishedVp,
-          ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}) } : old;
+        } : old;
       });
-      context.detail = [`匯入未打牌號：${boards.map((b) => b.number).join('、')}；保留已收分牌局`, warnings.join('；')].filter(Boolean).join('；');
+      context.detail = [
+        `匯入未打牌號：${boards.map((board) => board.number).join(', ')}；保留已收分牌局`,
+        detail,
+      ].filter(Boolean).join('；');
       return;
     }
     if (
@@ -72,7 +80,6 @@ export function applyDealsCommand(
       const old = e.boards.find((old) => old.number === b.number)!;
       return {
         ...b,
-        ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
         group:
           b.group ??
           `${prefix}-${Math.floor(ordered.findIndex((item) => item.number === b.number) / e.boardsPerRound) + 1}`,
