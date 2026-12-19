@@ -1,49 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { Module } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import { clubReviewVersion } from '../lib/club-confirmation';
 import type { ClubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
 import { DomainError } from '../lib/domain-error';
 import { readClubStatus, type ClubStatus } from '../lib/storage/club-status';
 import { createLocalRepository } from '../lib/storage/local';
-import { createNeonRepository, type Sql } from '../lib/storage/neon';
+import { createNeonRepository } from '../lib/storage/neon';
 import type { EventRepository } from '../lib/storage/repository';
 import { submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey, tableDevices } from '../lib/table-device';
+import { loadRoute } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
-
-function loadRoute(t: TestContext, repo: EventRepository, sql: Sql | null) {
-  // Supply the route's server-only storage and session dependencies in the Node test runner.
-  const dependencies = {
-    '../lib/store': {
-      normalizedSql: () => sql,
-      mutateEvent: repo.mutateEvent,
-      appendClubConfirmationFailure: repo.appendClubConfirmationFailure,
-    },
-    '../lib/event-access': { getAccessibleEvent: repo.getEvent },
-    '../lib/auth': { isDirector: async () => false },
-  };
-  const route = require.resolve('../app/api/club/[id]/route');
-  const previous = new Map([route, ...Object.keys(dependencies).map((id) => require.resolve(id))]
-    .map((id) => [id, require.cache[id]] as const));
-  t.after(() => {
-    for (const [id, entry] of previous) {
-      if (entry) require.cache[id] = entry;
-      else delete require.cache[id];
-    }
-  });
-  for (const [id, exports] of Object.entries(dependencies)) {
-    const filename = require.resolve(id);
-    require.cache[filename] = Object.assign(new Module(filename), { exports, loaded: true });
-  }
-  delete require.cache[route];
-  return require(route) as typeof import('../app/api/club/[id]/route');
-}
 
 for (const storage of ['local', 'PGlite'] as const)
   test(`${storage} club POST audits only confirmations with a registered stage token and valid origin`, async (t) => {

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import {
+  emptyOutbox, outboxKey, queueScore, readOutbox, reconcileOutbox, settleScore, writeOutbox,
+  type ScoreSubmission,
+} from '../lib/club-outbox';
+import { clubView } from '../lib/club-view';
+import { createEvent } from '../lib/domain/event-factory';
+import { tableDeviceKey } from '../lib/table-device';
+
+const now = Date.UTC(2026, 11, 19);
+const twoDays = 48 * 60 * 60 * 1000;
+
+function fixture() {
+  const event = createEvent({
+    name: '本機收分', kind: 'teams', names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+    date: '2026-12-19', venue: '', rounds: 2, boardsPerRound: 3,
+  });
+  event.currentRound = 1;
+  event.roundPhase = 'playing';
+  event.club = { mode: 'table', enabled: true, tokens: {}, finalized: [], confirmations: {} };
+  const [a, other] = event.assignments;
+  a.playerNames = { N: '範例選手' };
+  const view = clubView(event, tableDeviceKey(event, a));
+  const score = (board = a.boards[0]): ScoreSubmission => ({
+    confirm: false, requestId: randomUUID(), round: a.round, baseUpdatedAt: '', localRevision: 12,
+    result: { assignmentId: a.id, board, level: 3, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9, lead: 'S2' },
+  });
+  return { view, a, other, score, key: outboxKey(view) };
+}
+
+function storage(t: TestContext) {
+  const values = new Map<string, string>();
+  const localStorage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+    removeItem: (key: string) => { values.delete(key); },
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  return localStorage;
+}
+
+test('S7/S9/S12 persist only this card’s score inputs, scoped by stage, mode and device', t => {
+  const store = storage(t);
+  const { view, a, other, score, key } = fixture();
+  const fake = 'a'.repeat(64);
+  const extra = { token: fake, headers: { Authorization: 'Bearer ' + fake }, name: '範例選手' };
+  const submission = score();
+  const box = queueScore(emptyOutbox(), view, { ...submission, ...extra }, null, now);
+  assert.equal(queueScore(box, view, { ...score(), result: { ...score().result, assignmentId: other.id } }, null), box);
+  assert.equal(writeOutbox(key, { ...box, ...extra }), true);
+  const raw = key + store.getItem(key);
+  assert.doesNotMatch(raw, /token|authorization|bearer|範例選手|甲隊|乙隊|playerNames|reviewVersion|pairName/i);
+  assert.ok(!raw.includes(fake) && !raw.includes(other.id));
+  assert.ok(key.includes(view.id));
+  const entry = readOutbox(key)!.entries[0];
+  assert.deepEqual(entry.submission, submission);
+  assert.equal(entry.createdAt, now);
+  assert.equal(entry.submission.result.assignmentId, a.id);
+  for (const scope of [{ id: 'other' }, { pair: 'other' }, { mode: 'pair' as const }]) {
+    assert.deepEqual(readOutbox(outboxKey({ ...view, ...scope })), emptyOutbox());
+  }
+  assert.equal(outboxKey({ ...view, pair: fake }), '');
+  assert.equal(writeOutbox(key, settleScore(box, submission.requestId)), true);
+  assert.equal(store.getItem(key), null);
+});
+
+test('S8/S13 keep one immutable pending request per board and replace only a resolved conflict', () => {
+  const { view, a, score } = fixture();
+  const [first, second, third] = a.boards.map(score);
+  let box = emptyOutbox();
+  for (const submission of [third, first, second]) box = queueScore(box, view, submission, null, now);
+  assert.deepEqual(box.entries.map(e => e.submission), [first, second, third]);
+  assert.equal(queueScore(box, view, first, null), box);
+  assert.equal(queueScore(box, view, score(), null), box);
+  box = settleScore(box, first.requestId, 'conflict');
+  assert.equal(box.entries[0].state, 'conflict');
+  const replacement = { ...score(), baseUpdatedAt: 'corrected' };
+  box = queueScore(box, view, replacement, null);
+  assert.deepEqual(box.entries.map(e => e.submission), [replacement, second, third]);
+  assert.equal(settleScore(box, first.requestId), box);
+  assert.equal(settleScore(box, replacement.requestId).entries.length, 2);
+});
+
+test('S14 expires pending scores and conflicts only after 48 hours or at stage end', () => {
+  const { view, a, score } = fixture();
+  const first = score();
+  const box = queueScore(settleScore(queueScore(emptyOutbox(), view, first, null, now), first.requestId, 'conflict'),
+    view, score(a.boards[1]), null, now + 10);
+  assert.equal(reconcileOutbox(box, view, now + twoDays).box, box);
+  assert.deepEqual(reconcileOutbox(box, view, now + twoDays + 1).box.entries, box.entries.slice(1));
+  assert.deepEqual(reconcileOutbox(box, view, now + twoDays + 11).box, emptyOutbox());
+  assert.deepEqual(reconcileOutbox(box, { ...view, status: 'finished' }, now).box,
+    { ...emptyOutbox(), discarded: [view.roundLabel] });
+  assert.equal(reconcileOutbox(box, { ...view, phase: 'break' }, now).box, box);
+});
+
+test('S14/U2 finishing clears the queue but keeps the round reminder unless delivery was verified', () => {
+  const { view, a, score } = fixture();
+  const first = score();
+  const box = queueScore(emptyOutbox(), view, first, null, now);
+  const mixed = queueScore(box, view, score(a.boards[1]), null, now);
+  view.status = 'finished';
+  const reminder = { ...emptyOutbox(), discarded: [view.roundLabel] };
+  assert.deepEqual(reconcileOutbox(box, view, now).box, reminder);
+  view.finalized = true;
+  view.boards[0].result = { ...first.result, updatedAt: 'final', nsScore: 400, status: 'cancelled' };
+  assert.deepEqual(reconcileOutbox(box, view, now).box, reminder);
+  assert.deepEqual(reconcileOutbox(box, view, now + twoDays + 1).box, reminder);
+  view.boards[0].result = { ...first.result, updatedAt: 'received', nsScore: 400 };
+  assert.deepEqual(reconcileOutbox(box, view, now), { box: emptyOutbox(), delivered: true });
+  assert.deepEqual(reconcileOutbox(mixed, view, now).box, reminder);
+  assert.deepEqual(reconcileOutbox(reminder, view, now + twoDays).box, reminder);
+});
+
+test('S7/S14 delivery needs a changed, played result with every input matching', () => {
+  const { view, score } = fixture();
+  const attempted = score();
+  attempted.result = { ...attempted.result, miniBridge: true, hcp: { E: 10, W: 8 } };
+  const base = { ...attempted.result, updatedAt: 'original', nsScore: 400 };
+  attempted.baseUpdatedAt = base.updatedAt;
+  const box = queueScore(emptyOutbox(), view, attempted, base, now);
+  const check = (result: typeof view.boards[number]['result']) => {
+    view.boards[0].result = result;
+    return reconcileOutbox(box, view, now);
+  };
+  const changed = { ...base, updatedAt: 'delivered' };
+  assert.equal(reconcileOutbox(box, view, now).delivered, false);
+  for (const row of [base, { ...changed, lead: 'H5' }, { ...changed, hcp: { E: 10 } },
+    { ...changed, status: 'cancelled' as const }, { ...changed, status: 'adjusted' as const },
+    { ...changed, split: { ns: base, ew: base } }]) {
+    assert.equal(check(row).delivered, false);
+    assert.equal(check(row).box.entries.length, 1);
+  }
+  assert.deepEqual(check(changed), { box: emptyOutbox(), delivered: true });
+  assert.equal(check({ ...base, nsScore: 430 }).delivered, true);
+});
+
+test('S12/S14 corrupt, incompatible and inaccessible storage falls back without throwing', t => {
+  const store = storage(t);
+  const { key, view, score } = fixture();
+  const box = queueScore(emptyOutbox(), view, score(), null);
+  for (const raw of ['{', 'null', '{"version":2}', '{"version":1,"entries":[{}],"discarded":[]}']) {
+    store.setItem(key, raw);
+    assert.equal(readOutbox(key), null);
+    assert.equal(store.getItem(key), raw);
+  }
+  const fail = () => { throw new DOMException('Storage disabled', 'SecurityError'); };
+  store.getItem = store.setItem = store.removeItem = fail;
+  assert.equal(readOutbox(key), null);
+  assert.equal(writeOutbox(key, box), false);
+  assert.equal(writeOutbox(key, emptyOutbox()), false);
+  Object.defineProperty(window, 'localStorage', { get: fail });
+  assert.equal(readOutbox(key), null);
+  assert.equal(writeOutbox(key, box), false);
+});
