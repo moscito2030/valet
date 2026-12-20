@@ -27,6 +27,7 @@ import { publicTag, publicVersion } from '../lib/public-version';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { eventProgress } from '../lib/round-progress';
 import { project } from '../lib/scoring';
+import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { interleavedAssignments } from '../lib/team-movement';
 
@@ -146,8 +147,10 @@ test('an earlier catalog response cannot replace the stage list or session after
   });
 });
 
-for (const [rootA, stageA, rootB, stageB] of [[3, 3, 2, 2], [2, 3, 3, 2], [3, 2, 2, 3]]) {
-  test(`archive conflict reload v${rootA}/${stageA} arriving after dialog reload v${rootB}/${stageB} keeps both newest versions`, async t => {
+for (const [rootA, stageA, rootB, stageB, sessionFails] of [
+  [3, 3, 2, 2], [2, 3, 3, 2], [3, 2, 2, 3], [3, 3, 2, 2, true],
+] as const) {
+  test(`archive conflict reload v${rootA}/${stageA} arriving after dialog reload v${rootB}/${stageB} keeps both newest versions${sessionFails ? ' despite session 503' : ''}`, async t => {
     const { id } = fixture();
     const child = { ...fixture(), parentEventId: id, stageOrder: 1 };
     const added = { ...fixture(), parentEventId: id, stageOrder: 2, stageName: '加賽' };
@@ -162,8 +165,12 @@ for (const [rootA, stageA, rootB, stageB] of [[3, 3, 2, 2], [2, 3, 3, 2], [3, 2,
     const conflict = Promise.withResolvers<Response>();
     const writes: { revision: number; stages: { id: string; revision: number }[] }[] = [];
     let reads = 0;
+    let sessions = 0;
     t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
-      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/session') {
+        if (++sessions === 2 && sessionFails) return Response.json({ error: '身分查詢失敗' }, { status: 503 });
+        return Response.json({ admin: true, director: true });
+      }
       if (url === '/api/competitions') {
         if (++reads === 1) return catalog(1, 1);
         if (reads === 2) return conflict.promise;
@@ -191,6 +198,81 @@ for (const [rootA, stageA, rootB, stageB] of [[3, 3, 2, 2], [2, 3, 3, 2], [3, 2,
       await act(async () => button('封存賽事')!.click());
       assert.equal(writes[1].revision, 3);
       assert.deepEqual(writes[1].stages, [{ id: child.id, revision: 3 }, { id: added.id, revision: added.revision }]);
+      assert.equal(sessions, reads);
+    });
+  });
+}
+
+test('a failed catalog reload cannot retain director controls or archived stages after access is lost', async t => {
+  const event = fixture();
+  const hidden = { ...fixture(), parentEventId: event.id, stageName: '已封存的測試賽段', stageArchived: true };
+  let sessions = 0, reads = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') return Response.json({ admin: true, director: ++sessions === 1 });
+    if (url === '/api/competitions') {
+      if (++reads === 2) return Response.json({ error: '清單暫時無法取得' }, { status: 503 });
+      return Response.json({ competitions: competitionCatalog([event, hidden].map(event => ({ event, projection: project(event) }))) });
+    }
+    assert.equal(options?.method, 'PATCH');
+    return Response.json({ error: '賽事已更新' }, { status: 409 });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(CompetitionHub, { competitionId: event.id }));
+    assert.match(document.body.textContent!, /已封存的測試賽段/);
+    await act(async () => button('封存賽事')!.click());
+    assert.match(document.querySelector('[role=alert]')!.textContent!, /重新載入失敗/);
+    assert.ok(button('登入身分：賽務'));
+    assert.equal(button('封存賽事'), undefined);
+    assert.equal(button('新增賽段'), undefined);
+    assert.doesNotMatch(document.body.textContent!, /已封存的測試賽段/);
+    assert.equal(reads, 2);
+    assert.equal(sessions, 2);
+  });
+});
+
+for (const operation of ['archive', 'delete'] as const) {
+  test(`a successful competition ${operation} is reflected even if the first reload fails`, async t => {
+    const event = fixture();
+    const archive = operation === 'archive';
+    let reads = 0, writes = 0;
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/competitions') {
+        if (++reads === 2) return Response.json({ error: '清單暫時無法取得' }, { status: 503 });
+        const competitions = competitionCatalog([{ event, projection: project(event) }]);
+        if (writes && archive) Object.assign(competitions[0], { archived: true, revision: 2 });
+        return Response.json({ competitions: writes && !archive ? [] : competitions });
+      }
+      writes++;
+      assert.equal(options?.method, archive ? 'PATCH' : 'DELETE');
+      return Response.json(archive ? { revision: 2 } : { deleted: 1 });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      await render(createElement(CompetitionHub, { competitionId: archive ? event.id : undefined }));
+      const click = (label: string) => act(async () => button(label)!.click());
+      if (archive) await click('封存賽事');
+      else {
+        await click('登入身分');
+        await click('刪除比賽');
+        await click('全選搜尋結果');
+        await click('刪除所選 1 場');
+        const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
+          input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+        await click('確認刪除 1 場');
+      }
+      assert.equal(reads, 2);
+      assert.match(document.querySelector('[role=alert]')?.textContent ?? '', /清單暫時無法取得/);
+      if (archive) assert.ok(button('解除封存'));
+      else assert.equal(document.querySelector('.competition-card'), null);
+      await click('重新載入');
+      assert.equal(reads, 3);
+      assert.equal(writes, 1, 'retry only the read');
+      assert.equal(document.querySelector('[role=alert]'), null);
+      if (archive) assert.ok(button('解除封存'));
+      else assert.equal(document.querySelector('.competition-card'), null);
     });
   });
 }
@@ -496,6 +578,7 @@ for (const navigation of [
 
 for (const source of [
   'admin tab', 'status poll', 'manual refresh', 'retry', 'reopening the director panel', 'reopening and leaving again',
+  'partial status', 'progress without standings',
 ] as const) {
   test(`a delayed v8 finish-conflict reload cannot undo v9 received via ${source}`, async t => {
     let current = reviewedPairs();
@@ -504,6 +587,9 @@ for (const source of [
     let delayed = false;
     let failed = false;
     let writes = 0;
+    let stale: StoredEvent | undefined;
+    let reloads = 0;
+    const partial = source === 'partial status' || source === 'progress without standings';
     const deduct = (participantId: string) => {
       current = applyMutation(current, mutationSchema.parse({
         action: 'penalty', participantId, amount: 1, revision: current.event.revision,
@@ -516,10 +602,11 @@ for (const source of [
       if (pathname === '/api/events') return Response.json({ events: [{ id, status: 'review' }] });
       if (pathname === `/api/admin/club/${id}/status`) {
         const { revision } = current.event;
-        return Response.json({ revision, stageRevision: revision });
+        return Response.json(localClubStatus(current.event, null, null, source === 'partial status' ? 7 : revision));
       }
       if (pathname === `/api/admin/events/${id}`) {
-        const response = adminResponse(current, true, null);
+        if (options?.cache === 'no-store') reloads++;
+        const response = adminResponse(stale ?? current, true, null);
         if (options?.cache === 'no-store' && !delayed) {
           if (source === 'retry' && !failed) {
             failed = true;
@@ -533,7 +620,9 @@ for (const source of [
       const tag = publicTag(current.event.revision, current.event.competition?.revision);
       if (pathname === `/api/events/${id}/progress`)
         return Response.json({ ...eventProgress(current.event), snapshotTag: `"${tag}"`,
-          autoRefreshDisabled: !!current.event.competition?.disableAutoRefresh });
+          autoRefreshDisabled: !!current.event.competition?.disableAutoRefresh }, { headers: { ETag: `"7.${tag}"` } });
+      if (source === 'progress without standings' && pathname.endsWith('/standings/' + tag) && stale)
+        return Response.json({ error: '排名載入失敗' }, { status: 503 });
       if (pathname === `/api/events/${id}/standings/${tag}`)
         return Response.json(audienceEvent(current.event, current.projection), {
           headers: { 'X-Valet-Public-Version': publicVersion },
@@ -555,6 +644,7 @@ for (const source of [
       await click('圈次與裝置收分');
       await click('完成覆核並結束賽段');
       deduct('p1');
+      if (partial) stale = current;
       await click('確認定案');
       if (source === 'retry') {
         assert.match(document.body.textContent!, /重新載入失敗/);
@@ -563,19 +653,19 @@ for (const source of [
       assert.ok(delayed);
       deduct('p2');
       current.event.competition = { id, revision: 2, name: '新賽事名稱', venue: '', hasStages: true, disableAutoRefresh: true };
-      if (source === 'manual refresh') {
+      if (source === 'manual refresh' || source === 'progress without standings') {
         await click('手動更新');
         assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
       } else if (source === 'reopening the director panel' || source === 'reopening and leaving again') {
         await click('總排名');
         await click('裁判功能表');
-      } else if (source === 'status poll') {
+      } else if (source === 'status poll' || source === 'partial status') {
         Object.defineProperty(document, 'hidden', { configurable: true, value: false });
         await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
       } else {
         await click('判罰調整');
       }
-      if (source !== 'manual refresh')
+      if (!partial && source !== 'manual refresh')
         assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
       if (source === 'reopening and leaving again') {
         await click('圈次與裝置收分');
@@ -585,6 +675,16 @@ for (const source of [
         await click('總排名');
       }
       await act(async () => gate.resolve());
+      if (partial) {
+        assert.equal(reloads, 2, 'only the bounded conflict reads have run');
+        assert.doesNotMatch(document.body.textContent!, /已重新載入最新資料/);
+        assert.match(document.body.textContent!, /賽事已有新進度，重新載入失敗/);
+        stale = undefined;
+        const retry = document.querySelector<HTMLButtonElement>('[role=alert][tabindex="-1"] button')!;
+        assert.equal(retry.textContent, '重新載入');
+        await act(async () => retry.click());
+        assert.equal(reloads, 3);
+      }
       assert.equal(writes, 1);
       if (source !== 'reopening and leaving again') {
         assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
@@ -598,6 +698,56 @@ for (const source of [
       assert.match(document.body.textContent!, /新賽事名稱/);
       if (source === 'reopening and leaving again')
         assert.match(document.body.textContent!, /已重新載入最新資料/);
+    });
+  });
+}
+
+for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['staff', 'read']] as const) {
+  test(`an authorized ${source} from before ${denial} cannot publish an archived ranking after re-entry`, async t => {
+    const stored = reviewedPairs();
+    const { event, projection } = stored;
+    const gate = Promise.withResolvers<Response>();
+    const tag = publicTag(event.revision);
+    let reads = 0;
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (url === '/api/session') return Response.json({ admin: true, director: true });
+      if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
+      if (url.includes('/progress?')) return Response.json({
+        ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false,
+      });
+      if (url.endsWith('/standings/' + tag)) return Response.json(audienceEvent(event, projection), {
+        headers: { 'X-Valet-Public-Version': publicVersion },
+      });
+      if (options?.method === 'PATCH') {
+        reads++;
+        return gate.promise;
+      }
+      assert.equal(url, '/api/admin/events/' + event.id);
+      if (++reads === 1) return adminResponse(stored, true, null);
+      if (reads === 2) return gate.promise;
+      return denial === 'staff' ? adminResponse(stored, false, null)
+        : Response.json({ error: '無法存取賽段' }, { status: denial });
+    });
+    await withRenderedView(async ({ render, button }) => {
+      history.replaceState(null, '', '?event=' + event.id);
+      await render(createElement(Scoreboard));
+      const click = (label: string) => act(async () => button(label)!.click());
+      await click('裁判功能表');
+      await click(source === 'save' ? '儲存 K 棒與彈幕設定' : '判罰調整');
+      await click('總排名');
+      await click('裁判功能表');
+      assert.equal(reads, 3);
+      assert.equal(button('操作紀錄'), undefined);
+      const archived = applyMutation(stored, mutationSchema.parse({
+        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+      }));
+      archived.event.revision = 9;
+      if (denial === 'staff') archived.event.stageArchived = true;
+      else archived.event.competition = { id: event.id, revision: 3, name: '已封存', venue: '', hasStages: true, archived: true };
+      await act(async () => gate.resolve(adminResponse(archived, true, null)));
+      await click('總排名');
+      assert.doesNotMatch(document.body.textContent!, /已封存|· v9/);
+      assert.equal(document.querySelector('.ranking-table .standing-name')?.textContent, '甲搭檔');
     });
   });
 }
@@ -653,7 +803,7 @@ function audienceRefreshFixture() {
   return { event, info, progress, standings };
 }
 
-for (const result of ['503', 'network', 'success', '404'] as const) {
+for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
   test(`a progress disable stops polling even while standings are pending and after ${result}`, async t => {
     const { event, info, progress, standings } = audienceRefreshFixture();
     const gate = Promise.withResolvers<void>();
@@ -673,7 +823,7 @@ for (const result of ['503', 'network', 'success', '404'] as const) {
       }
       if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
       await gate.promise;
-      if (result === 'success') return standings(8, 3);
+      if (result === 'success' || result === 'logout') return standings(8, 3);
       if (result === 'network') throw new TypeError('無法連線');
       return Response.json({ error: result === '404' ? '找不到賽事' : '排名暫時無法載入' }, { status: Number(result) });
     });
@@ -687,6 +837,13 @@ for (const result of ['503', 'network', 'success', '404'] as const) {
       assert.equal(resource.autoRefreshDisabled, true, 'do not wait for the standings download');
       assert.equal(resource.event?.revision, 7);
       assert.equal(resource.event?.collectionProgress?.received, 2);
+      if (result === 'logout') {
+        await act(async () => resource.invalidateRequests());
+        assert.equal(resource.autoRefreshDisabled, true);
+        assert.equal(resource.autoRefresh, false);
+        await act(async () => t.mock.timers.tick(120000));
+        assert.equal(reads, 2);
+      }
       await act(async () => gate.resolve());
       if (result === '404') {
         assert.equal(resource.event, null);
@@ -695,7 +852,7 @@ for (const result of ['503', 'network', 'success', '404'] as const) {
         assert.equal(resource.event?.revision, result === 'success' ? 8 : 7);
         assert.equal(resource.autoRefreshDisabled, true);
         assert.equal(resource.autoRefresh, false);
-        if (result !== 'success') {
+        if (result !== 'success' && result !== 'logout') {
           assert.match(message, /手動更新/);
           // A full read advances the ranking but cannot undo the newer partial response.
           await act(async () => { resource.applyConflictSnapshot(audienceEvent({
@@ -1147,6 +1304,7 @@ for (const root of ['stored', 'implicit'] as const) {
       const cached = createFinishedEventCache(() => localStorage).read(event.id, JSON.stringify(summary));
       assert.equal(cached?.revision, 50);
       assert.equal(cached?.collectionProgress?.received, 2);
+      await act(async () => { assert.equal(resource.applyConflictSnapshot(snapshot, false), true); });
       const updated = { ...competition, revision: competition.revision + 1, name: '更名後的賽事' };
       await act(async () => { resource.applyConflictSnapshot({ ...snapshot, revision: 52, competition: updated }, true); });
       await act(async () => resource.refreshEvent(undefined, true));
@@ -1879,6 +2037,54 @@ test('round VP dialog uses actual match board count and handles pending and BAM 
   assert.match(bam,/3 \/ 1 \/ 0 VP/);
   assert.doesNotMatch(bam,/VP 換算表/);
 });
+test('imported VP is not an IMP conversion before play, and a completed tie really is 0 IMP', () => {
+  const raw = fixture();
+  const first = raw.assignments[0];
+  raw.provisionalVp = { [first.matchId]: { vp: [14, 6] } };
+  for (const board of raw.boards) board.publishedContract = board.publishedVp = true;
+  const render = (person: string) => {
+    const event = audienceEvent(raw);
+    const common = { event, setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop,
+      setSelectedResult: noop, setTab: noop };
+    const view = JSDOM.fragment(renderToStaticMarkup(createElement(PlayersView, {
+      ...common, person, playerRound: 1, playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop,
+    })));
+    const rounds = JSDOM.fragment(renderToStaticMarkup(createElement(RoundsView, { ...common, round: 1 })));
+    return {
+      scale: view.querySelector('#player-vp-scale')!,
+      summary: [...view.querySelectorAll('.team-match-summary button span')].map(span => span.textContent),
+      card: rounds.querySelector('.match-card')!,
+    };
+  };
+  for (const id of [first.ns, first.ew]) {
+    const { scale, summary, card } = render(id);
+    assert.match(scale.textContent!, /尚無可比對成績/);
+    assert.doesNotMatch(scale.textContent!, /IMP →/);
+    assert.equal(scale.querySelector('.vp-scale-current'), null);
+    assert.deepEqual(summary, ['—', '—', '—', '—']);
+    assert.match(card.querySelector('.match-bottom')!.textContent!, /待進行/);
+    assert.deepEqual([...card.querySelectorAll('.match-team > b')].map(b => b.textContent), ['—', '—']);
+  }
+  assert.equal(audienceEvent(raw).projection.matches[0].vpA, 14);
+  for (const board of first.boards) {
+    for (const row of raw.assignments.filter(a => a.matchId === first.matchId)) {
+      raw.results[resultKey(row.id, board)] = {
+        assignmentId: row.id, board, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+        tricks: 7, lead: '', nsScore: 90, updatedAt: raw.updatedAt,
+      };
+    }
+    if (board === first.boards[0]) {
+      const { scale } = render(first.ns);
+      assert.match(scale.textContent!, /我方本圈 14.00 VP/);
+      assert.doesNotMatch(scale.textContent!, /IMP →/);
+    }
+  }
+  const { scale, summary } = render(first.ns);
+  assert.match(scale.textContent!, /我方 0 IMP → 10\.00 VP/);
+  assert.ok(scale.querySelector('.vp-scale-current'));
+  assert.deepEqual(summary, ['0', '0', '10.00', '10.00']);
+});
+
 test('ongoing team matches show provisional VP without changing official standings', async () => {
   const { seedEvents } = await import('../lib/domain/demo-events');
   const stored = seedEvents()[0];

@@ -28,6 +28,11 @@ function fixture(kind: Kind) {
   Object.assign(source.participants[0], { players: '賽員甲', captain: '隊長甲', group: 'NS' });
   assignment.playerNames = { N: '賽員甲' };
   source.boards[0] = { ...makeBoard(1), group: 'A', published: true };
+  if (kind === 'teams') {
+    source.boards[0].publishedContract = true;
+    source.boards[0].publishedVp = true;
+    source.provisionalVp = { [assignment.matchId]: { vp: [14, 6] } };
+  }
   source.results[resultKey(assignment.id, 1)] = {
     assignmentId: assignment.id, board: 1, level: 1, strain: 'NT', doubled: 1,
     declarer: 'N', tricks: 7, lead: '', nsScore: 90, updatedAt: source.updatedAt,
@@ -106,10 +111,12 @@ for (const kind of ['pairs', 'teams'] as const) {
         assert.deepEqual(stage.boards, source.boards.map(board => ({
           ...board,
           ...(include.results ? {} : { published: false }),
+          ...(!include.results && kind === 'teams' ? { publishedContract: false, publishedVp: false } : {}),
           ...(include.boards ? {} : { deal: { N: [], E: [], S: [], W: [] } }),
         })));
       } else assert.deepEqual(stage.boards, []);
       assert.deepEqual(stage.results, include.results ? source.results : {});
+      assert.deepEqual(stage.provisionalVp, include.results ? source.provisionalVp : undefined);
       assert.deepEqual(stage.penalties, include.results ? source.penalties : {});
       assert.equal(stage.status, include.results ? source.status : 'live');
       for (const key of ['currentRound', 'roundPhase', 'roundTimes'] as const) {

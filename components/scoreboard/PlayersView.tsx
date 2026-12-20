@@ -8,7 +8,7 @@ import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import { KnockoutMatchSummary } from '../knockout-match-summary';
-import { awardedResult, canEstimateVp, displayedTeamScore, imps, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
+import { awardedResult, canEstimateVp, displayedTeamScore, imps, provisionalWithoutScores, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { ChevronDown } from 'lucide-react';
 import { InterleavedRound } from '../interleaved-round';
@@ -177,7 +177,8 @@ export function PlayersView({
     (match) => match.id === playerMatch?.matchId,
   );
   const homeFirst = playerMatchScore?.a === playerId;
-  const matchTotals = event.teamMethod === 'bam'
+  const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
+  const matchTotals = awaitingScores ? ['—', '—'] : event.teamMethod === 'bam'
     ? playerMatchScore
       ? (homeFirst ? [playerMatchScore.bamA, playerMatchScore.bamB] : [playerMatchScore.bamB, playerMatchScore.bamA])
           .map((value) => number(value ?? null))
@@ -192,10 +193,10 @@ export function PlayersView({
     ? playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB
     : 0;
   const provisionalVp = !event.knockout && !!playerMatchScore && canEstimateVp(playerMatchScore);
-  const vpA = playerMatchScore && provisionalVp
+  const vpA = awaitingScores ? null : playerMatchScore && provisionalVp
     ? event.teamMethod === 'bam' ? playerMatchScore.bamA ?? null : vp(playerMatchScore.marginA, playerMatchScore.total)
     : playerMatchScore?.vpA ?? null;
-  const vpB = playerMatchScore && provisionalVp
+  const vpB = awaitingScores ? null : playerMatchScore && provisionalVp
     ? event.teamMethod === 'bam' ? playerMatchScore.bamB ?? null : vp(playerMatchScore.marginB, playerMatchScore.total)
     : playerMatchScore?.vpB ?? null;
   const playerMatchVp = playerMatchScore
@@ -549,9 +550,9 @@ export function PlayersView({
                     {playerMatchScore?.provisional && <p className="muted">暫定 VP 已計入排名，成績收齊後以實際 VP 取代。</p>}
                     {provisionalVp && <p className="muted">暫計 VP：依目前已比對成績估算，尚未計入累積 VP 與排名。</p>}
                     <p>
-                      {playerMatchVp === null
+                      {awaitingScores ? '尚無可比對成績' : playerMatchVp === null
                         ? '成績未齊，尚未換算 VP'
-                        : event.teamMethod === 'bam' ? `我方本圈 ${number(playerMatchVp)} VP` : `我方 ${signed(playerVpMargin)} IMP → ${number(playerMatchVp)} VP`}
+                        : event.teamMethod === 'bam' || playerMatchScore?.provisional ? `我方本圈 ${number(playerMatchVp)} VP` : `我方 ${signed(playerVpMargin)} IMP → ${number(playerMatchVp)} VP`}
                     </p>
                     {playerVpScale.length ? (
                       <div className="vp-scale-scroll">
@@ -568,7 +569,7 @@ export function PlayersView({
                               <tr
                                 key={entry.margin}
                                 className={
-                                  playerMatchVp !== null &&
+                                  playerMatchVp !== null && !playerMatchScore?.provisional &&
                                   Math.min(Math.abs(playerVpMargin), playerVpScale.length - 1) ===
                                     entry.margin
                                     ? 'vp-scale-current'

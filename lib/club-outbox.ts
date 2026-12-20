@@ -28,17 +28,27 @@ const entrySchema = z.object({
   unchangedNsScore: z.number().optional(),
   state: z.enum(['pending', 'conflict', 'rejected']),
 });
+// A 200 removes the POST from the queue immediately. Keep its score only
+// until readback, then just the board identity if a correction needs attention.
+const replaySchema = entrySchema.pick({ createdAt: true, table: true, room: true, ns: true, ew: true }).extend({
+  requestId: submissionSchema.shape.requestId,
+  round: submissionSchema.shape.round,
+  assignmentId: publicId,
+  board: z.number().int().positive(),
+  expected: resultSchema.optional(),
+});
 const outboxSchema = z.object({
   version: z.literal(1),
   entries: z.array(entrySchema).refine(rows =>
     new Set(rows.map(e => e.submission.requestId)).size === rows.length &&
     new Set(rows.map(e => e.submission.result.board)).size === rows.length),
   discarded: z.array(roundLabel),
+  replays: z.array(replaySchema).default([]),
 });
 export type ScoreSubmission = z.infer<typeof submissionSchema>;
 export type OutboxEntry = z.infer<typeof entrySchema>;
 export type ClubOutbox = z.infer<typeof outboxSchema>;
-export const emptyOutbox = (): ClubOutbox => ({ version: 1, entries: [], discarded: [] });
+export const emptyOutbox = (): ClubOutbox => ({ version: 1, entries: [], discarded: [], replays: [] });
 const byBoard = (a: OutboxEntry, b: OutboxEntry) => a.submission.result.board - b.submission.result.board;
 
 // In table mode pair is the public device key (including the physical room).
@@ -66,7 +76,7 @@ export function writeOutbox(key: string, box: ClubOutbox) {
   try {
     // Serialize only the score schema, never a card, editor, or request options.
     const data = outboxSchema.parse(box);
-    if (!data.entries.length && !data.discarded.length) window.localStorage.removeItem(key);
+    if (!data.entries.length && !data.discarded.length && !data.replays.length) window.localStorage.removeItem(key);
     else {
       const value = JSON.stringify(data);
       if (privateData.test(value)) return false;
@@ -96,6 +106,7 @@ export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSub
   if (!a || a.id !== submission.result.assignmentId || view.round !== submission.round ||
       !a.boards.includes(submission.result.board)) return box;
   const old = box.entries.find(e => e.submission.result.board === submission.result.board);
+  if (box.replays.some(r => r.board === submission.result.board && r.expected)) return box;
   if (old?.state === 'pending' || box.entries.some(e => e.submission.requestId === submission.requestId)) return box;
   const entry: OutboxEntry = {
     submission, createdAt: now, state: 'pending', roundLabel: view.roundLabel,
@@ -108,15 +119,21 @@ export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSub
   return { ...box, entries };
 }
 
-export function settleScore(box: ClubOutbox, requestId: string, state?: 'conflict' | 'rejected'): ClubOutbox {
+export function settleScore(box: ClubOutbox, requestId: string, state?: 'conflict' | 'rejected' | 'readback'): ClubOutbox {
   const target = box.entries.find(e => e.submission.requestId === requestId);
   if (!target) return box;
-  const entries = state ? box.entries.map(e => e === target ? { ...e, state } : e)
-    : box.entries.filter(e => e !== target);
-  return { ...box, entries };
+  if (state === 'conflict' || state === 'rejected') {
+    return { ...box, entries: box.entries.map(e => e === target ? { ...e, state } : e) };
+  }
+  const entries = box.entries.filter(e => e !== target);
+  if (state !== 'readback') return { ...box, entries };
+  const { createdAt, table, room, ns, ew, submission: { round, result } } = target;
+  const receipt = { requestId, round, board: result.board, assignmentId: result.assignmentId,
+    createdAt, table, room, ns, ew, expected: result };
+  return { ...box, entries, replays: [...box.replays, receipt] };
 }
 
-export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now()) {
+export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(), readbacks?: ReadonlySet<string>) {
   const discarded = new Set(box.discarded);
   const a = view.assignment;
   let delivered = false;
@@ -149,6 +166,21 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
       (latest && (!isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
     entries.push(blocked && entry.state === 'pending' ? { ...entry, state: 'conflict' } : entry);
   }
-  const changed = entries.length !== box.entries.length || entries.some((e, i) => e !== box.entries[i]);
-  return { box: changed ? { ...box, entries, discarded: [...discarded] } : box, delivered };
+  const replays: ClubOutbox['replays'] = [];
+  for (const receipt of box.replays) {
+    const row = view.boards.find(b => b.number === receipt.board);
+    if (!a || view.round !== receipt.round || a.id !== receipt.assignmentId || !sameSeats(a, receipt) ||
+        !row || view.status === 'finished' || now - receipt.createdAt > maxAge) continue;
+    // A GET already in flight when another tab received its 200 cannot verify it.
+    if (!receipt.expected || (readbacks && !readbacks.has(receipt.requestId))) {
+      replays.push(receipt);
+    } else if (isPlayed(row.result) && !row.result.split && sameScore(row.result, receipt.expected)) {
+      delivered = true;
+    } else {
+      replays.push({ ...receipt, expected: undefined });
+    }
+  }
+  const changed = entries.length !== box.entries.length || entries.some((e, i) => e !== box.entries[i]) ||
+    replays.length !== box.replays.length || replays.some((r, i) => r !== box.replays[i]);
+  return { box: changed ? { ...box, entries, replays, discarded: [...discarded] } : box, delivered };
 }

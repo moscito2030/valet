@@ -13,7 +13,7 @@ import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 import { api } from './scoreboard-shared';
 import { dateRangeLabel, includesDate } from '@/lib/date-range';
 import { pasteStageItems, type Include } from '@/lib/paste-stage-input';
-import { competitionStatusLabel, mergeDirectorCatalog, type Competition } from '@/lib/competitions';
+import { competitionStatusLabel, mergeDirectorCatalog, publicCatalog, type Competition } from '@/lib/competitions';
 
 function request<T>(url: string, body: object, method = 'POST'): Promise<T> {
   return api<T>(url, { method, body: JSON.stringify(body) });
@@ -54,31 +54,42 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
     const state = reads.current;
     const request = ++state.issued;
     try {
-      const [list, session] = await Promise.all([
+      const [catalog, identity] = await Promise.allSettled([
         api<{ competitions: Competition[] }>('/api/competitions', { cache: 'no-store', signal }),
         api<{ admin: boolean; director: boolean }>('/api/session', { cache: 'no-store', signal }),
       ]);
       signal?.throwIfAborted();
+      const list = catalog.status === 'fulfilled' ? catalog.value.competitions : null;
+      const session = identity.status === 'fulfilled' ? identity.value : null;
       // Request order decides unversioned permissions and which competitions
       // still exist. Either director read may have newer competition/stage data.
       if (request < state.applied) {
-        if (session.director && request > state.lastPublic)
-          setCompetitions(previous => mergeDirectorCatalog(list.competitions, previous));
+        // A later successful director check can authorize these newer rows
+        // even if the older, parallel identity lookup failed.
+        if (list && session?.director !== false && request > state.lastPublic)
+          setCompetitions(previous => mergeDirectorCatalog(list, previous));
         return;
       }
-      const merge = session.director && state.applied > state.lastPublic;
-      if (!session.director) state.lastPublic = request;
-      state.applied = request;
-      setCompetitions(previous => merge ? mergeDirectorCatalog(previous, list.competitions) : list.competitions);
-      setSession(session);
-      setLoading(false);
+      if (list || !session?.director) {
+        const merge = session?.director !== false && state.applied > state.lastPublic;
+        if (!session?.director) state.lastPublic = request;
+        state.applied = request;
+        setCompetitions(previous => {
+          const next = list && merge ? mergeDirectorCatalog(previous, list) : list ?? previous;
+          return session?.director ? next : publicCatalog(next);
+        });
+        setSession(session ?? { admin: false, director: false });
+        setLoading(false);
+      }
+      if (catalog.status === 'rejected') throw catalog.reason;
+      if (identity.status === 'rejected') throw identity.reason;
       // A failed newer read owns the alert even if an older conflict reload succeeds.
       if (request > state.settled) {
         state.settled = request;
         setReadError('');
       }
     } catch (error) {
-      if (request <= state.applied) return;
+      if (request < state.applied) return;
       if (request > state.settled) {
         state.settled = request;
         setReadError(standalone ? (error as Error).message : '');
@@ -113,7 +124,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
               if (!response.ok) throw new Error('登出失敗，請再試一次。');
               const state = reads.current;
               state.lastPublic = state.applied = state.settled = ++state.issued;
-              setCompetitions(previous => previous.filter(c => !c.archived)); setSession({ admin: false, director: false }); setSessionExpanded(false); setCreating(false); setAddingStage(false); setPasting(false); setEditing(false); setDeleting(false);
+              setCompetitions(publicCatalog); setSession({ admin: false, director: false }); setSessionExpanded(false); setCreating(false); setAddingStage(false); setPasting(false); setEditing(false); setDeleting(false);
             } catch (e) { setWriteError((e as Error).message); }
           }} />
           {sessionExpanded && <div id="hub-account-menu" className="hub-account-menu">
@@ -138,8 +149,12 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             <div className="button-row"><a className="button subtle" href="/"><ArrowLeft size={16} />瀏覽其他賽事</a>{session.director && <><button className="button subtle" onClick={() => setEditing(!editing)}>編輯賽事資訊</button><button className="button subtle" onClick={() => setAddingStage(true)}><Plus size={16} />新增賽段</button><button className="button subtle" disabled={busy || !competitions.some(c => c.stages.length)} onClick={() => setPasting(true)}><ClipboardPaste size={16} />貼上賽段</button><button className="button subtle" disabled={busy} onClick={async () => {
               setBusy(true); setWriteError(''); setReadError(''); setNotice('');
               try {
-                await request(`/api/competitions/${competition.id}`, { name: competition.name, venue: competition.venue, revision: competition.revision, requestId: crypto.randomUUID(), archived: !competition.archived, stages: stageVersions(competition) }, 'PATCH');
-                await load(); setNotice(competition.archived ? '已解除封存。' : '已封存，所有賽段僅裁判可見。');
+                const archived = !competition.archived;
+                const { revision } = await request<{ revision: number }>(`/api/competitions/${competition.id}`, { name: competition.name, venue: competition.venue, revision: competition.revision, requestId: crypto.randomUUID(), archived, stages: stageVersions(competition) }, 'PATCH');
+                setCompetitions(current => current.map(c => c.id === competition.id && c.revision <= revision
+                  ? { ...c, revision, archived, statusLabel: competitionStatusLabel({ archived }, c.stages) } : c));
+                setNotice(archived ? '已封存，所有賽段僅裁判可見。' : '已解除封存。');
+                await refresh();
               } catch (e) { await reportWriteError(e, load, setWriteError); } finally { setBusy(false); }
             }}>{competition.archived ? '解除封存' : '封存賽事'}</button></>}</div>
           </section>
@@ -180,16 +195,20 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
         <footer className="page-footer"><div><AppVersion /> <span>/</span> 由臺灣大學橋藝社自主研發</div></footer>
       </main>
     </div>
-    {creating && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}
+    {creating && session.director && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}
     {pasting && competition && session.director && <PasteStageDialog competition={competition} competitions={competitions} onRefresh={load} onClose={() => setPasting(false)} onPasted={() => {
       setPasting(false);
       setNotice('已貼上賽段。');
       void refresh();
     }} />}
-    {addingStage && competition && <CreateDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
-    {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async rootDeleted => { setDeleting(false); if (rootDeleted) location.assign('/'); else { setNotice('已刪除賽段。'); await load(); } }} />}
-    {deleting && session.director && !competitionId && <DeleteCompetitionsDialog competitions={competitions} onClose={() => setDeleting(false)} onRefresh={load} onDeleted={async count => {
-      setDeleting(false); setNotice(`已刪除 ${count} 場比賽。`); await load();
+    {addingStage && competition && session.director && <CreateDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
+    {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async rootDeleted => { setDeleting(false); if (rootDeleted) location.assign('/'); else { setNotice('已刪除賽段。'); await refresh(); } }} />}
+    {deleting && session.director && !competitionId && <DeleteCompetitionsDialog competitions={competitions} onClose={() => setDeleting(false)} onRefresh={load} onDeleted={async ids => {
+      // The dialog unmounts now. Keep the confirmed deletion and any reload
+      // error in the hub, and do not let an earlier read restore these cards.
+      reads.current.applied = ++reads.current.issued;
+      setCompetitions(current => current.filter(c => !ids.includes(c.id)));
+      setDeleting(false); setNotice(`已刪除 ${ids.length} 場比賽。`); await refresh();
     }} />}
   </div>;
 }
@@ -315,7 +334,7 @@ function DeleteCompetitionsDialog({ competitions, onClose, onRefresh, onDeleted 
   competitions: Competition[];
   onClose: () => void;
   onRefresh: Refresh;
-  onDeleted: (count: number) => Promise<void>;
+  onDeleted: (ids: string[]) => Promise<void>;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmations, setConfirmations] = useState<Record<string, string>>({});
@@ -331,10 +350,10 @@ function DeleteCompetitionsDialog({ competitions, onClose, onRefresh, onDeleted 
     if (busy || !chosen.length || !namesMatch) return;
     setBusy(true); setError('');
     try {
-      const result = await request<{ deleted: number }>('/api/admin/competitions', {
+      await request('/api/admin/competitions', {
         competitions: chosen.map(c => ({ id: c.id, revision: c.revision, confirmName: confirmations[c.id], stages: stageVersions(c) })),
       }, 'DELETE');
-      await onDeleted(result.deleted);
+      await onDeleted(chosen.map(c => c.id));
     } catch (e) {
       setConfirmedSelection(null); setSelected([]); setConfirmations({});
       await reportWriteError(e, onRefresh, setError);

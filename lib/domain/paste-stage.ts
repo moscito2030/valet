@@ -61,6 +61,7 @@ export function pasteStage(
   if (stage.club) stage.club.tokens = {};
   if (!include.results) {
     stage.results = {};
+    delete stage.provisionalVp;
     stage.penalties = {};
     stage.status = 'live';
     delete stage.currentRound;
@@ -80,7 +81,13 @@ export function pasteStage(
   }
   if (!include.boards && !include.setup) stage.boards = [];
   for (const board of stage.boards) {
-    if (!include.results) board.published = false;
+    if (!include.results) {
+      board.published = false;
+      if (stage.kind === 'teams') {
+        board.publishedContract = false;
+        board.publishedVp = false;
+      }
+    }
     if (!include.boards) board.deal = { N: [], E: [], S: [], W: [] };
   }
 

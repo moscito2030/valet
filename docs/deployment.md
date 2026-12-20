@@ -3,7 +3,7 @@
 ## Vercel 部署
 
 1. 將此專案推送到自己的 Git repository，在 Vercel Import Project，選 Next.js；Node.js 版本選 22 或相容的受支援版本。
-2. 建立 Neon PostgreSQL，取得連線字串。正式與 Preview 使用不同資料庫或 branch。
+2. 建立 Neon PostgreSQL，取得連線字串。目前 Preview 與正式環境共用同一個資料庫，禁止在 Preview 做寫入測試。
 3. 設定環境變數：
 
    - `STORAGE_MODE=neon`
@@ -14,11 +14,11 @@
 
 4. 在本機 `.env.local` 設定目標 DB 連線，執行 `npm run db:migrate`，建立 schema。既有資料庫須確認開關已是 `normalized`；全新的空資料庫按 [儲存維護手冊](storage-migration.md) 初始化開關。正式環境登入後自行建立新賽事。
 5. 部署。Build command 為 `npm run build`，其餘採 Vercel Next.js 預設。函式區域請與 Neon 接近。
-6. 開啟 `/api/health` 確認程式服務；再開首頁確認 DB 可讀，登入建立測試賽事，收分後重新開啟網頁確認持久化。
+6. 開啟 `/api/health` 確認程式服務，再開首頁確認 DB 可讀。寫入測試請使用隔離的本機資料。
 
 不需要 Docker 或常駐 Node server。
 
-正式賽事前，請在部署環境驗證資料保存、成績更新與集中收分流程。
+正式環境的寫入須事先取得核准。獲准的測試僅能使用專門建立的測試賽事，測完立即刪除。
 
 ## 測試與備份
 

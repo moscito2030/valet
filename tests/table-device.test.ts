@@ -618,6 +618,85 @@ function queuedTablet(t: TestContext) {
   return { ...page, key, box, online, row, save, accept };
 }
 
+test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {
+  const { render, click, editor, button, preview, posts, first, tick, card } = scoreTablet(t);
+  first.result!.lead = '10♠';
+  await render();
+  await click('更正');
+  const lead = () => editor()!.querySelector('.contract-lead')!;
+  const selected = () => [...lead().querySelectorAll('[aria-checked=true]')].map(b => b.getAttribute('aria-label'));
+  assert.equal(editor()!.querySelector('input'), null);
+  assert.deepEqual([...lead().querySelectorAll('.lead-suits button')].map(b => b.getAttribute('data-suit')), ['S', 'H', 'D', 'C']);
+  assert.deepEqual([...lead().querySelectorAll('.lead-ranks button')].map(b => b.textContent),
+    ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2']);
+  assert.deepEqual(selected(), ['首引黑桃', '首引 10']);
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♠\uFE0E10');
+  await click('首引方塊');
+  await click('首引 K');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♦\uFE0EK');
+  await click('清除首引');
+  assert.deepEqual(selected(), []);
+  assert.equal(button(saveScore)?.disabled, false);
+  assert.equal(preview(), '3NT N · 9 墩');
+  await click('首引 A');
+  assert.equal(button(saveScore)?.disabled, true);
+  await act(async () => { editor()!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
+  assert.equal(posts.length, 0);
+  await tick();
+  assert.deepEqual(selected(), ['首引 A']);
+  await click('首引梅花');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♣\uFE0EA');
+  await click('清除首引');
+  await click('首引紅心');
+  assert.equal(button(saveScore)?.disabled, true);
+  await click('首引 2');
+  assert.equal(button(saveScore)?.disabled, false);
+  await click('Pass');
+  assert.deepEqual(selected(), []);
+  assert.equal(lead().querySelector('button:enabled'), null);
+  assert.equal(button(saveScore)?.disabled, false);
+  await click(saveScore);
+  assert.equal(posts[0].result.lead, '');
+  card.locked = true;
+  await tick();
+  assert.equal(editor(), null);
+  assert.equal(button('更正')?.disabled, true);
+});
+
+test('lead buttons respect pending saves and prefill the local card after a replay conflict', async t => {
+  const { render, click, button, first, server, accept, posts, editor, row, box, reload, preview } = queuedTablet(t);
+  const slow = Promise.withResolvers<Response>();
+  server.save = () => slow.promise;
+  await render();
+  await click('更正');
+  await click('首引紅心');
+  await click('首引 10');
+  await click(saveScore);
+  assert.equal(posts[0].result.lead, 'HT');
+  assert.equal(editor()!.querySelector('.contract-lead button:enabled'), null);
+  assert.equal(box().entries[0].submission.result.lead, 'HT');
+  await act(async () => { slow.reject(new TypeError('Failed to fetch')); });
+  assert.equal(editor(), null);
+  assert.match(row(0).textContent!, /首引 ♥\uFE0E10.*待送/);
+  assert.equal(button('更正', row(0))?.disabled, true);
+  first.result = { ...first.result!, lead: 'C5', updatedAt: 'director' };
+  server.save = () => Response.json({ error: '本桌成績已更新' }, { status: 409 });
+  await reload();
+  assert.deepEqual(posts[1], posts[0]);
+  assert.match(row(0).textContent!, /首引 ♣\uFE0E5.*衝突/);
+  await click('重新輸入');
+  assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
+  assert.equal(button('首引 10')?.getAttribute('aria-checked'), 'true');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♥\uFE0E10');
+  server.save = accept;
+  await click('首引黑桃');
+  await click(saveScore);
+  assert.equal(posts[2].result.lead, 'ST');
+  assert.equal(posts[2].baseUpdatedAt, 'director');
+  assert.notEqual(posts[2].requestId, posts[0].requestId);
+  assert.equal(box().entries.length, 0);
+});
+
 for (const mode of ['table', 'pair'] as const) {
   test(`S7–S14 ${mode} page → club route → in-memory event recovers dropped requests and responses exactly once`, async t => {
     const token = randomBytes(32).toString('hex');
@@ -818,6 +897,48 @@ test('S11 a correction awaiting readback blocks review and its own stale edit ba
   assert.equal(posts[1].baseUpdatedAt, posts[0].requestId);
 });
 
+for (const trigger of ['confirmation', 'poll']) {
+  test(`S11 ${trigger} recovers a pending correction after the first storage read on reload fails`, async t => {
+    const { render, reload, tick, click, save, first, second, window, box, row, container, button, posts } = queuedTablet(t);
+    second.result = { ...first.result!, board: second.number };
+    await render();
+    await click('有誤，返回更正');
+    await save(0);
+    const pending = box().entries[0].submission;
+    assert.equal(pending.result.tricks, 10);
+
+    t.mock.method(window.Storage.prototype, 'getItem', () => {
+      throw new DOMException('Storage disabled', 'SecurityError');
+    }, { times: 1 });
+    await reload();
+    assert.match(row(0).textContent!, /9 墩/);
+    if (trigger === 'poll') {
+      await tick();
+      assert.deepEqual(posts, [pending, pending]);
+    } else {
+      await click('確認並鎖定');
+      await click('確認並鎖定', container.querySelector('dialog')!);
+      assert.deepEqual(posts, [pending]);
+    }
+    assert.match(row(0).textContent!, /10 墩.*待送/);
+    assert.equal(button('確認並鎖定'), undefined);
+  });
+}
+
+test('S11 a failed storage removal cannot restore a delivered score over the in-memory queue', async t => {
+  const { render, save, server, accept, window, key, box, row, button } = queuedTablet(t);
+  await render();
+  server.save = accept;
+  t.mock.method(window.Storage.prototype, 'removeItem', () => {
+    throw new DOMException('Storage disabled', 'SecurityError');
+  }, { times: 1 });
+  await save(0);
+  assert.equal(box().entries[0].state, 'pending');
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+  assert.doesNotMatch(row(0).textContent!, /待送/);
+  assert.equal(button('更正', row(0))?.disabled, false);
+});
+
 for (const trigger of ['storage', 'confirm', 'retry confirmation']) {
   test(`S11 two tabs sharing a card prevent locking an old score on ${trigger}`, async t => {
     const { render, openTab, window, first, second, key, box, click, save, button, posts, server, requests } = queuedTablet(t);
@@ -899,6 +1020,108 @@ test('S8–S11 offline scores replay serially in board order with a single lock 
   assert.match(row(0).textContent!, /10 墩/);
   assert.doesNotMatch(container.textContent!, /待送|補送中|連線中斷/);
   await tick();
+  assert.equal(posts.length, 4);
+});
+
+for (const webLocks of [true, false]) {
+  test(`S8 two tabs reconnect together and send each waiting board once (Web Locks=${webLocks})`, async t => {
+    const { render, openTab, save, key, window, online, tick, server, posts, accept, box, button } = queuedTablet(t);
+    let held = false;
+    if (webLocks) Object.defineProperty(window.navigator, 'locks', { value: {
+      async request(name: string, options: LockOptions, run: (lock: object | null) => Promise<void>) {
+        assert.equal(name, key);
+        assert.equal(options.ifAvailable, true);
+        if (held) return run(null);
+        held = true;
+        try { await run({}); } finally { held = false; }
+      },
+    } });
+    const intervals = t.mock.method(globalThis, 'setInterval');
+    await render();
+    const other = await openTab();
+    await save(0);
+    await save(1);
+    await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+    const slow = Promise.withResolvers<Response>();
+    server.save = () => slow.promise;
+    await online();
+    await online();
+    await tick();
+    assert.deepEqual(posts.slice(2), [posts[0]]);
+    assert.equal(held, webLocks);
+    assert.ok(button('重送', other));
+    server.save = accept;
+    await act(async () => { slow.resolve(accept(posts[2])); });
+    assert.equal(held, false);
+    assert.deepEqual(posts.slice(2), posts.slice(0, 2));
+    assert.equal(box().entries.length, 0);
+    // The second root still has its old copy. It must re-read after acquiring the lock.
+    await online();
+    await tick();
+    assert.equal(posts.length, 4);
+    assert.equal(button('重送', other), undefined);
+    assert.deepEqual(intervals.mock.calls.map(call => call.arguments[1]), [10_000, 10_000]);
+  });
+}
+
+test('S8 a reload during the GET after a deduplicated 200 checks the saved receipt without another POST', async t => {
+  const { render, save, first, server, tick, box, posts, reload, card, notice, click, editor, button } = queuedTablet(t);
+  await render();
+  await save(0);
+  first.result = { ...first.result!, tricks: 8, updatedAt: 'director' };
+  const slow = Promise.withResolvers<Response>();
+  server.save = () => {
+    server.read = () => slow.promise;
+    return Response.json({ ok: true });
+  };
+  await tick();
+  assert.equal(box().entries.length, 0);
+  assert.deepEqual(box().replays[0].expected, posts[0].result);
+  server.read = () => Response.json(card);
+  await reload();
+  assert.equal(notice(), updatedScore);
+  assert.equal(box().replays[0].expected, undefined);
+  assert.ok(editor());
+  await click('關閉', editor()!);
+  await click('知道了');
+  await act(async () => { slow.resolve(Response.json(card)); });
+  await reload();
+  assert.equal(button('知道了'), undefined);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+});
+
+test('S8 first-board correction survives reload while the second POST is pending and dismissal syncs across tabs', async t => {
+  const { render, save, first, server, tick, accept, box, posts, reload, openTab, window, key,
+    container, notice, click, button } = queuedTablet(t);
+  await render();
+  await save(0);
+  await save(1);
+  first.result = { ...first.result!, tricks: 8, updatedAt: 'director' };
+  const slow = Promise.withResolvers<Response>();
+  server.save = post => {
+    if (post.result.board === first.number) return Response.json({ ok: true });
+    accept(post);
+    return slow.promise;
+  };
+  await tick();
+  assert.deepEqual(posts.slice(2), posts.slice(0, 2));
+  assert.equal(box().entries.length, 1);
+  assert.match(container.textContent!, /第 1 副成績已由裁判/);
+  await reload();
+  assert.equal(box().entries.length, 0);
+  assert.equal(notice(), updatedScore);
+  const other = await openTab();
+  assert.match(other.textContent!, /第 1 副成績已由裁判/);
+  assert.equal(button('確認並鎖定'), undefined);
+  assert.equal(button('確認並鎖定', other), undefined);
+  await act(async () => { slow.resolve(Response.json({ ok: true })); });
+  await click('知道了', other);
+  await act(async () => { window.dispatchEvent(new window.StorageEvent('storage', { key })); });
+  assert.equal(button('知道了'), undefined);
+  assert.equal(button('確認並鎖定')?.disabled, false);
+  assert.equal(window.localStorage.getItem(key), null);
+  await reload();
+  assert.equal(button('知道了'), undefined);
   assert.equal(posts.length, 4);
 });
 
@@ -1287,14 +1510,15 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   first.result!.tricks = 10;
   first.result!.lead = 'S2';
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠2');
-  assert.equal(editor()?.querySelector('input')?.value, 'S2');
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠\uFE0E2');
+  assert.equal(editor()?.querySelector('.lead-suits [aria-checked=true]')?.getAttribute('data-suit'), 'S');
+  assert.equal(editor()?.querySelector('.lead-ranks [aria-checked=true]')?.textContent, '2');
   assert.equal(notice(), updatedScore);
 
   await click('+2');
   card.localRevision++;
   await tick();
-  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠2');
+  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠\uFE0E2');
   server.save = ({ result }) => {
     first.result = { ...first.result!, ...result, updatedAt: '2026-12-18T10:01:00.000Z' };
     return Response.json({ ok: true });
@@ -1568,7 +1792,7 @@ test('A06/S1 a lost response is acknowledged only when the changed board matches
   assert.equal(alert(), undefined);
   first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥5');
+  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥\uFE0E5');
   assert.equal(notice(), updatedScore);
   assert.equal(pending(), undefined);
   await click('+2');

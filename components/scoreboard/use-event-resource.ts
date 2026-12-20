@@ -41,12 +41,18 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
   const invalidateRequests = useCallback(() => {
     generation.current++;
     manualRequest.current = 0;
+    // Logging out invalidates the download, not an already received disable.
+    if (pendingPolicy.current?.disabled) {
+      policy.current = pendingPolicy.current;
+      setAutoRefresh(false);
+    }
     pendingPolicy.current = null;
     held.current = null;
     setAutoRefreshDisabled(policy.current.disabled);
   }, []);
   const resetEvent = useCallback(() => {
     policy.current = { revision: 0, disabled: false };
+    pendingPolicy.current = null;
     invalidateRequests();
     latest.current = null;
     receipts.current = null;
@@ -114,7 +120,15 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
   }, [acceptPolicy]);
   const applyConflictSnapshot = useCallback((snapshot: PublicEvent, disabled: boolean) => {
     if (latest.current?.id !== snapshot.id) return;
-    return acceptSnapshot({ event: snapshot, progressRevision: snapshot.revision }, disabled);
+    const covered = acceptSnapshot({ event: snapshot, progressRevision: snapshot.revision }, disabled);
+    // A progress read may already have proved this full reload is stale,
+    // even when the corresponding standings download failed.
+    const known = receipts.current?.revision ?? 0;
+    if (!covered || snapshot.revision >= known) return covered;
+    // An immutable, migrated publication may have a higher URL version than
+    // its data. Only that exact, already downloaded ranking can account for it.
+    return held.current?.event.revision === snapshot.revision &&
+      progressVersions(held.current.tag, null).standingsRevision === known;
   }, [acceptSnapshot]);
   const refreshEvent = useCallback(
     async (signal?: AbortSignal, force = false, refreshList?: () => Promise<EventSummary[]>) => {

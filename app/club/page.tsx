@@ -10,19 +10,28 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import type { Result, ResultInput } from '@/lib/model';
 import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
+import { normalizeLead } from '@/lib/lead-mismatches';
 import { ContractEntry } from '@/components/contract-entry';
 import { MiniContractFields } from '@/components/mini-contract-fields';
 import { applyHcp, applyMiniContract, asResult, emptyScoreForm, miniFieldsValue, parsedResult, scoreFormFromResult, storedContract, type ScoreFormState } from '@/lib/contract-choice';
 import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
-const describeContract = (r: ResultInput) => r.level === 0 ? 'Pass' : `${r.level}${{ C: '♣', D: '♦', H: '♥', S: '♠', NT: 'NT' }[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''} ${r.declarer} · ${r.tricks} 墩${r.lead ? ` · 首引 ${r.lead.replace(/^[CDHS]/, suit => ({ C: '♣', D: '♦', H: '♥', S: '♠' })[suit as 'C'|'D'|'H'|'S']).replace(/T$/, '10')}` : ''}`;
+const suitText = { C: '♣\uFE0E', D: '♦\uFE0E', H: '♥\uFE0E', S: '♠\uFE0E', NT: 'NT' };
+function describeContract(r: ResultInput) {
+  if (r.level === 0) return 'Pass';
+  const card = r.lead && normalizeLead(r.lead);
+  const lead = card ? suitText[card[0] as keyof typeof suitText] + (card[1] === 'T' ? '10' : card[1]) : r.lead;
+  const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
+  return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩${lead ? ` · 首引 ${lead}` : ''}`;
+}
 const reviewChanged = '成績剛有變動，請再核對一次後確認。';
 const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
 const settlementFailed = '本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。';
@@ -59,9 +68,16 @@ type Editor = {
   verifyRetry?: boolean;
 };
 
+function clubScoreForm(result: ResultInput) {
+  const form = scoreFormFromResult(result);
+  const lead = form.choice.lead.trim();
+  form.choice.lead = result.level === 0 ? '' : normalizeLead(lead) ?? lead;
+  return form;
+}
+
 function openEditor(view: Scorecard, row: Scorecard['boards'][number]): Editor {
   const miniBridge = view.gameMode === 'minibridge';
-  const form = row.result ? { ...scoreFormFromResult(row.result), miniBridge }
+  const form = row.result ? { ...clubScoreForm(row.result), miniBridge }
     : emptyScoreForm(view.assignment!.id, row.number, miniBridge);
   return { form, assignment: view.assignment!, round: view.round, roundLabel: view.roundLabel,
     localRevision: view.localRevision, base: row.result };
@@ -115,15 +131,19 @@ export default function ClubPage() {
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
-  const { entries, discarded } = outbox.box;
+  const { entries, discarded, replays } = outbox.box;
   const pendingCount = entries.filter(e => e.state === 'pending').length;
   const [resending, setResending] = useState(false);
-  const [refreshBoards, setRefreshBoards] = useState<number[]>([]);
+  const [refreshing, setRefreshing] = useState<number[]>([]);
+  const refreshBoards = [...refreshing, ...replays.filter(r => r.expected).map(r => r.board)];
+  const replayChanges = [...new Set(replays.filter(r => !r.expected).map(r => r.board))].sort((a, b) => a - b);
   const refreshAfter = useRef(0);
-  const replayReadback = useRef<ScoreSubmission | null>(null);
-  const [replayChanges, setReplayChanges] = useState<number[]>([]);
   const [editor, setEditor] = useState<Editor | null>(null);
   const draft = editor?.form;
+  const scoreEditor = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    if (draft) scoreEditor.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [draft?.board]);
   const [error, setError] = useState<CardError | null>(null);
   const [notice, setNotice] = useState<{ message: string; success?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -143,51 +163,38 @@ export default function ClubPage() {
   const requested = useRef(0);
   const failedAtRequest = useRef(0);
   const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
-  const retry = confirmationRetry && (!entries.length || confirmationRetry.confirmed) && data && !data.finalized &&
+  const retry = confirmationRetry && ((!entries.length && !replays.length) || confirmationRetry.confirmed) && data && !data.finalized &&
     (!data.accepted || confirmationRetry.confirmed) &&
     data.round === confirmationRetry.submission.round &&
     data.reviewVersion === confirmationRetry.submission.reviewVersion ? confirmationRetry : null;
   const accepted = data?.accepted || retry?.confirmed;
   const locked = data?.locked || retry?.confirmed;
   function dismissReplayChanges() {
-    setReplayChanges([]);
+    outbox.dismissChanges();
     setNotice(current => current === scoreSaved ? null : current);
   }
-  function checkReplay(view: Scorecard, { result, round }: ScoreSubmission) {
-    // A deduplicated 200 acknowledges the original write, even if a director
-    // subsequently changed or removed it. Check every board in the batch.
-    const row = view.boards.find(b => b.number === result.board);
-    if (view.round !== round || view.assignment?.id !== result.assignmentId || !row) return;
-    const latest = row.result;
-    if (isPlayed(latest) && !latest.split && sameScore(latest, result)) return;
-    setReplayChanges(boards => boards.includes(result.board) ? boards : [...boards, result.board]);
-    if (!view.locked && !view.finalized && view.status === 'live' && (view.role === 'shared' || view.role === 'input') &&
-        (!latest || (isPlayed(latest) && !latest.split))) {
-      setEditor(current => current ?? openEditor(view, row));
-    }
-  }
-  function reconcile(view: Scorecard, request: number) {
+  function reconcile(view: Scorecard, request: number, readbacks?: ReadonlySet<string>) {
     // Only a successfully loaded personal/device link may access its queue.
     if (!context.current.token) return;
     const before = outbox.snapshot();
-    const delivered = outbox.reconcile(outboxKey(view), view);
-    const { entries, discarded } = outbox.snapshot();
+    const { delivered, corrected } = outbox.reconcile(outboxKey(view), view, readbacks);
+    const { entries, discarded, replays } = outbox.snapshot();
     if (delivered && !entries.length) setError(null);
-    // Replay is serial. If its GET failed, the next successful poll verifies
-    // that same submission before the next board can be sent.
-    const fresh = request >= refreshAfter.current;
-    const replay = fresh && replayReadback.current;
-    if (fresh) {
-      setRefreshBoards(boards => boards.length ? [] : boards);
-      replayReadback.current = null;
+    if (request >= refreshAfter.current) setRefreshing(boards => boards.length ? [] : boards);
+    if (delivered && !entries.length && !replays.length && discarded.length === before.discarded.length) setNotice(scoreSaved);
+    if (corrected !== undefined && !view.locked && !view.finalized && view.status === 'live' &&
+        (view.role === 'shared' || view.role === 'input')) {
+      const row = view.boards.find(b => b.number === corrected);
+      if (row && (!row.result || (isPlayed(row.result) && !row.result.split))) {
+        setEditor(current => current ?? openEditor(view, row));
+      }
     }
-    if ((delivered || replay) && !entries.length && discarded.length === before.discarded.length) setNotice(scoreSaved);
-    if (replay) checkReplay(view, replay);
   }
   async function read() {
     const link = context.current;
     const { id, token } = link;
     const request = ++requested.current;
+    const readbacks = latestCard.current ? new Set(outbox.snapshot().replays.map(r => r.requestId)) : undefined;
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     if (context.current !== link) return;
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
@@ -200,7 +207,7 @@ export default function ClubPage() {
     if (body.unchanged) {
       if (request < applied.current.request || !latestCard.current) return;
       applied.current.request = request;
-      reconcile(latestCard.current, request);
+      reconcile(latestCard.current, request, readbacks);
       return latestCard.current;
     }
     const view = body as Scorecard;
@@ -217,14 +224,8 @@ export default function ClubPage() {
     latestReviewVersion.current = view.reviewVersion;
     autoFollow.current(view);
     finished.current = view.status === 'finished';
-    const prior = latestCard.current;
-    if (prior && (prior.round !== view.round || prior.assignment?.id !== view.assignment?.id ||
-        (prior.assignment && view.assignment && !sameSeats(prior.assignment, view.assignment)))) {
-      replayReadback.current = null;
-      dismissReplayChanges();
-    }
     latestCard.current = view;
-    reconcile(view, request);
+    reconcile(view, request, readbacks);
     setData(view);
     return view;
   }
@@ -324,7 +325,7 @@ export default function ClubPage() {
     if (!row || (row.result && (!isPlayed(row.result) || row.result.split))) return;
     const next = openEditor(data, row);
     if (conflict) {
-      next.form = scoreFormFromResult(conflict.submission.result);
+      next.form = clubScoreForm(conflict.submission.result);
       next.resolving = conflict.submission.requestId;
     }
     setEditor(next);
@@ -357,7 +358,7 @@ export default function ClubPage() {
   function submit(confirm: boolean) {
     if (!data || submitting.current || (draft && refreshBoards.includes(draft.board))) return;
     if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
-    const result = draft ? parsedResult(draft) : null;
+    const result = savable;
     if (!confirm && !result) return;
     if (preview.current) {
       setDialogReviewVersion(null);
@@ -376,9 +377,12 @@ export default function ClubPage() {
   }
   async function send(submission: Submission) {
     if (submitting.current) return;
-    if (submission.confirm && outbox.sync().entries.length) {
-      setDialogReviewVersion(null);
-      return;
+    if (submission.confirm) {
+      const current = outbox.sync();
+      if (current.entries.length || current.replays.length) {
+        setDialogReviewVersion(null);
+        return;
+      }
     }
     const queued = !submission.confirm && data && editor && context.current.token
       ? outbox.enqueue(data, submission, editor.base, editor.resolving) : 'unavailable';
@@ -391,21 +395,26 @@ export default function ClubPage() {
     } finally { submitting.current = false; setBusy(false); }
   }
   async function resend(checkCard: boolean) {
-    if (submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
+    const card = latestCard.current;
+    if (!card || submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
+    const key = outboxKey(card);
     submitting.current = true; setBusy(true); setResending(true);
     try {
-      // Online and manual retries must first check for settlement or a new
-      // assignment. Initial load and the periodic poll already did this GET.
-      if (checkCard && !await poll()) return;
-      while (context.current.token && latestCard.current?.status === 'live' &&
-          latestCard.current.phase !== 'break') {
-        const next = outbox.snapshot().entries.find(e => e.state === 'pending');
-        if (!next || !await sendOne(next.submission, 'replay')) break;
-      }
+      await withReplayLock(key, async renew => {
+        if (!context.current.token || !outbox.sync().entries.some(e => e.state === 'pending')) return;
+        // Online and manual retries need a fresh card. Automatic polls just read one.
+        if (checkCard && !await poll()) return;
+        while (context.current.token && latestCard.current?.status === 'live' &&
+            latestCard.current.phase !== 'break' && outboxKey(latestCard.current) === key && renew()) {
+          const current = outbox.sync();
+          if (current.replays.some(r => r.expected)) break;
+          const next = current.entries.find(e => e.state === 'pending');
+          if (!next || !await sendOne(next.submission, 'replay')) break;
+        }
+      });
     } finally { submitting.current = false; setBusy(false); setResending(false); }
   }
   async function readAfterReplay(submission: ScoreSubmission, response: Response, message: string) {
-    if (response.ok) replayReadback.current = submission;
     const view = await poll();
     if (!response.ok && response.status !== 409 &&
         outbox.snapshot().entries.some(e => e.submission.requestId === submission.requestId)) {
@@ -433,11 +442,13 @@ export default function ClubPage() {
         }
         if (response.status >= 500 || response.status === 408 || response.status === 429 ||
             (response.ok && response.status !== 200)) throw new Error(connectionFailed);
-        outbox.settle(submission.requestId, response.ok ? undefined : response.status === 409 ? 'conflict' : 'rejected');
+        outbox.settle(submission.requestId, response.ok
+          ? mode === 'replay' ? 'readback' : undefined
+          : response.status === 409 ? 'conflict' : 'rejected');
         // A stale board cannot be edited or confirmed, but other boards can
         // still be saved offline. One fresh card covers all preceding writes.
         refreshAfter.current = requested.current + 1;
-        setRefreshBoards(boards => [...boards, submission.result.board]);
+        setRefreshing(boards => [...boards, submission.result.board]);
         if (mode === 'replay') return readAfterReplay(submission, response, serverMessage(body?.error));
         if (!response.ok) setEditor(current => current && { ...current, resolving: submission.requestId });
       }
@@ -535,8 +546,9 @@ export default function ClubPage() {
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
   const board = data?.boards.find(b => b.number === draft?.board);
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
-  const scored = draft && fields ? asResult(fields, draft) : null;
-  const savable = draft ? parsedResult(draft) : null;
+  const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
+  const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
+  const savable = draft && completeLead ? parsedResult(draft) : null;
   const scoreSide = data ? collectionScoreSide(data, reviewing) : 'NS';
   const inputIsEW = !!data?.assignment && data.roles?.inputPair === data.assignment.ew;
   const departures = data?.departures;
@@ -685,12 +697,13 @@ export default function ClubPage() {
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
-      {draft && editable && <form inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+      {draft && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
         <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
-        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })} showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <label className="field">首引（選填，如 S2）<input maxLength={4} value={draft.choice.lead} autoCapitalize="characters" autoCorrect="off" spellCheck={false} onChange={e => setDraft({ ...draft, choice: { ...draft.choice, lead: e.target.value.toUpperCase() } })} /></label>
+        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
+          showLead disabled={busy || refreshBoards.includes(draft.board)}
+          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
         <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}

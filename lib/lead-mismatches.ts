@@ -6,7 +6,7 @@ const suitLetters: Record<string, string> = {
 };
 const tableOrder = new Intl.Collator('zh-TW', { numeric: true });
 
-function normalizeLead(lead: string) {
+export function normalizeLead(lead: string) {
   const card = lead.normalize('NFKC').toUpperCase()
     .replace(/[\uFE0E\uFE0F]/g, '')
     .replace(/[♠♤♥♡♦♢♣♧]/g, (suit) => suitLetters[suit])

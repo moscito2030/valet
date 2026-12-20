@@ -54,11 +54,12 @@ type AdminProps = {
   onSaved: (reload?: Promise<void>) => void;
   onDeleted: () => Promise<void>;
   onSnapshot?: UpdateAudience;
+  onAccessLost?: () => void;
   active?: boolean;
 };
 
-export function AdminPanel({ active = true, onSnapshot, ...props }: AdminProps) {
-  const resource = useAdminResource(props.eventId, onSnapshot);
+export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }: AdminProps) {
+  const resource = useAdminResource(props.eventId, onSnapshot, onAccessLost);
   const { conflict, recover, dismiss } = resource;
   const alert = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -79,7 +80,7 @@ export function AdminPanel({ active = true, onSnapshot, ...props }: AdminProps) 
 function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
-  const { load, acceptSnapshot, conflict, recover, dismiss } = resource;
+  const { load, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
   // Recheck access on each entry before displaying the retained private data.
   const [ready, setReady] = useState(false);
   const event = ready ? resource.snapshot : null;
@@ -151,6 +152,7 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
         if (!response.ok) throw new Error((await response.json()).error);
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
+        noteRevision(next.revision);
         if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
@@ -190,7 +192,7 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision]);
   const selectedKey = resultKey(assignment, board);
   const selected = event?.assignments.find(a => a.id === assignment);
   const deal = event?.boards.find(b => b.number === board);
@@ -281,12 +283,13 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
           }),
       );
     } catch (e) {
-      await writeFailed(e, payload.action === 'table-lineup');
+      if (resource.canApply(request)) await writeFailed(e, payload.action === 'table-lineup');
       return false;
     } finally {
       setBusy(false);
     }
-    if (!updated || !resource.mounted.current) return;
+    if (!updated || !resource.canApply(request)) return;
+    noteRevision(updated.revision);
     if (['results', 'ruling', 'clear-result', 'adjusted-score', 'split-contract'].some(action => action === payload.action)) {
       // Some saves return only a revision. Wait until a snapshot includes the write.
       setCorrectionReset({ key: draftKey, revision: updated.revision, cause: 'saved' });

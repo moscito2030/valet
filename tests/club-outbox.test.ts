@@ -6,6 +6,7 @@ import {
   type ScoreSubmission,
 } from '../lib/club-outbox';
 import { clubView } from '../lib/club-view';
+import { withReplayLock } from '../lib/club-replay-lock';
 import { createEvent } from '../lib/domain/event-factory';
 import { tableDeviceKey } from '../lib/table-device';
 
@@ -86,6 +87,62 @@ test('S8/S13 keep one immutable pending request per board and replace only a res
   assert.deepEqual(box.entries.map(e => e.submission), [replacement, second, third]);
   assert.equal(settleScore(box, first.requestId), box);
   assert.equal(settleScore(box, replacement.requestId).entries.length, 2);
+});
+
+test('S8 a replay receipt cannot be posted again and has the scope and lifetime of the original card', t => {
+  const store = storage(t);
+  const { view, score, key, a } = fixture();
+  const submission = score();
+  const queued = queueScore(emptyOutbox(), view, submission, null, now);
+  const { replays, ...legacy } = queued;
+  store.setItem(key, JSON.stringify(legacy));
+  assert.deepEqual(readOutbox(key)?.replays, replays);
+  const waiting = settleScore(readOutbox(key)!, submission.requestId, 'readback');
+  assert.equal(waiting.entries.length, 0);
+  assert.equal(queueScore(waiting, view, score(), null, now), waiting);
+  assert.ok(writeOutbox(key, waiting));
+  const receipt = readOutbox(key)!;
+  assert.deepEqual(receipt.replays[0].expected, submission.result);
+  assert.doesNotMatch(store.getItem(key)!, /token|authorization|bearer|範例選手|甲隊|乙隊|playerNames|reviewVersion|pairName/i);
+  assert.equal(reconcileOutbox(receipt, view, now, new Set()).box, receipt);
+  const changed = reconcileOutbox(receipt, view, now).box;
+  assert.ok(writeOutbox(key, changed));
+  assert.doesNotMatch(store.getItem(key)!, /expected|tricks|lead/);
+  assert.equal(readOutbox(key)!.replays[0].board, submission.result.board);
+  assert.deepEqual(reconcileOutbox(changed, view, now + twoDays + 1).box, emptyOutbox());
+  for (const next of [{ ...view, round: 2 }, { ...view, assignment: { ...a, ns: 'replacement' } },
+    { ...view, assignment: undefined }, { ...view, status: 'finished' as const }]) {
+    assert.deepEqual(reconcileOutbox(changed, next, now).box, emptyOutbox());
+    assert.deepEqual(reconcileOutbox(waiting, next, now).box, emptyOutbox());
+  }
+  view.boards[0].result = { ...submission.result, nsScore: 400, updatedAt: 'received' };
+  assert.deepEqual(reconcileOutbox(receipt, view, now), { box: emptyOutbox(), delivered: true });
+  assert.equal(reconcileOutbox(changed, view, now).box, changed);
+});
+
+test('S8 fallback replay leases expire, respect other owners and tolerate unavailable storage', async t => {
+  const store = storage(t);
+  const { key } = fixture();
+  let time = now;
+  t.mock.method(Date, 'now', () => time);
+  const calls: string[] = [];
+  await withReplayLock(key, async renew => {
+    assert.ok(renew());
+    await withReplayLock(key, async () => { calls.push('duplicate'); });
+    await withReplayLock(key + '-other', async () => { calls.push('other'); });
+    time += 61_000;
+    await withReplayLock(key, async () => {
+      assert.equal(renew(), false);
+      calls.push('recovered');
+    });
+  });
+  await withReplayLock(key, async () => { calls.push('released'); });
+  store.setItem = () => { throw new DOMException('Storage disabled', 'QuotaExceededError'); };
+  await withReplayLock(key, async renew => {
+    assert.ok(renew());
+    calls.push('private');
+  });
+  assert.deepEqual(calls, ['other', 'recovered', 'released', 'private']);
 });
 
 test('S14 expires pending scores and conflicts only after 48 hours or at stage end', () => {

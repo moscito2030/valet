@@ -1,4 +1,6 @@
-import { seats, type Board, type Seat, type Vulnerability } from './model';
+import { displayedBoardNumber } from './board-navigation';
+import { standardBoardMetadata } from './domain/board-factory';
+import { seats, type Board, type BridgeEvent, type Seat, type Vulnerability } from './model';
 import { randomDeals } from './random-deals';
 
 type Expr = (deal: Board['deal'], stack: Set<string>) => number;
@@ -166,7 +168,8 @@ export function compileDealerSource(source: string, defaultCount: number) {
 }
 
 export async function generateDealerBoards(boards: Omit<Board, 'deal'>[], source: string, signal?: AbortSignal,
-  progress?: (accepted: number, attempts: number) => void) {
+  progress?: (accepted: number, attempts: number) => void,
+  event?: Pick<BridgeEvent, 'kind' | 'maxBoardNumber' | 'gameMode'>) {
   const program = compileDealerSource(source, boards.length);
   if (program.count > boards.length) throw new Error(`produce 不可超過本賽段 ${boards.length} 副牌；可下載較少副，但套用需包含全部牌號。`);
   const result: Board[] = [];
@@ -180,7 +183,12 @@ export async function generateDealerBoards(boards: Omit<Board, 'deal'>[], source
     }
     const board = randomDeals([boards[result.length]], program.predeal)[0];
     if (!program.accepts(board.deal)) continue;
-    result.push({ ...board, ...(program.dealer ? { dealer: program.dealer } : {}), ...(program.vulnerability ? { vulnerability: program.vulnerability } : {}) });
+    const standard = standardBoardMetadata(displayedBoardNumber(board.number, event));
+    result.push({
+      ...board,
+      dealer: program.dealer ?? standard.dealer,
+      vulnerability: event?.gameMode === 'minibridge' ? 'None' : program.vulnerability ?? standard.vulnerability,
+    });
   }
   if (result.length !== program.count) throw new Error(`已達 generate 上限，只找到 ${result.length} / ${program.count} 副；請放寬條件或增加 generate。`);
   return result;

@@ -53,7 +53,7 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
   await expect(button).toHaveText('手動更新');
   await expect(button.locator('svg.lucide-refresh-cw')).toHaveCount(1);
   await expect(button.locator('.event-refresh-live')).toHaveCount(0);
-  await expect(page.getByText('自動更新已關閉')).toBeVisible();
+  await expect(page.locator('.table-footer')).toContainText('手動更新');
   const afterLoad = progressCalls;
 
   await button.dispatchEvent('pointerdown', { button: 0 });
@@ -104,7 +104,8 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
   await disabled.dispatchEvent('pointerup', { button: 0 });
   await disabled.dispatchEvent('click');
   await expect(disabled).toHaveText('手動更新');
-  await expect(page.getByText('此賽事已禁用自動更新')).toBeVisible();
+  await expect(page.locator('.table-footer')).toContainText('手動更新');
+  await expect(page.locator('.table-footer')).not.toContainText('自動更新');
   await expect.poll(() => progressCalls).toBe(before);
   await page.waitForTimeout(800);
   await disabled.click();

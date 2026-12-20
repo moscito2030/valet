@@ -118,7 +118,7 @@ test('director PBN import controls', async (context) => {
     assert.deepEqual(saved.at(-1), { action: 'pbn', pbn, reason: '' });
   });
 
-  await context.test('random deals require fresh confirmation after regeneration and send the same flag', async () => {
+  await context.test('random deals use box numbers by default and require fresh confirmation for overrides', async () => {
     const generate = button('產生隨機牌局');
     const random = generate.closest('section')!;
     const confirm = () => random.querySelector<HTMLInputElement>('input[type=checkbox]')!;
@@ -126,6 +126,15 @@ test('director PBN import controls', async (context) => {
       generate.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    await run();
+    assert.equal(confirm(), null);
+    assert.equal(button('確認套用到本賽段').disabled, false);
+    await click(button('確認套用到本賽段'));
+    const standard = saved.at(-1)!;
+    assert.equal(standard.confirmNonstandard, undefined);
+    assert.deepEqual(parsePbn(String(standard.pbn)).map(b => [b.number, b.dealer, b.vulnerability]), [
+      [1, 'N', 'None'], [2, 'E', 'NS'], [3, 'N', 'None'], [4, 'E', 'NS'],
+    ]);
     await edit(random.querySelector('textarea')!, 'dealer west vulnerable ew');
     await run();
     assert.equal(button('確認套用到本賽段').disabled, true);

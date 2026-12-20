@@ -681,6 +681,7 @@ export default function Scoreboard() {
                       eventId={id}
                       active={tab === 'admin'}
                       onSnapshot={applyConflictSnapshot}
+                      onAccessLost={invalidateRequests}
                       onSaved={(reload) => {
                         const message = '已儲存並重新計分。';
                         setNotice(message);
