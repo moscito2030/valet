@@ -1,4 +1,4 @@
-import { boardRange, withoutMovementDefault } from './board-groups';
+import { boardRange, legacyAutoBoards, withoutMovementDefault } from './board-groups';
 import { dealKey, duplicateDeals } from './deal-identity';
 import { previewPbnImport } from './imports';
 import { knockoutRoundCapacity } from './knockout';
@@ -6,27 +6,29 @@ import { seats, type Board, type BridgeEvent } from './model';
 
 type Slot = Omit<Board, 'deal'> & { deal?: Board['deal'] };
 export type PbnImportEvent = Pick<BridgeEvent,
-  'kind' | 'maxBoardNumber' | 'gameMode' | 'knockout' | 'assignments' | 'results'
+  'kind' | 'maxBoardNumber' | 'gameMode' | 'boardsPerRound' | 'knockout' | 'assignments' | 'results'
 > & { boards: Slot[] };
 
 export function importedNumbers(boards: Slot[]) {
   return boards.filter(b => seats.some(s => b.deal?.[s]?.length)).map(b => b.number);
 }
 
-// After overtime, knockout-publish appends fresh serials unless a concurrent
-// match already has a range. Keep that whole range, including its unused tail.
 function knockoutReservations({ knockout, assignments }: PbnImportEvent) {
   const extras = Object.values(knockout?.extraLegs ?? {}).flat();
   if (!knockout || !extras.length) return;
-  const firstOvertime = Math.min(...extras.map(leg => leg.round));
-  const reserved = new Set(assignments.flatMap(a => a.boards));
+  // Overtime appends after the original inventory. Concurrent matches can
+  // receive those new serials as soon as they are actually assigned.
+  const firstNewNumber = Math.min(...extras.map(leg => leg.boards[0]));
+  const assigned = assignments.flatMap(a => a.boards);
+  const destinations = new Set(assigned.filter(n => n >= firstNewNumber));
+  // Protect each active range as a source, including its unassigned tail.
+  const reserved = new Set(assigned);
   const starts = new Map(assignments.map(a => [a.round, a.boards[0]]));
   for (const [round, start] of starts) {
     const capacity = knockoutRoundCapacity(knockout.nodes, round);
     for (let i = 0; i < capacity; i++) reserved.add(start + i);
   }
-  const postponed = new Set(assignments.filter(a => a.round > firstOvertime).flatMap(a => a.boards));
-  return { reserved, postponed };
+  return { reserved, destinations };
 }
 
 /** Shared preflight. The server repeats this against the revision being saved. */
@@ -35,6 +37,7 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
   const slots = new Map(event.boards.map(b => [b.number, b]));
   const existing = new Set(importedNumbers(event.boards));
   const scored = new Set(Object.values(event.results).map(r => r.board));
+  const defaults = event.knockout ? undefined : legacyAutoBoards(event.boards, event.boardsPerRound);
   const changes = new Map<number, Board>();
   const added: number[] = [];
   const replaced: number[] = [];
@@ -54,6 +57,9 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
     if (old.deal && existing.has(n) && old.dealer === board.dealer &&
       old.vulnerability === board.vulnerability && old.group === group &&
       dealKey(old.deal) === dealKey(board.deal)) {
+      // A matching tag can settle an ambiguous legacy label without replacing the deal.
+      if (board.group && defaults?.has(n) && !scored.has(n))
+        changes.set(n, { ...old, deal: old.deal, explicitGroup: true });
       unchanged.push(n);
       continue;
     }
@@ -62,7 +68,10 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
       continue;
     }
     (existing.has(n) ? replaced : added).push(n);
-    changes.set(n, { ...old, ...board, ...(group ? { group } : {}) });
+    changes.set(n, {
+      ...old, ...board, ...(group ? { group } : {}),
+      ...(!event.knockout && board.group ? { explicitGroup: true } : {}),
+    });
   }
 
   // Check the merged inventory, including untouched earlier rounds. Pre-existing
@@ -79,7 +88,7 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
     // Move a prepared hand only when a single new assignment takes it over.
     // Two copies in the file, scored boards and live reservations stay locked.
     const [from, to] = numbers;
-    if (numbers.length === 2 && reservations?.postponed.has(to) && changes.has(to) &&
+    if (numbers.length === 2 && reservations?.destinations.has(to) && changes.has(to) &&
       !reservations.reserved.has(from) && !scored.has(from) && !incoming.has(from)) {
       released.add(from);
     } else {

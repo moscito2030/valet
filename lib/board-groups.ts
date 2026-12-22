@@ -1,5 +1,21 @@
 import type { Board } from './model';
 
+// The old full-file importer labelled every slot, adding underscores to
+// "Auto" until it avoided all explicit prefixes. Check the entire family
+// against the previous schedule, including files imported out of order.
+export function legacyAutoBoards(boards: (Omit<Board, 'deal'> & { deal?: Board['deal'] })[], size: number) {
+  const defaults = new Set<number>();
+  if (!size || boards.some(b => !b.group || !b.deal?.N.length)) return defaults;
+  for (let name = 'Auto'; ; name += '_') {
+    const prefix = `${name}-`;
+    const family = boards.filter(b => b.group?.startsWith(prefix));
+    if (!family.length) return defaults;
+    const unmarked = family.filter(b => !b.explicitGroup);
+    if (unmarked.every(b => b.group === prefix + Math.ceil(b.number / size)))
+      for (const board of unmarked) defaults.add(board.number);
+  }
+}
+
 // Older plans stored default labels on empty slots. Leave those groups
 // implicit so they follow the current round size. A PBN can explicitly use
 // the same label on a dealt board, so never infer its origin from the name alone.

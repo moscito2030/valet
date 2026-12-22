@@ -10,10 +10,11 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange, withoutMovementDefault } from '../board-groups';
+import { boardRange, legacyAutoBoards, withoutMovementDefault } from '../board-groups';
 import type { MutationContext } from './context';
 
-function scheduleBoards(event: BridgeEvent, count: number) {
+function scheduleBoards(event: BridgeEvent, count: number, previousSize: number, keepLegacyGroups?: boolean) {
+  const defaults = legacyAutoBoards(event.boards, previousSize);
   const slots = new Map(event.boards.map(board => [board.number, board]));
   return Array.from({ length: count }, (_, i) => {
     const board = slots.get(i + 1) ?? {
@@ -22,6 +23,10 @@ function scheduleBoards(event: BridgeEvent, count: number) {
       published: false,
     };
     if (event.gameMode === 'minibridge') board.vulnerability = 'None';
+    if (defaults.has(board.number)) {
+      if (keepLegacyGroups) board.explicitGroup = true;
+      else delete board.group;
+    }
     return withoutMovementDefault(board);
   });
 }
@@ -43,6 +48,7 @@ export function applyScheduleCommand(
   >,
 ) {
   const { event: e, at, changes } = context;
+  const previousSize = e.boardsPerRound;
   let detail: string | undefined;
   if (e.teamFormat === 'knockout' && ['swiss-config', 'movement', 'movement-plan'].includes(command.action)) throw new DomainError('純 IMP 淘汰賽請至「淘汰賽」設定對戰表');
   if (command.action === 'round-control') {
@@ -138,7 +144,7 @@ export function applyScheduleCommand(
       e.club.finalized = [];
       delete e.club.publishedAssignments;
     }
-    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound);
+    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound, previousSize, command.keepLegacyGroups);
     e.currentRound = 0;
     e.roundPhase = 'break';
     e.roundTimes = {};
@@ -171,7 +177,7 @@ export function applyScheduleCommand(
         command.movementFile,
         command.pairMovement,
       );
-      e.boards = scheduleBoards(e, plan.boardCount);
+      e.boards = scheduleBoards(e, plan.boardCount, previousSize, command.keepLegacyGroups);
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);

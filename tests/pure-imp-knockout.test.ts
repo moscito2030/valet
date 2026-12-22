@@ -480,6 +480,46 @@ test('overtime allows the preloaded final deals to move from 7–12 to 15–20 w
   assert.throws(() => apply(e, duplicate(7, 16)), /牌型重複：15, 16/);
 });
 
+test('eight teams: a semifinal sharing the first overtime round can take over unused preloaded deals', () => {
+  let e = fixture(8, 1, 6);
+  const prepared = Array.from({ length: 18 }, (_, i) => makeBoard(i + 1));
+  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: prepared }) });
+  const decided = ['s1m2', 's1m3', 's1m4'];
+  fill(e, 's1m1', 0);
+  for (const id of decided) fill(e, id);
+  e = apply(e, { action: 'knockout-overtime', nodeId: 's1m1', boards: 2 });
+  assert.deepEqual(e.knockout!.extraLegs!.s1m1, [{ round: 2, boards: [19, 20] }]);
+
+  const moved = prepared.slice(8, 12).map(b => ({ ...b, number: b.number + 12 }));
+  const pbn = exportPbn({ boards: moved });
+  const command = { action: 'pbn', pbn, confirmNonstandard: true, confirmOverwrite: true };
+  // The longer match's tail is reserved, but is not yet assigned.
+  assert.throws(() => apply(e, command), /牌型重複：9, 21/);
+  for (const nodeId of decided) e = apply(e, { action: 'knockout-decide', nodeId });
+  e = apply(e, { action: 'knockout-publish' });
+  assert.deepEqual(e.assignments.find(a => a.matchId === 'ko-s2m2-r2')!.boards, [19, 20, 21, 22, 23, 24]);
+
+  const both = exportPbn({ boards: [prepared[8], ...moved] });
+  assert.throws(() => apply(e, { ...command, pbn: both }), /牌型重複：9, 21/);
+  const withOvertime = apply(e, { action: 'pbn', pbn: exportPbn({ boards: [makeBoard(19)] }) });
+  const active = exportPbn({ boards: [{ ...makeBoard(21), deal: makeBoard(19).deal }] });
+  assert.throws(() => apply(withOvertime, { ...command, pbn: active }), /牌型重複：19, 21/);
+  const before = structuredClone(e);
+  const preview = planPbnImport(pbn, e);
+  assert.deepEqual(preview.conflicts, []);
+  assert.deepEqual(preview.added, [21, 22, 23, 24]);
+  assert.deepEqual([...preview.released], [9, 10, 11, 12]);
+  assert.deepEqual(e, before);
+  e = apply(e, command);
+  assert.deepEqual(e.results, before.results);
+  assert.deepEqual(e.assignments, before.assignments);
+  assert.deepEqual(e.boards.slice(0, 8), before.boards.slice(0, 8));
+  assert.ok(e.boards.slice(8, 12).every(b => !b.deal.N.length));
+  assert.deepEqual(e.boards.slice(12, 20), before.boards.slice(12, 20));
+  assert.equal(exportPbn({ boards: e.boards.slice(20) }), pbn);
+  assert.match(e.audit.at(-1)!.detail!, /移自預留牌號：9-12/);
+});
+
 test('BAM knockout reports leave unpublished scores blank and retain a published zero', () => {
   const e = fixture(2);
   e.teamMethod = 'bam';
