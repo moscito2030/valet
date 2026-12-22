@@ -1,7 +1,7 @@
 import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { isImpKnockout, knockoutExemptAssignments } from '../knockout-status';
-import type { BridgeEvent, Projection } from '../model';
+import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
 import { normalizeResults } from '../result-status';
 import { eventProgress, isInReview } from '../round-progress';
@@ -38,19 +38,11 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   return publicScoring;
 }
 
-function teamPublicBoards(event: BridgeEvent, isPublic: ReturnType<typeof teamBoardPublication>['isPublic']) {
-  return publicBoards({ ...event, boards: event.boards.map(board => ({
-    ...board,
-    published: isPublic(board, 'hands'),
-  })) });
-}
-
 export function publicBoardsForExport(event: BridgeEvent) {
   if (event.kind !== 'teams') return presentBoards(event);
-  const { isPublic } = teamBoardPublication(event);
   // A team board can be comparable before collection is complete.
   const waiting = boardsStillInPlay(event);
-  return teamPublicBoards(event, isPublic).filter(board => !waiting.has(board.number));
+  return publicBoards(event).filter(board => !waiting.has(board.number));
 }
 
 // Also normalize older public snapshots on output without changing the cache.
@@ -79,8 +71,13 @@ export function publicTeamTotals(
 }
 
 function timedTeamSnapshot(event: BridgeEvent) {
-  const { requiresFlag, isPublic } = teamBoardPublication(event);
-  const results = Object.entries(normalizeResults(event.results));
+  const publication = teamBoardPublication(event);
+  const { requiresFlag, isPublic } = publication;
+  const assignments = new Map(event.assignments.map(a => [a.id, a]));
+  const results = Object.entries(normalizeResults(event.results)).filter(
+    ([key, r]) => key === resultKey(r.assignmentId, r.board) &&
+      assignments.get(r.assignmentId)?.boards.includes(r.board),
+  );
   const visibleBoards = (item: 'vp' | 'contract') =>
     new Set(event.boards.filter(board => isPublic(board, item)).map(board => board.number));
   const filterResults = (eligible: Set<number>) =>
@@ -88,16 +85,18 @@ function timedTeamSnapshot(event: BridgeEvent) {
   const vpBoards = visibleBoards('vp');
   let provisionalVp = event.provisionalVp;
   if (provisionalVp) {
-    // Imported provisional VP can include results that the director has yet to publish.
-    const hiddenMatches = new Set(event.assignments.filter(row =>
-      row.boards.some(number => requiresFlag(number, 'vp') && !vpBoards.has(number)),
-    ).map(row => row.matchId));
+    const released = new Set(event.boards.filter(b => b.publishedVp).map(b => b.number));
+    const hiddenMatches = new Set(event.assignments.filter(row => {
+      if (publication.timing.vp !== 'manual' && !publication.pairedMatch(row.matchId)) return true;
+      return row.boards.some(n => requiresFlag(n, 'vp') ? !released.has(n)
+        : row.round > (event.currentRound ?? Infinity));
+    }).map(row => row.matchId));
     provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
       [id, hiddenMatches.has(id) ? { vp: null } : item]));
   }
   return {
     results: filterResults(visibleBoards('contract')),
-    boards: teamPublicBoards(event, isPublic),
+    boards: publicBoards(event, publication),
     projection: publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp })),
   };
 }

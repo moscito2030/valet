@@ -2,6 +2,7 @@ import { dealHcp } from './recorded-hcp';
 import { DomainError } from './domain-error';
 import { z } from 'zod';
 import type { BridgeEvent } from './model';
+import { teamBoardPublication } from './board-publication';
 
 export type Comment = {
   id: string;
@@ -32,7 +33,8 @@ export function discussionPublished(e: BridgeEvent, number: number) {
   const b = e.boards.find((b) => b.number === number);
   return (
     !!b &&
-    b.published === true &&
+    (e.kind === 'teams' ? teamBoardPublication(e).isPublic(b, 'hands') : b.published === true) &&
+    e.assignments.some(a => a.boards.includes(number)) &&
     !!dealHcp(b.deal) &&
     !e.stageArchived &&
     !e.competition?.archived &&

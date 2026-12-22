@@ -54,6 +54,7 @@ export function applyKnockoutCommand(
       (_, i) =>
         e.boards.find((b) => b.number === i + 1) ?? {
           ...makeBoard(i + 1),
+          deal: { N: [], E: [], S: [], W: [] },
           ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
         },
     );

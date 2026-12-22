@@ -1,0 +1,228 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Module } from 'node:module';
+import test, { type TestContext } from 'node:test';
+import { createEvent, makeBoard } from '../lib/events';
+import { exportPbn, parsePbn } from '../lib/imports';
+import { mutationSchema, type PublicEvent } from '../lib/model';
+import { publicVersion } from '../lib/public-version';
+import type { Sql } from '../lib/storage/neon';
+import { createNormalizedRepository } from '../lib/storage/normalized';
+import { createTestDb } from './helpers/sql';
+
+// Load the real handlers against one in-memory stage. Only identity, cookies,
+// discussion storage and the store binding normally supplied by Next are stubbed.
+function loadRoutes(t: TestContext, sql: Sql) {
+  const repo = createNormalizedRepository(sql);
+  const session = { director: false, staff: false, normalized: true };
+  const dependencies = {
+    '../lib/store': { ...repo, normalizedSql: () => session.normalized ? sql : null },
+    '../lib/event-access': { getAccessibleEvent: repo.getEvent },
+    '../lib/auth': {
+      isAdmin: async () => session.staff || session.director,
+      isDirector: async () => session.director,
+    },
+    'next/headers': { cookies: async () => ({ get: () => undefined }) },
+    '../lib/discussion-store': {
+      discussionStore: () => ({
+        read: async (key: string, fallback: unknown) => key.startsWith('board:')
+          ? { comments: [{ text: '私人牌局討論', author: 'someone' }] } : fallback,
+        update: async () => {},
+      }),
+    },
+  };
+  const routes = [
+    '../lib/http', '../app/api/events/[id]/route', '../app/api/events/[id]/progress/route',
+    '../app/api/events/[id]/standings/[tag]/route', '../app/api/events/[id]/published.pbn/route',
+    '../app/api/events/[id]/boards/[board]/discussion/route', '../app/api/admin/events/[id]/route',
+  ];
+  const previous = new Map([...routes, ...Object.keys(dependencies)].map(path => {
+    const id = require.resolve(path);
+    return [id, require.cache[id]];
+  }));
+  const addSessionKey = !process.env.SESSION_SECRET;
+  if (addSessionKey) process.env.SESSION_SECRET = randomUUID();
+  t.after(() => {
+    if (addSessionKey) delete process.env.SESSION_SECRET;
+    for (const [id, value] of previous) {
+      if (value) require.cache[id] = value;
+      else delete require.cache[id];
+    }
+  });
+  for (const path of routes) delete require.cache[require.resolve(path)];
+  for (const [path, exports] of Object.entries(dependencies)) {
+    const id = require.resolve(path);
+    require.cache[id] = Object.assign(new Module(id), { exports, loaded: true });
+  }
+  return {
+    repo, session,
+    event: require(routes[1]) as typeof import('../app/api/events/[id]/route'),
+    progress: require(routes[2]) as typeof import('../app/api/events/[id]/progress/route'),
+    standings: require(routes[3]) as typeof import('../app/api/events/[id]/standings/[tag]/route'),
+    pbn: require(routes[4]) as typeof import('../app/api/events/[id]/published.pbn/route'),
+    discussion: require(routes[5]) as typeof import('../app/api/events/[id]/boards/[board]/discussion/route'),
+    admin: require(routes[6]) as typeof import('../app/api/admin/events/[id]/route'),
+  };
+}
+
+test('Swiss PBN uploads and public HTTP responses', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const { sql } = db;
+  const routes = loadRoutes(t, sql);
+  const { session, repo } = routes;
+  for (const timing of ['round', 'board'] as const) await t.test(timing, async () => {
+    const { event } = await repo.insertEvent(createEvent({
+      name: '預載逐圈匯入', kind: 'teams', names: ['甲', '乙', '丙', '丁'],
+      rounds: 3, boardsPerRound: 6, date: '2026-12-21', venue: '',
+    }));
+    const { id } = event;
+    let revision = event.revision;
+    const ctx = { params: Promise.resolve({ id }) };
+    const origin = 'https://valet.test';
+    const url = origin + '/api/events/' + id;
+    const get = new Request(url);
+    const headers = { host: 'valet.test', origin, 'content-type': 'application/json' };
+    const patch = async (command: object, status = 200, director = true) => {
+      session.director = director;
+      const request = new Request(url, {
+        method: 'PATCH', headers,
+        body: JSON.stringify({ requestId: randomUUID(), revision, reason: '測試', ...command }),
+      });
+      const response = await routes.event.PATCH(request, ctx);
+      session.director = false;
+      const data = await response.json();
+      assert.equal(response.status, status, data.error);
+      if (status === 200) revision = data.revision;
+      return data;
+    };
+    const pbn = (first: number, last: number) => exportPbn({
+      boards: Array.from({ length: last - first + 1 }, (_, i) => makeBoard(first + i)),
+    });
+    const upload = (first: number, last: number) => ({ action: 'pbn', pbn: pbn(first, last) });
+    const expectVisible = async (numbers: number[]) => {
+      for (const normalized of [true, false]) {
+        session.normalized = normalized;
+        const progress = await (await routes.progress.GET(get, ctx)).json();
+        const tag = progress.snapshotTag.slice(1, -1);
+        assert.ok(tag.startsWith(publicVersion + '.'));
+        assert.doesNotMatch(JSON.stringify(progress), /"deal"|"lead"|"results"|"projection"/);
+        const oldTag = tag.replace(publicVersion, 'v2');
+        const old = await routes.standings.GET(get, { params: Promise.resolve({ id, tag: oldTag }) });
+        if (normalized) assert.equal(old.headers.get('cache-control'), 'no-store');
+        const stale = new Request(url, { headers: { 'if-none-match': '"' + oldTag + '"' } });
+        for (const response of [old, await routes.event.GET(stale, ctx),
+          await routes.standings.GET(get, { params: Promise.resolve({ id, tag }) })]) {
+          assert.equal(response.status, 200);
+          const view: PublicEvent = await response.json();
+          assert.deepEqual(view.boards.filter(b => b.published).map(b => b.number), numbers);
+          assert.deepEqual(view.boards.filter(b => 'deal' in b).map(b => b.number), numbers);
+          assert.equal(Object.keys(view.results).length, numbers.length * 4);
+          assert.ok(Object.values(view.results).every(r => numbers.includes(r.board)));
+          assert.ok(view.swiss!.publications.every(p => !p.scores.length && !p.basis.length));
+          if (!numbers.length) {
+            assert.doesNotMatch(JSON.stringify(view), /"deal"|"lead"|"nsScore"|"audit"/);
+            assert.ok(view.projection.standings.every(row => row.score === null));
+          }
+        }
+        const download = await routes.pbn.GET(get, ctx);
+        assert.equal(download.status, numbers.length ? 200 : 204);
+        assert.equal(download.headers.get('cache-control'), 'private, no-store');
+        if (numbers.length) assert.deepEqual(parsePbn(await download.text()).map(b => b.number), numbers);
+        const head = await routes.pbn.HEAD(new Request(url, { method: 'HEAD' }), ctx);
+        assert.equal(head.status, download.status);
+        assert.equal(await head.text(), '');
+        assert.equal((await routes.admin.GET(get, ctx)).status, 401);
+        for (const board of ['1', '7', '18']) {
+          const target = { params: Promise.resolve({ id, board }) };
+          const discussion = await (await routes.discussion.GET(get, target)).json();
+          assert.equal(discussion.published, numbers.includes(Number(board)));
+          assert.equal(discussion.comments.length, discussion.published ? 1 : 0);
+          if (!discussion.published) {
+            const post = new Request(url, { method: 'POST', headers, body: '{}' });
+            assert.equal((await routes.discussion.POST(post, target)).status, 403);
+          }
+        }
+      }
+      session.normalized = true;
+    };
+    await patch({ action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
+    await patch(upload(1, 6), 401, false);
+    session.staff = true;
+    await patch(upload(1, 6), 403, false);
+    session.staff = false;
+    await patch(upload(1, 6));
+    await patch({ action: 'public-timing', vp: timing, contract: timing, hands: timing });
+    await expectVisible([]);
+    await patch({ action: 'swiss-publish', round: 1, partial: false });
+    await patch({ action: 'round-control', round: 1, phase: 'playing' });
+    const prior = revision;
+    const first = (await repo.getEvent(id)).event;
+    const results = first.assignments.flatMap(row => row.boards.map(board => ({
+      board, assignmentId: row.id, level: 3, strain: 'NT', doubled: 1, declarer: 'N',
+      tricks: row.room === 'closed' ? 8 : 9, lead: '',
+    })));
+    await patch({ action: 'results', results });
+    const scored = (await repo.getEvent(id)).event;
+    await patch({ ...upload(7, 12), revision: prior }, 409);
+    await patch(upload(7, 12));
+    await patch(upload(13, 18));
+    await patch(upload(1, 18)); // cumulative file, including the scored round
+    const loaded = (await repo.getEvent(id)).event;
+    assert.deepEqual(loaded.boards.slice(0, 6), scored.boards.slice(0, 6));
+    assert.deepEqual(loaded.results, scored.results);
+    assert.equal(loaded.boards.filter(b => b.deal.N.length).length, 18);
+    const conflict = await patch({ action: 'pbn', confirmOverwrite: true,
+      pbn: exportPbn({ boards: [{ ...makeBoard(1), deal: makeBoard(99).deal }] }) }, 400);
+    assert.match(conflict.error, /已收分牌號不可更換：1/);
+    assert.deepEqual((await repo.getEvent(id)).event, loaded);
+    // The last scheduled round still needs a flag. Unpaired later rounds stay private.
+    await expectVisible([]);
+    await patch({ action: 'swiss-publish', round: 2, partial: false });
+    // Emulate a persisted v2 projection that accidentally included future hands.
+    await sql`UPDATE bridge_projection_cache SET projection = projection ||
+        ${JSON.stringify({ publicVersion: 'v2', boards: loaded.boards.map(b => ({ ...b, published: true })) })}::jsonb
+      WHERE event_id = ${id} AND audience = 'public'`;
+    await expectVisible([1, 2, 3, 4, 5, 6]);
+    const [cache] = await sql`SELECT projection->>'publicVersion' AS format FROM bridge_projection_cache
+      WHERE event_id = ${id} AND audience = 'public'`;
+    assert.equal(cache.format, 'v2'); // no write on a public read
+  });
+});
+
+test('removing a hidden cancellation retracts other round-timed boards from the public cache', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const { repo, event: route, session } = loadRoutes(t, db.sql);
+  const raw = createEvent({ name: '撤回取消', kind: 'teams', names: ['甲', '乙', '丙', '丁'],
+    rounds: 2, boardsPerRound: 2, date: '2026-12-21', venue: '' });
+  raw.currentRound = 1;
+  raw.roundPhase = 'break';
+  raw.boards = raw.boards.map(board => makeBoard(board.number));
+  raw.publicTiming = { hands: 'round', vp: 'manual', contract: 'manual' };
+  for (const a of raw.assignments.filter(a => a.round === 1)) for (const board of a.boards) {
+    raw.results[`${a.id}:${board}`] = {
+      board, assignmentId: a.id, level: 0, declarer: 'N', strain: 'NT', doubled: 1,
+      tricks: 0, lead: '', nsScore: 0, updatedAt: raw.updatedAt, status: board === 2 ? 'cancelled' : 'played',
+    };
+  }
+  const { event } = await repo.insertEvent(raw);
+  const { id } = event;
+  const request = new Request('https://valet.test/api/events/' + id);
+  const ctx = { params: Promise.resolve({ id }) };
+  const read = async () => {
+    const response = await route.GET(request, ctx);
+    const view: PublicEvent = await response.json();
+    return { tag: response.headers.get('etag'), visible: view.boards.filter(b => b.deal).map(b => b.number) };
+  };
+  const before = await read();
+  assert.deepEqual(before.visible, [1]);
+  await repo.mutateEvent(id, mutationSchema.parse({ action: 'clear-result', assignmentId: raw.assignments[0].id,
+    board: 2, requestId: randomUUID(), reason: '撤回', revision: event.revision }));
+  session.normalized = false;
+  assert.deepEqual((await read()).visible, []);
+  session.normalized = true;
+  const after = await read();
+  assert.deepEqual(after.visible, []);
+  assert.notEqual(after.tag, before.tag);
+});

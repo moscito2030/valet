@@ -4,7 +4,7 @@ import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import { boardGroups, boardRange } from '@/lib/board-groups';
-import { teamBoardPublication } from '@/lib/board-publication';
+import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { Fragment, useState } from 'react';
 
 import { AdminEvent, api } from '../scoreboard-shared';
@@ -20,6 +20,45 @@ type Props = {
   setError: React.Dispatch<React.SetStateAction<string>>;
   writeFailed: (error: unknown) => Promise<void>;
 };
+
+const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
+
+function PublicationTimingForm({ timing, busy, save }: Pick<Props, 'busy' | 'save'> & {
+  timing: NonNullable<AdminEvent['publicTiming']>;
+}) {
+  const [draft, setDraft] = useState(timing);
+  const switching = items.some(([key]) => timing[key] === 'manual' && draft[key] !== 'manual');
+  return (
+    <form className="import-export-section publication-timing" onSubmit={(e) => {
+      e.preventDefault();
+      void save({ action: 'public-timing', ...draft, reason: '設定公開時機' });
+    }}>
+      <div className="form-grid">
+        {items.map(([item, label]) => (
+          <label className="field" key={item}>
+            {label}
+            <select name={item} value={draft[item]} disabled={busy}
+              onChange={(e) => setDraft({ ...draft, [item]: e.target.value })}>
+              <option value="manual">手動公開</option>
+              <option value="round">一圈打完公開</option>
+              <option value="board">兩桌可比即公開</option>
+            </select>
+          </label>
+        ))}
+      </div>
+      {switching && (
+        <p className="footnote" role="status">
+          儲存後立即套用。若牌桌提前送分，牌型或成績可能提早公開。
+        </p>
+      )}
+      {items.some(([key]) => draft[key] !== 'manual') && (
+        <p className="footnote">已排定的最後一圈仍須手動確認公開。</p>
+      )}
+      <button className="button subtle" disabled={busy}>儲存公開時機</button>
+    </form>
+  );
+}
+
 export function PublicationPanel({
   section = 'all',
   busy,
@@ -32,13 +71,11 @@ export function PublicationPanel({
   writeFailed,
 }: Props) {
   const [deleteName, setDeleteName] = useState('');
-  const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const groups = boardGroups(event.boards, event.boardsPerRound);
   const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
     item, label,
-    groups: groups.map(group => group.filter(board => !publication || publication.requiresFlag(board.number, item)))
-      .filter(group => group.length > 0),
+    groups: publication ? groups.flatMap(group => publication.flagGroups(group, item)) : groups,
   })).filter(grid => grid.groups.length);
   return (
     <>
@@ -151,57 +188,38 @@ export function PublicationPanel({
               指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
             </p>
           </>}
-          {publication && <form className="import-export-section" onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            void save({
-              action: 'public-timing',
-              vp: form.get('vp'),
-              contract: form.get('contract'),
-              hands: form.get('hands'),
-              reason: '設定公開時機',
-            });
-          }}>
-            <div className="form-grid">
-              {items.map(([item, label]) => (
-                <label className="field" key={item}>
-                  {label}
-                  <select name={item} key={publication.timing[item]} defaultValue={publication.timing[item]} disabled={busy}>
-                    <option value="manual">手動公開</option>
-                    <option value="round">一圈打完公開</option>
-                    <option value="board">兩桌可比即公開</option>
-                  </select>
-                </label>
-              ))}
-            </div>
-            <p className="footnote">最後一圈的成績與牌型，進入覆核時須確認才公開。</p>
-            <button className="button subtle" disabled={busy}>儲存公開時機</button>
-          </form>}
+          {publication && <PublicationTimingForm
+            key={`${event.id}:${Object.values(publication.timing).join(':')}`}
+            timing={publication.timing} busy={busy} save={save}
+          />}
           {grids.map(({ item, label: itemLabel, groups }) => (
             <Fragment key={item}>
               {itemLabel && <h4>{itemLabel}</h4>}
               <div className="publication-grid">
                 {groups.map((group) => {
                   const b = group[0];
-                  const published = group.every(board => publication ? publication.isPublic(board, item) : board.published === true);
+                  const selected = group.some(board => board[boardPublicationFlag[item]] === true);
+                  const mixed = selected && group.some(board => board[boardPublicationFlag[item]] !== true);
+                  const ready = !publication || publication.eligible(b.number, item);
+                  const state = !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
                   const label = boardRange(group.map((board) => board.number));
                   return (
                     <button
                       key={b.number}
-                      disabled={busy}
-                      aria-pressed={published}
-                      className={`button ${published ? 'primary' : 'subtle'}`}
+                      disabled={busy || (!ready && !selected)}
+                      aria-pressed={mixed ? 'mixed' : selected}
+                      className={`button ${selected && ready ? 'primary' : 'subtle'}`}
                       onClick={() =>
                         save({
                           action: 'board-publication',
                           ...(event.kind === 'teams' ? { item } : {}),
                           board: b.number,
-                          published: !published,
-                          reason: `牌 ${label} ${published ? '隱藏' : '公開'}${itemLabel || '成績與牌型'}`,
+                          published: !selected,
+                          reason: `牌 ${label} ${selected ? '隱藏' : '公開'}${itemLabel || '成績與牌型'}`,
                         })
                       }
                     >
-                      {label} · {published ? '已公開' : '隱藏中'}
+                      {label} · {state}
                     </button>
                   );
                 })}

@@ -1407,7 +1407,7 @@ test('a late full reload also invalidates a round-time preview made while switch
   });
 });
 
-test('refreshing the stage invalidates both a PBN preview and its nonstandard dealer acknowledgement', async t => {
+test('refreshing the stage invalidates the PBN preview, overwrite and nonstandard dealer confirmations', async t => {
   const s = setup();
   await withReviewAdmin(t, s, true, async ({ container, click, button, poll, writes }) => {
     await click('賽程與牌局管理');
@@ -1418,18 +1418,19 @@ test('refreshing the stage invalidates both a PBN preview and its nonstandard de
     });
     const pbn = exportPbn(s.state.event).replace('[Dealer "N"]', '[Dealer "E"]');
     const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="[Board"]')!;
-    const confirmation = () => container.querySelector<HTMLInputElement>('.import-preview input[type=checkbox]');
+    const confirmations = () => [...container.querySelectorAll<HTMLInputElement>('.import-preview input[type=checkbox]')];
     await editField(text(), pbn);
     await click('驗證並預覽');
-    await act(async () => confirmation()!.click());
+    assert.equal(confirmations().length, 2);
+    for (const checkbox of confirmations()) await act(async () => checkbox.click());
     assert.equal(button('確認匯入')?.disabled, false);
     s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
     await poll();
     assert.equal(text().value, pbn);
-    assert.equal(confirmation(), null);
+    assert.deepEqual(confirmations(), []);
     assert.equal(button('確認匯入')?.disabled, true);
     await click('驗證並預覽');
-    assert.equal(confirmation()?.checked, false);
+    assert.deepEqual(confirmations().map(input => input.checked), [false, false]);
     assert.equal(button('確認匯入')?.disabled, true);
     assert.equal(writes.length, 0);
   });
@@ -1608,7 +1609,7 @@ test('replacing the deal under the same board number cancels a pending adjustmen
     const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
     reason().value = '原牌型調整分';
     const boards = s.state.event.boards.map(b => ({ ...b, deal: makeBoard(b.number + 16).deal }));
-    s.apply({ action: 'pbn', pbn: exportPbn({ boards }) });
+    s.apply({ action: 'pbn', pbn: exportPbn({ boards }), confirmOverwrite: true });
     await poll();
     assert.equal(reason().value, '');
     assert.deepEqual(writes, []);

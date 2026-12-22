@@ -117,7 +117,14 @@ export function applyScheduleCommand(
     e.boardsPerRound = command.boardsPerRound;
     e.byeVp = command.byeVp;
     e.swiss = { mode: command.mode, publications: [] };
+    // These board slots are reservations. Only swiss-publish creates tables.
     e.assignments = [];
+    if (e.club) {
+      e.club.confirmations = {};
+      e.club.inputOverrides = {};
+      e.club.finalized = [];
+      delete e.club.publishedAssignments;
+    }
     e.boards = Array.from(
       { length: e.rounds * e.boardsPerRound },
       (_, i) =>
@@ -184,6 +191,7 @@ export function applyScheduleCommand(
       if (e.club) {
         e.club.confirmations = {};
         e.club.inputOverrides = {};
+        delete e.club.publishedAssignments;
       }
       detail = e.movementDescription;
     } catch (error) {

@@ -20,7 +20,7 @@ import { audienceEvent } from '../lib/club-view';
 import { createCompetition } from '../lib/competition-record';
 import { competitionCatalog } from '../lib/competitions';
 import { directionalDatum } from '../lib/datum';
-import { applyMutation, createEvent } from '../lib/events';
+import { applyMutation, createEvent, makeBoard } from '../lib/events';
 import { createFinishedEventCache } from '../lib/finished-event-cache';
 import { mutationSchema, resultKey, type Mutation, type StoredEvent } from '../lib/model';
 import { publicTag, publicVersion } from '../lib/public-version';
@@ -1727,6 +1727,64 @@ test('pairs board traveller keeps its directional headings and raw score', () =>
   assert.equal(doc.querySelector('.board-results .footnote'), null);
 });
 
+test('public board detail cannot share, preview or display a preloaded hand before full pairing', () => {
+  const raw = fixture();
+  raw.swiss = { mode: 'current', publications: [] };
+  raw.boards = [1, 2].map(number => ({ ...makeBoard(number), published: true }));
+  for (const timing of ['board', 'round'] as const) {
+    raw.publicTiming = { vp: timing, hands: timing, contract: timing };
+    for (const assignments of [[], raw.assignments.slice(0, 1)]) {
+      const props = boardViewProps({ ...raw, assignments });
+      const html = renderToStaticMarkup(createElement(BoardsView, props));
+      assert.match(html, /unpublished-board/);
+      assert.doesNotMatch(html, /分享本牌|下載此副 PBN|輸出至 Valet Review|裁判私下檢視|更新私下成績/);
+      assert.equal(JSDOM.fragment(html).querySelector('.board-results tbody tr'), null);
+    }
+  }
+});
+
+test('switching a manual item to either automatic timing warns before saving and preserves independent choices', async () => {
+  const event = fixture();
+  const writes: Record<string, unknown>[] = [];
+  await withRenderedView(async ({ render, button }) => {
+    const panel = () => createElement(PublicationPanel, {
+      section: 'boards',
+      event: { ...event, projection: project(event), canDirect: true },
+      busy: false, eventId: event.id, onDeleted: async () => {}, setBusy: noop, setError: noop,
+      save: async payload => { writes.push(payload); return true; }, writeFailed: async () => {},
+    });
+    await render(panel());
+    const select = (item: string, value: string) => act(async () => {
+      const input = document.querySelector<HTMLSelectElement>(`select[name="${item}"]`)!;
+      input.value = value;
+      input.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    const warning = () => document.querySelector('[role=status]')?.textContent;
+    assert.equal(warning(), undefined);
+    for (const item of ['vp', 'contract', 'hands']) {
+      for (const mode of ['round', 'board']) {
+        await select(item, mode);
+        assert.equal(warning(), '儲存後立即套用。若牌桌提前送分，牌型或成績可能提早公開。');
+        assert.match(document.body.textContent!, /已排定的最後一圈仍須手動確認公開/);
+      }
+      await select(item, 'manual');
+      assert.equal(warning(), undefined);
+    }
+    assert.deepEqual(writes, []);
+    await select('hands', 'board');
+    await select('vp', 'round');
+    await act(async () => button('儲存公開時機')!.click());
+    event.publicTiming = { vp: 'round', contract: 'manual', hands: 'board' };
+    assert.deepEqual(writes, [{ action: 'public-timing', ...event.publicTiming, reason: '設定公開時機' }]);
+    await render(panel());
+    assert.equal(warning(), undefined);
+    await select('hands', 'round');
+    assert.equal(warning(), undefined);
+    await select('contract', 'board');
+    assert.match(warning()!, /提前送分/);
+  });
+});
+
 test('publication panel keeps director-only identity and deletion controls out of staff UI', () => {
   const raw = fixture(),
     event = audienceEvent(raw, project(raw));
@@ -1765,7 +1823,7 @@ test('publication panel keeps director-only identity and deletion controls out o
   assert.deepEqual(gridLabels(mixed), ['VP', '合約', '牌型']);
   assert.deepEqual([...mixed.querySelectorAll('.publication-grid')].map(grid =>
     [...grid.querySelectorAll('button')].map(button => button.textContent)), [
-    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 隱藏中'], ['3, 4 · 已公開'],
+    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 隱藏中'], ['3, 4 · 待公開'],
   ]);
   const pairs = render(true, 'boards', { kind: 'pairs' });
   assert.match(pairs, /依牌組公開牌型/);

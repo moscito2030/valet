@@ -1,12 +1,10 @@
-import { boardsStillInPlay } from './board-in-play';
+import { boardsStillInPlay, type TeamPlayEvent } from './board-in-play';
 import { teamBoardPublication } from './board-publication';
 import { seats, type Board, type BridgeEvent } from './model';
 
 type ExportBoard = Omit<Board, 'deal'> & { deal?: Board['deal'] };
-type DealSheetEvent = Pick<
-  BridgeEvent,
-  'kind' | 'assignments' | 'results' | 'club' | 'knockout' | 'provisionalVp' | 'publicTiming'
-> & { boards: ExportBoard[] };
+type DealSheetEvent = Omit<TeamPlayEvent, 'boards'> & Pick<BridgeEvent, 'kind' | 'publicTiming'> &
+  { boards: ExportBoard[] };
 
 export const DEALS_PER_PAGE = 6;
 
@@ -19,17 +17,12 @@ export function hasCompleteDeal(board: ExportBoard): board is Board {
 
 export function selectDealSheetBoards(event: DealSheetEvent) {
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
-  const timing = publication?.timing.hands ?? 'manual';
-  const waiting =
-    event.kind === 'pairs' || timing !== 'manual'
-      ? boardsStillInPlay(timing === 'board' ? { ...event, club: undefined } : event)
-      : undefined;
+  const waiting = event.kind === 'pairs' ? boardsStillInPlay(event) : undefined;
   const boards = event.boards.filter(hasCompleteDeal).sort((a, b) => a.number - b.number)
     .map(board => ({
       ...board,
-      // Automatic timing still requires the director's switch in the last scheduled round.
-      unpublished: !!waiting?.has(board.number) ||
-        ((!publication || publication.requiresFlag(board.number, 'hands')) && board.published !== true),
+      unpublished: publication ? !publication.isPublic(board, 'hands')
+        : board.published !== true || !!waiting?.has(board.number),
     }));
   const pages = Array.from({ length: Math.ceil(boards.length / DEALS_PER_PAGE) }, (_, index) => {
     const start = index * DEALS_PER_PAGE;
