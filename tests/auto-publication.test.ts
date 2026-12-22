@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { eventStatus } from '../lib/agent/api';
+import { boardGroups } from '../lib/board-groups';
 import { boardsStillInPlay } from '../lib/board-in-play';
 import { boardPublicationItems, teamBoardPublication } from '../lib/board-publication';
 import { readyBoardGroups, reviewBoardGroups } from '../lib/board-publication-ready';
@@ -24,10 +25,10 @@ function update(event: BridgeEvent, payload: object) {
   })).event;
 }
 
-function fixture(count = 4, knockout = false) {
+function fixture(count = 4, knockout = false, legs = 1) {
   const e = createEvent({
     name: '逐圈公開', kind: 'teams', names: Array.from({length: count}, (_, i) => String(i + 1)),
-    rounds: knockout ? 1 : 3, boardsPerRound: 2, date: '2026-12-21', venue: '',
+    rounds: knockout ? legs : 3, boardsPerRound: 2, date: '2026-12-21', venue: '',
     teamFormat: knockout ? 'knockout' : 'league',
   });
   return update(e, {action: 'pbn', pbn: exportPbn({boards: e.boards.map(b => makeBoard(b.number))})});
@@ -208,6 +209,58 @@ for (const timing of ['round', 'board'] as const) {
     checkVisibility(e, []);
   });
 
+  for (const withdraw of [false, true]) {
+    test(`${timing}: knockout ${withdraw ? 'withdrawal' : 'forfeit'} keeps the completed first leg public`, () => {
+      let e = update(fixture(2, true, 2), { action: 'knockout-publish' });
+      e = update(e, { action: 'public-timing', ...automatic });
+      e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
+      score(e, 1);
+      const before = publicSnapshot(e);
+      checkVisibility(e, [1, 2]);
+      assert.equal(Object.keys(before.results).length, 4);
+      const first = before.projection.matches.find(m => m.round === 1)!;
+      assert.equal(first.completed, 2);
+      assert.ok(first.hasComparedScore && first.impsA > 0);
+
+      // Even old switches on the final group cannot release an unplayed leg.
+      for (const b of e.boards.slice(2)) Object.assign(b, { published: true, publishedVp: true, publishedContract: true });
+      const decision = { action: 'knockout-forfeit', nodeId: 's1m1', loser: 't1', withdraw };
+      const early = structuredClone(e);
+      score(early, 2);
+      checkVisibility(update(early, decision), [1, 2]);
+      e = update(e, decision);
+      const after = publicSnapshot(e);
+      checkVisibility(e, [1, 2]);
+      assert.deepEqual(after.results, before.results);
+      assert.deepEqual(after.projection.matches, before.projection.matches);
+      assert.equal(after.projection.received, 4);
+      assert.equal(after.projection.expected, 4);
+      for (const b of e.boards.slice(2)) for (const item of boardPublicationItems)
+        assert.equal(teamBoardPublication(e).isPublic(b, item), false);
+    });
+  }
+
+  test(`${timing}: a walkover exempts missing rooms but still needs a real comparison to release hands`, () => {
+    let e = update(fixture(4, true), { action: 'knockout-publish' });
+    e.publicTiming = automatic;
+    e.currentRound = 1;
+    for (const b of e.boards) Object.assign(b, { published: true, publishedVp: true, publishedContract: true });
+    score(e, 1);
+    for (const a of e.assignments) {
+      if (a.matchId === 'ko-s1m1-r1') {
+        delete e.results[resultKey(a.id, 1)];
+        if (a.room === 'closed') delete e.results[resultKey(a.id, 2)];
+      } else {
+        delete e.results[resultKey(a.id, 2)];
+      }
+    }
+    for (const nodeId of ['s1m1', 's1m2']) {
+      e = update(e, { action: 'knockout-forfeit', nodeId, loser: e.knockout!.published[nodeId].a, withdraw: false });
+    }
+    checkVisibility(e, [1]);
+    assert.equal(Object.keys(publicSnapshot(e).results).length, 2);
+  });
+
   test(`${timing}: interleaved two-room comparison waits for both rounds`, () => {
     const e = fixture(3);
     e.rounds = 4;
@@ -265,6 +318,61 @@ test('manual flags can release a future deal early without releasing contracts o
   assert.ok(e.boards.every(b => !b.publishedVp && !b.publishedContract));
   e = update(e, {action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'round'});
   checkVisibility(e, []);
+});
+
+test('manual publication after round-robin (8) to Swiss (6) and a full untagged PBN stops at board 6', () => {
+  let e = createEvent({
+    name: '重排 Swiss', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
+  });
+  e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 2, boardsPerRound: 8 });
+  e = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
+  const pbn = exportPbn({ boards: Array.from({ length: 18 }, (_, i) => makeBoard(i + 1)) });
+  e = update(e, { action: 'pbn', pbn });
+  e = update(e, { action: 'swiss-publish', round: 1, partial: false });
+  e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
+  score(e, 1);
+  e = update(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
+  checkVisibility(e, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(boardGroups(e.boards, e.boardsPerRound).map(group => group.map(b => b.number)), [
+    [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18],
+  ]);
+});
+
+test('resizing a movement or switching to Swiss retains tagged groups and individual publication flags', () => {
+  let e = createEvent({
+    name: '保留牌組', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
+  });
+  const movement = { action: 'movement-plan', plan: 'team-round-robin', rounds: 2, boardsPerRound: 8 };
+  e = update(e, movement);
+  const tagged = [1, 2, 9, 10].map(n => ({ ...makeBoard(n), group: n % 2 ? 'Movement-1' : 'Heat_A' }));
+  e = update(e, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
+  // Older plans stored generated labels on all remaining empty slots.
+  for (const b of e.boards) if (!b.deal.N.length) b.group = `Movement-${Math.ceil(b.number / 8)}`;
+  Object.assign(e.boards[0], { published: true, publishedContract: false, publishedVp: true });
+  Object.assign(e.boards[4], { published: false, publishedContract: true, publishedVp: false });
+  const flags = (event: BridgeEvent) => event.boards.slice(0, 16).map(b => [b.published, b.publishedContract, b.publishedVp]);
+  const before = flags(e);
+  const resized = { rounds: 3, boardsPerRound: 6 };
+  for (const command of [{ ...movement, ...resized }, { action: 'swiss-config', mode: 'current', byeVp: 12, ...resized }]) {
+    let next = update(e, command);
+    next = update(next, { action: 'pbn', pbn: exportPbn({ boards: next.boards.map(b => makeBoard(b.number)) }) });
+    assert.deepEqual(flags(next), before);
+    assert.deepEqual(boardGroups(next.boards, 6).map(group => group.map(b => b.number)), [
+      [1, 9], [2, 10], [3, 4, 5, 6], [7, 8, 11, 12], [13, 14, 15, 16, 17, 18],
+    ]);
+  }
+});
+
+test('untagged PBN on an already configured Swiss clears stale labels on empty reservations', () => {
+  let e = createEvent({
+    name: '既有 Swiss', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
+  });
+  e = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
+  for (const b of e.boards.slice(0, 16)) b.group = `Movement-${Math.ceil(b.number / 8)}`;
+  e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
+  assert.deepEqual(boardGroups(e.boards, 6).map(group => group.map(b => b.number)), [
+    [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18],
+  ]);
 });
 
 test('each of the 27 timing combinations ignores stale switches only for its automatic items', () => {

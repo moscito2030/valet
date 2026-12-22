@@ -41,7 +41,7 @@ export function applyDealsCommand(
     } catch (error) {
       throw new DomainError((error as Error).message);
     }
-    const { added, replaced, unchanged, changes, conflicts, mismatches, nonstandardFields } = preview;
+    const { added, replaced, unchanged, changes, released, conflicts, mismatches, nonstandardFields } = preview;
     if (conflicts.length) throw new DomainError(conflicts.join('；'));
     if (replaced.length && command.confirmOverwrite !== true)
       throw new DomainError(`請先確認替換已匯入的牌號：${boardRange(replaced)}`);
@@ -52,10 +52,13 @@ export function applyDealsCommand(
       detail = `特殊賽制：裁判已確認採用 PBN 的非標準${nonstandardFields}。${list}`;
     }
     // Merge into the existing slots, never reorder by file or regroup a subset.
-    e.boards = e.boards.map(board => changes.get(board.number) ?? board);
+    e.boards = e.boards.map(board => released.has(board.number)
+      ? { ...board, deal: { N: [], E: [], S: [], W: [] } }
+      : changes.get(board.number) ?? board);
     if (e.knockout || added.length !== e.boards.length) {
       detail = [
         e.knockout && changes.size && `匯入未打牌號：${boardRange([...changes.keys()])}；保留已收分牌局`,
+        released.size && `移自預留牌號：${boardRange([...released])}`,
         !e.knockout && added.length && `新增牌號：${boardRange(added)}`,
         replaced.length && `裁判已確認替換牌號：${boardRange(replaced)}`,
         unchanged.length && `保留相同牌號：${boardRange(unchanged)}`,

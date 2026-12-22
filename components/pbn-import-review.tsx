@@ -56,48 +56,49 @@ export function PbnImportReview({ review, disabled }: {
   const { preview, error } = review;
   if (error) return <p className="alert error" role="alert">{error}</p>;
   if (!preview) return null;
-  const { added, replaced, unchanged, conflicts, mismatches, nonstandardFields } = preview;
+  const { added, replaced, unchanged, released, conflicts, mismatches, nonstandardFields } = preview;
+  const canConfirm = conflicts.length === 0 && preview.changes.size > 0;
   const summary = [
     added.length && `本次新增 ${boardRange(added)}`,
+    released.size && `移自預留牌號 ${boardRange([...released])}`,
     unchanged.length && `相同保留 ${boardRange(unchanged)}`,
     replaced.length && `待替換 ${boardRange(replaced)}`,
   ].filter(Boolean).join(' · ');
   return (
     <div className="import-preview pbn-review">
       {summary && <strong role="status">{summary}</strong>}
-      {conflicts.length > 0 ? (
+      {conflicts.length > 0 && (
         <div className="alert error" role="alert">{conflicts.join('\n')}</div>
-      ) : preview.changes.size > 0 && (
+      )}
+      {mismatches.length > 0 && (
         <>
-          {replaced.length > 0 && (
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                disabled={disabled}
-                checked={preview.confirmOverwrite}
-                onChange={(event) => review.confirm('confirmOverwrite', event.target.checked)}
-              />
-              我確認替換已匯入的牌號 {boardRange(replaced)}
-            </label>
-          )}
-          {mismatches.length > 0 && (
-            <>
-              <strong>PBN {nonstandardFields}與牌盒標準不符</strong>
-              <ul>
-                {mismatches.map((message) => <li key={message}>{message}</li>)}
-              </ul>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={preview.confirmNonstandard}
-                  onChange={(event) => review.confirm('confirmNonstandard', event.target.checked)}
-                />
-                特殊賽制：我已確認採用 PBN 的非標準{nonstandardFields}
-              </label>
-            </>
-          )}
+          <strong>PBN {nonstandardFields}與牌盒標準不符</strong>
+          <ul>
+            {mismatches.map((message) => <li key={message}>{message}</li>)}
+          </ul>
         </>
+      )}
+      {canConfirm && replaced.length > 0 && (
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={preview.confirmOverwrite}
+            onChange={(event) => review.confirm('confirmOverwrite', event.target.checked)}
+          />
+          我確認替換已匯入的牌號 {boardRange(replaced)}
+        </label>
+      )}
+      {canConfirm && mismatches.length > 0 && (
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={preview.confirmNonstandard}
+            onChange={(event) => review.confirm('confirmNonstandard', event.target.checked)}
+          />
+          特殊賽制：我已確認採用 PBN 的非標準{nonstandardFields}
+        </label>
       )}
     </div>
   );

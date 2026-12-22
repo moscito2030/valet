@@ -80,6 +80,22 @@ test('director PBN import controls', async (context) => {
     assert.equal(saved.length, 0);
   });
 
+  await context.test('blocking conflicts still show every board-box mismatch without offering confirmation', async () => {
+    await edit(textarea, exportPbn({ boards: [makeBoard(3), makeBoard(4), makeBoard(5)] }));
+    await click(validate);
+    assert.match(section.querySelector('[role=alert]')!.textContent!, /賽段外牌號：5/);
+    const details = [...section.querySelectorAll('.pbn-review li')].map(item => item.textContent);
+    assert.deepEqual(details, [
+      '流水牌號 3（牌盒牌號 1）：發牌者 南（標準：北），身價 東西有身價（標準：雙方無身價）',
+      '流水牌號 4（牌盒牌號 2）：發牌者 西（標準：東），身價 雙方有身價（標準：南北有身價）',
+      '流水牌號 5（牌盒牌號 1）：身價 南北有身價（標準：雙方無身價）',
+    ]);
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, true);
+    await click(submit);
+    assert.equal(saved.length, 0);
+  });
+
   await context.test('confirmation is scoped to the reviewed text or file, including after reverting an edit', async () => {
     await edit(textarea, special);
     await click(validate);

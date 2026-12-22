@@ -10,6 +10,7 @@ import {
   knockoutBasis,
   knockoutMatchId,
   knockoutLegs,
+  knockoutRoundCapacity,
   knockoutSource,
   validateKnockout,
 } from '../knockout';
@@ -41,14 +42,7 @@ export function applyKnockoutCommand(
     e.assignments = [];
     e.rounds = Math.max(...command.nodes.map((n) => n.startRound + n.rounds - 1));
     e.boardsPerRound = Math.max(...command.nodes.map((n) => n.boardsPerRound));
-    const counts = Array.from({ length: e.rounds }, (_, i) =>
-      Math.max(
-        0,
-        ...command.nodes
-          .filter((n) => n.startRound <= i + 1 && i + 1 < n.startRound + n.rounds)
-          .map((n) => n.boardsPerRound),
-      ),
-    );
+    const counts = Array.from({ length: e.rounds }, (_, i) => knockoutRoundCapacity(command.nodes, i + 1));
     e.boards = Array.from(
       { length: counts.reduce((a, b) => a + b, 0) },
       (_, i) =>
@@ -80,12 +74,7 @@ export function applyKnockoutCommand(
     let offset = 1;
     for (let r = 1; r <= e.rounds; r++) {
       starts.set(r, offset);
-      offset += Math.max(
-        0,
-        ...ko.nodes
-          .filter((n) => n.startRound <= r && r < n.startRound + n.rounds)
-          .map((n) => n.boardsPerRound),
-      );
+      offset += knockoutRoundCapacity(ko.nodes, r);
     }
     for (const n of ko.nodes) {
       if (ko.published[n.id]) continue;
@@ -123,9 +112,7 @@ export function applyKnockoutCommand(
           ? (e.assignments.find((a) => a.round === round)?.boards[0] ?? Math.max(0, ...e.boards.map((b) => b.number)) + 1)
           : starts.get(round)!;
         const boards = Array.from({ length: n.boardsPerRound }, (_, i) => start + i);
-        const capacity = Math.max(n.boardsPerRound, ...ko.nodes
-          .filter((node) => node.startRound <= round && round < node.startRound + node.rounds)
-          .map((node) => node.boardsPerRound));
+        const capacity = knockoutRoundCapacity(ko.nodes, round);
         const reserved = Array.from({ length: capacity }, (_, i) => start + i);
         if (e.assignments.some((a) => a.round !== round && a.boards.some((b) => reserved.includes(b))))
           throw new DomainError('本圈牌號與其他圈次重疊，請先由裁判核對賽程');
@@ -282,9 +269,7 @@ export function applyKnockoutCommand(
       counts.set(node.id, count);
       scheduled.push(node);
     }
-    const capacity = Math.max(command.boards, ...ko.nodes
-      .filter((node) => node.startRound <= round && round < node.startRound + node.rounds)
-      .map((node) => node.boardsPerRound));
+    const capacity = Math.max(command.boards, knockoutRoundCapacity(ko.nodes, round));
     ensureBoards(e, Array.from({ length: capacity }, (_, i) => start + i));
     const matchId = knockoutMatchId(n.id, round);
     e.assignments.push(

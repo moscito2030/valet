@@ -131,8 +131,10 @@ export function completedTeamBoards(event: TeamPlayEvent) {
   };
 
   for (const [round, rows] of byRound) {
+    // Exemptions can settle a round, but cannot start a future leg on their own.
     const started = event.currentRound === undefined || round <= event.currentRound ||
-      finalized.has(round) || rows.every(a => published.has(a.id) || exempt.has(a.id));
+      finalized.has(round) || (rows.some(a => published.has(a.id)) &&
+        rows.every(a => published.has(a.id) || exempt.has(a.id)));
     const paired = pairedRounds.has(round);
     const settled = rows.every(a => exempt.has(a.id) || (event.club?.enabled
       ? finalized.has(round) || published.has(a.id)
@@ -143,10 +145,14 @@ export function completedTeamBoards(event: TeamPlayEvent) {
       for (const n of a.boards) {
         if (!started || !paired) blocked.add(n);
         if (!settled) incompleteRounds.add(n);
-        if (exempt.has(a.id)) continue;
         const r = result(a, n);
-        if (!r) blocked.add(n);
-        else scored.add(n);
+        // Forfeiting a match excuses missing scores across its legs. Scores
+        // already recorded still count, including comparisons in earlier legs.
+        if (!r) {
+          if (!exempt.has(a.id)) blocked.add(n);
+          continue;
+        }
+        scored.add(n);
         // Cancelled boards, artificial awards and walkovers can settle a
         // round without anyone having played a particular deal.
         if (a.room === 'open' && other && isPlayed(r) && isPlayed(result(other, n))) compared.add(n);

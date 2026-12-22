@@ -1,5 +1,15 @@
 import type { Board } from './model';
 
+// Older plans stored default labels on empty slots. Leave those groups
+// implicit so they follow the current round size. A PBN can explicitly use
+// the same label on a dealt board, so never infer its origin from the name alone.
+export function withoutMovementDefault<T extends Pick<Board, 'group'> & Partial<Pick<Board, 'deal'>>>(board: T): T {
+  if (board.deal?.N.length || !/^Movement-\d+$/.test(board.group ?? '')) return board;
+  const copy = { ...board };
+  delete copy.group;
+  return copy;
+}
+
 export function boardGroups<T extends Pick<Board, 'number' | 'group'>>(boards: T[], size: number) {
   const groups = new Map<string, T[]>();
   [...boards]

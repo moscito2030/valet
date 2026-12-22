@@ -7,6 +7,14 @@ export function hasBamTotals(match: Projection['matches'][number] | undefined) {
   return match?.bamA != null && match.bamB != null;
 }
 export const knockoutMatchId = (id: string, round: number) => `ko-${id}-r${round}`;
+// Concurrent matches share a start number. Reserve enough for the longest
+// scheduled match even if only a shorter one has been published so far.
+export function knockoutRoundCapacity(nodes: KnockoutNode[], round: number) {
+  return Math.max(0, ...nodes
+    .filter(node => node.startRound <= round && round < node.startRound + node.rounds)
+    .map(node => node.boardsPerRound));
+}
+
 export function knockoutLegs(event: Pick<BridgeEvent, 'knockout'>, node: KnockoutNode) {
   return [
     ...Array.from({ length: node.rounds }, (_, i) => ({ round: node.startRound + i, extra: false })),

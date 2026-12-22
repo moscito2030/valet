@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation } from '../lib/events';
+import { createEvent, applyMutation, makeBoard } from '../lib/events';
+import { exportPbn } from '../lib/imports';
 import { mutationSchema, resultKey, type BridgeEvent } from '../lib/model';
 import type { KnockoutNode, KnockoutSource } from '../lib/knockout-schema';
 import { knockoutAssignments, seedKnockout } from '../lib/knockout';
@@ -88,6 +89,14 @@ test('late publication of a longer concurrent match cannot consume another round
   fill(e, 'n3');
   e = apply(e, { action: 'knockout-decide', nodeId: 'n3' });
   e = apply(e, { action: 'knockout-publish' });
+  // Only n3 is published in round 5. Its longer peer n4 still owns the
+  // unused end of the range, even after n5 has received fresh numbers.
+  const reserved = e.assignments.find(a => a.round === 5)!.boards[0] + 1;
+  const later = e.assignments.find(a => a.round === 6)!.boards[0];
+  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: [makeBoard(reserved)] }) });
+  const reused = { ...makeBoard(later), deal: makeBoard(reserved).deal };
+  assert.throws(() => apply(e, { action: 'pbn', pbn: exportPbn({ boards: [reused] }) }),
+    new RegExp(`牌型重複：${reserved}, ${later}`));
   fill(e, 'n2');
   e = apply(e, { action: 'knockout-decide', nodeId: 'n2' });
   e = apply(e, { action: 'knockout-publish' });

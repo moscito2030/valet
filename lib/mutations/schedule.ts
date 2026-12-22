@@ -2,7 +2,7 @@ import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { makeBoard } from '../domain/board-factory';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { Mutation, resultKey } from '../model';
+import { type BridgeEvent, type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
@@ -10,8 +10,21 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange } from '../board-groups';
+import { boardRange, withoutMovementDefault } from '../board-groups';
 import type { MutationContext } from './context';
+
+function scheduleBoards(event: BridgeEvent, count: number) {
+  const slots = new Map(event.boards.map(board => [board.number, board]));
+  return Array.from({ length: count }, (_, i) => {
+    const board = slots.get(i + 1) ?? {
+      ...makeBoard(i + 1),
+      deal: { N: [], E: [], S: [], W: [] },
+      published: false,
+    };
+    if (event.gameMode === 'minibridge') board.vulnerability = 'None';
+    return withoutMovementDefault(board);
+  });
+}
 
 export function applyScheduleCommand(
   context: MutationContext,
@@ -125,15 +138,7 @@ export function applyScheduleCommand(
       e.club.finalized = [];
       delete e.club.publishedAssignments;
     }
-    e.boards = Array.from(
-      { length: e.rounds * e.boardsPerRound },
-      (_, i) =>
-        e.boards.find((b) => b.number === i + 1) ?? {
-          ...makeBoard(i + 1),
-          deal: { N: [], E: [], S: [], W: [] },
-          published: false,
-        },
-    );
+    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound);
     e.currentRound = 0;
     e.roundPhase = 'break';
     e.roundTimes = {};
@@ -166,18 +171,7 @@ export function applyScheduleCommand(
         command.movementFile,
         command.pairMovement,
       );
-      e.boards = Array.from({ length: plan.boardCount }, (_, i) => {
-        const old = e.boards.find((b) => b.number === i + 1);
-        return {
-          ...(old ?? {
-            ...makeBoard(i + 1),
-            deal: { N: [], E: [], S: [], W: [] },
-            published: false,
-          }),
-          group: `Movement-${Math.floor(i / e.boardsPerRound) + 1}`,
-          ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
-        };
-      });
+      e.boards = scheduleBoards(e, plan.boardCount);
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);
