@@ -35,7 +35,7 @@ export type CompetitionInfo = {
 export type Board = {
   number: number;
   group?: string;
-  /** PBN tag or director-confirmed group. Legacy defaults had no source marker. */
+  /** Explicit PBN group tag. Legacy defaults had no source marker. */
   explicitGroup?: true;
   dealer: Seat;
   vulnerability: Vulnerability;
@@ -330,7 +330,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       mode: z.enum(['current', 'delayed']),
       rounds: z.number().int().min(1).max(MAX_PLAYER_BOARDS),
       boardsPerRound: z.number().int().min(1).max(16),
-      keepLegacyGroups: z.boolean().optional(),
       byeVp: z.number().min(0).max(160000).multipleOf(0.01),
     })
     .strict(),
@@ -454,7 +453,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       byeVp: z.number().min(0).max(160000).multipleOf(0.01).optional(),
       rounds: z.number().int().min(1).max(MAX_PLAYER_BOARDS).optional(),
       boardsPerRound: z.number().int().min(1).max(16).optional(),
-      keepLegacyGroups: z.boolean().optional(),
     })
     .strict(),
   z

@@ -1,6 +1,6 @@
 import { ParticipantsSetup } from '../participants-setup';
 
-import { boardRange, legacyAutoBoards } from '@/lib/board-groups';
+import { boardRange } from '@/lib/board-groups';
 import { importedNumbers } from '@/lib/pbn-import';
 import {
   exportMovement,
@@ -49,16 +49,8 @@ export function ImportPanel({
   text,
 }: Props) {
   const [preview, setPreview] = useState('');
-  const [keepLegacyGroups, setKeepLegacyGroups] = useState(false);
-  const hasLegacyGroups = !event.swiss && !event.knockout && event.teamFormat !== 'knockout' &&
-    event.status !== 'finished' && !Object.keys(event.results).length &&
-    legacyAutoBoards(event.boards, event.boardsPerRound).size > 0;
   const pbn = usePbnImport(event);
   const pendingFile = useRef<File | null>(null);
-
-  function saveSchedule(payload: Record<string, unknown>) {
-    return save(hasLegacyGroups && keepLegacyGroups ? { ...payload, keepLegacyGroups } : payload);
-  }
 
   function changeText(value: string) {
     pendingFile.current = null;
@@ -174,19 +166,12 @@ export function ImportPanel({
     <>
       {event.teamFormat === 'knockout' && !event.knockout && <p>設定名單後，請至「淘汰賽」分頁設定對戰表。</p>}
       {event.canDirect && <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} />}
-      {hasLegacyGroups && (
-        <label className="checkbox-label">
-          <input type="checkbox" disabled={busy} checked={keepLegacyGroups}
-            onChange={e => setKeepLegacyGroups(e.target.checked)} />
-          保留舊版 Auto 公開牌組（預設依新賽程的每圈牌數重新分組）
-        </label>
-      )}
       {!event.knockout && event.teamFormat !== 'knockout' && (
         <SwissPanel
           key={`swiss-${event.id}-${event.revision}`}
           event={event as BridgeEvent}
           busy={busy}
-          save={saveSchedule}
+          save={save}
         />
       )}
       {!event.swiss && !event.knockout && event.teamFormat !== 'knockout' && (
@@ -194,7 +179,7 @@ export function ImportPanel({
           key={`movement-${event.id}-${event.revision}`}
           event={event as BridgeEvent}
           busy={busy}
-          save={saveSchedule}
+          save={save}
         />
       )}
       {boardNumberSettings}

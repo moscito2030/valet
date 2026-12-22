@@ -13,7 +13,7 @@ import { readyBoardGroups } from '../board-publication-ready';
 import { boardRange, legacyAutoBoards, withoutMovementDefault } from '../board-groups';
 import type { MutationContext } from './context';
 
-function scheduleBoards(event: BridgeEvent, count: number, previousSize: number, keepLegacyGroups?: boolean) {
+function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
   const defaults = legacyAutoBoards(event.boards, previousSize);
   const slots = new Map(event.boards.map(board => [board.number, board]));
   return Array.from({ length: count }, (_, i) => {
@@ -23,10 +23,7 @@ function scheduleBoards(event: BridgeEvent, count: number, previousSize: number,
       published: false,
     };
     if (event.gameMode === 'minibridge') board.vulnerability = 'None';
-    if (defaults.has(board.number)) {
-      if (keepLegacyGroups) board.explicitGroup = true;
-      else delete board.group;
-    }
+    if (defaults.has(board.number)) delete board.group;
     return withoutMovementDefault(board);
   });
 }
@@ -144,7 +141,7 @@ export function applyScheduleCommand(
       e.club.finalized = [];
       delete e.club.publishedAssignments;
     }
-    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound, previousSize, command.keepLegacyGroups);
+    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound, previousSize);
     e.currentRound = 0;
     e.roundPhase = 'break';
     e.roundTimes = {};
@@ -177,7 +174,7 @@ export function applyScheduleCommand(
         command.movementFile,
         command.pairMovement,
       );
-      e.boards = scheduleBoards(e, plan.boardCount, previousSize, command.keepLegacyGroups);
+      e.boards = scheduleBoards(e, plan.boardCount, previousSize);
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);

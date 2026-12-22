@@ -225,28 +225,4 @@ test('director PBN import controls', async (context) => {
     assert.equal(submit.disabled, false);
     assert.equal(section.querySelector('[role=alert]'), null);
   });
-
-  await context.test('only unmarked legacy Auto groups offer an opt-in to keep the old layout', async () => {
-    const legacy = createEvent({
-      name: '舊賽程', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
-      rounds: 2, boardsPerRound: 8,
-    });
-    legacy.boards = legacy.boards.map(({ number }) => ({
-      ...makeBoard(number), group: `Auto-${Math.ceil(number / 8)}`,
-    }));
-    Object.assign(admin, legacy);
-    await act(async () => root.render(createElement(Panel)));
-    const choice = () => [...container.querySelectorAll('label')]
-      .find(label => label.textContent?.includes('保留舊版 Auto'))?.querySelector('input');
-    assert.equal(choice()?.checked, false);
-    const configure = button('設定 Swiss 並清除未收分賽程');
-    await click(configure);
-    assert.equal(saved.at(-1)?.keepLegacyGroups, undefined);
-    await click(choice()!);
-    await click(configure);
-    assert.equal(saved.at(-1)?.keepLegacyGroups, true);
-    for (const b of admin.boards) b.explicitGroup = true;
-    await act(async () => root.render(createElement(Panel)));
-    assert.equal(choice(), undefined);
-  });
 });

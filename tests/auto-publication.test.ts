@@ -389,19 +389,16 @@ test('explicit PBN tags matching the entire legacy Auto layout survive resizing 
   }
 });
 
-test('legacy PBN prefix collisions preserve custom groups and let the director retain ambiguous labels', () => {
+test('legacy PBN prefix collisions preserve custom groups when resizing', () => {
   const e = eightBoardRounds();
   // The old importer chose Auto_ because the file explicitly used Auto-1.
   e.boards = e.boards.map(({ number }) => ({
     ...makeBoard(number), group: [1, 9].includes(number) ? 'Auto-1' : `Auto_-${Math.ceil(number / 8)}`,
   })).reverse();
-  const resize = { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 };
-  const resized = update(e, resize);
+  const resized = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
   assert.deepEqual(boardGroups(resized.boards, 6).map(group => group.map(b => b.number)), [
     [1, 9], [2, 3, 4, 5, 6], [7, 8, 10, 11, 12], [13, 14, 15, 16, 17, 18],
   ]);
-  const kept = update(e, { ...resize, keepLegacyGroups: true });
-  assert.equal(exportPbn(kept), exportPbn({ boards: e.boards.toReversed() }));
 });
 
 test('resizing a movement or switching to Swiss retains tagged groups and individual publication flags', () => {
