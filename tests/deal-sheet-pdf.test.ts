@@ -3,13 +3,28 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { PageSizes, PDFDict, PDFDocument, PDFName } from 'pdf-lib';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DirectorDealSheetDownload } from '../components/admin/DirectorDealSheetDownload';
 import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
 import { renderDirectorDealSheet } from '../lib/deal-sheet-pdf';
 import { makeBoard } from '../lib/domain/board-factory';
-import type { Assignment } from '../lib/model';
+import { createEvent } from '../lib/domain/event-factory';
+import { resultKey, type Assignment } from '../lib/model';
+import { publicSnapshot } from '../lib/read-models/public-event';
+import { project } from '../lib/scoring';
+import { publishSwiss } from '../lib/swiss';
 
 const published = (number: number) => ({ ...makeBoard(number), published: true });
-const pairs = { kind: 'pairs' as const, assignments: [], results: {} };
+const pairs = {
+  kind: 'pairs' as const,
+  assignments: [{
+    id: 'table', round: 1, table: 1, room: 'pairs' as const, ns: 'p1', ew: 'p2',
+    boards: Array.from({ length: 16 }, (_, i) => i + 1), matchId: 'table',
+  }],
+  club: { enabled: true, tokens: {}, confirmations: {}, finalized: [1] },
+  results: {},
+};
 
 test('deal sheets sort and paginate complete deals, including unpublished deals', () => {
   const duplicate = published(14);
@@ -47,7 +62,7 @@ test('the private-copy marker follows the actual pairs and teams hand publicatio
   assert.equal(selectDealSheetBoards({
     ...live, kind: 'teams', assignments: [], boards: [makeBoard(1)],
     publicTiming: { ...timing, hands: 'round' },
-  }).hasUnpublished, false);
+  }).hasUnpublished, true);
   for (const hands of ['board', 'round'] as const) {
     const sheet = selectDealSheetBoards({
       kind: 'teams', publicTiming: { ...timing, hands }, results: {},
@@ -55,8 +70,8 @@ test('the private-copy marker follows the actual pairs and teams hand publicatio
       provisionalVp: { m1: { vp: [14, 6] } },
       boards: [makeBoard(1), makeBoard(2), published(3)],
     });
-    // Even after collection, only the last scheduled round needs explicit publication.
-    assert.deepEqual(sheet.pages[0].map(board => board.unpublished), [false, true, false]);
+    // An imported match award and stale flags are not evidence of play.
+    assert.deepEqual(sheet.pages[0].map(board => board.unpublished), [true, true, true]);
     assert.equal(sheet.hasUnpublished, true);
   }
 });
@@ -123,4 +138,44 @@ test('the renderer produces two A4 pages and analyzes each board in order', asyn
     assert.deepEqual([width, height], PageSizes.A4);
   }
   assert.deepEqual(analyzed, [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test('Swiss PDF export stays director-only and public data never feeds future deals to the renderer', async () => {
+  const event = createEvent({ name: 'Swiss', kind: 'teams', names: ['A', 'B', 'C', 'D'],
+    date: '2026-12-21', rounds: 3, boardsPerRound: 3, venue: '' });
+  event.assignments = [];
+  event.swiss = { mode: 'delayed', publications: [] };
+  event.boards = event.boards.map(board => published(board.number));
+  event.currentRound = 1;
+  publishSwiss(event, 1, false, event.updatedAt);
+  publishSwiss(event, 2, false, event.updatedAt);
+  for (const a of event.assignments.filter(a => a.round === 1)) for (const board of a.boards) {
+    event.results[resultKey(a.id, board)] = {
+      assignmentId: a.id, board, level: 1, strain: 'NT', declarer: 'N',
+      tricks: 7, doubled: 1, lead: '', nsScore: 90, updatedAt: event.updatedAt,
+    };
+  }
+  for (const hands of ['round', 'board'] as const) {
+    event.publicTiming = { hands, contract: 'manual', vp: 'manual' };
+    const download = (canDirect: boolean) => renderToStaticMarkup(createElement(DirectorDealSheetDownload, {
+      event: { ...event, canDirect, projection: project(event) },
+    }));
+    assert.equal(download(false), '');
+    assert.match(download(true), /牌譜 PDF/);
+    const privateCopy = selectDealSheetBoards(event);
+    assert.equal(privateCopy.hasUnpublished, true);
+    assert.deepEqual(privateCopy.pages.flat().filter(b => b.unpublished).map(b => b.number), [4, 5, 6, 7, 8, 9]);
+    const publicCopy = selectDealSheetBoards(publicSnapshot(event));
+    assert.equal(publicCopy.hasUnpublished, false);
+    const analyzed: number[] = [];
+    const bytes = await renderDirectorDealSheet(event, publicCopy, {
+      loadFont: file => readFile(join('public/fonts/pdf', file)),
+      async analyze(board) {
+        analyzed.push(board.number);
+        return { tricks: Array.from({ length: 5 }, () => [9, 4, 9, 4]), par: { contracts: ['3NT-NS'], score: 400 } };
+      },
+    }, new AbortController().signal);
+    assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
+    assert.deepEqual(analyzed, [1, 2, 3]);
+  }
 });

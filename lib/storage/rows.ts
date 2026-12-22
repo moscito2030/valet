@@ -1,6 +1,7 @@
 import { knockoutExemptAssignments } from '../knockout-status';
 import { boardPublicationItems, materializeBoardPublication, teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
+import { duplicateDeals } from '../deal-identity';
 import { audienceScoring } from '../read-models/public-event';
 import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
@@ -118,14 +119,29 @@ export function queueStage(
   const changedCells = [...new Set([...Object.keys(before?.results ?? {}), ...Object.keys(event.results)])]
     .filter(key => canonical(before?.results[key]) !== canonical(event.results[key]));
   const changedTables = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).assignmentId));
+  const affectedBoards = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).board));
+  if (changedCells.length && event.kind === 'teams' && !event.club?.enabled &&
+    Object.values(event.publicTiming ?? {}).includes('round')) {
+    // A hidden score (even a cancellation) can complete or reopen the whole round.
+    // Guard the other tables and refresh their visible boards in the same transaction.
+    const rounds = new Set(event.assignments.filter(a => changedTables.has(a.id)).map(a => a.round));
+    for (const a of event.assignments) {
+      if (rounds.has(a.round)) for (const n of a.boards) affectedBoards.add(n);
+    }
+  }
+  if (changedCells.length && event.kind === 'teams' &&
+    Object.values(event.publicTiming ?? {}).some(mode => mode !== 'manual')) {
+    for (const numbers of duplicateDeals(event.boards)) {
+      if (numbers.some(n => affectedBoards.has(n))) for (const n of numbers) affectedBoards.add(n);
+    }
+  }
   // A fresh request still records a write when the chosen value is unchanged.
   if (!stageChanged && command)
     for (const id of affectedTables(event, command)) changedTables.add(id);
   if (prior && changedCells.length && !stageChanged) {
     if (!event.club?.enabled) {
       // In director scoring the last result from another table can release the same board.
-      const boards = new Set(changedCells.map(key => (event.results[key] ?? before!.results[key]).board));
-      const peers = event.assignments.filter(a => !changedTables.has(a.id) && a.boards.some(b => boards.has(b)));
+      const peers = event.assignments.filter(a => !changedTables.has(a.id) && a.boards.some(b => affectedBoards.has(b)));
       if (peers.length) sql`SELECT 1 / (NOT EXISTS (SELECT 1 FROM bridge_assignments WHERE event_id = ${event.id}
         AND assignment_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(peers.map(a => a.id))}::jsonb))
         AND version > ${before!.revision}))::int`;
@@ -221,11 +237,10 @@ export function queueStage(
   function visibleScoresChanged() {
     if (!changedCells.length || !before) return false;
     if (event.kind === 'teams') {
-      const changedBoards = new Set(changedCells.map(key => (event.results[key] ?? before.results[key]).board));
       return [before, event].some(source => {
         const state = materializeBoardPublication(source);
         const publication = teamBoardPublication(state);
-        return state.boards.some(board => changedBoards.has(board.number) && boardPublicationItems.some(item =>
+        return state.boards.some(board => affectedBoards.has(board.number) && boardPublicationItems.some(item =>
           // Progress polling handles automatic board timing. Flag-controlled items refresh here.
           (publication.timing[item] !== 'board' || publication.requiresFlag(board.number, item)) &&
           publication.isPublic(board, item)));

@@ -35,6 +35,8 @@ export type CompetitionInfo = {
 export type Board = {
   number: number;
   group?: string;
+  /** Explicit PBN group tag. Legacy defaults had no source marker. */
+  explicitGroup?: true;
   dealer: Seat;
   vulnerability: Vulnerability;
   deal: Record<Seat, string[]>;
@@ -716,6 +718,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .transform((value) => value || '匯入牌型'),
       pbn: z.string().min(1).max(200000),
       confirmNonstandard: z.boolean().optional(),
+      confirmOverwrite: z.boolean().optional(),
     })
     .strict(),
   z

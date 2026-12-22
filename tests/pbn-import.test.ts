@@ -57,7 +57,9 @@ test('PBN checks the standard 16-board cycle and existing demos without a displa
 
 test('different serials can reuse a box; preview and backend use the box rather than the serial', () => {
   const event = fixture();
-  const boards = [1, 2, 1, 2].map((box, index) => ({ ...makeBoard(box), number: index + 1 }));
+  const boards = [1, 2, 1, 2].map((box, index) => ({
+    ...makeBoard(box), number: index + 1, deal: makeBoard(index + 1).deal,
+  }));
   const pbn = exportPbn({ boards });
   assert.deepEqual(previewPbnImport(pbn, event).mismatches, []);
   const saved = importDeals(event, pbn);
@@ -115,13 +117,15 @@ test('PBN reports every mismatch, requires a boolean confirmation and audits onl
   assert.match(audit.detail!, /特殊賽制.*裁判已確認.*非標準發牌者\/身價/);
   for (const message of mismatches) assert.ok(audit.detail!.includes(message));
   assert.doesNotMatch(audit.detail!, /\[Deal/);
-  assert.throws(() => importDeals(event, exportPbn({ boards: boards.slice(1) }), { confirmNonstandard: true }), /所有牌號/);
+  const partial = importDeals(event, exportPbn({ boards: boards.slice(1) }), { confirmNonstandard: true });
+  assert.deepEqual(partial.boards[0], event.boards[0]);
+  assert.deepEqual(partial.boards.slice(1), saved.boards.slice(1));
 });
 
 test('MiniBridge forces no vulnerability even after confirmation, but still checks the box dealer', () => {
   const event = fixture('minibridge');
   const boards = [1, 2, 1, 2].map((box, index) => ({
-    ...makeBoard(box), number: index + 1, vulnerability: 'All' as const,
+    ...makeBoard(box), number: index + 1, deal: makeBoard(index + 1).deal, vulnerability: 'All' as const,
   }));
   const pbn = exportPbn({ boards });
   const preview = previewPbnImport(pbn, event);
@@ -135,4 +139,129 @@ test('MiniBridge forces no vulnerability even after confirmation, but still chec
   assert.equal(saved.boards[2].dealer, 'S');
   assert.ok(saved.boards.every((board) => board.vulnerability === 'None'));
   assert.doesNotMatch(saved.audit.at(-1)!.detail!, /身價/);
+});
+
+function withScore(event: BridgeEvent, number: number, status: 'played' | 'cancelled' | 'adjusted' = 'played') {
+  const row = event.assignments.find(a => a.boards.includes(number))!;
+  event.results[`${row.id}:${number}`] = {
+    assignmentId: row.id, board: number, declarer: 'N', level: 3, strain: 'NT', doubled: 1,
+    tricks: 9, lead: '', nsScore: 400, updatedAt: event.updatedAt, status,
+    ...(status === 'adjusted' ? { adjusted: { ns: 'A', ew: 'A' } as const } : {}),
+  };
+}
+
+const deals = (...numbers: number[]) => exportPbn({ boards: numbers.map(makeBoard) });
+
+for (const kind of ['teams', 'pairs'] as const) {
+  test(`${kind}: merge successive and cumulative PBN by serial, without changing earlier data or grouping`, () => {
+    let event = createEvent({
+      name: '逐圈匯入', kind, date: '2026-12-21', venue: '',
+      names: ['甲', '乙', '丙', '丁'], rounds: 3, boardsPerRound: 6,
+    });
+    // The slot order, which may come from an older PBN, is independent of file order.
+    event.boards.reverse();
+    const order = event.boards.map(b => b.number);
+    event = importDeals(event, deals(6, 4, 2, 1, 3, 5));
+    withScore(event, 1);
+    withScore(event, 6, 'cancelled');
+    Object.assign(event.boards.find(b => b.number === 1)!, {
+      published: true, publishedVp: false, publishedContract: true, group: 'Heat1',
+    });
+    event.boards.find(b => b.number === 2)!.publishedVp = true;
+    const before = structuredClone(event);
+    const second = deals(7, 8, 9, 10, 11, 12);
+    event = importDeals(event, second);
+    assert.match(event.audit.at(-1)!.detail!, /新增牌號：7-12/);
+    assert.deepEqual(event.boards.slice(0, 6), before.boards.slice(0, 6));
+    withScore(event, 7);
+    const results = structuredClone(event.results);
+    const secondBefore = structuredClone(event.boards.slice(6, 12));
+    // A cumulative full-session file may repeat a scored board with the same hands.
+    const all = deals(...order.toReversed());
+    event = importDeals(event, all);
+    assert.deepEqual(event.boards.map(b => b.number), order);
+    assert.deepEqual(event.boards.slice(12), before.boards.slice(12));
+    assert.deepEqual(event.boards.slice(6, 12), secondBefore);
+    assert.deepEqual(event.results, results);
+    assert.deepEqual(event.assignments, before.assignments);
+    assert.deepEqual(event.publicTiming, before.publicTiming);
+    assert.ok(event.boards.every(b => b.deal.N.length === 13));
+    assert.match(event.audit.at(-1)!.detail!, /新增牌號：13-18.*保留相同牌號：1-12/);
+    assert.doesNotMatch(event.audit.at(-1)!.detail!, /\[Deal/);
+    const again = importDeals(event, all);
+    assert.deepEqual(again.boards, event.boards);
+    assert.deepEqual(again.results, event.results);
+  });
+}
+
+test('an overlap needs a fresh, boolean overwrite acknowledgement in addition to any box exception', () => {
+  let event = fixture();
+  event.maxBoardNumber = 0;
+  event = importDeals(event, deals(1, 2));
+  const one = event.boards[0];
+  Object.assign(one, { group: 'Heat1', published: true, publishedContract: false, publishedVp: true });
+  const before = structuredClone(event);
+  const replacement = { ...makeBoard(1), deal: makeBoard(21).deal, dealer: 'W' as const };
+  const pbn = exportPbn({boards: [replacement, makeBoard(3)]});
+  for (const flags of [{}, { confirmOverwrite: false }, { confirmNonstandard: true }])
+    assert.throws(() => importDeals(event, pbn, flags), /確認替換.*1/);
+  assert.throws(() => importDeals(event, pbn, { confirmOverwrite: 'true' }), { name: 'ZodError' });
+  assert.throws(() => importDeals(event, pbn, { confirmOverwrite: true }), /發牌者與牌盒標準不符/);
+  assert.deepEqual(event, before);
+  const saved = importDeals(event, pbn, { confirmOverwrite: true, confirmNonstandard: true });
+  assert.equal(exportPbn({boards: [saved.boards[0]]}), exportPbn({boards: [{...replacement, group: 'Heat1'}]}));
+  assert.deepEqual(saved.boards[1], event.boards[1]);
+  assert.deepEqual(saved.boards[3], event.boards[3]);
+  assert.equal(saved.boards[0].published, true);
+  assert.equal(saved.boards[0].publishedContract, false);
+  assert.equal(saved.boards[0].publishedVp, true);
+  assert.match(saved.audit.at(-1)!.detail!, /確認替換牌號：1.*特殊賽制/);
+});
+
+test('any recorded score protects deal, metadata and group from the whole batch, regardless of confirmations', () => {
+  const flags = { confirmOverwrite: true, confirmNonstandard: true };
+  for (const status of ['played', 'cancelled', 'adjusted'] as const) {
+    let event = fixture();
+    event.maxBoardNumber = 0;
+    event = importDeals(event, deals(1));
+    withScore(event, 1, status);
+    withScore(event, 2, status);
+    const before = structuredClone(event);
+    for (const change of [{ deal: makeBoard(21).deal }, { group: 'Other' }, { dealer: 'S' as const },
+      { vulnerability: 'All' as const }]) {
+      const pbn = exportPbn({ boards: [makeBoard(3), { ...makeBoard(1), ...change }, makeBoard(2)] });
+      assert.throws(() => importDeals(event, pbn, flags), /已收分牌號不可更換：1, 2/);
+      assert.deepEqual(event, before);
+    }
+    assert.throws(() => importDeals(event, deals(3, 5, 6), flags), /賽段外牌號：5, 6/);
+    assert.deepEqual(event, before);
+    const saved = importDeals(event, deals(1, 3));
+    assert.deepEqual(saved.boards.slice(0, 2), event.boards.slice(0, 2));
+    assert.ok(saved.boards[2].deal.N.length);
+  }
+});
+
+test('duplicate hands are checked within and across files by seat, independent of card order and metadata', () => {
+  const flags = { confirmNonstandard: true, confirmOverwrite: true };
+  const event = fixture();
+  event.maxBoardNumber = 0;
+  const duplicate = { ...makeBoard(3), deal: makeBoard(1).deal };
+  const incoming = exportPbn({ boards: [duplicate, makeBoard(4)] });
+  assert.throws(() => importDeals(event, deals(1) + '\n' + incoming, flags), /牌型重複：1, 3/);
+  const saved = importDeals(event, deals(1, 2));
+  const old = saved.boards[0];
+  old.deal.N.reverse();
+  old.deal.S.reverse();
+  const before = structuredClone(saved);
+  const rotated = incoming.replace(/\[Deal "N:(\S+) (\S+) (\S+) (\S+)"\]/, '[Deal "E:$2 $3 $4 $1"]');
+  assert.notEqual(rotated, incoming);
+  assert.throws(() => importDeals(saved, rotated, flags), /牌型重複：1, 3/);
+  assert.deepEqual(saved, before);
+  const identical = importDeals(saved, deals(1, 4));
+  assert.deepEqual(identical.boards[0], old);
+  assert.ok(identical.boards[3].deal.N.length);
+  // Unrelated problems in historical data must not stop an append or rewrite history.
+  saved.boards[1].deal = structuredClone(old.deal);
+  const unrelated = importDeals(saved, deals(3, 4));
+  assert.deepEqual(unrelated.boards.slice(0, 2), saved.boards.slice(0, 2));
 });

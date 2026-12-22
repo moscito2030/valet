@@ -138,10 +138,10 @@ test('the publication file script verifies, writes once, and is idempotent', asy
   await writeFile(file, JSON.stringify([stored]));
   const deals = JSON.stringify(stored.event.boards.map((board) => board.deal));
   try {
-    const run = () =>
-      spawnSync('npx', ['tsx', 'scripts/materialize-board-publication.ts', file], {
+    const run = (enabled = '1') =>
+      spawnSync(process.execPath, ['--import', 'tsx', 'scripts/materialize-board-publication.ts', file], {
         cwd: process.cwd(),
-        env: { ...process.env, MATERIALIZE_PUBLISH_BOARDS: '1' },
+        env: { ...process.env, MATERIALIZE_PUBLISH_BOARDS: enabled },
         encoding: 'utf8',
       });
     const first = run();
@@ -154,11 +154,7 @@ test('the publication file script verifies, writes once, and is idempotent', asy
     const second = run();
     assert.equal(second.status, 0, second.stderr);
     assert.equal(await readFile(file, 'utf8'), JSON.stringify(written));
-    const refused = spawnSync('npx', ['tsx', 'scripts/materialize-board-publication.ts', file], {
-      cwd: process.cwd(),
-      env: { ...process.env, MATERIALIZE_PUBLISH_BOARDS: '' },
-      encoding: 'utf8',
-    });
+    const refused = run('');
     assert.notEqual(refused.status, 0);
   } finally {
     await rm(directory, { recursive: true, force: true });

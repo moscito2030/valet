@@ -4,7 +4,7 @@ import { KnockoutMatchSummary } from '../components/knockout-match-summary';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation, seedEvents } from '../lib/events';
+import { createEvent, applyMutation, makeBoard, seedEvents } from '../lib/events';
 import {
   createSchema,
   mutationSchema,
@@ -21,12 +21,13 @@ import { canMutate } from '../lib/mutation-permissions';
 import { hydrateEvent } from '../lib/storage/hydrate-event';
 import { competitionInfo } from '../lib/competitions';
 import { exportPbn, parseCsv } from '../lib/imports';
+import { planPbnImport } from '../lib/pbn-import';
 import { createLocalRepository } from '../lib/storage/local';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-function fixture(count = 4, legs = 1) {
+function fixture(count = 4, legs = 1, boardsPerRound = 2) {
   const e = createEvent({
     name: '純 IMP',
     kind: 'teams',
@@ -36,7 +37,7 @@ function fixture(count = 4, legs = 1) {
     date: '2026-10-28',
     venue: '',
     rounds: legs,
-    boardsPerRound: 2,
+    boardsPerRound,
   });
   return apply(e, { action: 'knockout-publish' });
 }
@@ -426,6 +427,97 @@ test('new overtime deals import separately after regular scores; scored deals ar
     () => apply(e, { action: 'pbn', pbn: exportPbn({ boards: [{ ...board, number: 1 }] }), confirmNonstandard: true }),
     /已收分牌號/,
   );
+});
+
+test('overtime allows the preloaded final deals to move from 7–12 to 15–20 without duplicating hands', () => {
+  let e = fixture(4, 1, 6);
+  const prepared = Array.from({ length: 12 }, (_, i) => makeBoard(i + 1));
+  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: prepared }) });
+  const duplicate = (source: number, target: number) => ({
+    action: 'pbn', confirmOverwrite: true,
+    pbn: exportPbn({ boards: [{ ...makeBoard(target), deal: makeBoard(source).deal }] }),
+  });
+  // The still-reserved final is protected before any postponement.
+  assert.throws(() => apply(e, duplicate(7, 1)), /牌型重複：1, 7/);
+  fill(e, 's1m1', 0);
+  fill(e, 's1m2');
+  e = apply(e, { action: 'knockout-overtime', nodeId: 's1m1', boards: 2 });
+  assert.deepEqual(e.knockout!.extraLegs!.s1m1[0].boards, [13, 14]);
+  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: [makeBoard(13), makeBoard(14)] }) });
+  fill(e, 's1m1', 420, 2);
+  for (const nodeId of ['s1m1', 's1m2']) e = apply(e, { action: 'knockout-decide', nodeId });
+  e = apply(e, { action: 'knockout-publish' });
+  const final = e.assignments.find(a => a.round === 3)!;
+  assert.deepEqual(final.boards, [15, 16, 17, 18, 19, 20]);
+  assert.throws(() => apply(e, duplicate(1, 15)), /牌型重複：1, 15/);
+  assert.throws(() => apply(e, duplicate(13, 15)), /牌型重複：13, 15/);
+  const before = structuredClone(e);
+  const moved = final.boards.map((number, i) => ({ ...makeBoard(number), deal: prepared[i + 6].deal }));
+  const pbn = exportPbn({ boards: moved });
+  const originalBox = exportPbn({ boards: [{ ...prepared[6], number: 15 }] });
+  assert.throws(() => apply(e, { action: 'pbn', pbn: originalBox }), /牌盒標準不符/);
+  const partial = apply(e, { action: 'pbn', pbn: originalBox, confirmNonstandard: true });
+  assert.equal(partial.boards[6].deal.N.length, 0);
+  assert.deepEqual(partial.boards.slice(7, 12), before.boards.slice(7, 12));
+  assert.equal(exportPbn({ boards: [partial.boards[14]] }), originalBox);
+  const both = exportPbn({ boards: [prepared[6], moved[0]] });
+  assert.throws(() => apply(e, { action: 'pbn', pbn: both }), /牌型重複：7, 15/);
+  const scored = structuredClone(e);
+  scored.results['old:7'] = { ...Object.values(e.results)[0], assignmentId: 'old', board: 7 };
+  assert.throws(() => apply(scored, { action: 'pbn', pbn }), /牌型重複：7, 15/);
+  const preview = planPbnImport(pbn, e);
+  assert.deepEqual(preview.conflicts, []);
+  assert.deepEqual(preview.added, final.boards);
+  assert.deepEqual(e, before);
+  e = apply(e, { action: 'pbn', pbn });
+  assert.deepEqual(e.results, before.results);
+  assert.deepEqual(e.assignments, before.assignments);
+  assert.deepEqual(e.boards.filter(b => b.number <= 6 || [13, 14].includes(b.number)),
+    before.boards.filter(b => b.number <= 6 || [13, 14].includes(b.number)));
+  assert.equal(exportPbn({ boards: e.boards.filter(b => final.boards.includes(b.number)) }), pbn);
+  assert.ok(e.boards.filter(b => b.number >= 7 && b.number <= 12).every(b => !b.deal.N.length));
+  assert.match(e.audit.at(-1)!.detail!, /移自預留牌號：7-12/);
+  assert.throws(() => apply(e, duplicate(7, 16)), /牌型重複：15, 16/);
+});
+
+test('eight teams: a semifinal sharing the first overtime round can take over unused preloaded deals', () => {
+  let e = fixture(8, 1, 6);
+  const prepared = Array.from({ length: 18 }, (_, i) => makeBoard(i + 1));
+  e = apply(e, { action: 'pbn', pbn: exportPbn({ boards: prepared }) });
+  const decided = ['s1m2', 's1m3', 's1m4'];
+  fill(e, 's1m1', 0);
+  for (const id of decided) fill(e, id);
+  e = apply(e, { action: 'knockout-overtime', nodeId: 's1m1', boards: 2 });
+  assert.deepEqual(e.knockout!.extraLegs!.s1m1, [{ round: 2, boards: [19, 20] }]);
+
+  const moved = prepared.slice(8, 12).map(b => ({ ...b, number: b.number + 12 }));
+  const pbn = exportPbn({ boards: moved });
+  const command = { action: 'pbn', pbn, confirmNonstandard: true, confirmOverwrite: true };
+  // The longer match's tail is reserved, but is not yet assigned.
+  assert.throws(() => apply(e, command), /牌型重複：9, 21/);
+  for (const nodeId of decided) e = apply(e, { action: 'knockout-decide', nodeId });
+  e = apply(e, { action: 'knockout-publish' });
+  assert.deepEqual(e.assignments.find(a => a.matchId === 'ko-s2m2-r2')!.boards, [19, 20, 21, 22, 23, 24]);
+
+  const both = exportPbn({ boards: [prepared[8], ...moved] });
+  assert.throws(() => apply(e, { ...command, pbn: both }), /牌型重複：9, 21/);
+  const withOvertime = apply(e, { action: 'pbn', pbn: exportPbn({ boards: [makeBoard(19)] }) });
+  const active = exportPbn({ boards: [{ ...makeBoard(21), deal: makeBoard(19).deal }] });
+  assert.throws(() => apply(withOvertime, { ...command, pbn: active }), /牌型重複：19, 21/);
+  const before = structuredClone(e);
+  const preview = planPbnImport(pbn, e);
+  assert.deepEqual(preview.conflicts, []);
+  assert.deepEqual(preview.added, [21, 22, 23, 24]);
+  assert.deepEqual([...preview.released], [9, 10, 11, 12]);
+  assert.deepEqual(e, before);
+  e = apply(e, command);
+  assert.deepEqual(e.results, before.results);
+  assert.deepEqual(e.assignments, before.assignments);
+  assert.deepEqual(e.boards.slice(0, 8), before.boards.slice(0, 8));
+  assert.ok(e.boards.slice(8, 12).every(b => !b.deal.N.length));
+  assert.deepEqual(e.boards.slice(12, 20), before.boards.slice(12, 20));
+  assert.equal(exportPbn({ boards: e.boards.slice(20) }), pbn);
+  assert.match(e.audit.at(-1)!.detail!, /移自預留牌號：9-12/);
 });
 
 test('BAM knockout reports leave unpublished scores blank and retain a published zero', () => {

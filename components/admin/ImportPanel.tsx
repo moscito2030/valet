@@ -1,5 +1,7 @@
 import { ParticipantsSetup } from '../participants-setup';
 
+import { boardRange } from '@/lib/board-groups';
+import { importedNumbers } from '@/lib/pbn-import';
 import {
   exportMovement,
   exportPbn,
@@ -14,7 +16,7 @@ import { exportRosters, parseRosters } from '@/lib/roster-import';
 import { exportRoundTimes, parseRoundTimes } from '@/lib/round-times-import';
 import { isInterleaved, roundLabel, teamByes } from '@/lib/team-movement';
 import { ArrowDownToLine } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { MovementPanel } from '../movement-panel';
 import { PbnImportReview, usePbnImport } from '../pbn-import-review';
 import { RandomDealsPanel } from '../random-deals-panel';
@@ -48,9 +50,10 @@ export function ImportPanel({
 }: Props) {
   const [preview, setPreview] = useState('');
   const pbn = usePbnImport(event);
-  const pbnBoards = pbn.preview?.boards;
+  const pendingFile = useRef<File | null>(null);
 
   function changeText(value: string) {
+    pendingFile.current = null;
     setText(value);
     setPreview('');
     pbn.reset();
@@ -199,30 +202,45 @@ export function ImportPanel({
             }}
           >
             <option value="results">成績 CSV</option>
-            <option value="pbn">完整牌型 PBN</option>
+            <option value="pbn">牌型 PBN</option>
             <option value="round-times">各圈時間區間 CSV</option>
             {!event.swiss && <option value="movement">賽程編排 CSV</option>}
             {event.kind === 'teams' && <option value="rosters">隊伍賽員名單 CSV</option>}
             {event.kind === 'teams' && <option value="lineups">入座名單 CSV</option>}
           </select>
         </label>
+        {importType === 'pbn' && (
+          <p className="footnote">
+            可逐圈或整場匯入，Board 請填流水牌號。
+            {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
+            <br />
+            <strong>已匯入 {boardRange(importedNumbers(event.boards)) || '無'}</strong>
+          </p>
+        )}
         <label className="field">
           選擇檔案（最多 200 KB）
           <input
+            key={importType}
             type="file"
             accept={importType === 'pbn' ? '.pbn' : '.csv'}
             onChange={async (e) => {
-              const file = e.target.files?.[0];
+              const input = e.target;
+              const file = input.files?.[0];
+              pendingFile.current = file ?? null;
               if (file) {
                 pbn.reset();
                 setPreview('');
+                setError('');
                 if (file.size > 200000) {
                   setError('檔案超過 200 KB');
                   return;
                 }
-                const input = e.target;
-                const contents = await file.text();
-                if (input.isConnected && input.files?.[0] === file) changeText(contents);
+                try {
+                  const contents = await file.text();
+                  if (input.isConnected && pendingFile.current === file) changeText(contents);
+                } catch {
+                  if (input.isConnected && pendingFile.current === file) setError('無法讀取檔案');
+                }
               }
             }}
           />
@@ -230,7 +248,7 @@ export function ImportPanel({
         <label className="field">
           或貼上內容
           <textarea
-            rows={8}
+            rows={importType === 'pbn' ? 5 : 8}
             value={text}
             onChange={(e) => changeText(e.target.value)}
             placeholder={
@@ -258,6 +276,7 @@ export function ImportPanel({
             onChange={(e) => setImportReason(e.target.value)}
           />
         </label>
+        {importType === 'pbn' && <PbnImportReview review={pbn} disabled={busy} />}
         <div className="button-row">
           <button className="button subtle" onClick={previewImport}>
             驗證並預覽
@@ -292,31 +311,17 @@ export function ImportPanel({
           </button>
         </div>
         {preview && <pre className="import-preview">{preview}</pre>}
-        {importType === 'pbn' && (
-          <>
-            {pbnBoards && (
-              <p className="import-preview">
-                共 {pbnBoards.length} 副完整牌型：{pbnBoards.map((board) => board.number).join(', ')}。
-                {event.knockout ? '只更新所列未打牌號，保留已收分牌局。' : '需與全場牌號一致，且尚未收分。'}
-                {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
-              </p>
-            )}
-            <PbnImportReview review={pbn} disabled={busy} />
-          </>
-        )}
-        <p className="footnote">
+        {importType !== 'pbn' && <p className="footnote">
           {importType === 'results'
             ? '可下載成績 CSV 修改後匯入；保留 assignmentId 與 board。status 可填 played 或 cancelled；取消牌不計分，合約欄可全部留空。匯入 played 會恢復該筆取消成績，請先核對預覽。調整分請至裁判更正成績操作。'
             : importType === 'rosters'
               ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
               : importType === 'lineups'
                 ? '欄位：assignmentId,N,E,S,W。新姓名會自動加入該座位所屬隊伍，預覽會列出新增隊員。空白座位表示清除，未列出的桌次保持不變。'
-                : importType === 'pbn'
-                  ? event.knockout ? '可匯入加賽或其他已安排的未打牌號；已收分牌號不可更換。' : '牌型僅能在尚未收分時替換。'
-                  : importType === 'round-times'
+                : importType === 'round-times'
                     ? '欄位：round,startAt,endAt。時間使用 HH:mm（賽段開始日期）或 YYYY-MM-DD HH:mm，皆為臺灣時間。只更新所列圈次；開始與結束皆留空可清除該圈時間。時間不會自動切換圈次。'
                     : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已收分的圈次不可更改，已結束賽段不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須在收分前一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
-        </p>
+        </p>}
       </section>
       <section className="import-export-section">
         <h4>匯出資料</h4>

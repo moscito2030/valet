@@ -80,6 +80,22 @@ test('director PBN import controls', async (context) => {
     assert.equal(saved.length, 0);
   });
 
+  await context.test('blocking conflicts still show every board-box mismatch without offering confirmation', async () => {
+    await edit(textarea, exportPbn({ boards: [makeBoard(3), makeBoard(4), makeBoard(5)] }));
+    await click(validate);
+    assert.match(section.querySelector('[role=alert]')!.textContent!, /賽段外牌號：5/);
+    const details = [...section.querySelectorAll('.pbn-review li')].map(item => item.textContent);
+    assert.deepEqual(details, [
+      '流水牌號 3（牌盒牌號 1）：發牌者 南（標準：北），身價 東西有身價（標準：雙方無身價）',
+      '流水牌號 4（牌盒牌號 2）：發牌者 西（標準：東），身價 雙方有身價（標準：南北有身價）',
+      '流水牌號 5（牌盒牌號 1）：身價 南北有身價（標準：雙方無身價）',
+    ]);
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, true);
+    await click(submit);
+    assert.equal(saved.length, 0);
+  });
+
   await context.test('confirmation is scoped to the reviewed text or file, including after reverting an edit', async () => {
     await edit(textarea, special);
     await click(validate);
@@ -109,7 +125,9 @@ test('director PBN import controls', async (context) => {
   });
 
   await context.test('standard box metadata imports without a checkbox or flag', async () => {
-    const pbn = exportPbn({ boards: [1, 2, 1, 2].map((box, index) => ({ ...makeBoard(box), number: index + 1 })) });
+    const pbn = exportPbn({ boards: [1, 2, 1, 2].map((box, index) => ({
+      ...makeBoard(box), number: index + 1, deal: makeBoard(index + 1).deal,
+    })) });
     await edit(textarea, pbn);
     await click(validate);
     assert.equal(checkbox(), null);
@@ -150,5 +168,61 @@ test('director PBN import controls', async (context) => {
     assert.equal(payload.confirmNonstandard, true);
     assert.equal(payload.action, 'pbn');
     assert.ok(parsePbn(String(payload.pbn)).every((board) => board.dealer === 'W' && board.vulnerability === 'EW'));
+  });
+
+  await context.test('incremental preview distinguishes new, identical, overlapping and blocked serials', async () => {
+    admin.maxBoardNumber = 0;
+    admin.boards[0] = makeBoard(1);
+    admin.boards[1] = makeBoard(2);
+    admin.revision++;
+    await act(async () => root.render(createElement(Panel)));
+    assert.match(section.textContent!, /已匯入 1, 2/);
+    const preview = async (boards: ReturnType<typeof makeBoard>[]) => {
+      const pbn = exportPbn({ boards });
+      await edit(textarea, pbn);
+      await click(validate);
+      return pbn;
+    };
+    await preview([makeBoard(2), makeBoard(1)]);
+    assert.match(section.textContent!, /相同保留 1, 2/);
+    assert.equal(submit.disabled, true);
+    const cumulative = await preview([1, 2, 3, 4].map(makeBoard));
+    assert.match(section.textContent!, /本次新增 3, 4 · 相同保留 1, 2/);
+    assert.equal(submit.disabled, false);
+    await click(submit);
+    assert.deepEqual(saved.at(-1), { action: 'pbn', pbn: cumulative, reason: '' });
+    const replacement = { ...makeBoard(2), deal: makeBoard(25).deal };
+    const update = await preview([replacement, makeBoard(3)]);
+    assert.match(section.textContent!, /本次新增 3 · 待替換 2/);
+    assert.match(checkbox()!.closest('label')!.textContent!, /確認替換已匯入的牌號 2/);
+    assert.equal(submit.disabled, true);
+    await click(checkbox()!);
+    assert.equal(submit.disabled, false);
+    await click(validate);
+    assert.equal(checkbox()!.checked, false);
+    await click(checkbox()!);
+    await click(submit);
+    assert.deepEqual(saved.at(-1), { action: 'pbn', pbn: update, confirmOverwrite: true, reason: '' });
+    const previous = saved.length;
+    await preview([{ ...makeBoard(3), deal: makeBoard(1).deal }, makeBoard(5)]);
+    assert.match(section.querySelector('[role=alert]')!.textContent!, /賽段外牌號：5\s+牌型重複：1, 3/);
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, true);
+    const assignmentId = admin.assignments[0].id;
+    admin.results[`${assignmentId}:2`] = {
+      assignmentId, board: 2, level: 3, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9,
+      lead: '', nsScore: 400, updatedAt: admin.updatedAt,
+    };
+    admin.revision++;
+    await act(async () => root.render(createElement(Panel)));
+    await preview([replacement, makeBoard(4)]);
+    assert.match(section.querySelector('[role=alert]')!.textContent!, /已收分牌號不可更換：2/);
+    assert.equal(checkbox(), null);
+    assert.equal(submit.disabled, true);
+    await click(submit);
+    assert.equal(saved.length, previous);
+    await preview([makeBoard(4)]);
+    assert.equal(submit.disabled, false);
+    assert.equal(section.querySelector('[role=alert]'), null);
   });
 });

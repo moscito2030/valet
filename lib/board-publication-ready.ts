@@ -17,6 +17,8 @@ type PublicationEvent = Pick<
   | 'participants'
   | 'swiss'
   | 'knockout'
+  | 'teamMovement'
+  | 'teamFormat'
   | 'provisionalVp'
 > & { boards: (Omit<Board, 'deal'> & Partial<Pick<Board, 'deal'>>)[] };
 
@@ -46,7 +48,8 @@ export function readyBoardGroups(event: PublicationEvent) {
         return false;
       return event.assignments.some((a) => a.boards.includes(board.number)) && !waiting.has(board.number);
     }))
-    .map((group) => group.filter((board) => !withheld?.has(board.number)))
+    .map((group) => group.filter((board) => !withheld?.has(board.number) &&
+      (!publication || publication.eligible(board.number, 'hands'))))
     .filter((group) => group.some((board) => board.published !== true));
 }
 
@@ -56,10 +59,12 @@ export function reviewBoardGroups(event: PublicationEvent) {
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const needsPublication = (board: PublicationEvent['boards'][number]) =>
     publication ? boardPublicationItems.some(item =>
-      publication.requiresFlag(board.number, item) && !publication.isPublic(board, item))
+      publication.requiresFlag(board.number, item) && publication.eligible(board.number, item) &&
+        !publication.isPublic(board, item))
       : board.published !== true;
   // Some movements reserve board numbers that no table is assigned to play.
   return boardGroups(event.boards, event.boardsPerRound)
-    .map((group) => group.filter((board) => scheduled.has(board.number)))
+    .map((group) => group.filter((board) => scheduled.has(board.number) &&
+      (!publication || boardPublicationItems.some(item => publication.eligible(board.number, item)))))
     .filter((group) => group.some(needsPublication) && group.every((board) => !waiting.has(board.number)));
 }

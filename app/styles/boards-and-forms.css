@@ -250,6 +250,16 @@
 .form-grid.four {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.publication-timing .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+}
+.publication-timing.import-export-section > .footnote {
+  margin: 0 0 8px;
+}
+.publication-timing [role='status'],
+.pbn-review strong {
+  color: var(--theme-text);
+}
 .segmented {
   display: flex;
   gap: 4px;
@@ -356,6 +366,20 @@
   border-radius: 5px;
   font-size: 12px;
   line-height: 1.8;
+}
+.pbn-review {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.pbn-review ul {
+  margin: 0;
+  padding-left: 1.5em;
+}
+.pbn-review .alert {
+  margin: 0;
 }
 .setting-row {
   display: flex;

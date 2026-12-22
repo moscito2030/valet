@@ -113,7 +113,6 @@ export function createEvent(
     e.assignments = plan.assignments;
     e.boards = Array.from({ length: plan.boardCount }, (_, i) => ({
       ...makeBoard(i + 1),
-      group: `Movement-${Math.floor(i / e.boardsPerRound) + 1}`,
       ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
     }));
     e.movementImported = true;

@@ -1,6 +1,6 @@
 import { boardRange } from '../board-groups';
 import { reviewBoardGroups } from '../board-publication-ready';
-import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
+import { boardPublicationFlag, boardPublicationItems, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, InteractiveMutation } from '../model';
 import { isInReview } from '../round-progress';
@@ -45,12 +45,12 @@ function publishReviewGroups(
   const boards = groups.flat();
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   for (const board of boards) {
-    if (!publication || publication.timing.hands === 'manual' || publication.lastRoundBoards.has(board.number))
+    if (!publication) {
       board.published = true;
-    if (!publication) continue;
-    for (const item of ['vp', 'contract'] as const) {
-      if (publication.lastRoundBoards.has(board.number) ||
-          (publication.timing[item] === 'manual' && !publication.isPublic(board, item)))
+      continue;
+    }
+    for (const item of boardPublicationItems) {
+      if (publication.requiresFlag(board.number, item) && publication.eligible(board.number, item))
         board[boardPublicationFlag[item]] = true;
     }
   }

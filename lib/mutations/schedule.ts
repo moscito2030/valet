@@ -2,7 +2,7 @@ import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { makeBoard } from '../domain/board-factory';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { Mutation, resultKey } from '../model';
+import { type BridgeEvent, type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
@@ -10,8 +10,23 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange } from '../board-groups';
+import { boardRange, legacyDefaultBoards } from '../board-groups';
 import type { MutationContext } from './context';
+
+function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
+  const defaults = legacyDefaultBoards(event.boards, previousSize);
+  const slots = new Map(event.boards.map(board => [board.number, board]));
+  return Array.from({ length: count }, (_, i) => {
+    const board = slots.get(i + 1) ?? {
+      ...makeBoard(i + 1),
+      deal: { N: [], E: [], S: [], W: [] },
+      published: false,
+    };
+    if (event.gameMode === 'minibridge') board.vulnerability = 'None';
+    if (defaults.has(board.number)) delete board.group;
+    return board;
+  });
+}
 
 export function applyScheduleCommand(
   context: MutationContext,
@@ -30,6 +45,7 @@ export function applyScheduleCommand(
   >,
 ) {
   const { event: e, at, changes } = context;
+  const previousSize = e.boardsPerRound;
   let detail: string | undefined;
   if (e.teamFormat === 'knockout' && ['swiss-config', 'movement', 'movement-plan'].includes(command.action)) throw new DomainError('純 IMP 淘汰賽請至「淘汰賽」設定對戰表');
   if (command.action === 'round-control') {
@@ -117,16 +133,15 @@ export function applyScheduleCommand(
     e.boardsPerRound = command.boardsPerRound;
     e.byeVp = command.byeVp;
     e.swiss = { mode: command.mode, publications: [] };
+    // These board slots are reservations. Only swiss-publish creates tables.
     e.assignments = [];
-    e.boards = Array.from(
-      { length: e.rounds * e.boardsPerRound },
-      (_, i) =>
-        e.boards.find((b) => b.number === i + 1) ?? {
-          ...makeBoard(i + 1),
-          deal: { N: [], E: [], S: [], W: [] },
-          published: false,
-        },
-    );
+    if (e.club) {
+      e.club.confirmations = {};
+      e.club.inputOverrides = {};
+      e.club.finalized = [];
+      delete e.club.publishedAssignments;
+    }
+    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound, previousSize);
     e.currentRound = 0;
     e.roundPhase = 'break';
     e.roundTimes = {};
@@ -159,18 +174,7 @@ export function applyScheduleCommand(
         command.movementFile,
         command.pairMovement,
       );
-      e.boards = Array.from({ length: plan.boardCount }, (_, i) => {
-        const old = e.boards.find((b) => b.number === i + 1);
-        return {
-          ...(old ?? {
-            ...makeBoard(i + 1),
-            deal: { N: [], E: [], S: [], W: [] },
-            published: false,
-          }),
-          group: `Movement-${Math.floor(i / e.boardsPerRound) + 1}`,
-          ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
-        };
-      });
+      e.boards = scheduleBoards(e, plan.boardCount, previousSize);
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);
@@ -184,6 +188,7 @@ export function applyScheduleCommand(
       if (e.club) {
         e.club.confirmations = {};
         e.club.inputOverrides = {};
+        delete e.club.publishedAssignments;
       }
       detail = e.movementDescription;
     } catch (error) {

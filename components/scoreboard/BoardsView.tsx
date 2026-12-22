@@ -388,8 +388,9 @@ export function BoardsView({
                     .filter((a) => a.room === 'open' && a.boards.includes(selectedBoard.number))
                     .map((a) => {
                       const closed = event.assignments.find(
-                        (c) => c.matchId === a.matchId && c.room === 'closed',
-                      )!;
+                        (c) => c.matchId === a.matchId && c.room === 'closed' && c.boards.includes(selectedBoard.number),
+                      );
+                      if (!closed) return null;
                       const x = boardResults[resultKey(a.id, selectedBoard.number)],
                         y = boardResults[resultKey(closed.id, selectedBoard.number)];
                       const points = event.teamMethod === 'bam' && !privatePreview

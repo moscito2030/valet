@@ -409,10 +409,9 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
   const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
   const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
   let snapshot: PublicEvent = stored;
-  const legacyTeam = storedVersion !== publicVersion && (row.kind === 'teams' || stored.kind === 'teams');
-  if (live || legacyTeam) {
-    // Old snapshots cannot tell an explicit release from the former hands fallback.
-    // Only the original boards and scores can establish what may be published.
+  if (live || storedVersion !== publicVersion) {
+    // Older snapshots could include preloaded, unassigned hands. Re-evaluate
+    // from the original schedule, switches and scores without writing on read.
     const key = JSON.stringify([id, tag]);
     const cached = rebuiltSnapshots(sql, key);
     if (cached) snapshot = cached;
@@ -420,7 +419,7 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
       const stage = await loadStage(sql, id, false);
       if (!stage) throw new DomainError('找不到賽事', 404);
       if (stage.publicVersion !== Number(row.public_version) ||
-          Math.max(0, ...Object.values(stage.assignmentVersions)) !== Number(row.version))
+          (row.version != null && Math.max(0, ...Object.values(stage.assignmentVersions)) !== Number(row.version)))
         return readScoreboard(sql, id, validator, director, urlTag);
       snapshot = { ...publicSnapshot(materializeStoredPublication(stage.stored).event),
         revision: Number(live ? row.version : row.public_version) };
