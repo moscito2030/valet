@@ -7,6 +7,7 @@ import { boardsStillInPlay } from '../lib/board-in-play';
 import { boardPublicationItems, teamBoardPublication } from '../lib/board-publication';
 import { readyBoardGroups, reviewBoardGroups } from '../lib/board-publication-ready';
 import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
+import { generateDealerBoards } from '../lib/dealer-source';
 import { discussionPublished } from '../lib/discussion';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
@@ -15,6 +16,7 @@ import { mutationSchema, resultKey, type BridgeEvent, type Result } from '../lib
 import { applyMutation } from '../lib/mutations/apply';
 import { presentBoards, publicBoards } from '../lib/public-event';
 import { exportPublicPbn } from '../lib/public-pbn';
+import { randomDeals } from '../lib/random-deals';
 import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { storedWithProjection } from '../lib/scoring';
 import { interleavedAssignments } from '../lib/team-movement';
@@ -338,6 +340,45 @@ test('manual publication after round-robin (8) to Swiss (6) and a full untagged 
   ]);
 });
 
+function legacyRoundRobin(event: BridgeEvent, rounds = 3) {
+  const e = update(event, { action: 'movement-plan', plan: 'team-round-robin', rounds, boardsPerRound: 8 });
+  // The old movement plan labelled every slot, including any existing deals.
+  for (const b of e.boards) b.group = `Movement-${Math.ceil(b.number / e.boardsPerRound)}`;
+  return e;
+}
+
+for (const source of [
+  'legacy random deals', 'new random deals', 'untagged PBN and a reapplied movement', 'incremental PBN',
+]) {
+  test(`resizing legacy Movement groups from 8 to 6 after ${source} keeps round two private`, async () => {
+    let e = legacyRoundRobin(createEvent({
+      name: '六隊循環賽', kind: 'teams', names: ['甲', '乙', '丙', '丁', '戊', '己'], date: '2026-12-21', venue: '',
+    }), source === 'incremental PBN' ? 2 : 3);
+    if (source === 'legacy random deals') {
+      // The generator carried the labels through PBN before explicitGroup existed.
+      e.boards = parsePbn(exportPbn({ boards: randomDeals(e.boards) }));
+      assert.equal(e.boards[7].group, 'Movement-1');
+    } else if (source === 'new random deals') {
+      const generated = await generateDealerBoards(e.boards, '', undefined, undefined, e);
+      e = update(e, { action: 'pbn', pbn: exportPbn({ boards: generated }) });
+    } else {
+      e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
+      e = legacyRoundRobin(e);
+      if (source === 'incremental PBN') {
+        // Fill the third round after upgrading. These slots now have implicit groups.
+        e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.slice(16).map(b => makeBoard(b.number)) }) });
+      }
+    }
+    e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 4, boardsPerRound: 6 });
+    e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
+    score(e, 1);
+    const first = [1, 2, 3, 4, 5, 6];
+    const manual = update(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
+    checkVisibility(manual, first);
+    assert.deepEqual(readyBoardGroups(e).map(group => group.map(b => b.number)), [first]);
+  });
+}
+
 function eightBoardRounds() {
   return createEvent({
     name: '舊版牌組', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
@@ -377,17 +418,19 @@ for (const schedule of [
   });
 }
 
-test('explicit PBN tags matching the entire legacy Auto layout survive resizing and an untagged import', () => {
-  const event = eightBoardRounds();
-  const tagged = event.boards.map(b => ({ ...makeBoard(b.number), group: `Auto-${Math.ceil(b.number / 8)}` }));
-  // A tag also declares intent when the legacy deal and label already match.
-  for (const boards of [event.boards, tagged]) {
-    let e = update({ ...event, boards }, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
-    e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 3, boardsPerRound: 6 });
-    e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
-    assert.deepEqual(e.boards.slice(0, 16).map(b => b.group), tagged.map(b => b.group));
-  }
-});
+for (const prefix of ['Auto', 'Movement']) {
+  test(`explicit PBN tags matching the entire legacy ${prefix} layout survive resizing and an untagged import`, () => {
+    const event = eightBoardRounds();
+    const tagged = event.boards.map(b => ({ ...makeBoard(b.number), group: `${prefix}-${Math.ceil(b.number / 8)}` }));
+    // A tag also declares intent when the legacy deal and label already match.
+    for (const boards of [event.boards, tagged]) {
+      let e = update({ ...event, boards }, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
+      e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 3, boardsPerRound: 6 });
+      e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
+      assert.deepEqual(e.boards.slice(0, 16).map(b => b.group), tagged.map(b => b.group));
+    }
+  });
+}
 
 test('legacy PBN prefix collisions preserve custom groups when resizing', () => {
   const e = eightBoardRounds();
@@ -411,6 +454,7 @@ test('resizing a movement or switching to Swiss retains tagged groups and indivi
   e = update(e, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
   // Older plans stored generated labels on all remaining empty slots.
   for (const b of e.boards) if (!b.deal.N.length) b.group = `Movement-${Math.ceil(b.number / 8)}`;
+  e.publicTiming = { vp: 'board', contract: 'round', hands: 'manual' };
   Object.assign(e.boards[0], { published: true, publishedContract: false, publishedVp: true });
   Object.assign(e.boards[4], { published: false, publishedContract: true, publishedVp: false });
   const flags = (event: BridgeEvent) => event.boards.slice(0, 16).map(b => [b.published, b.publishedContract, b.publishedVp]);
@@ -419,6 +463,7 @@ test('resizing a movement or switching to Swiss retains tagged groups and indivi
   for (const command of [{ ...movement, ...resized }, { action: 'swiss-config', mode: 'current', byeVp: 12, ...resized }]) {
     let next = update(e, command);
     next = update(next, { action: 'pbn', pbn: exportPbn({ boards: next.boards.map(b => makeBoard(b.number)) }) });
+    assert.deepEqual(next.publicTiming, e.publicTiming);
     assert.deepEqual(flags(next), before);
     assert.deepEqual(boardGroups(next.boards, 6).map(group => group.map(b => b.number)), [
       [1, 9], [2, 10], [3, 4, 5, 6], [7, 8, 11, 12], [13, 14, 15, 16, 17, 18],

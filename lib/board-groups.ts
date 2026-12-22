@@ -1,11 +1,26 @@
 import type { Board } from './model';
 
+type Slot = Omit<Board, 'deal'> & { deal?: Board['deal'] };
+
+// Old movement plans labelled every slot, even after dealing. Later PBN
+// imports may leave slots implicit or explicitly override their groups.
+// All remaining unmarked labels must match the previous movement.
+export function legacyMovementBoards(boards: Slot[], size: number) {
+  const unmarked = boards.filter(b => b.group && !b.explicitGroup);
+  const matches = size > 0 && unmarked.every(b => b.group === `Movement-${Math.ceil(b.number / size)}`);
+  // Empty reservations can also carry stale labels from an earlier round size.
+  const defaults = matches
+    ? unmarked
+    : unmarked.filter(b => !b.deal?.N.length && /^Movement-\d+$/.test(b.group ?? ''));
+  return new Set(defaults.map(b => b.number));
+}
+
 // The old full-file importer labelled every slot, adding underscores to
 // "Auto" until it avoided all explicit prefixes. Check the entire family
 // against the previous schedule, including files imported out of order.
-export function legacyAutoBoards(boards: (Omit<Board, 'deal'> & { deal?: Board['deal'] })[], size: number) {
-  const defaults = new Set<number>();
-  if (!size || boards.some(b => !b.group || !b.deal?.N.length)) return defaults;
+export function legacyDefaultBoards(boards: Slot[], size: number) {
+  const defaults = legacyMovementBoards(boards, size);
+  if (defaults.size || !size || boards.some(b => !b.group || !b.deal?.N.length)) return defaults;
   for (let name = 'Auto'; ; name += '_') {
     const prefix = `${name}-`;
     const family = boards.filter(b => b.group?.startsWith(prefix));
@@ -14,16 +29,6 @@ export function legacyAutoBoards(boards: (Omit<Board, 'deal'> & { deal?: Board['
     if (unmarked.every(b => b.group === prefix + Math.ceil(b.number / size)))
       for (const board of unmarked) defaults.add(board.number);
   }
-}
-
-// Older plans stored default labels on empty slots. Leave those groups
-// implicit so they follow the current round size. A PBN can explicitly use
-// the same label on a dealt board, so never infer its origin from the name alone.
-export function withoutMovementDefault<T extends Pick<Board, 'group'> & Partial<Pick<Board, 'deal'>>>(board: T): T {
-  if (board.deal?.N.length || !/^Movement-\d+$/.test(board.group ?? '')) return board;
-  const copy = { ...board };
-  delete copy.group;
-  return copy;
 }
 
 export function boardGroups<T extends Pick<Board, 'number' | 'group'>>(boards: T[], size: number) {

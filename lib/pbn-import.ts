@@ -1,4 +1,4 @@
-import { boardRange, legacyAutoBoards, withoutMovementDefault } from './board-groups';
+import { boardRange, legacyDefaultBoards } from './board-groups';
 import { dealKey, duplicateDeals } from './deal-identity';
 import { previewPbnImport } from './imports';
 import { knockoutRoundCapacity } from './knockout';
@@ -37,7 +37,7 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
   const slots = new Map(event.boards.map(b => [b.number, b]));
   const existing = new Set(importedNumbers(event.boards));
   const scored = new Set(Object.values(event.results).map(r => r.board));
-  const defaults = event.knockout ? undefined : legacyAutoBoards(event.boards, event.boardsPerRound);
+  const defaults = event.knockout ? undefined : legacyDefaultBoards(event.boards, event.boardsPerRound);
   const changes = new Map<number, Board>();
   const added: number[] = [];
   const replaced: number[] = [];
@@ -46,13 +46,16 @@ export function planPbnImport(text: string, event: PbnImportEvent) {
   const locked: number[] = [];
   for (const board of preview.boards) {
     const n = board.number;
-    const slot = slots.get(n);
-    if (!slot) {
+    let old = slots.get(n);
+    if (!old) {
       unknown.push(n);
       continue;
     }
     // Knockout legs own their groups. Omitted tags preserve explicit PBN groups.
-    const old = event.knockout ? slot : withoutMovementDefault(slot);
+    if (!existing.has(n) && defaults?.has(n)) {
+      old = { ...old };
+      delete old.group;
+    }
     const group = event.knockout ? old.group ?? board.group : board.group ?? old.group;
     if (old.deal && existing.has(n) && old.dealer === board.dealer &&
       old.vulnerability === board.vulnerability && old.group === group &&

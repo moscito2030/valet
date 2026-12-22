@@ -10,11 +10,11 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange, legacyAutoBoards, withoutMovementDefault } from '../board-groups';
+import { boardRange, legacyDefaultBoards } from '../board-groups';
 import type { MutationContext } from './context';
 
 function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
-  const defaults = legacyAutoBoards(event.boards, previousSize);
+  const defaults = legacyDefaultBoards(event.boards, previousSize);
   const slots = new Map(event.boards.map(board => [board.number, board]));
   return Array.from({ length: count }, (_, i) => {
     const board = slots.get(i + 1) ?? {
@@ -24,7 +24,7 @@ function scheduleBoards(event: BridgeEvent, count: number, previousSize: number)
     };
     if (event.gameMode === 'minibridge') board.vulnerability = 'None';
     if (defaults.has(board.number)) delete board.group;
-    return withoutMovementDefault(board);
+    return board;
   });
 }
 
