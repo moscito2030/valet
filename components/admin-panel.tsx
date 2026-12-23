@@ -316,10 +316,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   // the preview and destructive confirmations even if reloading fails.
   const formKey = `${event.revision}:${conflicts}`;
   return (
-    <section className="panel admin-panel">
+    <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[

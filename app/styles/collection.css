@@ -67,11 +67,7 @@
 .score-actions .button.danger { background: var(--theme-negative-bg, #f7efed); border-color: var(--theme-border, #e5d4d0); color: var(--theme-negative, #895b56); }
 .score-actions .button.danger:hover { background: var(--theme-negative-bg, #f0e4e1); }
 
-.panel-heading.admin-panel-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 8px; }
 .admin-panel-heading > h3 { margin: 0; white-space: nowrap; }
-.admin-panel-heading > .button-row { flex-wrap: nowrap; }
-.admin-panel-heading .button { white-space: nowrap; }
-.admin-panel-heading > .admin-panel-description { grid-column: 1 / -1; margin: 0; }
 
 /* Keep result rows at one readable size; contract annotations stay smaller. */
 .player-results tbody tr > td:nth-child(n),

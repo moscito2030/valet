@@ -438,14 +438,15 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
     const recovery = button('補結算');
     assert.equal(recovery?.disabled, false);
     assert.match(recovery?.closest('.alert')?.textContent ?? '', /第 1 圈全桌已確認，尚未結算/);
-    assert.match(container.querySelector('.admin-version')?.textContent ?? '', new RegExp(`版本 ${before}$`));
+    assert.equal(container.querySelector('.admin-panel-heading')?.textContent, '裁判後台');
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(before));
 
     const confirmed = s.state.event.revision;
     await click('補結算');
     assert.deepEqual(writes.map(w => w.revision), [before]);
     assert.deepEqual(s.state.event.club?.finalized, []);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + confirmed);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(confirmed));
 
     await click('補結算');
     assert.equal(writes.length, 2);
@@ -520,7 +521,7 @@ test('a late correction cannot expose stale editors or replace the selection aft
     assert.equal(lead(), null);
     assert.equal(button('儲存更正並重算'), undefined);
     assert.equal(button('儲存調整分'), undefined);
-    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${snapshot}`);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(snapshot));
     await act(async () => { table.form!.requestSubmit(); });
     assert.deepEqual(writes, []);
     await change(a.id);
@@ -942,7 +943,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
     });
     await switchTable(other.id);
     assertDraft('D3', '');
-    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${s.state.event.revision}`);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(s.state.event.revision));
     await switchTable(selected.id);
     assertDraft('SA', '');
     await type(lead(), 's2');
@@ -952,7 +953,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
 
     submitFromTablet(other, 'D2');
     await poll();
-    assert.equal(container.querySelector('.admin-version')?.textContent, `版本 ${s.state.event.revision}`);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(s.state.event.revision));
     assertDraft('S2', '核對原始紀錄');
     assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
     assert.equal(alert(), null);
@@ -1520,7 +1521,7 @@ test('forced settlement keeps the version from opening the checklist through a f
     s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
     const latest = structuredClone(s.state);
     await poll();
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
     await click('結算並開始第 2 圈');
     assert.deepEqual(writes.map(w => w.revision), [displayed]);
     assert.deepEqual(s.state, latest);
@@ -1696,7 +1697,7 @@ test('finish cannot adopt a newer compact poll, reloads the changed ranking and 
     assert.equal(standingsReloads.length, 1);
     assert.deepEqual(s.state, latest);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
     await click('完成覆核並結束賽段');
     await click('確認定案');
     assert.equal(s.state.event.status, 'finished');
@@ -1719,12 +1720,12 @@ test('settlement recovery cannot adopt a penalty preceding the last tablet confi
     await poll();
     const latest = structuredClone(s.state);
     assert.equal(latest.event.revision, displayed + 3);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + displayed);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(displayed));
     await click('補結算');
     assert.deepEqual(writes.map(w => [w.action, w.revision]), [['finalize', displayed]]);
     assert.deepEqual(s.state, latest);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
   }, displayed);
 });
 
@@ -1745,7 +1746,7 @@ test('settlement recovery cannot adopt a later penalty from a compact poll', asy
     assert.deepEqual(s.state, latest);
     assert.equal(standingsReloads.length, 1);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
   }, displayed);
 });
 
@@ -1764,7 +1765,7 @@ test('forced settlement does not authorize cancellation from a partial poll and 
     assert.deepEqual(s.state, latest);
     assert.equal(dialog(), null);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + latest.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
   }, displayed);
 });
 
@@ -1783,7 +1784,7 @@ test('a failed conflict reload reports the failure and allows manual retry', asy
     assert.equal(standingsReloads.length, 0);
     fail = false;
     await click('重新載入', alert);
-    assert.equal(container.querySelector('.admin-version')!.textContent, '版本 ' + s.state.event.revision);
+    assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(s.state.event.revision));
     assert.equal(standingsReloads[0].revision, s.state.event.revision);
     assert.equal(writes.length, 1);
   }, undefined, async (target, response) => fail && target.pathname.includes('/admin/events/')

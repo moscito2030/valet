@@ -248,7 +248,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
   return (
     <div className="table-scroll">
       <table>
-        <caption>裁判版總排名 · 版本 {event.revision}</caption>
+        <caption>裁判版總排名</caption>
         <thead>
           <tr>
             <th scope="col">排名</th>

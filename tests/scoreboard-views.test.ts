@@ -551,7 +551,7 @@ for (const navigation of [
         assert.match(alert(), /賽事已有新進度，已重新載入最新資料，請確認後再操作。/);
       }
       if (navigation === 'stay in admin') {
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 8');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '8');
         await click('總排名');
       }
       assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
@@ -656,7 +656,7 @@ for (const source of [
         await click('判罰調整');
       }
       if (!partial && source !== 'manual refresh')
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '9');
       if (source === 'reopening and leaving again') {
         await click('圈次與裝置收分');
         await click('完成覆核並結束賽段');
@@ -677,7 +677,7 @@ for (const source of [
       }
       assert.equal(writes, 1);
       if (source !== 'reopening and leaving again') {
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '9');
         if (source !== 'retry') assert.match(document.body.textContent!, /已重新載入最新資料/);
         await click('總排名');
       }
@@ -770,8 +770,8 @@ for (const source of ['read', 'save'] as const) {
       await act(async () => gate.resolve(adminResponse({
         ...stored, event: { ...stored.event, revision: 8 },
       }, true, null)));
-      assert.equal(document.querySelector('.admin-version')?.textContent, '版本 8');
-      assert.equal(document.querySelector('.admin-panel-heading h3')?.textContent, '賽務後台');
+      assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '8');
+      assert.equal(document.querySelector('.admin-panel-heading')?.textContent, '賽務後台');
       assert.equal(button('操作紀錄'), undefined);
     });
   });
