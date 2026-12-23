@@ -7,7 +7,7 @@ import { SessionControl } from './session-control';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listenForOutsideDismiss } from '@/lib/outside-dismiss';
 import { EventCalendar } from './event-calendar';
-import { ArrowLeft, ArrowRight, CalendarDays, Eye, EyeOff, MapPin, Plus, Trophy, Users } from 'lucide-react';
+import { ArrowLeft, CalendarDays, Eye, EyeOff, MapPin, Plus, Trophy, Users } from 'lucide-react';
 import { CreateCompetitionDialog, CreateStageDialog, Modal } from './event-dialogs';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 import { api } from './scoreboard-shared';
@@ -165,11 +165,11 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
           }}><h3>賽事共用資訊</h3><label className="field">名稱<input name="name" minLength={2} maxLength={80} required defaultValue={competition.name} /></label><div className="form-grid"><label className="field">場館<input name="venue" maxLength={80} placeholder="例如：臺灣大學 第二學生活動中心" defaultValue={competition.venue} /></label></div><label className="checkbox-label"><input type="checkbox" name="disableAutoRefresh" defaultChecked={competition.disableAutoRefresh} />禁用瀏覽器端自動更新</label><button className="button primary" disabled={busy}>儲存共用資訊</button></form>}
           <section aria-label="選擇賽段">
             <div className="hub-section-heading"><h2>選擇賽段</h2><p>各賽段的日期、名單、賽制與成績各自獨立。</p></div>
-            <div className="competition-grid competition-list">{competition.stages.map(s => <div key={s.id}><a className="panel competition-card competition-card-compact" href={`/?event=${encodeURIComponent(s.id)}&view=standings`}>
+            <div className="competition-grid competition-list">{competition.stages.map(s => <a key={s.id} className="panel competition-card competition-card-compact" href={`/?event=${encodeURIComponent(s.id)}&view=standings`}>
               <span className={`event-icon ${s.kind}`} aria-hidden="true"><Users size={23} /></span>
               <div className="competition-card-copy"><h3>{s.name}</h3><p>{dateRangeLabel(s)} · {format(s)}</p><p>{s.venue || '地點未公布'}</p><p>{s.participants} {s.kind === 'pairs' ? '對搭檔' : '隊'} · {s.rounds} 圈 · {s.boards} 副牌</p></div>
               <span className="competition-status">{s.stageArchived ? '已封存 · 僅裁判可見' : s.status === 'finished' ? '已結束' : s.status === 'review' ? '成績覆核中' : !s.rounds ? '待設定賽程' : '進行中'}</span>
-            </a></div>)}</div>
+            </a>)}</div>
             {!competition.stages.length && <p className="empty">尚未安排賽段，裁判可點選「新增賽段」。</p>}
           </section>
         </> : <>
@@ -195,10 +195,10 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
     </div>
     {creating && session.director && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}
     {addingStage && competition && session.director && <CreateStageDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
-    {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async () => { setDeleting(false); setNotice('已刪除賽段。'); await refresh(); }} />}
+    {deleting && session.director && competition && <DeleteStageDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async () => { setDeleting(false); setNotice('已刪除賽段。'); await refresh(); }} />}
     {deleting && session.director && !competitionId && <DeleteCompetitionDialog competitions={competitions} onClose={() => setDeleting(false)} onRefresh={load} onDeleted={async id => {
       // The dialog unmounts now. Keep the confirmed deletion and any reload
-      // error in the hub, and do not let an earlier read restore these cards.
+      // error in the hub, and do not let an earlier read restore the deleted card.
       reads.current.applied = ++reads.current.issued;
       setCompetitions(current => current.filter(c => c.id !== id));
       setDeleting(false); setNotice('已刪除比賽。'); await refresh();
@@ -206,7 +206,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
   </div>;
 }
 
-function DeleteStagesDialog({ competition, onClose, onDeleted, onRefresh }: {
+function DeleteStageDialog({ competition, onClose, onDeleted, onRefresh }: {
   competition: Competition;
   onRefresh: Refresh;
   onClose: () => void;
@@ -235,11 +235,9 @@ function DeleteStagesDialog({ competition, onClose, onDeleted, onRefresh }: {
       <p>賽事共用資訊會保留，刪除最後一個賽段後仍可重新新增賽段。</p>
       <label className="field">請輸入賽段名稱「{selected.name}」<input value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={busy} /></label>
       <div className="button-row"><button type="button" className="button subtle" disabled={busy} onClick={() => setSelected(null)}>返回選擇</button><button type="button" className="button danger" disabled={busy || confirmation !== selected.name} onClick={() => void remove()}>{busy ? '刪除中…' : '確認刪除賽段'}</button></div>
-    </> : <>
-      <p>選擇要刪除的賽段。</p>
+    </> : competition.stages.length ? (
       <div className="delete-competition-list">{competition.stages.map(stage => <button type="button" key={stage.id} className="button subtle" onClick={() => { setConfirmation(''); setSelected(stage); }}>{stage.name}</button>)}</div>
-      {!competition.stages.length && <p>目前沒有賽段。若要刪除整場賽事，請回到首頁的「刪除比賽」。</p>}
-    </>}
+    ) : <p>目前沒有賽段。若要刪除整場賽事，請回到首頁的「刪除比賽」。</p>}
   </Modal>;
 }
 

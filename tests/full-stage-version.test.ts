@@ -94,7 +94,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     createCompetition: '../app/api/competitions/route',
     addStage: '../app/api/competitions/[id]/stages/route',
     deleteStage: '../app/api/admin/events/[id]/route',
-    deleteAll: '../app/api/admin/competitions/route',
+    deleteCompetition: '../app/api/admin/competitions/route',
   };
   for (const name of [...Object.keys(modules), ...Object.values(paths), '../lib/http']) {
     const filename = require.resolve(name);
@@ -138,13 +138,14 @@ test('the director creates an empty competition before adding a stage and can de
   assert.equal(event.venue, '總館');
   assert.deepEqual(event.participants, []);
   assert.equal((await send('addStage', id, body)).status, 409);
+  assert.equal((await send('deleteStage', stageId, { confirmStageName: competition.name, revision: event.revision })).status, 400);
 
   const target = { id, revision: (await repo.getCompetition(id)).competition.revision,
     confirmName: competition.name, stages: [{ id: stageId, revision: event.revision }] };
   const { competition: other } = await repo.insertCompetition(createCompetition({ name: '另一場' }));
   const second = { id: other.id, revision: other.revision, confirmName: other.name, stages: [] };
-  assert.equal((await send('deleteAll', id, { competitions: [target, second] })).status, 400);
-  assert.equal((await send('deleteAll', id, { competitions: [target] })).status, 200);
+  assert.equal((await send('deleteCompetition', id, { competitions: [target, second] })).status, 400);
+  assert.equal((await send('deleteCompetition', id, { competitions: [target] })).status, 200);
   await assert.rejects(repo.getEvent(stageId), { status: 404 });
   assert.deepEqual((await repo.getCompetition(other.id)).competition, other);
 });
@@ -758,7 +759,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const latest = await snapshot(repo, first.id);
       assert.equal((await send('archive', id, { ...archive, stages })).status, 409);
       assert.equal((await send('deleteStage', first.id, { confirmStageName: first.name, revision: first.revision })).status, 409);
-      assert.equal((await send('deleteAll', id, { competitions: [{ id, confirmName: name, revision, stages }] })).status, 409);
+      assert.equal((await send('deleteCompetition', id, { competitions: [{ id, confirmName: name, revision, stages }] })).status, 409);
       assert.deepEqual(await repo.getCompetition(id), before);
       assert.deepEqual(await snapshot(repo, first.id), latest);
       await repo.mutateEvent(second.id, penalty(second));
@@ -934,7 +935,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     const { id, name, revision } = (await writer.getEvent(e.id)).event;
     const child = fixture();
     interleave = async () => { await writer.insertStage(id, child, revision); };
-    const res = await send('deleteAll', id, {
+    const res = await send('deleteCompetition', id, {
       competitions: [{ id, confirmName: name, revision, stages: [{ id, revision }] }],
     });
     assert.equal(res.status, 409);
@@ -980,7 +981,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     assert.doesNotMatch(write.join(' '), /SELECT .*document FROM bridge_(results|boards|audit)/);
   });
 
-  for (const op of ['archive', 'deleteStage', 'deleteAll'] as const) {
+  for (const op of ['archive', 'deleteStage', 'deleteCompetition'] as const) {
     await t.test(op + ' rolls back when a stage changes before its lock', async () => {
       const { event } = await insertTestStage(writer, review());
       const { id, name, venue } = event;
@@ -997,7 +998,7 @@ test('normalized writes check the full version after waiting for the lock, in th
       const bodies = {
         archive: { name, venue, revision, requestId: randomUUID(), archived: true, stages },
         deleteStage: { confirmStageName: name, revision: event.revision },
-        deleteAll: { competitions: [{ id: competitionId, revision, confirmName: name, stages }] },
+        deleteCompetition: { competitions: [{ id: competitionId, revision, confirmName: name, stages }] },
       };
       const res = await send(op, op === 'deleteStage' ? id : competitionId, bodies[op]);
       assert.ok(after);

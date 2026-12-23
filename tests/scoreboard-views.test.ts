@@ -1816,6 +1816,7 @@ test('publication panel keeps director-only identity and archive controls out of
   assert.equal(controls(pairs).querySelectorAll('.publication-grid').length, 1);
   assert.doesNotMatch(render(true, 'boards'), /排名已隨結算/);
   assert.match(render(true, 'boards'), /封存賽段/);
+  assert.doesNotMatch(render(true, 'boards'), /刪除賽段/);
   assert.doesNotMatch(render(true, 'boards'), /儲存賽段資訊|儲存給獎與賽程說明|結束賽事/);
   assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|封存賽段/);
   assert.doesNotMatch(render(false), /儲存賽段資訊|封存賽段/);
