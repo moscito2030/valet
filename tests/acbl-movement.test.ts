@@ -90,22 +90,6 @@ test('official options reject excess rounds and cannot be used for teams', () =>
   assert.throws(() => buildMovement({...event,kind:'teams'},id), /不適用/);
 });
 
-test('uploaded MOV is validated by the mutation and cannot replace scored schedules', () => {
-  const event = createEvent({name:'Import',kind:'pairs',date:'2026-10-19',venue:'',rankingMode:'single',names:['A','B','C','D']});
-  const original = {event, projection: project(event),requests:[]};
-  const command = {action:'movement-plan' as const,plan:'acbl-uploaded.MOV',movementFile:Array.from(fixture()),
-    rounds:3,boardsPerRound:2,revision:1,requestId:randomUUID(),reason:'匯入驗證'};
-  const state = applyMutation(original,command);
-  assert.equal(state.event.assignments.length,6);
-  assert.equal(original.event.assignments.length,0);
-  assert.throws(() => applyMutation(original,{...command,movementFile:[1,2,3]}),/長度/);
-  assert.throws(() => applyMutation(original,{...command,plan:'mitchell'}),/不符/);
-  assert.throws(() => applyMutation(original,{...command,rounds:4}),/不適用/);
-  const a=state.event.assignments[0];
-  state.event.results[`${a.id}:1`]={assignmentId:a.id,board:1,level:1,strain:'NT',declarer:'N',doubled:1,tricks:7,lead:'',nsScore:90,status:'played',updatedAt:''};
-  assert.throws(() => applyMutation(state,{...command,revision:state.event.revision,requestId:randomUUID()}),/尚未收分/);
-});
-
 test('Rover guide cards describe the real next table or bye at every half-round boundary', () => {
   const event = createEvent({name:'Rover guide',kind:'pairs',date:'2026-10-19',venue:'',rankingMode:'single',
     names:Array.from({length:13},(_,i)=>`P${i+1}`)});

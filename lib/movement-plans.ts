@@ -13,7 +13,7 @@ import roverRecords from './acbl-rover-records.json';
 import { decodeAcblRover } from './acbl-rover';
 import { buildAcblWeb } from './acbl-web';
 import { buildAcblAppendix } from './acbl-appendix';
-import { parseAcblMovement, type AcblMovement } from './acbl-movement';
+import type { AcblMovement } from './acbl-movement';
 import type { Assignment, BridgeEvent } from './model';
 import {
   interleavedAssignments,
@@ -136,7 +136,7 @@ type Input = Pick<
   BridgeEvent,
   'participants' | 'rounds' | 'boardsPerRound' | 'kind' | 'byeVp' | 'teamMethod'
 >;
-export function movementOptions(event: Input, external?: AcblMovement): MovementPlan[] {
+export function movementOptions(event: Input): MovementPlan[] {
   if (!Number.isInteger(event.rounds) || event.rounds < 1 || event.rounds > MAX_PLAYER_BOARDS)
     return [];
   if (event.kind === 'teams') {
@@ -242,7 +242,7 @@ export function movementOptions(event: Input, external?: AcblMovement): Movement
         note: `${option.note} 名單前半為 NS 組、後半為 EW 組，各組獨立排名。`,
       });
   }
-  for (const movement of [...availableOfficialMovements(tables), ...(external ? [external] : [])]) {
+  for (const movement of availableOfficialMovements(tables)) {
     if (
       movement.name.startsWith('APPENDIX-T') &&
       (movement.rounds !== rounds || event.participants.length !== movement.pairCount)
@@ -257,41 +257,36 @@ export function movementOptions(event: Input, external?: AcblMovement): Movement
     )
       continue;
     const family =
-      movement.name === 'uploaded.MOV'
-        ? '匯入編排'
-        : movement.name.startsWith('WBMP')
-          ? '輪休 Web'
-          : movement.name.startsWith('W')
-            ? 'Web 編排'
-            : movement.name.startsWith('APPENDIX-T')
-              ? 'Appendix Mitchell'
-              : movement.name.startsWith('APPENDIX')
-                ? '1½-table Appendix Mitchell'
-                : interwovenNames.has(movement.name)
-                  ? 'Interwoven Howell'
-                  : movement.name.startsWith('EW-R')
-                    ? '東西輪休 Mitchell'
-                    : movement.name.startsWith('R')
-                      ? '南北輪休 Mitchell'
-                      : movement.name.startsWith('SM')
-                        ? '交換方位 Mitchell'
-                        : movement.name.startsWith('BL')
-                          ? 'Blackpool 編排'
-                          : movement.name.includes('ROVER')
-                            ? '輪休 Howell'
-                            : movement.name.startsWith('H')
-                              ? 'Howell 編排'
-                              : movement.name.startsWith('M06')
-                                ? '剪式 Mitchell'
-                                : movement.name.startsWith('M08')
-                                  ? '交叉式 Mitchell'
-                                  : '跨區 Mitchell';
+      movement.name.startsWith('WBMP')
+        ? '輪休 Web'
+        : movement.name.startsWith('W')
+          ? 'Web 編排'
+          : movement.name.startsWith('APPENDIX-T')
+            ? 'Appendix Mitchell'
+            : movement.name.startsWith('APPENDIX')
+              ? '1½-table Appendix Mitchell'
+              : interwovenNames.has(movement.name)
+                ? 'Interwoven Howell'
+                : movement.name.startsWith('EW-R')
+                  ? '東西輪休 Mitchell'
+                  : movement.name.startsWith('R')
+                    ? '南北輪休 Mitchell'
+                    : movement.name.startsWith('SM')
+                      ? '交換方位 Mitchell'
+                      : movement.name.startsWith('BL')
+                        ? 'Blackpool 編排'
+                        : movement.name.includes('ROVER')
+                          ? '輪休 Howell'
+                          : movement.name.startsWith('H')
+                            ? 'Howell 編排'
+                            : movement.name.startsWith('M06')
+                              ? '剪式 Mitchell'
+                              : movement.name.startsWith('M08')
+                                ? '交叉式 Mitchell'
+                                : '跨區 Mitchell';
     const option = {
       id: `acbl-${movement.name}`,
-      label:
-        movement.name === 'uploaded.MOV'
-          ? family
-          : `${family} · ${movement.name}${movement.rounds !== rounds ? `（取前 ${rounds} / ${movement.rounds} 圈）` : ''}`,
+      label: `${family} · ${movement.name}${movement.rounds !== rounds ? `（取前 ${rounds} / ${movement.rounds} 圈）` : ''}`,
       groups: movement.groups,
       sessionNote:
         event.participants.length === movement.pairCount
@@ -299,12 +294,10 @@ export function movementOptions(event: Input, external?: AcblMovement): Movement
           : interwovenNames.has(movement.name)
             ? '此為缺對版本；兩賽段搭檔對照與輪空位置須一致，尚未提供自動驗證的搭配。'
             : undefined,
-      note: `${movement.name === 'uploaded.MOV' ? '匯入的 ACBLscore 編排。' : movement.name.startsWith('APPENDIX-T') ? '附桌輪轉編排：部分 NS 與 EW 固定，其他搭檔依預覽移動；附桌與基本桌共牌，請準備複製牌或安排共牌。單冠軍可設定交換方位，雙冠軍維持方向。' : 'ACBLscore 8.33 編排。'}共 ${movement.tables} 個桌位、${rounds} 圈，依預覽的桌次、方向與牌號移動；空桌不登分。${['M0612.MOV', 'H0310.MOV', 'H7ROVER.MOV', 'H8ROVER.MOV'].includes(movement.name) ? '原編排的半圈分別作為獨立圈次，請按每個半圈設定牌數與切換進度。' : ''}`,
+      note: `${movement.name.startsWith('APPENDIX-T') ? '附桌輪轉編排：部分 NS 與 EW 固定，其他搭檔依預覽移動；附桌與基本桌共牌，請準備複製牌或安排共牌。單冠軍可設定交換方位，雙冠軍維持方向。' : 'ACBLscore 8.33 編排。'}共 ${movement.tables} 個桌位、${rounds} 圈，依預覽的桌次、方向與牌號移動；空桌不登分。${['M0612.MOV', 'H0310.MOV', 'H7ROVER.MOV', 'H8ROVER.MOV'].includes(movement.name) ? '原編排的半圈分別作為獨立圈次，請按每個半圈設定牌數與切換進度。' : ''}`,
       source: movement.name.startsWith('APPENDIX-T')
         ? 'https://forums.ebu.co.uk/discussion/843/eddy-appendix-mitchell-movements'
-        : movement.name === 'uploaded.MOV'
-          ? undefined
-          : 'https://www.acbl.org/getscore/',
+        : 'https://www.acbl.org/getscore/',
     };
     options.push(option);
     if (!movement.oneWinner)
@@ -362,7 +355,6 @@ export function buildMovement(
   id: string,
   groups?: InterleavedGroups,
   arrowSwitchRound?: number,
-  movementFile?: number[],
   settings: PairMovementSettings = {},
 ) {
   // Preserve callers of the original single-ring plan.
@@ -370,12 +362,7 @@ export function buildMovement(
     id += '-' + event.participants.length;
   const playerError = playerBoardError(event.rounds, event.boardsPerRound);
   if (playerError) throw new Error(playerError);
-  if (movementFile && !['acbl-uploaded.MOV', 'double-acbl-uploaded.MOV'].includes(id))
-    throw new Error('匯入檔案與編排選項不符');
-  const external = movementFile
-    ? parseAcblMovement(Uint8Array.from(movementFile), 'uploaded.MOV')
-    : undefined;
-  const option = movementOptions(event, external).find((option) => option.id === id);
+  const option = movementOptions(event).find((option) => option.id === id);
   if (!option) throw new Error('此桌數與圈數不適用所選賽程編排');
   const boardError = movementBoardError(event.boardsPerRound);
   if (boardError) throw new Error(boardError);
@@ -383,10 +370,7 @@ export function buildMovement(
   const doubleWinner = id.startsWith('double-');
   if (doubleWinner) id = id.slice(7);
   const tables = Math.ceil(event.participants.length / 2);
-  const acbl =
-    id === 'acbl-uploaded.MOV'
-      ? external
-      : availableOfficialMovements(tables).find((m) => `acbl-${m.name}` === id);
+  const acbl = availableOfficialMovements(tables).find((m) => `acbl-${m.name}` === id);
   if (event.kind !== 'pairs' && Object.keys(settings).length) throw new Error('此設定僅適用雙人賽');
   const order = settings.pairOrder ?? event.participants.map((p) => p.id);
   if (

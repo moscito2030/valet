@@ -76,7 +76,7 @@ test('Appendix applies through existing mutation and honors pair order and fresh
   const e = event(15, 13),
     id = 'acbl-APPENDIX-T15-R13';
   const order = e.participants.map((p) => p.id).reverse();
-  const plan = buildMovement(e, id, undefined, undefined, undefined, { pairOrder: order });
+  const plan = buildMovement(e, id, undefined, undefined, { pairOrder: order });
   assert.equal(plan.assignments.length, 15 * 13);
   assert.equal(plan.boardCount, 26);
   assert.equal(plan.copies, 2);

@@ -429,7 +429,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
         })
         .strict()
         .optional(),
-      movementFile: z.array(z.number().int().min(0).max(255)).min(707).max(20000).optional(),
       arrowSwitchRound: z.number().int().min(0).max(MAX_PLAYER_BOARDS).optional(),
       interleavedGroups: z
         .array(

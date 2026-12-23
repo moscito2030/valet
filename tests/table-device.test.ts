@@ -34,7 +34,7 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
     rounds: howell ? 7 : 2,
     boardsPerRound: howell ? 2 : 1,
   });
-  if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, undefined, { phantom }).assignments;
+  if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, { phantom }).assignments;
   if (interleaved) {
     e.assignments = interleavedAssignments(e, 3);
     e.teamMovement = 'interleaved';

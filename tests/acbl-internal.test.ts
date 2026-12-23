@@ -170,7 +170,7 @@ test('custom pair order, arbitrary phantom, shortened schedules and Barometer co
     names: ['A', 'B', 'C', 'D', 'E'],
   });
   const draft = { ...event, rounds: 3, boardsPerRound: 2 };
-  const plan = buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, undefined, {
+  const plan = buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, {
     phantom: 2,
     pairOrder: ['p5', 'p4', 'p3', 'p2', 'p1'],
     barometer: true,
@@ -181,22 +181,22 @@ test('custom pair order, arbitrary phantom, shortened schedules and Barometer co
   assert.ok(!plan.assignments.some((a) => a.round === 3 && (a.ns === 'p3' || a.ew === 'p3')));
   assert.throws(
     () =>
-      buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, undefined, {
+      buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, {
         pairOrder: ['p1', 'p1', 'p3', 'p4', 'p5'],
       }),
     /不得重複/,
   );
   assert.throws(
-    () => buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, undefined, { phantom: 7 }),
+    () => buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, { phantom: 7 }),
     /輪空/,
   );
-  const mapped = buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, undefined, {
+  const mapped = buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, {
     groupOrder: [5, 4, 3, 2, 1],
   });
   assert.deepEqual(mapped.assignments[0].boards, [7, 8]);
   assert.throws(
     () =>
-      buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, undefined, {
+      buildMovement(draft, 'acbl-H0305.HOW', undefined, undefined, {
         groupOrder: [1, 1, 2, 3, 4],
       }),
     /牌組對照/,
