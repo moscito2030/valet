@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -90,6 +91,8 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     patch: '../app/api/events/[id]/route',
     club: '../app/api/admin/club/[id]/route',
     archive: '../app/api/competitions/[id]/route',
+    createCompetition: '../app/api/competitions/route',
+    addStage: '../app/api/competitions/[id]/stages/route',
     deleteStage: '../app/api/admin/events/[id]/route',
     deleteAll: '../app/api/admin/competitions/route',
   };
@@ -106,7 +109,8 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     });
   }
   return async (route: keyof typeof paths, id: string, body: object) => {
-    const method = route.startsWith('delete') ? 'DELETE' : route === 'club' ? 'POST' : 'PATCH';
+    const method = route.startsWith('delete') ? 'DELETE'
+      : route === 'patch' || route === 'archive' ? 'PATCH' : 'POST';
     const origin = 'https://valet.test';
     const req = new Request(origin + '/api/' + route, {
       method, headers: { Host: 'valet.test', Origin: origin }, body: JSON.stringify(body),
@@ -114,6 +118,36 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     return require(paths[route])[method](req, { params: Promise.resolve({ id }) }) as Promise<Response>;
   };
 }
+
+test('the director creates an empty competition before adding a stage and can delete only one competition', async t => {
+  const repo = await localFile(t);
+  const send = routes(t, repo, null);
+  const create = await send('createCompetition', '', { name: '本機賽事', venue: '總館' });
+  assert.equal(create.status, 201);
+  const { id } = await create.json();
+  const { competition } = await repo.getCompetition(id);
+  assert.deepEqual(await repo.listEventIndex(), []);
+  const stage = { name: '上午場', date: '2026-12-01', venue: '', kind: 'pairs', names: [] };
+  const body = { revision: competition.revision, stage };
+  const added = await send('addStage', id, body);
+  assert.equal(added.status, 201);
+  const { id: stageId } = await added.json();
+  const { event } = await repo.getEvent(stageId);
+  assert.notEqual(stageId, id);
+  assert.equal(event.parentEventId, id);
+  assert.equal(event.venue, '總館');
+  assert.deepEqual(event.participants, []);
+  assert.equal((await send('addStage', id, body)).status, 409);
+
+  const target = { id, revision: (await repo.getCompetition(id)).competition.revision,
+    confirmName: competition.name, stages: [{ id: stageId, revision: event.revision }] };
+  const { competition: other } = await repo.insertCompetition(createCompetition({ name: '另一場' }));
+  const second = { id: other.id, revision: other.revision, confirmName: other.name, stages: [] };
+  assert.equal((await send('deleteAll', id, { competitions: [target, second] })).status, 400);
+  assert.equal((await send('deleteAll', id, { competitions: [target] })).status, 200);
+  await assert.rejects(repo.getEvent(stageId), { status: 404 });
+  assert.deepEqual((await repo.getCompetition(other.id)).competition, other);
+});
 
 for (const kind of ['local', 'normalized'] as const) {
   test(kind + ' full-stage writes', async t => {
@@ -126,7 +160,7 @@ for (const kind of ['local', 'normalized'] as const) {
     const send = routes(t, repo, db?.sql ?? null);
 
     await t.test('a movement import reusing both room IDs rejects old awards, lineups and scores only for reassigned tables', async () => {
-      const { event } = await repo.insertEvent(teams());
+      const { event } = await insertTestStage(repo, teams());
       const { id, revision, assignments } = event;
       const [open, closed, other] = assignments;
       assert.deepEqual([open.ns, open.ew, other.ns, other.ew], ['t1', 't4', 't2', 't3']);
@@ -154,7 +188,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('removing and restoring a round invalidates pre-removal edits even when the same IDs and opponents return', async () => {
-      const initial = await repo.insertEvent(teams());
+      const initial = await insertTestStage(repo, teams());
       const plan = (rounds: number) => ({ action: 'movement-plan', plan: 'team-round-robin', rounds, boardsPerRound: 2 });
       const { event } = await repo.mutateEvent(initial.event.id, command(initial.event.revision, plan(2)));
       const { id, revision } = event;
@@ -169,7 +203,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('replacing deals under existing board numbers invalidates old local awards', async () => {
-      const { event } = await repo.insertEvent(teams());
+      const { event } = await insertTestStage(repo, teams());
       const { id, revision, assignments } = event;
       const pbn = exportPbn({ boards: event.boards.map(b => makeBoard(b.number)) });
       const imported = await repo.mutateEvent(id, command(revision, { action: 'pbn', pbn }));
@@ -179,7 +213,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('a display numbering change protects exactly the tables with relabeled boards', async () => {
-      const { event } = await repo.insertEvent(teams());
+      const { event } = await insertTestStage(repo, teams());
       const { id, revision, assignments } = event;
       const later = assignments.find(a => a.round === 2)!;
       const changed = await repo.mutateEvent(id, command(revision, {
@@ -193,7 +227,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('knockout match decisions invalidate only the affected match', async () => {
-      const { event } = await repo.insertEvent(teams());
+      const { event } = await insertTestStage(repo, teams());
       const { id } = event;
       const configured = await repo.mutateEvent(id, command(event.revision, {
         action: 'knockout-config', nodes: seedKnockout(event.participants.map(p => p.id), 1, 1, true),
@@ -210,7 +244,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('a queued file write checks the revision after the preceding writer releases the lock', async () => {
-      const { event } = await repo.insertEvent(review());
+      const { event } = await insertTestStage(repo, review());
       const [first, second] = await Promise.allSettled([
         repo.mutateEvent(event.id, penalty(event)),
         repo.mutateEvent(event.id, command(event.revision, finish)),
@@ -225,7 +259,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('archiving and reopening invalidates old penalty edits for all participants', async () => {
-      const { event } = await repo.insertEvent(review());
+      const { event } = await insertTestStage(repo, review());
       const { id } = event;
       const before = await repo.mutateEvent(id, penalty(event, 3));
       const archived = await repo.mutateEvent(id, command(before.event.revision, { action: 'stage-archive', archived: true }));
@@ -244,7 +278,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('a pending MP penalty cannot become a Butler IMP deduction after collection', async () => {
-      const { event } = await repo.insertEvent(fixture());
+      const { event } = await insertTestStage(repo, fixture());
       const stale = penalty(event, 3);
       const changed = await repo.mutateEvent(event.id, command(event.revision, {
         action: 'settings', status: 'live', pairMethod: 'butler',
@@ -271,7 +305,7 @@ for (const kind of ['local', 'normalized'] as const) {
           { pairMethod: 'mp' }, { neuberg: true }, { adjustedSession: false }]],
         [teams(), [{ teamMethod: 'bam' }, { bam: { win: 4, draw: 2, loss: 0 } }, { teamMethod: 'imp' }]],
       ] as const) {
-        const { event } = await repo.insertEvent(initial);
+        const { event } = await insertTestStage(repo, initial);
         let current = event;
         for (const settings of changes) {
           const previous = current;
@@ -308,7 +342,7 @@ for (const kind of ['local', 'normalized'] as const) {
 
     if (!db) await t.test('swapping pair names protects both sides of the affected tables without blocking other tables', async () => {
       const e = fixture(3);
-      await repo.insertEvent(e);
+      await insertTestStage(repo, e);
       const { id, assignments } = e;
       const [first, other, last] = assignments;
       const { event } = await repo.mutateEvent(id, command(e.revision, {
@@ -343,7 +377,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('restoring the original pair name cannot revive an old withdrawal of an adjustment', async () => {
-      const { event } = await repo.insertEvent(fixture());
+      const { event } = await insertTestStage(repo, fixture());
       const [table] = event.assignments;
       const { id } = event;
       const saved = await repo.mutateEvent(id, adjustment(table, event.revision));
@@ -362,7 +396,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('renaming a pair invalidates only that pair’s pending penalty', async () => {
-      const { event } = await repo.insertEvent(fixture());
+      const { event } = await insertTestStage(repo, fixture());
       const [first, other] = event.participants;
       const renamed = await repo.mutateEvent(event.id, command(event.revision, {
         action: 'pair-name', participantId: first.id, name: '新搭檔名稱',
@@ -376,7 +410,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('a change back to MP cannot revive a stale withdrawal of an existing penalty', async () => {
-      const { event } = await repo.insertEvent(fixture());
+      const { event } = await insertTestStage(repo, fixture());
       const before = await repo.mutateEvent(event.id, penalty(event, 4));
       const change = (revision: number, pairMethod: string) => repo.mutateEvent(event.id,
         command(revision, { action: 'settings', status: 'live', pairMethod }));
@@ -391,13 +425,13 @@ for (const kind of ['local', 'normalized'] as const) {
     if (!db) await t.test('regrouping pairs and replacing league scoring with knockout play invalidate old penalty forms', async () => {
       const pairs = fixture(3);
       pairs.assignments = [];
-      await repo.insertEvent(pairs);
+      await insertTestStage(repo, pairs);
       await repo.mutateEvent(pairs.id, command(pairs.revision, {
         action: 'participants-setup', names: pairs.participants.map(p => p.name), rankingMode: 'double',
       }));
       await assert.rejects(repo.mutateEvent(pairs.id, penalty(pairs)), conflict);
 
-      const { event } = await repo.insertEvent(teams());
+      const { event } = await insertTestStage(repo, teams());
       const configured = await repo.mutateEvent(event.id, command(event.revision, {
         action: 'knockout-config', nodes: seedKnockout(event.participants.map(p => p.id), 1, 1, true),
       }));
@@ -413,7 +447,7 @@ for (const kind of ['local', 'normalized'] as const) {
       // The second row is explicitly reimported with the same values.
       const existing = e.assignments[1];
       existing.playerNames = { N: existing.ns + '甲', E: '', S: '', W: '' };
-      const { event } = await repo.insertEvent(e);
+      const { event } = await insertTestStage(repo, e);
       const { id, revision } = event;
       const [first, second, other] = event.assignments;
       const edit = (a: Assignment, version = revision) => command(version, {
@@ -438,7 +472,7 @@ for (const kind of ['local', 'normalized'] as const) {
     if (!db) for (const action of ['team-roster', 'rosters-import', 'lineups-import'] as const) {
       await t.test(action + ' protects edits for the changed team across rooms and rounds', async () => {
         const e = teams();
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const { event } = await repo.mutateEvent(e.id, command(e.revision, {
           action: 'results', results: [score(e.assignments[0])],
         }));
@@ -470,7 +504,7 @@ for (const kind of ['local', 'normalized'] as const) {
     }
 
     if (!db) await t.test('tablet edits cannot cross a pause, role change or collection toggle even if collection resumes unchanged', async () => {
-      const { event } = await repo.insertEvent(club());
+      const { event } = await insertTestStage(repo, club());
       const { id, assignments: [a] } = event;
       const play = (revision: number) => command(revision, {
         action: 'club-play', round: a.round, confirm: false, tokenHash: event.club!.tokens[a.ns], result: score(a),
@@ -495,7 +529,7 @@ for (const kind of ['local', 'normalized'] as const) {
       e.club!.enabled = false;
       e.currentRound = 0;
       e.roundPhase = 'break';
-      await repo.insertEvent(e);
+      await insertTestStage(repo, e);
       await Promise.all(e.assignments.map(a => repo.mutateEvent(e.id, command(e.revision, {
         action: 'results', results: [score(a)],
       }))));
@@ -512,7 +546,7 @@ for (const kind of ['local', 'normalized'] as const) {
         if (mode === 'table') e.club!.tokens = Object.fromEntries(
           assignments.map((a, i) => [tableDeviceKey(e, a), (i + 1).toString(16).padStart(64, '0')]),
         );
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const [first, other, pending] = assignments;
         const { event } = await repo.mutateEvent(id, command(e.revision, {
           action: 'results', results: [first, other].flatMap(a => a.boards.map(b => score(a, 7, b))),
@@ -539,7 +573,7 @@ for (const kind of ['local', 'normalized'] as const) {
     }
 
     await t.test('every stage command rejects the stale screen before domain changes or validation', async () => {
-      const { event } = await repo.insertEvent(club());
+      const { event } = await insertTestStage(repo, club());
       const { id, revision } = event;
       const [a, b] = event.assignments;
       await repo.mutateEvent(id, command(revision, { action: 'results', results: [score(a)] }));
@@ -592,7 +626,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('finalization rejects a correction or penalty, then accepts exactly the reviewed revision once', async () => {
-      const { event } = await repo.insertEvent(review());
+      const { event } = await insertTestStage(repo, review());
       const { id } = event;
       const corrected = await repo.mutateEvent(id, command(event.revision, {
         action: 'results', results: [score(event.assignments[0], 9)],
@@ -617,7 +651,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('20 simultaneous tablet scores and an unrelated director correction all survive', async subtest => {
-      const { event } = await repo.insertEvent(club(20));
+      const { event } = await insertTestStage(repo, club(20));
       const { id, assignments, revision } = event;
       assert.equal(assignments.length, 20);
       const submit = (a: Assignment) => {
@@ -655,7 +689,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('20 tablets and a director on a 21st table commit concurrently from one snapshot', async () => {
-      const { event } = await repo.insertEvent(club(21));
+      const { event } = await insertTestStage(repo, club(21));
       const { id, assignments } = event;
       const [director, ...tablets] = assignments;
       const seeded = await repo.mutateEvent(id, command(event.revision, { action: 'results', results: [score(director, 8)] }));
@@ -677,7 +711,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('penalties are independent per participant and a new request advances the full revision', async () => {
-      const { event } = await repo.insertEvent(review());
+      const { event } = await insertTestStage(repo, review());
       const { id, revision } = event;
       await repo.mutateEvent(id, penalty(event));
       const latest = await repo.mutateEvent(id, command(revision, {
@@ -695,7 +729,7 @@ for (const kind of ['local', 'normalized'] as const) {
         names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 1, boardsPerRound: 2 });
       e.currentRound = 1;
       e.roundPhase = 'playing';
-      const { event } = await repo.insertEvent(e);
+      const { event } = await insertTestStage(repo, e);
       const { id, assignments, revision } = event;
       const selected = assignments[0];
       const other = assignments.find(a => a.matchId === selected.matchId && a.room !== selected.room)!;
@@ -887,7 +921,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     assert.equal(after.competition.name, '新賽事');
   });
   await t.test('a deletion between the read and the lock conflicts without recreating the stage', async () => {
-    const { event } = await writer.insertEvent(review());
+    const { event } = await insertTestStage(writer, review());
     interleave = () => writer.deleteEvent(event.id, event.revision);
     const res = await send('patch', event.id, command(event.revision, finish));
     assert.equal(res.status, 409);
@@ -912,7 +946,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     for (const race of ['penalty', 'score']) {
       await t.test(action.action + ' vs ' + race, async () => {
         const e = action === finish ? review() : club();
-        const { event } = await writer.insertEvent(e);
+        const { event } = await insertTestStage(writer, e);
         const { id, revision } = event;
         let after: StoredEvent | undefined;
         interleave = async () => {
@@ -933,7 +967,7 @@ test('normalized writes check the full version after waiting for the lock, in th
   }
 
   await t.test('finalization uses one snapshot read and one guarded batch on success', async () => {
-    const { event } = await writer.insertEvent(review());
+    const { event } = await insertTestStage(writer, review());
     calls.length = 0;
     await repo.mutateEvent(event.id, command(event.revision, finish));
     assert.equal(calls.length, 2);
@@ -948,9 +982,10 @@ test('normalized writes check the full version after waiting for the lock, in th
 
   for (const op of ['archive', 'deleteStage', 'deleteAll'] as const) {
     await t.test(op + ' rolls back when a stage changes before its lock', async () => {
-      const { event } = await writer.insertEvent(review());
+      const { event } = await insertTestStage(writer, review());
       const { id, name, venue } = event;
-      const root = await writer.getCompetition(id);
+      const competitionId = event.parentEventId!;
+      const root = await writer.getCompetition(competitionId);
       const { revision } = root.competition;
       const stages = [{ id, revision: event.revision }];
       const size = (await writer.listEventIndex()).length;
@@ -962,13 +997,13 @@ test('normalized writes check the full version after waiting for the lock, in th
       const bodies = {
         archive: { name, venue, revision, requestId: randomUUID(), archived: true, stages },
         deleteStage: { confirmStageName: name, revision: event.revision },
-        deleteAll: { competitions: [{ id, revision, confirmName: name, stages }] },
+        deleteAll: { competitions: [{ id: competitionId, revision, confirmName: name, stages }] },
       };
-      const res = await send(op, id, bodies[op]);
+      const res = await send(op, op === 'deleteStage' ? id : competitionId, bodies[op]);
       assert.ok(after);
       assert.equal(res.status, 409);
       assert.deepEqual(await snapshot(writer, id), after);
-      assert.deepEqual(await writer.getCompetition(id), root);
+      assert.deepEqual(await writer.getCompetition(competitionId), root);
       assert.equal((await writer.listEventIndex()).length, size);
     });
   }

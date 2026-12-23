@@ -217,21 +217,6 @@ export function createNormalizedRepository(query: Sql) {
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
   }
-  async function insertEvent(event: BridgeEvent) {
-    const stored = storedWithProjection(event, []);
-    const metadata = findCompetition([stored], event.id);
-    if ((await competitionCount(sql())) >= 50) throw new DomainError('最多 50 場賽事');
-    await commitSql(
-      sql(),
-      (() => {
-        const cap = captureSql();
-        queueCompetition(cap.sql, metadata);
-        queueStage(cap.sql, stored, seedResultWrites(event));
-        return cap.batches;
-      })(),
-    );
-    return (await loadStage(sql(), event.id))!.stored;
-  }
   async function mutateEvent(id: string, command: InteractiveMutation, agent?: AgentWrite): Promise<StoredEvent> {
     if (command.action === 'competition-settings' && !agent) {
       await mutateCompetition(id, {
@@ -369,7 +354,6 @@ export function createNormalizedRepository(query: Sql) {
     getEvent,
     deleteEvent,
     deleteCompetition,
-    insertEvent,
     mutateEvent,
     appendClubConfirmationFailure,
     listCompetitionRecords,

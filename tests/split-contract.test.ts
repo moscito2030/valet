@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import test from 'node:test';
 import { createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
 import { readProgress } from '../lib/storage/progress';
@@ -183,7 +184,7 @@ test('progress counts agree with played standings for pairs, teams, split and ca
       delete f.stored.event.results[resultKey(f.closed.id, 2)];
     }
     const event = f.stored.event;
-    const saved = await repo.insertEvent(event);
+    const saved = await insertTestStage(repo, event);
     const snapshot = await readScoreboard(sql, event.id, null, false);
     reads.length = 0;
     const cold = await readProgress(sql, event.id, null, false);

@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -72,7 +73,7 @@ test('imported vulnerability aliases are stored as None, NS, EW, or All in norma
       rounds: 1,
       boardsPerRound: 4,
     });
-    await repo.insertEvent(event);
+    await insertTestStage(repo, event);
     const generated = event.boards.map((board) => makeBoard(board.number));
     let pbn = exportPbn({ boards: generated });
     for (let index = 0; index < aliases.length; index++) {

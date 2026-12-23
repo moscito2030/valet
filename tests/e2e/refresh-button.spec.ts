@@ -1,3 +1,4 @@
+import { addStage } from './stage';
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
@@ -13,22 +14,17 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function createEvent(page: Page, name: string) {
-  const response = await page.request.post('/api/events', {
-    headers: { origin },
-    data: {
-      name,
-      kind: 'teams',
-      teamMethod: 'imp',
-      teamFormat: 'league',
-      names: ['甲隊', '乙隊', '丙隊', '丁隊'],
-      date: '2026-11-28',
-      venue: '本機',
-      rounds: 2,
-      boardsPerRound: 2,
-    },
+  return addStage(page.request, origin, {
+    name,
+    kind: 'teams',
+    teamMethod: 'imp',
+    teamFormat: 'league',
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+    date: '2026-11-28',
+    venue: '本機',
+    rounds: 2,
+    boardsPerRound: 2,
   });
-  expect(response.status(), await response.text()).toBe(201);
-  return (await response.json()).id as string;
 }
 
 async function openViewer(page: Page, id: string) {

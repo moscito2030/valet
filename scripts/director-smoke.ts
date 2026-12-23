@@ -1,3 +1,4 @@
+import { createSmokeStage, removeSmokeCompetition } from './smoke-stage.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 const origin = 'http://127.0.0.1:3000';
@@ -19,7 +20,7 @@ async function main() {
   assert.equal((await call('/api/session')).body.storage, 'local');
   await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
   const name = `裁判驗收 ${randomUUID()}`;
-  const created = await call('/api/events', 'POST', {
+  const { id, competitionId } = await createSmokeStage(call, {
     name,
     kind: 'pairs',
     pairMethod: 'butler',
@@ -29,11 +30,9 @@ async function main() {
     rounds: 3,
     boardsPerRound: 2,
   });
-  assert.equal(created.status, 201);
-  const id = created.body.id;
   try {
     await login(process.env.ADMIN_PASSWORD ?? 'local-bridge-admin-2026');
-    assert.equal((await call('/api/events', 'POST', {})).status, 403);
+    assert.equal((await call('/api/competitions', 'POST', { name: '賽務測試' })).status, 403);
     const staff = await call(`/api/admin/events/${id}`);
     assert.equal(staff.body.canDirect, false);
     assert.ok(!('audit' in staff.body));
@@ -58,11 +57,11 @@ async function main() {
     await patch({ action: 'ruling', assignmentId: a.id, board: a.boards[0], cancelled: true });
     await patch({ action: 'penalty', participantId: 'p1', amount: 2 });
     assert.equal(
-      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmName: name, revision: 1 })).status,
+      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmStageName: name, revision: 1 })).status,
       403,
     );
     await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
-    assert.ok('audit' in (await call(`/api/admin/events/${id}`)).body);
+    assert.equal((await call(`/api/admin/events/${id}/audit`)).status, 200);
     await patch({ action: 'round-control', round: 1, phase: 'playing' });
     await patch({
       action: 'round-timing',
@@ -74,7 +73,7 @@ async function main() {
     assert.equal(progressEvent.body.currentRound, 1);
     assert.equal(progressEvent.body.roundTimes['1'].endAt, '2026-10-14T10:30:00+08:00');
     assert.equal(
-      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmName: 'wrong', revision: 1 }))
+      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmStageName: 'wrong', revision: staffRevision }))
         .status,
       400,
     );
@@ -89,12 +88,12 @@ async function main() {
     assert.equal(updated.status, 200);
     assert.equal((await call(`/api/events/${id}`)).body.awardPlaces, 4);
     assert.equal(
-      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmName: name, revision: 1 })).status,
+      (await call(`/api/admin/events/${id}`, 'DELETE', { confirmStageName: name, revision: 1 })).status,
       409,
     );
     assert.equal((await call(`/api/events/${id}`)).status, 200);
     const deleted = await call(`/api/admin/events/${id}`, 'DELETE', {
-      confirmName: name,
+      confirmStageName: name,
       revision: updated.body.revision,
     });
     assert.equal(deleted.status, 200);
@@ -109,14 +108,7 @@ async function main() {
     );
   } finally {
     await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
-    const remaining = await call(`/api/admin/events/${id}`);
-    if (remaining.status === 200) {
-      const removed = await call(`/api/admin/events/${id}`, 'DELETE', {
-        confirmName: name,
-        revision: remaining.body.revision,
-      });
-      assert.equal(removed.status, 200, 'Temporary event cleanup failed');
-    }
+    await removeSmokeCompetition(call, competitionId, name, id);
   }
 }
 main().catch((error) => {

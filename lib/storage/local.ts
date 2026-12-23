@@ -202,21 +202,6 @@ export function createLocalRepository(directory: string): EventRepository & {
       await localSave(data.filter((s) => !ids.has(documentKey(s))));
     });
   }
-  async function insertEvent(event: BridgeEvent) {
-    const stored = { event, projection: project(event), requests: [] };
-    const metadata = findCompetition([stored], event.id);
-    return localLock(async () => {
-      const data = await localRead();
-      if (
-        new Set(data.map((d) => (isStage(d) ? stageCompetitionId(d.event) : d.competition.id)))
-          .size >= 50
-      )
-        throw new DomainError('最多 50 場賽事');
-      data.push(metadata, stored);
-      await localSave(data);
-      return stored;
-    });
-  }
   async function mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent> {
     if (command.action === 'competition-settings') {
       await mutateCompetition(id, {
@@ -336,7 +321,6 @@ export function createLocalRepository(directory: string): EventRepository & {
     getEvent,
     deleteEvent,
     deleteCompetition,
-    insertEvent,
     mutateEvent,
     appendClubConfirmationFailure,
     listCompetitionRecords,

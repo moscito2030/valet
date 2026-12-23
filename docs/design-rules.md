@@ -21,7 +21,7 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 - 色票集中於 public/theme-colors.css；元件以用途變數取色，不散落主題色碼。
 - 主題名稱：生成式藝術（forest）、傷眼睛（light）、租屋補助（sepia）、知識藍（nord）、ドパガキ（dracula）。主題名稱下的描述只簡短列主要配色。
 - 外部牌桌的顏色由 app/styles/viewer-theme.css 轉接；花色主題規則另見 app/styles/theme-integration.css。新增規則前先查現有選擇器，避免持續堆疊覆寫。
-- 首頁的「刪除比賽」一次只選一場，保留搜尋、完整名稱確認與所有賽段的版本核對。賽事主頁使用「新增賽段」建立獨立賽段。
+- 首頁的「刪除比賽」一次只選一場，保留搜尋、完整名稱確認與所有賽段的版本核對。先建立賽事，再從賽事主頁「新增賽段」，之後在賽段後台設定名單與賽程。
 - 一般操作沿用共用按鈕；留言的回覆、刪除、管理採暱稱後的點分隔文字操作。沒有權限的操作不顯示。
 
 ## 花色依使用位置決定

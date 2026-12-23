@@ -45,8 +45,6 @@ export const deleteEvent: EventRepository['deleteEvent'] = (...args) =>
   repository().deleteEvent(...args);
 export const deleteCompetition: EventRepository['deleteCompetition'] = (...args) =>
   repository().deleteCompetition(...args);
-export const insertEvent: EventRepository['insertEvent'] = (...args) =>
-  repository().insertEvent(...args);
 export const mutateEvent: EventRepository['mutateEvent'] = (...args) =>
   repository().mutateEvent(...args);
 export const appendClubConfirmationFailure: EventRepository['appendClubConfirmationFailure'] = (...args) =>

@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -90,7 +91,7 @@ test('a dry run leaves both stores unchanged, and one request id applies once', 
       event.boards = [{ ...event.boards[0], ...made, published: true }];
       event.currentRound = 1;
       const repo = createNeonRepository(db.sql);
-      await repo.insertEvent(event);
+      await insertTestStage(repo, event);
       const loaded = await repo.getEvent(event.id);
       const before = seats.map((seat) => loaded.event.boards[0].deal[seat].join('')).join('|');
       const command = mutationSchema.parse({

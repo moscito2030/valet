@@ -93,9 +93,9 @@
 - `POST /api/competitions`：裁判建立空賽事，接受 `name`、選填 `venue`。
 - `PATCH /api/competitions/[id]`：裁判修改共用欄位，附 `revision`、`requestId`。傳送 `archived` 時須一併傳送 `stages`，列出每段的 `id`、`revision`。空賽事傳空陣列。
 - `POST /api/competitions/[id]/stages`：裁判新增賽段，附賽事 revision；禁止巢狀賽段。
-- `DELETE /api/admin/events/[id]`：刪除單一賽段，保留賽事。
+- `DELETE /api/admin/events/[id]`：以 `confirmStageName` 與 `revision` 確認刪除單一賽段，保留賽事。
 - `DELETE /api/admin/competitions`：`competitions` 陣列必須恰有一場賽事，刪除時一併刪除該場所有賽段；空賽事的 `stages` 是空陣列。
-- 舊 `POST /api/events` 仍可一次建立共用資訊與第一賽段，儲存時已分成兩份文件。
+- `GET /api/events`：依權限列出可見賽段。
 
 ## 驗證
 

@@ -186,7 +186,6 @@ export const bamSchema = z
   .strict();
 export const createSchema = z
   .object({
-    firstStageName: z.string().trim().min(1).max(80).optional(),
     name: z.string().trim().min(2).max(80),
     kind: z.enum(['teams', 'pairs']),
     gameMode: z.enum(['bridge', 'minibridge']).optional(),

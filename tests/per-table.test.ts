@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -54,7 +55,7 @@ test('per-table storage', async t => {
   };
   const repo = createNormalizedRepository(sql);
   const event = fixture(), id = event.id;
-  const initial = await repo.insertEvent(event);
+  const initial = await insertTestStage(repo, event);
   const [a,b] = event.assignments.filter(a => a.round === 1);
   const poll = (version: string | null = null) => pollTablet(sql, id, a.ns, version, false);
   const view = await poll();
@@ -98,7 +99,7 @@ test('per-table storage', async t => {
   });
   await t.test('PATCH includes a second table committed between load and lock', async () => {
     const stage = fixture();
-    const { event: before } = await repo.insertEvent(stage);
+    const { event: before } = await insertTestStage(repo, stage);
     const [first, second] = before.assignments.filter(row => row.round === 1);
     const score = (row: Assignment, tricks: number, revision = before.revision) => mutationSchema.parse({
       action: 'results', requestId: randomUUID(), revision, results: [{ ...play(row).result, tricks }],
@@ -176,7 +177,7 @@ test('per-table storage', async t => {
   await t.test('a stale director cannot overwrite another director’s input pair on the same table', async () => {
     const configured = fixture();
     configured.club!.mode = 'pair';
-    const { event: saved } = await repo.insertEvent(configured);
+    const { event: saved } = await insertTestStage(repo, configured);
     const table = saved.assignments[0];
     const change = (inputPair: string) => repo.mutateEvent(saved.id, mutationSchema.parse({
       action: 'club-config', enabled: true, assignmentId: table.id, inputPair,
@@ -198,7 +199,7 @@ test('per-table storage', async t => {
     e.club!.finalized = [3];
     e.results[`${early.id}:${early.boards[0]}`] = { ...play(early).result!, nsScore: 90, updatedAt: e.updatedAt };
     e.club!.confirmations[clubConfirmationKey(e, early)] = { at: e.updatedAt, forced: false, reviewVersion: clubReviewVersion(e, early) };
-    const { event: saved } = await repo.insertEvent(e);
+    const { event: saved } = await insertTestStage(repo, e);
     const first = await readClubStatus(sql, e.id, null);
     const body = await first.json();
     assert.equal(body.status, e.status);
@@ -232,7 +233,7 @@ test('per-table storage', async t => {
         nsScore: 90, updatedAt: e.updatedAt,
       };
     }
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     const status = await (await readClubStatus(sql, e.id, null)).json();
     assert.ok(!(first.id in status.assignments));
     const review = await (await readClubStatus(sql, e.id, null, null, first.id)).json();
@@ -245,7 +246,7 @@ test('per-table storage', async t => {
       date: '2026-12-01', venue: '', rounds: 1, boardsPerRound: 1 });
     for (const p of e.participants) p.players = p.id + '甲、' + p.id + '乙';
     const a = e.assignments[0];
-    const { event: snapshot } = await repo.insertEvent(e);
+    const { event: snapshot } = await insertTestStage(repo, e);
     const lineup = (name: string) => mutationSchema.parse({ action: 'table-lineup', assignmentId: a.id,
       revision: snapshot.revision, reason: '更新名單', requestId: randomUUID(), playerNames: { N: a.ns + name, E: '', S: '', W: '' } });
     await repo.mutateEvent(e.id, lineup('甲'));
@@ -259,7 +260,7 @@ test('per-table storage', async t => {
     const e = fixture(), a = e.assignments[0];
     const key = resultKey(a.id, a.boards[0]);
     e.results[key] = { ...play(a).result!, nsScore: 0, updatedAt: e.updatedAt, status: 'average' };
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     const admin = await (await readAdmin(sql, e.id, null, true)).json();
     const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
     assert.equal(admin.results[key].status, 'cancelled');
@@ -271,7 +272,7 @@ test('per-table storage', async t => {
     e.boards = e.boards.map(b => makeBoard(b.number));
     const a = e.assignments[0], board = e.boards[0], key = resultKey(a.id, board.number);
     e.results[key] = { ...play(a).result!, nsScore: 90, updatedAt: e.updatedAt };
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     async function compare(result: typeof e.results[string]) {
       e.results[key] = result;
       await sql`UPDATE bridge_results SET document = ${JSON.stringify(result)}::jsonb WHERE event_id = ${e.id}`;
@@ -308,7 +309,7 @@ test('per-table storage', async t => {
         nsScore: 90, updatedAt: e.updatedAt };
     }
     assert.ok(Object.keys(e.results).length >= 300);
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     await checkCandidates(e, 0);
     const { N, E, S, W } = makeBoard(1).deal;
     const deals = [null, { N, E }, { N, E, S, W: W.slice(1) }, { N, E, S, W: [...W, 'SA'] },
@@ -349,7 +350,7 @@ test('per-table storage', async t => {
       e.results[resultKey(a.id, board)] = { ...play(a).result!, board, lead, nsScore: 90, updatedAt: e.updatedAt };
       n++;
     }
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     assert.equal(compactLeadMismatches(e).length, 3);
     await checkCandidates(e, 3);
   });
@@ -359,7 +360,7 @@ test('per-table storage', async t => {
     const assignment = e.assignments[0];
     const pbn = exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) });
     const board = parsePbn(pbn).find(b => b.number === assignment.boards[0])!;
-    const inserted = await repo.insertEvent(e);
+    const inserted = await insertTestStage(repo, e);
     const before = await readClubStatus(sql, e.id, null);
     await repo.mutateEvent(e.id, mutationSchema.parse({ action: 'pbn', requestId: randomUUID(),
       revision: inserted.event.revision, pbn }));
@@ -455,7 +456,7 @@ test('per-table storage', async t => {
   await t.test('only settlement computes standings when tablets and directors write an open round', async () => {
     const e = fixture();
     e.boards[0].published = true;
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     const tag = (await readScoreboard(sql, e.id, null, false)).headers.get('etag');
     const [first, second] = e.assignments.filter(a => a.round === 1);
     await submitTablet(sql, e.id, play(second), false);
@@ -530,10 +531,10 @@ test('per-table storage', async t => {
   await t.test('single-stage and competition operations scope their family reads in SQL', async () => {
     statements.length = 0;
     batches.length = 0;
-    await repo.getEvent(id);
-    const root = (await repo.getCompetition(id)).competition;
-    const child = await repo.insertStage(id, fixture(), root.revision);
-    await repo.mutateCompetition(id, { name: root.name, venue: 'Club', revision: (await repo.getCompetition(id)).competition.revision, requestId: randomUUID() });
+    const { event } = await repo.getEvent(id);
+    const root = (await repo.getCompetition(event.parentEventId!)).competition;
+    const child = await repo.insertStage(root.id, fixture(), root.revision);
+    await repo.mutateCompetition(root.id, { name: root.name, venue: 'Club', revision: (await repo.getCompetition(root.id)).competition.revision, requestId: randomUUID() });
     await repo.deleteEvent(child.event.id, child.event.revision);
     assert.ok(statements.some(q => q.includes('FROM bridge_competitions WHERE id = ?')));
     assert.doesNotMatch([...statements, ...batches.flat()].join(' '), /FROM bridge_(competitions|stages) ORDER BY/);

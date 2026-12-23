@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -140,7 +141,7 @@ for (const kind of ['local', 'normalized'] as const)
           boardsPerRound: 2,
         }),
       );
-      await repo.insertEvent(event);
+      await insertTestStage(repo, event);
       const tables = event.assignments.filter((assignment) => assignment.round === 1);
       assert.ok(tables.length >= 2);
       const board = tables[0].boards[0];
@@ -343,10 +344,10 @@ test('Neon reads and writes fail closed when normalized storage is unavailable',
     const unavailable = { status: 503, code: 'storage-unavailable', message: /正規化儲存尚未啟用/ };
     await db.sql`UPDATE bridge_storage_switch SET mode = 'legacy' WHERE id = 1`;
     await assert.rejects(repo.listEvents(), unavailable);
-    await assert.rejects(repo.insertEvent(event), unavailable);
+    await assert.rejects(insertTestStage(repo, event), unavailable);
     await db.sql`DELETE FROM bridge_storage_switch WHERE id = 1`;
     await assert.rejects(repo.listEvents(), unavailable);
-    await assert.rejects(repo.insertEvent(event), unavailable);
+    await assert.rejects(insertTestStage(repo, event), unavailable);
     assert.deepEqual(await db.sql`SELECT id FROM bridge_events`, []);
     assert.deepEqual(await db.sql`SELECT id FROM bridge_stages`, []);
     await db.sql`DROP TABLE bridge_storage_switch`;

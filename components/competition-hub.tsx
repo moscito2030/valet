@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listenForOutsideDismiss } from '@/lib/outside-dismiss';
 import { EventCalendar } from './event-calendar';
 import { ArrowLeft, ArrowRight, CalendarDays, Eye, EyeOff, MapPin, Plus, Trophy, Users } from 'lucide-react';
-import { CreateCompetitionDialog, CreateDialog, Modal } from './event-dialogs';
+import { CreateCompetitionDialog, CreateStageDialog, Modal } from './event-dialogs';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 import { api } from './scoreboard-shared';
 import { dateRangeLabel, includesDate } from '@/lib/date-range';
@@ -194,7 +194,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
       </main>
     </div>
     {creating && session.director && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}
-    {addingStage && competition && session.director && <CreateDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
+    {addingStage && competition && session.director && <CreateStageDialog competition={competition} onRefresh={load} onClose={() => { setAddingStage(false); void refresh(); }} onCreated={async () => { await load(); setAddingStage(false); }} />}
     {deleting && session.director && competition && <DeleteStagesDialog competition={competition} onRefresh={load} onClose={() => setDeleting(false)} onDeleted={async () => { setDeleting(false); setNotice('已刪除賽段。'); await refresh(); }} />}
     {deleting && session.director && !competitionId && <DeleteCompetitionDialog competitions={competitions} onClose={() => setDeleting(false)} onRefresh={load} onDeleted={async id => {
       // The dialog unmounts now. Keep the confirmed deletion and any reload
