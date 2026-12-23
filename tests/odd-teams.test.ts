@@ -209,9 +209,10 @@ test('bye VP defaults to 12, accepts fixed awards, waits for collection and neve
     () => apply(store(event), { action: 'movement', csv: exportMovement({ ...event, byeVp: 12 }) }),
     /輪空 VP/,
   );
-  const cleared = apply(store(event), { action: 'clear-results', confirmName: event.name });
+  const [table] = event.assignments;
+  const cleared = apply(store(event), { action: 'clear-result', assignmentId: table.id, board: table.boards[0] });
   assert.ok(cleared.projection.byes!.every((b) => !b.awarded));
-  assert.ok(cleared.projection.standings.every((s) => s.score === 0));
+  assert.equal(cleared.projection.received, p.received - 1);
   assert.equal(cleared.event.byeVp, 11.25);
   for (const byeVp of [-1, 21, 1.111, NaN])
     assert.throws(() =>

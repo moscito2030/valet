@@ -383,15 +383,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('clear-results'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-      confirmName: z.string().min(1).max(80),
-    })
-    .strict(),
-  z
-    .object({
       action: z.literal('results-import'),
       revision: z.number().int().min(1),
       requestId: z.string().uuid(),

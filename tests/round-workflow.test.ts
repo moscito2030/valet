@@ -388,7 +388,7 @@ async function withReviewAdmin(
   const render = async (mounted: boolean) => {
     await act(async () => {
       root.render(mounted ? createElement(AdminPanel, {
-        eventId, onSaved() {}, async onDeleted() {},
+        eventId, onSaved() {},
         onSnapshot(snapshot, _disabled, source) { if (source === 'conflict') standingsReloads.push(snapshot); },
       }) : null);
     });
@@ -1347,7 +1347,7 @@ for (const action of ['complete-table', 'ruling'] as const) {
   }
 }
 
-test('background reload invalidates CSV preview, clear and stage deletion, while keeping CSV text for a new preview', async t => {
+test('background reload invalidates CSV preview while keeping CSV text for a new preview', async t => {
   const s = setup();
   s.start(1);
   const [a] = s.state.event.assignments;
@@ -1355,24 +1355,15 @@ test('background reload invalidates CSV preview, clear and stage deletion, while
   await withReviewAdmin(t, s, true, async ({ container, click, poll, button, writes }) => {
     await click('賽程與牌局管理');
     const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="assignmentId,board"]')!;
-    const deletion = () => button('永久刪除賽段')!.closest('form')!.querySelector('input')!;
-    const clear = () => container.querySelector<HTMLInputElement>('.clear-results-control input')!;
     await editField(text(), csv(7));
     await click('驗證並預覽');
-    await editField(deletion(), s.state.event.name);
-    await editField(clear(), s.state.event.name);
-    const labels = ['確認匯入', '永久刪除賽段', '確認清除所有成績'];
-    for (const label of labels) assert.equal(button(label)?.disabled, false, label);
+    assert.equal(button('確認匯入')?.disabled, false);
     s.apply({ action: 'results-import', csv: csv(10) });
     await poll();
-    for (const label of labels) {
-      assert.equal(button(label)?.disabled, true, label);
-      await click(label);
-    }
+    assert.equal(button('確認匯入')?.disabled, true);
+    await click('確認匯入');
     assert.equal(text().value, csv(7));
     assert.equal(container.querySelector('pre.import-preview'), null);
-    assert.equal(deletion().value, '');
-    assert.equal(clear().value, '');
     assert.equal(s.state.event.results[a.id + ':1'].tricks, 10);
     assert.equal(writes.length, 0);
     const revision = s.state.event.revision;
@@ -1631,46 +1622,6 @@ test('background reload discards an unfinished replacement of an updated penalty
     assert.equal(amount().value, '0');
     assert.equal(reason().value, '');
     assert.deepEqual(writes, []);
-  });
-});
-
-test('clear uses the full screen revision, reloads on 409 and resets destructive confirmation', async t => {
-  const s = setup();
-  s.start(1);
-  const displayed = s.state.event.revision;
-  let reads = 0;
-  await withReviewAdmin(t, s, true, async ({ container, click, writes, standingsReloads }) => {
-    await click('賽程與牌局管理');
-    const controls = () => container.querySelector('.clear-results-control')!;
-    const input = controls().querySelector('input')!;
-    const win = container.ownerDocument.defaultView!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!.call(input, s.state.event.name);
-      input.dispatchEvent(new win.Event('input', { bubbles: true }));
-    });
-    const [a] = s.state.event.assignments;
-    s.apply({ action: 'results', results: [{
-      assignmentId: a.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: '',
-    }] });
-    const latest = structuredClone(s.state);
-    const count = reads;
-    await click('確認清除所有成績', controls());
-    assert.equal(reads, count + 1);
-    assert.deepEqual(writes.map(w => [w.action, w.revision]), [['clear-results', displayed]]);
-    assert.deepEqual(s.state, latest);
-    const [ranking] = standingsReloads;
-    assert.equal(ranking.revision, latest.event.revision);
-    assert.equal(ranking.enteredBoards?.[a.id], 1);
-    assert.deepEqual(ranking.results, {});
-    assert.ok(ranking.boards.every(board => !('deal' in board)));
-    assert.ok(!('club' in ranking) && !('audit' in ranking));
-    assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
-    assert.match(controls().textContent!, /全部 1 筆成績/);
-    assert.equal(controls().querySelector('input')!.value, '');
-    assert.equal(controls().querySelector<HTMLButtonElement>('button[type=submit]')!.disabled, true);
-  }, displayed, async (target, response) => {
-    if (target.pathname.includes('/admin/events/')) reads++;
-    return response;
   });
 });
 

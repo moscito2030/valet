@@ -74,9 +74,8 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
       return { revision, stage: versions.stage, tables, penalties };
   }
 
-  // Derive dependencies from the locked snapshots. Clearing also changes empty
-  // rows. A rule or identity change affects BOTH deductions and table edits.
-  const reset = command.action === 'clear-results' || scoringRulesKey(before) !== scoringRulesKey(after) ||
+  // A rule or identity change affects both deductions and table edits.
+  const reset = scoringRulesKey(before) !== scoringRulesKey(after) ||
     before.stageArchived !== after.stageArchived || (before.status !== after.status && after.status === 'finished');
   const changedParticipants = new Set<string>();
   const participants = new Map(before.participants.map(p => [p.id, p]));

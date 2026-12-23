@@ -44,7 +44,6 @@ const score = (a: Assignment, tricks = 7, board = a.boards[0]) => ({
 const penalty = (event: BridgeEvent, amount = 1) =>
   command(event.revision, { action: 'penalty', participantId: event.participants[0].id, amount });
 const finish = { action: 'settings', status: 'finished' };
-const clear = { action: 'clear-results', confirmName: '版本核對' };
 const conflict = { status: 409, code: 'stage-revision' };
 // Cached projections have gone through JSON, which omits undefined properties.
 const snapshot = async (repo: EventRepository, id: string): Promise<StoredEvent> =>
@@ -214,7 +213,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const { event } = await repo.insertEvent(review());
       const [first, second] = await Promise.allSettled([
         repo.mutateEvent(event.id, penalty(event)),
-        repo.mutateEvent(event.id, command(event.revision, clear)),
+        repo.mutateEvent(event.id, command(event.revision, finish)),
       ]);
       assert.equal(first.status, 'fulfilled');
       assert.equal(second.status, 'rejected');
@@ -225,21 +224,22 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.deepEqual(latest.requests, first.value.requests);
     });
 
-    if (!db) await t.test('clearing results invalidates old penalty edits even after the penalty row disappears', async () => {
+    if (!db) await t.test('archiving and reopening invalidates old penalty edits for all participants', async () => {
       const { event } = await repo.insertEvent(review());
       const { id } = event;
       const before = await repo.mutateEvent(id, penalty(event, 3));
-      await repo.mutateEvent(id, command(before.event.revision, clear));
-      const cleared = await snapshot(repo, id);
-      assert.deepEqual(cleared.event.penalties, {});
+      const archived = await repo.mutateEvent(id, command(before.event.revision, { action: 'stage-archive', archived: true }));
+      await repo.mutateEvent(id, command(archived.event.revision, { action: 'stage-archive', archived: false }));
+      const reopened = await snapshot(repo, id);
+      assert.deepEqual(reopened.event.penalties, before.event.penalties);
       for (const { id: participantId } of event.participants.slice(0, 2)) {
         const stale = command(before.event.revision, { action: 'penalty', participantId, amount: 4 });
         const response = await send('patch', id, stale);
         assert.equal(response.status, 409);
         assert.equal((await response.json()).code, 'stage-revision');
       }
-      assert.deepEqual(await snapshot(repo, id), cleared);
-      const fresh = await repo.mutateEvent(id, penalty(cleared.event, 2));
+      assert.deepEqual(await snapshot(repo, id), reopened);
+      const fresh = await repo.mutateEvent(id, penalty(reopened.event, 2));
       assert.equal(fresh.event.penalties![event.participants[0].id], 2);
     });
 
@@ -469,7 +469,7 @@ for (const kind of ['local', 'normalized'] as const) {
       });
     }
 
-    if (!db) await t.test('tablet edits cannot cross a pause, role change or reset even if collection resumes unchanged', async () => {
+    if (!db) await t.test('tablet edits cannot cross a pause, role change or collection toggle even if collection resumes unchanged', async () => {
       const { event } = await repo.insertEvent(club());
       const { id, assignments: [a] } = event;
       const play = (revision: number) => command(revision, {
@@ -482,7 +482,6 @@ for (const kind of ['local', 'normalized'] as const) {
         [phase('break'), phase('playing')],
         [rule('ew'), rule('ns')],
         [{ action: 'club-config', enabled: false }, { action: 'club-config', enabled: true }],
-        [clear, phase('playing')],
       ]) {
         const pending = play(current.revision);
         for (const change of steps) current = (await repo.mutateEvent(id, command(current.revision, change))).event;
@@ -546,7 +545,7 @@ for (const kind of ['local', 'normalized'] as const) {
       await repo.mutateEvent(id, command(revision, { action: 'results', results: [score(a)] }));
       const latest = await snapshot(repo, id);
       const actions = [
-        clear, finish, { action: 'settings', status: 'live', maxBoardNumber: 16 },
+        finish, { action: 'settings', status: 'live', maxBoardNumber: 16 },
         { action: 'results', results: [score(a), score(b)] },
         { action: 'results-import', csv: 'assignmentId,board,level,strain,doubled,declarer,tricks,lead,status\n' + b.id + ',1,1,NT,1,N,7,,played' },
         { action: 'stage-archive', archived: true },
@@ -588,36 +587,34 @@ for (const kind of ['local', 'normalized'] as const) {
         const result = command(revision, { action: 'results', results: [score(b)] });
         await assert.rejects(repo.mutateEvent(id, { ...result, reviewPublication: { publishGroups } }), conflict);
       }
-      await assert.rejects(repo.mutateEvent(id, command(latest.event.revision + 1, clear)), conflict);
+      await assert.rejects(repo.mutateEvent(id, command(latest.event.revision + 1, finish)), conflict);
       assert.deepEqual(await snapshot(repo, id), latest);
     });
 
-    for (const action of [clear, finish]) {
-      await t.test(action.action + ' rejects a correction or penalty, then accepts exactly the reviewed revision once', async () => {
-        const { event } = await repo.insertEvent(review());
-        const { id } = event;
-        const corrected = await repo.mutateEvent(id, command(event.revision, {
-          action: 'results', results: [score(event.assignments[0], 9)],
-        }));
-        const stale = command(event.revision, action);
-        const before = await snapshot(repo, id);
-        assert.equal((await send('patch', id, stale)).status, 409);
-        assert.deepEqual(await snapshot(repo, id), before);
-        await repo.mutateEvent(id, penalty(corrected.event));
-        const latest = await snapshot(repo, id);
-        assert.equal((await send('patch', id, command(corrected.event.revision, action))).status, 409);
-        assert.deepEqual(await snapshot(repo, id), latest);
-        const confirmed = command(latest.event.revision, action);
-        assert.equal((await send('patch', id, confirmed)).status, 200);
-        const after = await snapshot(repo, id);
-        assert.equal(after.event.status, action === clear ? 'live' : 'finished');
-        assert.deepEqual(after.event.results, action === clear ? {} : latest.event.results);
-        assert.deepEqual(after.event.penalties, action === clear ? {} : latest.event.penalties);
-        assert.equal(after.event.audit.length, latest.event.audit.length + 1);
-        assert.equal((await send('patch', id, confirmed)).status, 200);
-        assert.deepEqual(await snapshot(repo, id), after);
-      });
-    }
+    await t.test('finalization rejects a correction or penalty, then accepts exactly the reviewed revision once', async () => {
+      const { event } = await repo.insertEvent(review());
+      const { id } = event;
+      const corrected = await repo.mutateEvent(id, command(event.revision, {
+        action: 'results', results: [score(event.assignments[0], 9)],
+      }));
+      const stale = command(event.revision, finish);
+      const before = await snapshot(repo, id);
+      assert.equal((await send('patch', id, stale)).status, 409);
+      assert.deepEqual(await snapshot(repo, id), before);
+      await repo.mutateEvent(id, penalty(corrected.event));
+      const latest = await snapshot(repo, id);
+      assert.equal((await send('patch', id, command(corrected.event.revision, finish))).status, 409);
+      assert.deepEqual(await snapshot(repo, id), latest);
+      const confirmed = command(latest.event.revision, finish);
+      assert.equal((await send('patch', id, confirmed)).status, 200);
+      const after = await snapshot(repo, id);
+      assert.equal(after.event.status, 'finished');
+      assert.deepEqual(after.event.results, latest.event.results);
+      assert.deepEqual(after.event.penalties, latest.event.penalties);
+      assert.equal(after.event.audit.length, latest.event.audit.length + 1);
+      assert.equal((await send('patch', id, confirmed)).status, 200);
+      assert.deepEqual(await snapshot(repo, id), after);
+    });
 
     await t.test('20 simultaneous tablet scores and an unrelated director correction all survive', async subtest => {
       const { event } = await repo.insertEvent(club(20));
@@ -654,7 +651,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const latest = (await snapshot(repo, id)).event;
       for (const row of assignments)
         assert.equal(latest.results[resultKey(row.id, 1)].tricks, row === a || row === b ? 9 : 7);
-      await assert.rejects(repo.mutateEvent(id, command(revision, clear)), conflict);
+      await assert.rejects(repo.mutateEvent(id, command(revision, finish)), conflict);
     });
 
     await t.test('20 tablets and a director on a 21st table commit concurrently from one snapshot', async () => {
@@ -730,7 +727,7 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal((await send('deleteAll', id, { competitions: [{ id, confirmName: name, revision, stages }] })).status, 409);
       assert.deepEqual(await repo.getCompetition(id), before);
       assert.deepEqual(await snapshot(repo, first.id), latest);
-      await repo.mutateEvent(second.id, command(second.revision, clear));
+      await repo.mutateEvent(second.id, penalty(second));
       await repo.mutateCompetition(id, { revision, name, venue: '新場館', requestId: randomUUID() });
       await assert.rejects(repo.insertStage(id, fixture(), revision), { status: 409 });
       const added = await repo.insertStage(id, fixture(), revision + 1);
@@ -841,7 +838,9 @@ test('local files without penalty history also protect removed values and reused
   const event = teams();
   event.assignments = [];
   const penalized = applyMutation(storedWithProjection(event, []), penalty(event, 2));
-  const cleared = applyMutation(penalized, command(penalized.event.revision, { action: 'clear-results', confirmName: event.name }));
+  const cleared = applyMutation(penalized, penalty(penalized.event, 0));
+  // Older files can omit zero penalties and their write history.
+  cleared.event.penalties = {};
   const repo = await localFile(t, [{ ...cleared, writeVersions: { stage: cleared.event.revision, tables: {} } }]);
   await assert.rejects(repo.mutateEvent(event.id, penalty(penalized.event)), conflict);
   const removed = await repo.mutateEvent(event.id, command(cleared.event.revision, { action: 'participants-setup', names: [] }));
@@ -890,7 +889,7 @@ test('normalized writes check the full version after waiting for the lock, in th
   await t.test('a deletion between the read and the lock conflicts without recreating the stage', async () => {
     const { event } = await writer.insertEvent(review());
     interleave = () => writer.deleteEvent(event.id, event.revision);
-    const res = await send('patch', event.id, command(event.revision, clear));
+    const res = await send('patch', event.id, command(event.revision, finish));
     assert.equal(res.status, 409);
     await assert.rejects(writer.getEvent(event.id), { status: 404 });
   });
@@ -908,7 +907,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     assert.equal((await writer.getEvent(id)).event.revision, revision);
     assert.equal((await writer.getEvent(child.id)).event.parentEventId, id);
   });
-  for (const action of [clear, finish, { action: 'round-control', round: 1, phase: 'break' },
+  for (const action of [finish, { action: 'round-control', round: 1, phase: 'break' },
       { action: 'finalize', force: true, round: 1, reason: '提前結束' }]) {
     for (const race of ['penalty', 'score']) {
       await t.test(action.action + ' vs ' + race, async () => {
@@ -933,21 +932,19 @@ test('normalized writes check the full version after waiting for the lock, in th
     }
   }
 
-  for (const action of [clear, finish]) {
-    await t.test(action.action + ' uses one snapshot read and one guarded batch on success', async () => {
-      const { event } = await writer.insertEvent(review());
-      calls.length = 0;
-      await repo.mutateEvent(event.id, command(event.revision, action));
-      assert.equal(calls.length, 2);
-      const [read, write] = calls;
-      assert.match(read[0], /REPEATABLE READ/);
-      assert.equal(read.length, 10);
-      assert.match(write[0], /pg_advisory_xact_lock/);
-      assert.match(write[1], /UPDATE bridge_stages[\s\S]*greatest\(revision,[\s\S]*bridge_assignments[\s\S]*bridge_penalties/);
-      assert.equal(write.filter(text => text.includes('AS previous_version')).length, 1);
-      assert.doesNotMatch(write.join(' '), /SELECT .*document FROM bridge_(results|boards|audit)/);
-    });
-  }
+  await t.test('finalization uses one snapshot read and one guarded batch on success', async () => {
+    const { event } = await writer.insertEvent(review());
+    calls.length = 0;
+    await repo.mutateEvent(event.id, command(event.revision, finish));
+    assert.equal(calls.length, 2);
+    const [read, write] = calls;
+    assert.match(read[0], /REPEATABLE READ/);
+    assert.equal(read.length, 10);
+    assert.match(write[0], /pg_advisory_xact_lock/);
+    assert.match(write[1], /UPDATE bridge_stages[\s\S]*greatest\(revision,[\s\S]*bridge_assignments[\s\S]*bridge_penalties/);
+    assert.equal(write.filter(text => text.includes('AS previous_version')).length, 1);
+    assert.doesNotMatch(write.join(' '), /SELECT .*document FROM bridge_(results|boards|audit)/);
+  });
 
   for (const op of ['archive', 'deleteStage', 'deleteAll'] as const) {
     await t.test(op + ' rolls back when a stage changes before its lock', async () => {

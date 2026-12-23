@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createEvent, applyMutation } from '../lib/events';
 import { exportLineups, parseLineups } from '../lib/lineup-import';
-import { mutationSchema, resultKey } from '../lib/model';
+import { mutationSchema } from '../lib/model';
 import { project } from '../lib/scoring';
 function fixture() {
   const event = createEvent({
-    name: '入座與清分',
+    name: '入座名單',
     kind: 'teams',
     names: ['A', 'B', 'C', 'D'],
     rounds: 1,
@@ -59,61 +59,6 @@ test('lineup CSV rejects invalid names, duplicate seats, missing headers and con
     assert.equal(stored.event.revision, 1);
   }
 });
-test('clear results resets all score state with name and revision protection while retaining event setup and audit', () => {
-  const stored = fixture(),
-    e = stored.event;
-  for (const a of e.assignments)
-    e.results[resultKey(a.id, 1)] = {
-      assignmentId: a.id,
-      board: 1,
-      level: 0,
-      strain: 'NT',
-      doubled: 1,
-      declarer: 'N',
-      tricks: 0,
-      lead: '',
-      nsScore: 0,
-      status: 'cancelled',
-      updatedAt: '',
-    };
-  e.stageName = '決賽';
-  e.status = 'review';
-  e.penalties = { t1: 3 };
-  e.currentRound = 1;
-  e.roundPhase = 'break';
-  e.club = {
-    enabled: true,
-    tokens: { t1: 'token' },
-    confirmations: { '1:t1': { at: '', forced: true } },
-    finalized: [1],
-  };
-  assert.throws(
-    () => applyMutation(stored, command('clear-results', { confirmName: e.name })),
-    /名稱/,
-  );
-  assert.throws(
-    () => applyMutation(stored, command('clear-results', { confirmName: '決賽' }, 2)),
-    /更新/,
-  );
-  const cmd = command('clear-results', { confirmName: '決賽' });
-  const cleared = applyMutation(stored, cmd);
-  assert.deepEqual(cleared.event.results, {});
-  assert.deepEqual(cleared.event.penalties, {});
-  assert.equal(cleared.event.status, 'live');
-  assert.equal(cleared.event.currentRound, 0);
-  assert.deepEqual(cleared.event.club!.confirmations, {});
-  assert.deepEqual(cleared.event.club!.finalized, []);
-  assert.deepEqual(cleared.event.club!.tokens, e.club.tokens);
-  assert.deepEqual(cleared.event.assignments, e.assignments);
-  assert.deepEqual(cleared.event.boards, e.boards);
-  assert.equal(cleared.event.audit.length, e.audit.length + 1);
-  assert.equal(cleared.event.audit.at(-1)!.changes!.length, 4);
-  assert.ok(cleared.event.audit.at(-1)!.changes!.every((c) => c.before && c.after === null));
-  assert.equal(cleared.projection.received, 0);
-  assert.deepEqual(applyMutation(cleared, cmd), cleared);
-  assert.equal(Object.keys(e.results).length, 4);
-});
-
 test('lineup import adds new names to the correct roster atomically without duplicates', () => {
   const stored = fixture();
   const [a] = stored.event.assignments;

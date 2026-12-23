@@ -758,7 +758,7 @@ for (const source of ['read', 'save'] as const) {
     });
     await withRenderedView(async ({ render, button }) => {
       const show = (active: boolean) => render(createElement(AdminPanel, {
-        eventId: stored.event.id, active, onSaved: noop, onDeleted: async () => {},
+        eventId: stored.event.id, active, onSaved: noop,
       }));
       await show(true);
       assert.ok(button('操作紀錄'));
@@ -1740,8 +1740,8 @@ test('switching a manual item to either automatic timing warns before saving and
     const panel = () => createElement(PublicationPanel, {
       section: 'boards',
       event: { ...event, projection: project(event), canDirect: true },
-      busy: false, eventId: event.id, onDeleted: async () => {}, setBusy: noop, setError: noop,
-      save: async payload => { writes.push(payload); return true; }, writeFailed: async () => {},
+      busy: false,
+      save: async payload => { writes.push(payload); return true; },
     });
     await render(panel());
     const select = (item: string, value: string) => act(async () => {
@@ -1775,7 +1775,7 @@ test('switching a manual item to either automatic timing warns before saving and
   });
 });
 
-test('publication panel keeps director-only identity and deletion controls out of staff UI', () => {
+test('publication panel keeps director-only identity and archive controls out of staff UI', () => {
   const raw = fixture(),
     event = audienceEvent(raw, project(raw));
   const render = (canDirect: boolean, section: 'information' | 'boards' | 'all' = 'all', overrides: Partial<Parameters<typeof PublicationPanel>[0]['event']> = {}) =>
@@ -1784,17 +1784,12 @@ test('publication panel keeps director-only identity and deletion controls out o
         section,
         event: { ...event, canDirect, ...overrides },
         busy: false,
-        eventId: event.id,
-        onDeleted: async () => {},
         save: async () => true,
-        setBusy: noop,
-        setError: noop,
-        writeFailed: async () => {},
       }),
     );
   assert.match(render(true), /儲存賽段資訊/);
   assert.match(render(true, 'information'), /儲存賽段資訊/);
-  assert.doesNotMatch(render(true, 'information'), /儲存公開時機|永久刪除賽段/);
+  assert.doesNotMatch(render(true, 'information'), /儲存公開時機|封存賽段/);
   const controls = (html: string) => new JSDOM(html).window.document;
   const team = controls(render(true, 'boards'));
   const selects = [...team.querySelectorAll<HTMLSelectElement>('select')];
@@ -1820,10 +1815,10 @@ test('publication panel keeps director-only identity and deletion controls out o
   assert.match(pairs, /各桌成績/);
   assert.equal(controls(pairs).querySelectorAll('.publication-grid').length, 1);
   assert.doesNotMatch(render(true, 'boards'), /排名已隨結算/);
-  assert.match(render(true, 'boards'), /永久刪除賽段/);
+  assert.match(render(true, 'boards'), /封存賽段/);
   assert.doesNotMatch(render(true, 'boards'), /儲存賽段資訊|儲存給獎與賽程說明|結束賽事/);
-  assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|永久刪除賽段/);
-  assert.doesNotMatch(render(false), /儲存賽段資訊|刪除賽段/);
+  assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|封存賽段/);
+  assert.doesNotMatch(render(false), /儲存賽段資訊|封存賽段/);
   assert.doesNotMatch(render(true), /賽段狀態|完成覆核並結束賽段/);
 });
 

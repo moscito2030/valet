@@ -52,7 +52,6 @@ type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
 type AdminProps = {
   eventId: string;
   onSaved: (reload?: Promise<void>) => void;
-  onDeleted: () => Promise<void>;
   onSnapshot?: UpdateAudience;
   onAccessLost?: () => void;
   active?: boolean;
@@ -77,7 +76,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
   </>;
 }
 
-function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
+function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
   const { load, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
@@ -444,12 +443,7 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
             section={section === 'publish' ? 'information' : 'boards'}
             busy={disabled}
             event={event}
-            eventId={eventId}
-            onDeleted={onDeleted}
             save={save}
-            setBusy={setBusy}
-            setError={setError}
-            writeFailed={writeFailed}
           />
         )}
         {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={{ ...event, audit: [] }} busy={disabled} save={save} />}
