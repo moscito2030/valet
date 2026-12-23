@@ -1470,6 +1470,24 @@ test('a refreshed last round requires a new acknowledgement and cancels a pendin
   });
 });
 
+test('the team next-round prompt publishes only the deals and leaves contracts and VP independent', async t => {
+  const s = setup('table', 'teams');
+  s.start(1);
+  s.complete(1);
+  await withReviewAdmin(t, s, true, async ({ click, dialog }) => {
+    await click('圈次與裝置收分');
+    await click('開始第 2 圈');
+    assert.match(dialog()!.textContent!, /只公開牌型。合約與 VP/);
+    assert.doesNotMatch(dialog()!.textContent!, /各桌成績|計入排名/);
+    await click('公開並進入下一圈');
+    assert.equal(s.state.event.currentRound, 2);
+    for (const board of s.state.event.boards.slice(0, 2)) {
+      assert.equal(board.published, true);
+      assert.ok(!board.publishedContract && !board.publishedVp);
+    }
+  });
+});
+
 test('a delayed tab refresh closes next-round publication before the stage can advance', async t => {
   const s = setup();
   s.start(1);
@@ -1481,6 +1499,7 @@ test('a delayed tab refresh closes next-round publication before the stage can a
     await click('圈次與裝置收分');
     await click('開始第 2 圈');
     assert.match(dialog()!.textContent!, /公開並進入下一圈/);
+    assert.match(dialog()!.textContent!, /各桌成績，並計入排名/);
     await act(async () => { gate.resolve(); });
     assert.equal(dialog(), null);
     assert.deepEqual(writes, []);

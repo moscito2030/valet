@@ -54,7 +54,7 @@ export function StartRoundButton({
       </button>
       {open && (
         <BoardPublicationDialog
-          mode="next-round"
+          mode={event.kind === 'teams' ? 'next-team-round' : 'next-round'}
           groups={groups.map((group) => group.map((board) => board.number))}
           disabled={disabled}
           onPublish={() => void start(true)}
