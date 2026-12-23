@@ -43,8 +43,8 @@ export const listEventIndex: EventRepository['listEventIndex'] = (...args) =>
 export const getEvent: EventRepository['getEvent'] = (...args) => repository().getEvent(...args);
 export const deleteEvent: EventRepository['deleteEvent'] = (...args) =>
   repository().deleteEvent(...args);
-export const deleteCompetitions: EventRepository['deleteCompetitions'] = (...args) =>
-  repository().deleteCompetitions(...args);
+export const deleteCompetition: EventRepository['deleteCompetition'] = (...args) =>
+  repository().deleteCompetition(...args);
 export const insertEvent: EventRepository['insertEvent'] = (...args) =>
   repository().insertEvent(...args);
 export const mutateEvent: EventRepository['mutateEvent'] = (...args) =>

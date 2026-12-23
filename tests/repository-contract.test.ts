@@ -419,19 +419,12 @@ for (const kind of ['local', 'normalized'] as const)
           );
           assert.ok(!(await repo.listEvents()).some((s) => s.event.id === e.id));
           const current = await repo.getCompetition(c.competition.id);
-          assert.equal(
-            await repo.deleteCompetitions({
-              competitions: [
-                {
-                  id: c.competition.id,
-                  revision: current.competition.revision,
-                  confirmName: '空賽事測試',
-                  stages: [],
-                },
-              ],
-            }),
-            1,
-          );
+          await repo.deleteCompetition({
+            id: c.competition.id,
+            revision: current.competition.revision,
+            confirmName: '空賽事測試',
+            stages: [],
+          });
           await assert.rejects(repo.getCompetition(c.competition.id));
         },
       );

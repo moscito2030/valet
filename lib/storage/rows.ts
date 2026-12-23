@@ -397,7 +397,7 @@ export function queueCompetitionOrganizer(sql: Sql, competitionId: string) {
     ) WHERE id = ${competitionId}`;
 }
 
-// Read-only dependencies of a competition write (archive or paste). Lock in a
+// Read-only dependencies of a competition write (archive or legacy root separation). Lock in a
 // stable order, then check just the indexed version columns in the same batch.
 export function queueStageChecks(sql: Sql, stages: StageVersion[]) {
   if (!stages.length) return;

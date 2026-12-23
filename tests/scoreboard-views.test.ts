@@ -254,14 +254,13 @@ for (const operation of ['archive', 'delete'] as const) {
       else {
         await click('登入身分');
         await click('刪除比賽');
-        await click('全選搜尋結果');
-        await click('刪除所選 1 場');
+        await click(event.name);
         const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
         await act(async () => {
           Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
           input.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        await click('確認刪除 1 場');
+        await click('確認刪除比賽');
       }
       assert.equal(reads, 2);
       assert.match(document.querySelector('[role=alert]')?.textContent ?? '', /清單暫時無法取得/);
@@ -399,7 +398,7 @@ for (const newer of ['competition', 'stage'] as const) {
   });
 }
 
-for (const operation of ['paste', 'delete'] as const) {
+for (const operation of ['delete stage', 'delete competition'] as const) {
   test(`a late catalog refresh cannot upgrade the selected revisions for ${operation}`, async t => {
     const event = fixture();
     const gate = Promise.withResolvers<void>();
@@ -413,43 +412,34 @@ for (const operation of ['paste', 'delete'] as const) {
         if (++reads === 2) await gate.promise;
         return Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
       }
-      assert.equal(url, operation === 'paste' ? '/api/competitions/' + event.id + '/stages/paste' : '/api/admin/competitions');
+      assert.equal(url, operation === 'delete stage' ? '/api/admin/events/' + event.id : '/api/admin/competitions');
       writes.push(JSON.parse(String(options!.body)));
       return Response.json({ error: '賽事已更新' }, { status: 409 });
     });
     await withRenderedView(async ({ render, button }) => {
       await render(createElement(StrictMode, null, createElement(CompetitionHub, {
-        competitionId: operation === 'paste' ? event.id : undefined,
+        competitionId: operation === 'delete stage' ? event.id : undefined,
       })));
       assert.equal(reads, 2);
       const click = (label: string) => act(async () => button(label)!.click());
-      if (operation === 'paste') {
-        await click('貼上賽段');
-        const select = document.querySelector<HTMLSelectElement>('dialog select')!;
-        await act(async () => {
-          select.value = event.id;
-          select.dispatchEvent(new window.Event('change', { bubbles: true }));
-        });
-      } else {
-        await click('登入身分');
-        await click('刪除比賽');
-        await click('全選搜尋結果');
-        await click('刪除所選 1 場');
-        const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
-          input.dispatchEvent(new window.Event('input', { bubbles: true }));
-        });
-      }
+      await click('登入身分');
+      await click(operation === 'delete stage' ? '刪除賽段' : '刪除比賽');
+      await click(event.name);
+      const input = document.querySelector<HTMLInputElement>('dialog input')!;
+      const submit = document.querySelector<HTMLButtonElement>('dialog .button.danger')!;
+      assert.equal(submit.disabled, true);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
       const reviewed = event.revision++;
       await act(async () => { gate.resolve(); });
-      const submit = document.querySelector<HTMLButtonElement>('dialog .button.primary, dialog .button.danger')!;
       assert.equal(submit.disabled, false);
       await act(async () => submit.click());
       assert.equal(writes.length, 1);
-      if (operation === 'paste') {
+      if (operation === 'delete stage') {
         assert.equal(writes[0].revision, reviewed);
-        assert.equal(writes[0].sourceRevision, reviewed);
+        assert.equal(writes[0].confirmStageName, event.name);
       } else {
         assert.deepEqual(writes[0].competitions, [{
           id: event.id, revision: reviewed, confirmName: event.name, stages: [{ id: event.id, revision: reviewed }],

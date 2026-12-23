@@ -89,9 +89,9 @@ test('removing first or final legacy stage leaves independently deletable compet
   const empty = findCompetition(afterFirst, first.event.id);
   assert.deepEqual(competitionCatalog([], [empty])[0].stages, []);
   const request = { id: c.id, revision: empty.competition.revision, confirmName: c.name, stages: [] };
-  assert.equal(deletionTargets([empty], { competitions: [request] }).length, 1);
-  assert.throws(() => deletionTargets([empty], { competitions: [{ ...request, revision: 1 }] }), /更新/);
-  assert.throws(() => deletionTargets(afterFirst, { competitions: [request] }), /更新/);
+  assert.equal(deletionTargets([empty], request).length, 1);
+  assert.throws(() => deletionTargets([empty], { ...request, revision: 1 }), /更新/);
+  assert.throws(() => deletionTargets(afterFirst, request), /更新/);
   assert.throws(() => findCompetition([second], second.event.id), /找不到/);
 });
 

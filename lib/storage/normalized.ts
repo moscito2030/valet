@@ -14,7 +14,6 @@ import {
   saveCompetitionRecord,
   stageCompetitionId,
   updateCompetition,
-  type StageVersion,
   type StoredCompetition,
   type StoredDocument,
 } from '../competition-record';
@@ -206,19 +205,17 @@ export function createNormalizedRepository(query: Sql) {
     });
     if (conflict) throw new DomainError('賽段已更新，請重新載入', 409);
   }
-  async function deleteCompetitions(input: CompetitionDeletion) {
-    const families = await Promise.all(input.competitions.map(c => family(sql(), c.id)));
-    const targets = deletionTargets(families.flatMap(f => documentsOf(f.stages, f.competitions)), input);
-    const legacyRoots = new Set(input.competitions.filter((_, i) => !families[i].competitions.length).map(c => c.id));
+  async function deleteCompetition(input: CompetitionDeletion) {
+    const current = await family(sql(), input.id);
+    const targets = deletionTargets(documentsOf(current.stages, current.competitions), input);
     const conflict = await writeOnce(sql(), (cap) => {
       for (const target of targets) {
         if (target.id.startsWith('competition:'))
           queueDeleteCompetition(cap, target.id.slice(competitionKey('').length), target.revision);
-        else queueDeleteStage(cap, target.id, target.revision, legacyRoots.has(target.id));
+        else queueDeleteStage(cap, target.id, target.revision, !current.competitions.length && target.id === input.id);
       }
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
-    return input.competitions.length;
   }
   async function insertEvent(event: BridgeEvent) {
     const stored = storedWithProjection(event, []);
@@ -343,7 +340,7 @@ export function createNormalizedRepository(query: Sql) {
         ORDER BY a.ordinal LIMIT 1
       ) seat ON true`;
   }
-  async function insertStage(parentId: string, stage: BridgeEvent, revision: number, source?: StageVersion) {
+  async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = storedWithProjection(child, []);
@@ -357,15 +354,12 @@ export function createNormalizedRepository(query: Sql) {
       const conflict = await writeOnce(sql(), (cap) => {
         const existing = current.competitions.length > 0;
         // Legacy competition metadata shares the root stage data version.
-        const checks = source ? [source] : [];
-        if (!existing) checks.push({ id: parentId, revision });
-        queueStageChecks(cap, checks);
+        if (!existing) queueStageChecks(cap, [{ id: parentId, revision }]);
         queueCompetition(cap, next, existing ? revision : null);
         queueStage(cap, stored, seedResultWrites(child));
         if (!existing) queueCompetitionOrganizer(cap, parentId);
       });
       if (!conflict) return (await loadStage(sql(), child.id))!.stored;
-      if (source) throw new DomainError('來源賽段或目標賽事已更新，請重新載入後再貼上。', 409);
     }
     throw new DomainError('賽事或賽段已更新，或已達 32 個賽段上限，請重新載入', 409);
   }
@@ -374,7 +368,7 @@ export function createNormalizedRepository(query: Sql) {
     listEventIndex,
     getEvent,
     deleteEvent,
-    deleteCompetitions,
+    deleteCompetition,
     insertEvent,
     mutateEvent,
     appendClubConfirmationFailure,

@@ -91,7 +91,6 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     patch: '../app/api/events/[id]/route',
     club: '../app/api/admin/club/[id]/route',
     archive: '../app/api/competitions/[id]/route',
-    paste: '../app/api/competitions/[id]/stages/paste/route',
     deleteStage: '../app/api/admin/events/[id]/route',
     deleteAll: '../app/api/admin/competitions/route',
   };
@@ -108,7 +107,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     });
   }
   return async (route: keyof typeof paths, id: string, body: object) => {
-    const method = route.startsWith('delete') ? 'DELETE' : route === 'club' || route === 'paste' ? 'POST' : 'PATCH';
+    const method = route.startsWith('delete') ? 'DELETE' : route === 'club' ? 'POST' : 'PATCH';
     const origin = 'https://valet.test';
     const req = new Request(origin + '/api/' + route, {
       method, headers: { Host: 'valet.test', Origin: origin }, body: JSON.stringify(body),
@@ -714,7 +713,7 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(saved.event.results[resultKey(unrelated.id, 1)].status, 'adjusted');
     });
 
-    await t.test('archive, paste and deletion guard affected stages while siblings and metadata stay independent', async () => {
+    await t.test('archive and deletion guard affected stages while siblings and metadata stay independent', async () => {
       const { competition } = await repo.insertCompetition(createCompetition({ name: '多賽段' }));
       const { id, name, venue } = competition;
       const first = (await repo.insertStage(id, review(), competition.revision)).event;
@@ -723,23 +722,20 @@ for (const kind of ['local', 'normalized'] as const) {
       const { revision } = before.competition;
       const stages = [first, second].map(({ id, revision }) => ({ id, revision }));
       const archive = { revision, name, venue, requestId: randomUUID(), archived: true };
-      const paste = { sourceId: first.id, sourceRevision: first.revision, revision, name: '複製賽段',
-        include: { setup: true, roster: true, boards: true, results: true } };
       assert.equal((await send('archive', id, archive)).status, 409);
       await repo.mutateEvent(first.id, penalty(first));
       const latest = await snapshot(repo, first.id);
       assert.equal((await send('archive', id, { ...archive, stages })).status, 409);
-      assert.equal((await send('paste', id, paste)).status, 409);
-      await assert.rejects(repo.insertStage(id, fixture(), revision, stages[0]), { status: 409 });
       assert.equal((await send('deleteStage', first.id, { confirmStageName: first.name, revision: first.revision })).status, 409);
       assert.equal((await send('deleteAll', id, { competitions: [{ id, confirmName: name, revision, stages }] })).status, 409);
       assert.deepEqual(await repo.getCompetition(id), before);
       assert.deepEqual(await snapshot(repo, first.id), latest);
       await repo.mutateEvent(second.id, command(second.revision, clear));
       await repo.mutateCompetition(id, { revision, name, venue: '新場館', requestId: randomUUID() });
-      const result = await send('paste', id, { ...paste, sourceRevision: latest.event.revision, revision: revision + 1 });
-      assert.equal(result.status, 201);
-      assert.deepEqual((await repo.getEvent((await result.json()).id)).event.results, latest.event.results);
+      await assert.rejects(repo.insertStage(id, fixture(), revision), { status: 409 });
+      const added = await repo.insertStage(id, fixture(), revision + 1);
+      assert.equal(added.event.parentEventId, id);
+      assert.deepEqual((await repo.getEvent(first.id)).event.results, latest.event.results);
     });
   });
 }
@@ -953,7 +949,7 @@ test('normalized writes check the full version after waiting for the lock, in th
     });
   }
 
-  for (const op of ['archive', 'paste', 'deleteStage', 'deleteAll'] as const) {
+  for (const op of ['archive', 'deleteStage', 'deleteAll'] as const) {
     await t.test(op + ' rolls back when a stage changes before its lock', async () => {
       const { event } = await writer.insertEvent(review());
       const { id, name, venue } = event;
@@ -968,8 +964,6 @@ test('normalized writes check the full version after waiting for the lock, in th
       };
       const bodies = {
         archive: { name, venue, revision, requestId: randomUUID(), archived: true, stages },
-        paste: { name: '副本', sourceId: id, sourceRevision: event.revision, revision,
-          include: { setup: true, roster: true, boards: true, results: true } },
         deleteStage: { confirmStageName: name, revision: event.revision },
         deleteAll: { competitions: [{ id, revision, confirmName: name, stages }] },
       };

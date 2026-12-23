@@ -25,7 +25,7 @@ export function createDemoRepository(): EventRepository {
       );
     },
     deleteEvent: unavailable('展示模式無法刪除賽段。'),
-    deleteCompetitions: unavailable('展示模式無法刪除賽事。'),
+    deleteCompetition: unavailable('展示模式無法刪除賽事。'),
     insertEvent: unavailable('展示模式無法儲存，請先設定資料庫。'),
     mutateEvent: unavailable('展示模式無法儲存，請先設定資料庫。'),
     appendClubConfirmationFailure: unavailable('展示模式無法儲存，請先設定資料庫。'),

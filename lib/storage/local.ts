@@ -16,7 +16,6 @@ import {
   saveCompetitionRecord,
   stageCompetitionId,
   updateCompetition,
-  type StageVersion,
   type StoredCompetition,
   type StoredDocument,
 } from '../competition-record';
@@ -196,13 +195,12 @@ export function createLocalRepository(directory: string): EventRepository & {
       );
     });
   }
-  async function deleteCompetitions(input: CompetitionDeletion) {
+  async function deleteCompetition(input: CompetitionDeletion) {
     return localLock(async () => {
       const data = await localRead();
       const targets = deletionTargets(data, input);
       const ids = new Set(targets.map((t) => t.id));
       await localSave(data.filter((s) => !ids.has(documentKey(s))));
-      return input.competitions.length;
     });
   }
   async function insertEvent(event: BridgeEvent) {
@@ -308,14 +306,13 @@ export function createLocalRepository(directory: string): EventRepository & {
       return next;
     });
   }
-  async function insertStage(parentId: string, stage: BridgeEvent, revision: number, source?: StageVersion) {
+  async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = { event: child, projection: project(child), requests: [] };
     return localLock(async () => {
       const data = await localRead(),
         previous = findCompetition(data, parentId);
-      if (source) assertStageVersions(data.filter(isStage).filter(s => s.event.id === source.id), [source]);
       if (data.filter(isStage).filter((s) => stageCompetitionId(s.event) === parentId).length >= 32)
         throw new DomainError('每場最多 32 個賽段');
       const next = advanceCompetition(previous, revision, '新增賽段');
@@ -339,7 +336,7 @@ export function createLocalRepository(directory: string): EventRepository & {
     },
     getEvent,
     deleteEvent,
-    deleteCompetitions,
+    deleteCompetition,
     insertEvent,
     mutateEvent,
     appendClubConfirmationFailure,
