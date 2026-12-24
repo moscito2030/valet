@@ -420,7 +420,12 @@ for (const kind of ['teams', 'pairs'] as const) {
     const table = page.locator('.ranking-table');
     await expect(table).toBeVisible();
     await expect(table.locator('.penalty')).toHaveCount(team ? 4 : 0);
-    await mutate(page.request, id, { action: 'penalty', participantId, amount: 2 });
+    await mutate(page.request, id, {
+      action: 'penalty',
+      participantId,
+      amount: 2,
+      ...(!team && { pairMethod: 'mp' }),
+    });
     await page.reload();
     await expect(table.locator('.penalty')).toHaveCount(4);
     await expect(table.locator('.penalty').filter({ hasText: '−2' })).toHaveCount(team ? 0 : 1);
