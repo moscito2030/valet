@@ -15,6 +15,11 @@
 .stat-round-title {
   font-size: 0.72em;
 }
+@media (max-width: 1000px) {
+  .stats-grid:has(.stat-round-title) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .stat-round-title,
 .tournament-name {
   display: block;
