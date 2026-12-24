@@ -285,9 +285,23 @@
 .tree-podium li {
   padding: 12px;
 }
+/* Rounds halve, so one, two or four columns always fill the last row. */
+.knockout-grid.single {
+  container: single-round / inline-size;
+}
 .single .match-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   padding-top: 0;
+}
+@container single-round (min-width: 540px) {
+  .single .match-grid {
+    grid-template-columns: repeat(auto-fit, minmax(40%, 1fr));
+  }
+}
+@container single-round (min-width: 980px) {
+  .single .match-grid {
+    grid-template-columns: repeat(auto-fit, minmax(22%, 1fr));
+  }
 }
 .ko-review-card .match-team {
   gap: 6px;
