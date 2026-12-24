@@ -29,10 +29,13 @@ export function formatImp(
 ) {
   return formatScore(value, { decimals, signed: value > 0 });
 }
+export function pairScoreDecimals(value: number | null | undefined, method?: string) {
+  return method === 'butler' && Number.isInteger(value) ? 0 : 2;
+}
 export function pairScoreFormat(value: number | null | undefined, top: number, method = 'mp') {
   return {
     value: method === 'mp' ? (value != null && top > 0 ? (value / top) * 100 : null) : value,
-    decimals: method === 'butler' ? 0 : 2,
+    decimals: pairScoreDecimals(value, method),
     signed: method !== 'mp',
     unit: (method === 'mp' ? '%' : '') as ScoreUnit,
   };

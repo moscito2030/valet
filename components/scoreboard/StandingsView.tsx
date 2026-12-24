@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { isImpKnockout } from '@/lib/knockout-status';
 import { displayedTeamScore } from '@/lib/scoring';
+import { pairScoreDecimals } from '@/lib/score-format';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
@@ -300,13 +301,7 @@ export function StandingsView({
                         >
                           <ScoreValue
                             value={score}
-                            decimals={
-                              pairMethod === 'butler' &&
-                              event.kind === 'pairs' &&
-                              Number.isInteger(s.score)
-                                ? 0
-                                : 2
-                            }
+                            decimals={team ? 2 : pairScoreDecimals(score, pairMethod)}
                             unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
                           />
                         </button>
@@ -327,7 +322,7 @@ export function StandingsView({
                             ：
                             <ScoreValue
                               value={displayedTeamScore(event, s.id, s.secondary)}
-                              decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2}
+                              decimals={team ? 2 : pairScoreDecimals(s.secondary, pairMethod)}
                             />
                           </div>
                           {event.projection.byes

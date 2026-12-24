@@ -2305,3 +2305,83 @@ test('IMP cumulative VP distinguishes unpublished scores from a shutout and awar
   assert.equal(bye.vp, 0);
   assert.equal(zeroBye.standings.find(row => row.id === bye.participantId)!.score, 0);
 });
+
+function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names = ['A', 'B', 'C', 'D']) {
+  let event = createEvent({ kind, boardsPerRound, rounds: 1, names, pairMethod: 'butler',
+    date: '2026-12-01', venue: '', name: '公開成績' });
+  const change = (body: object) => {
+    event = applyMutation({ event, requests: [], projection: project(event) }, mutationSchema.parse({
+      revision: event.revision, requestId: randomUUID(), reason: '合成測試', ...body,
+    })).event;
+  };
+  const play = (assignmentId: string, board: number, level = 4) => ({
+    assignmentId, board, level, strain: level === 1 ? 'NT' : 'S', declarer: 'N',
+    tricks: level ? level + 6 : 0, doubled: 1, lead: '',
+  });
+  const player = (person: string) => JSDOM.fragment(renderToStaticMarkup(createElement(PlayersView, {
+    event: audienceEvent(event), person, playerRound: 1, playerSort: 'round', setBoard: noop,
+    setPerson: noop, setPlayerRound: noop, setPlayerSort: noop, setRound: noop,
+    setSelectedResult: noop, setTab: noop, setTravellerSide: noop,
+  })));
+  return { change, play, player, get raw() { return event; } };
+}
+
+test('F7 contract-only double A+ shows both IMP margins from either team', () => {
+  const scores = scoreViewFixture('teams', 2, ['A', 'B']);
+  const [open, closed] = scores.raw.assignments;
+  scores.change({ action: 'adjusted-score', assignmentId: open.id, board: 1, award: { ns: 'A+', ew: 'A+' } });
+  scores.change({ action: 'board-publication', item: 'contract', board: 1, published: true });
+  assert.equal(audienceEvent(scores.raw).projection.matches[0].vpA, null);
+  for (const id of [open.ns, open.ew]) {
+    const summary = scores.player(id).querySelector('.team-match-summary')!;
+    assert.deepEqual([...summary.querySelectorAll('button:nth-child(2) span')].map(s => s.textContent), ['+3', '+3']);
+    assert.match(summary.textContent!, /IMP 淨差/);
+  }
+  scores.change({ action: 'results', results: [scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0)] });
+  for (const [id, own, opponent] of [[open.ns, '+6', '0'], [open.ew, '0', '+6']]) {
+    const totals = scores.player(id).querySelectorAll('.team-match-summary button:nth-child(2) span');
+    assert.deepEqual([...totals].map(node => node.textContent), [own, opponent]);
+  }
+});
+
+test('B5 split contracts show both assigned IMPs in normal and interleaved rounds', () => {
+  const scores = scoreViewFixture('teams', 1, ['A', 'B']);
+  const [open, closed] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(open.id, 1), play(closed.id, 1, 0)] });
+  change({ action: 'split-contract', assignmentId: open.id, board: 1,
+    contracts: { ns: play(open.id, 1, 1), ew: play(open.id, 1) } });
+  for (const item of ['contract', 'vp']) change({ action: 'board-publication', item, board: 1, published: true });
+  const { event } = teamBoardViewProps(scores.raw, true);
+  for (const [id, own, opponent] of [[open.ns, '+3', '-9'], [open.ew, '-9', '+3']]) {
+    const player = scores.player(id);
+    const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
+      event, round: 1, teamId: id, onBoard: noop,
+    })));
+    for (const view of [player, interleaved])
+      assert.equal(view.querySelector('.team-imp-columns')?.getAttribute('aria-label'), `我方 ${own} IMP，對手 ${opponent} IMP`);
+    assert.deepEqual([...player.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), [own, opponent]);
+  }
+});
+
+test('B6 Butler fractional awards agree across ranking, detail, player and board', () => {
+  const scores = scoreViewFixture('pairs', 3);
+  const [a, b] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(a.id, 1), play(a.id, 2), play(b.id, 1, 1), play(b.id, 2, 0), play(b.id, 3, 1)] });
+  change({ action: 'adjusted-score', assignmentId: a.id, board: 3, award: { ns: 'A+', ew: 'A−' } });
+  change({ action: 'board-publication', item: 'hands', board: 1, published: true });
+  const event = audienceEvent(scores.raw);
+  const standings = JSDOM.fragment(renderToStaticMarkup(createElement(StandingsView, {
+    event, query: '', id: event.id, follow: '', setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop,
+  })));
+  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...boardViewProps(scores.raw), board: 3 })));
+  const labels = (root: ParentNode, selector: string) =>
+    [...root.querySelectorAll(selector + ' .score-value')].map(node => node.getAttribute('aria-label'));
+  for (const [id, sign, total] of [[a.ns, '+', '16.50'], [a.ew, '-', '-16.50']]) {
+    assert.equal(event.projection.standings.find(row => row.id === id)?.score, Number(total));
+    assert.deepEqual(labels(standings.querySelector('#standing-' + id)!.parentElement!, ''), [total, total]);
+    assert.deepEqual(labels(scores.player(id), '.player-points'), [sign + '4', sign + '7', sign + '5.50']);
+  }
+  assert.ok(labels(board, '.board-results').includes('+5.50'));
+});

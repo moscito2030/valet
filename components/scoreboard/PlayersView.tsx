@@ -1,7 +1,7 @@
 import { isPlayed } from '@/lib/result-status';
 import { useState } from 'react';
 import { PairScoreValue } from '../score-value';
-import { TeamImpColumns } from '../team-imp-columns';
+import { TeamImpColumns, teamImpSides } from '../team-imp-columns';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { directionalDatum } from '@/lib/datum';
@@ -125,13 +125,9 @@ export function PlayersView({
           openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
           ? teamBoardImps(openResult, closedResult)
           : undefined;
-      const ownIndex = a.ns === playerId ? 0 : 1;
-      const impDiff = points?.[ownIndex] ?? null;
-      const adjusted = openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
-      const awardedImps: [number, number] | undefined =
-        adjusted && points && event.teamMethod !== 'bam'
-          ? [points[ownIndex], points[1 - ownIndex]]
-          : undefined;
+      const sides = teamImpSides(points, a.ns === playerId);
+      const split = !!sides && (!!openResult?.split || !!closedResult?.split || sides[0] + sides[1] !== 0);
+      const awarded = split || openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
       const scores = (event?.assignments ?? [])
         .filter(
           (other) =>
@@ -156,8 +152,9 @@ export function PlayersView({
         a,
         b,
         closed,
-        impDiff,
-        awardedImps,
+        sides,
+        split,
+        awarded,
         datums,
         butlers: calculateButlers(),
         opponentButlers: calculateButlers(true),
@@ -172,14 +169,14 @@ export function PlayersView({
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
   const cumulativePlayerStandings =
     event?.kind === 'teams' ? teamStandingsThroughRound(event, playerRound) : [];
-  const playerImpFor = teamPlayerRows.reduce(
-    (total, row) => total + Math.max(0, row.impDiff ?? 0),
-    0,
-  );
-  const playerImpAgainst = teamPlayerRows.reduce(
-    (total, row) => total + Math.max(0, -(row.impDiff ?? 0)),
-    0,
-  );
+  const split = teamPlayerRows.some(row => row.split);
+  const impTotals = [0, 1].map(side => {
+    const total = teamPlayerRows.reduce((sum, row) => {
+      const value = row.sides?.[side] ?? 0;
+      return sum + (split ? value : Math.max(0, value));
+    }, 0);
+    return split ? signed(total) : total;
+  });
   const playerMatchScore = event?.projection.matches.find(
     (match) => match.id === playerMatch?.matchId,
   );
@@ -190,12 +187,7 @@ export function PlayersView({
       ? (homeFirst ? [playerMatchScore.bamA, playerMatchScore.bamB] : [playerMatchScore.bamB, playerMatchScore.bamA])
           .map((value) => number(value ?? null))
       : ['—', '—']
-    : !teamPlayerRows.some((row) => row.impDiff !== null)
-      ? ['—', '—']
-      : playerMatchScore?.split
-        ? [signed(homeFirst ? playerMatchScore.marginA : playerMatchScore.marginB),
-           signed(homeFirst ? playerMatchScore.marginB : playerMatchScore.marginA)]
-        : [playerImpFor, playerImpAgainst];
+    : teamPlayerRows.some(row => row.sides) ? impTotals : ['—', '—'];
   const playerVpMargin = playerMatchScore
     ? playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB
     : 0;
@@ -402,7 +394,7 @@ export function PlayersView({
               </tr>
             </thead>
             <tbody>
-              {teamPlayerRows.map(({ a, b, closed, impDiff, awardedImps, butlers, datums }) => {
+              {teamPlayerRows.map(({ a, b, closed, sides, awarded, butlers, datums }) => {
                 const averageId = `team-board-average-${a.id}-${b}`;
                 const openBoard = (assignment?: Assignment) => {
                   setSelectedResult(assignment?.id ?? '');
@@ -461,8 +453,8 @@ export function PlayersView({
                       {event.teamMethod === 'bam' ? <button type="button" className="contract-link team-imp-average-trigger"
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}
                         popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
-                        {impDiff === null ? '—' : signed(impDiff)}
-                      </button> : <TeamImpColumns value={impDiff} awarded={awardedImps} renderSide={(content, side) => (
+                        {sides ? signed(sides[0]) : '—'}
+                      </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={(content, side) => (
                         <button type="button" className="contract-link team-imp-average-trigger"
                           title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum（${side === 0 ? '我方' : '對手'} IMP）`}
                           popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
@@ -491,7 +483,7 @@ export function PlayersView({
                       title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
                       onClick={(e) => positionDetail(e.currentTarget)}
                     >
-                      {event.teamMethod === 'bam' ? 'BAM VP 合計' : playerMatchScore?.split ? 'IMP 淨差' : 'IMP 合計'}
+                      {event.teamMethod === 'bam' ? 'BAM VP 合計' : split ? 'IMP 淨差' : 'IMP 合計'}
                     </button>
                     <button
                       type="button"
