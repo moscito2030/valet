@@ -113,11 +113,24 @@ export function StandingsView({
       }))
     : [{ direction: undefined, rows: visibleStandings }];
 
-  const panel = (
-    <section className="panel league-panel">
-      <h2 className="sr-only">總排名</h2>
-      <label className="panel-heading">
-        <span className="search">
+  const finished = event.status === 'finished';
+  return (
+    <section className="panel league-panel" aria-label="總排名">
+      <div className="panel-heading">
+        <div>
+          <h3>
+            總排名
+            <span className="badge">
+              {finished ? '最終成績' : event.status === 'review' ? '成績覆核中' : '暫定成績'}
+            </span>
+          </h3>
+          <p>
+            {team
+              ? 'VP 計入已完成對戰與已結算輪空；同分並列。'
+              : `${finished ? '依定案結果計分' : '依有效結果暫時計分'}，排名包含罰分計算，同分並列。`}
+          </p>
+        </div>
+        <label className="search">
           <Search size={17} aria-hidden />
           <input
             aria-label={
@@ -127,18 +140,18 @@ export function StandingsView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-        </span>
-      </label>
+        </label>
+      </div>
       <div className={doubleWinner ? 'ranking-tables double-winner-tables' : 'ranking-tables'}>
         {tables.map(({ direction, rows }) => (
           <div className="table-scroll" key={direction ?? 'all'}>
             <table
               aria-label={direction}
-              className={`ranking-table${event.kind === 'teams' ? ' team-ranking-table' : ' pair-ranking-table'}`}
+              className={`ranking-table ${team ? 'team-ranking-table' : 'pair-ranking-table'}`}
             >
               <thead>
                 <tr>
-                  <th className="rank-col">名次</th>
+                  <th className="rank-col">{team ? '排名' : '名次'}</th>
                   <th scope="col">
                     {direction}
                     {team ? '隊伍' : '搭檔'}
@@ -194,7 +207,7 @@ export function StandingsView({
                             setTab('players');
                           }}
                         >
-                          <span className="tournament-person">
+                          <span>
                             <span className="tournament-name" title={s.name}>
                               {s.name}
                             </span>
@@ -306,7 +319,6 @@ export function StandingsView({
       </div>
     </section>
   );
-  return <div className="standings-layout">{panel}</div>;
 }
 
 // Receipt count from stored results, including an unconfirmed club entry.

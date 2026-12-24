@@ -781,7 +781,7 @@ for (const [status, label] of [['review', '成績覆核中'], ['finished', '最�
       assert.equal(document.querySelector('[popovertarget="current-round-information"] .stat-detail')?.textContent, label);
       const heading = document.querySelector('.league-panel .panel-heading')!;
       assert.ok(heading.querySelector('.search input'));
-      assert.equal(heading.textContent, '');
+      assert.equal(heading.querySelector('.badge')?.textContent, status === 'review' ? label : '最終成績');
       await act(async () => toggle.click());
       assert.equal(toggle.getAttribute('aria-expanded'), 'false');
       assert.equal(toggle.textContent, '比賽進度 · ' + label);

@@ -29,74 +29,133 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.standings-layout {
-  container-type: inline-size;
-}
 .league-panel {
-  width: fit-content;
-  max-width: 100%;
-}
-.league-panel > .panel-heading {
-  padding-block: 16px 15px;
-}
-.league-panel .search {
-  width: 100%;
+  container-type: inline-size;
 }
 .league-panel .search:focus-within {
   border-color: var(--focus-ring);
 }
-/* Let the ranking table determine the card width, even with a long review notice. */
-.league-panel :is(.table-footer, .win-awards) {
-  contain: inline-size;
+.league-panel > .panel-heading {
+  flex-wrap: nowrap;
 }
-.league-panel .table-footer {
-  flex-wrap: wrap;
+.league-panel > .panel-heading > div {
+  flex-shrink: 0;
 }
-.league-panel .double-winner-tables {
-  grid-template-columns: minmax(0, 1fr);
-}
-@container (min-width: 1100px) {
-  .league-panel .double-winner-tables {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@container (max-width: 520px) {
+  .league-panel > .panel-heading {
+    gap: 10px;
+  }
+  .league-panel .panel-heading p {
+    font-size: 10px;
   }
 }
-.league-panel :is(th, td) {
-  white-space: nowrap;
+.ranking-table :is(th, td) {
+  padding: 16px 8px;
+  text-align: center;
 }
-.league-panel .ranking-table :is(th, td):nth-child(2) {
+.ranking-table :is(th, td):nth-child(2) {
   text-align: left;
 }
-.league-panel .ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
+.ranking-table th svg {
+  vertical-align: middle;
+}
+.ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
   text-align: right;
 }
-.league-panel .penalty {
-  font-size: 1rem;
+.ranking-table .rank {
+  justify-content: center;
 }
-.league-panel .penalty .compact-imp-fraction {
-  font-size: 12px;
+.ranking-table .participant-link {
+  /* Let the score columns size to their contents, independently of name length. */
+  contain: inline-size;
+  width: 100%;
 }
-.league-panel .player-detail-popover {
-  text-align: left;
+.ranking-table .participant-link > span {
+  min-width: 0;
 }
-.league-panel .participant-link {
-  justify-content: start;
+.team-ranking-table .rank-col {
+  width: 12%;
 }
-.league-panel .participant-link .tournament-person {
-  display: grid;
+.team-ranking-table .penalty-col {
+  width: 16%;
+}
+.team-ranking-table .score-col {
+  width: 19%;
+}
+.team-ranking-table th:last-child {
+  width: 10%;
+}
+.team-ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
+  padding-right: max(4px, 9cqw - 2rem);
+}
+.team-ranking-table .participant-link {
+  line-height: 1.45;
+}
+.team-ranking-table .participant-link small {
+  min-height: 1.4em;
+  line-height: 1.3;
+  font-size: 10px;
+}
+.pair-ranking-table th:nth-child(2) {
+  width: 40%;
+}
+.pair-ranking-table .participant-link > span {
+  display: flex;
   align-items: baseline;
   gap: 6px;
   line-height: 1.45;
-  max-height: 1.45em;
-  overflow: hidden;
-  grid-template-columns: minmax(0, max-content) auto;
-  justify-content: start;
-  width: 100%;
 }
-.league-panel .participant-link small {
+.pair-ranking-table .participant-link small {
   margin-top: 0;
 }
-.league-panel .big-score small {
-  font-size: 10px;
+.ranking-table .penalty {
+  font-size: 1rem;
+}
+.ranking-table .penalty .compact-imp-fraction {
+  font-size: 12px;
+}
+.ranking-table .player-detail-popover {
+  text-align: left;
+}
+@media (max-width: 560px) {
+  .league-panel > .panel-heading > div {
+    display: none;
+  }
+  .league-panel > .panel-heading {
+    padding-block: 16px 15px;
+  }
+  .league-panel .search {
+    width: 100%;
+  }
+  .ranking-table :is(th, td) {
+    padding: 12px 4px;
+  }
+  .ranking-table th {
+    font-size: 9px;
+  }
+  .ranking-table .rank {
+    min-width: 0;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .ranking-table .rank svg {
+    width: 11px;
+  }
+}
+@container (max-width: 640px) {
+  .pair-ranking-table .participant-link small {
+    display: none;
+  }
+}
+@container (max-width: 400px) {
+  .ranking-table .pair-progress {
+    font-size: 9px;
+  }
+}
+@container (max-width: 320px) {
+  .pair-ranking-table :is(th, td) {
+    padding-inline: 2px;
+  }
 }
 .ko-review-card .match-meta {
   align-items: center;
@@ -151,51 +210,6 @@
 .knockout-match-summary th:first-child {
   width: 5rem;
 }
-@container (width > 640px) {
-  .league-panel .team-ranking-table :is(th, td),
-  .league-panel .pair-ranking-table:not(:has(.penalty-col)) :is(th, td) {
-    padding-inline: 16px;
-  }
-}
-@container (max-width: 640px) {
-  .league-panel {
-    min-width: min(100%, 380px);
-  }
-  .league-panel .pair-ranking-table :is(th, td):nth-child(2) {
-    width: 100%;
-  }
-  /* Reserve ten characters plus cell padding. Leave both numeric columns flexible. */
-  .league-panel .team-ranking-table td:nth-child(2) {
-    width: calc(10em + 8px);
-  }
-  .league-panel .team-ranking-table :is(th, td):is(:first-child, :last-child) {
-    width: 1px;
-  }
-  .league-panel .participant-link .tournament-person {
-    grid-template-columns: minmax(0, max-content);
-  }
-  .league-panel .team-ranking-table .tournament-name {
-    max-width: 10em;
-  }
-  .tournament-person small,
-  .ranking-table .participant-link small {
-    display: none;
-  }
-}
-@container (max-width: 400px) {
-  .ranking-table .pair-progress {
-    font-size: 9px;
-  }
-  .ranking-table .rank:has(svg) {
-    min-width: 0;
-  }
-}
-@container (max-width: 320px) {
-  .league-panel .pair-ranking-table :is(th, td) {
-    padding-inline: 2px;
-  }
-}
-
 /* Feed each pair of matches into the midpoint of its next-round card. */
 .tree,
 .tree-podium {
@@ -460,14 +474,6 @@
   }
 }
 @media print {
-  .league-panel .team-ranking-table .tournament-name {
-    max-width: none;
-  }
-  .league-panel .participant-link .tournament-person {
-    width: auto;
-    max-height: none;
-    overflow: visible;
-  }
   .tournament-name,
   .win-awards td:first-child,
   .ko-review td,

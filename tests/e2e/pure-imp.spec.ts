@@ -412,17 +412,17 @@ for (const kind of ['teams', 'pairs'] as const) {
     await expect(label).toHaveAttribute('title', names[0]);
     await expect(label).toHaveCSS('text-overflow', 'ellipsis');
     await expect(label).toHaveCSS('white-space', 'nowrap');
-    const clipped = () => label.evaluate((el) => el.scrollWidth > el.clientWidth);
-    expect(await clipped()).toBe(page.viewportSize()!.width < 600);
     const checkRows = async () => {
       await expectFits(page);
+      const panel = await page.locator('.league-panel').boundingBox();
+      expect(panel!.width).toBe((await page.locator('#event-dashboard').boundingBox())!.width);
+      expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
       expect(
         await page
           .locator('tbody tr')
           .evaluateAll((rows) => new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height))).size),
       ).toBe(1);
     };
-    await checkRows();
     const search = page.locator('.league-panel > .panel-heading .search');
     const input = search.getByLabel('搜尋參賽者');
     await expect(input).toHaveAttribute('placeholder', team ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…');
@@ -430,15 +430,32 @@ for (const kind of ['teams', 'pairs'] as const) {
     const box = await search.boundingBox();
     const header = await table.locator('thead').boundingBox();
     expect(box!.y + box!.height).toBeLessThanOrEqual(header!.y);
-    const inset = await search.evaluate((el) => {
-      const parent = el.parentElement!;
-      const style = getComputedStyle(parent);
-      const card = parent.getBoundingClientRect();
-      const field = el.getBoundingClientRect();
-      return [field.left - card.left - parseFloat(style.paddingLeft),
-        card.right - field.right - parseFloat(style.paddingRight)];
-    });
-    expect(inset).toEqual([0, 0]);
+    const viewport = page.viewportSize()!;
+    for (const width of [viewport.width, 768, 561, 560]) {
+      await page.setViewportSize({ ...viewport, width });
+      await checkRows();
+      const title = page.locator('.league-panel > .panel-heading h3');
+      await expect(title).toBeVisible({ visible: width > 560 });
+      const [left, right] = await search.evaluate((el) => {
+        const parent = el.parentElement!;
+        const style = getComputedStyle(parent);
+        const card = parent.getBoundingClientRect();
+        const field = el.getBoundingClientRect();
+        return [
+          field.left - card.left - parseFloat(style.paddingLeft),
+          card.right - field.right - parseFloat(style.paddingRight),
+        ];
+      });
+      expect(right).toBe(0);
+      expect(left > 0).toBe(width > 560);
+      if (team) {
+        const number = table.getByText('T1', { exact: true });
+        await expect(number).toBeVisible();
+        const name = (await label.boundingBox())!;
+        expect((await number.boundingBox())!.y).toBeGreaterThanOrEqual(name.y + name.height);
+      }
+    }
+    await page.setViewportSize(viewport);
     await input.fill(participantId.toUpperCase());
     await expect(table.locator('tbody tr')).toHaveCount(1);
     await expect(table.locator('thead')).toBeVisible();
