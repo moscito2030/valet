@@ -236,3 +236,50 @@ test('agent OpenAPI paths, methods and response statuses match the route exports
     assert.deepEqual(Object.keys(spec.paths[path][method.toLowerCase()].responses).sort(), [...observed.get(operation)!].sort());
   }
 });
+
+for (const scope of ['competition', 'stage'])
+  test(`F6 ${scope} archive blocks in-flight agent clear and audit`, async t => {
+    const f = await fixture();
+    t.after(f.close);
+    const { sql, event: { id }, repo } = f;
+    const { secret } = await f.code('scoring');
+    const score = f.score((await repo.getEvent(id)).event.revision);
+    const saved = await f.call('mutations', { secret, body: score, key: 'score' });
+    assert.equal(saved.status, 200);
+    const { event } = await repo.getEvent(id);
+    const { revision, competition } = event;
+    const requestId = randomUUID();
+    const body = { requestId, command: { requestId, revision, action: 'clear-result',
+      assignmentId: event.assignments[0].id, board: 1, reason: '測試封存' } };
+    const state = async () => {
+      const { event, requests } = await repo.getEvent(id);
+      const [counts] = await sql`SELECT (SELECT count(*) FROM bridge_agent_mutations) AS keys,
+        (SELECT count(*) FROM bridge_access_audit) AS audit`;
+      return { revision: event.revision, requests, results: event.results, audit: event.audit, counts };
+    };
+    const transaction = sql.transaction!;
+    let sealed: Awaited<ReturnType<typeof state>> | undefined;
+    sql.transaction = async queries => {
+      if (queries.some(q => q.text.includes('INSERT INTO bridge_agent_mutations'))) {
+        sql.transaction = transaction;
+        if (scope === 'competition') {
+          const parent = competition!;
+          await repo.mutateCompetition(parent.id, { name: parent.name, venue: parent.venue,
+            revision: parent.revision, requestId: randomUUID(), archived: true, stages: [{ id, revision }] });
+        } else {
+          await repo.mutateEvent(id, { action: 'stage-archive', archived: true,
+            revision, requestId: randomUUID(), reason: '測試封存' });
+        }
+        sealed = await state();
+      }
+      return transaction(queries);
+    };
+    const response = await f.call('mutations', { secret, body, key: 'clear' });
+    assert.ok(sealed);
+    const after = await state();
+    assert.deepEqual([response.status, response.data.code, Object.keys(after.results).length, after.counts],
+      [409, 'event-archived', 1, sealed.counts]);
+    assert.deepEqual(after, sealed);
+    assert.equal((await f.call('mutations', { body, key: 'director-clear' })).status,
+      scope === 'competition' ? 200 : 409);
+  });

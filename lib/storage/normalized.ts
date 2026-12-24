@@ -35,7 +35,7 @@ import { adminTag, cachedProjection, checkStage, adminVersion } from './projecti
 import { readOrganizerNames } from './organizer-names';
 import { resolveCompetitionOrganizer } from '../competitions';
 import type { Sql } from './neon';
-import type { AgentWrite, EventRepository } from './repository';
+import { archivedWriteError, type AgentWrite, type EventRepository } from './repository';
 import {
   loadCompetitions,
   loadStage,
@@ -218,7 +218,7 @@ export function createNormalizedRepository(query: Sql) {
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
   }
-  async function mutateEvent(id: string, command: InteractiveMutation, agent?: AgentWrite): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation, director = false, agent?: AgentWrite): Promise<StoredEvent> {
     if (command.action === 'competition-settings' && !agent) {
       await mutateCompetition(id, {
         name: command.name,
@@ -233,6 +233,7 @@ export function createNormalizedRepository(query: Sql) {
       if (!loaded && attempt > 0) throw new DomainError('賽段已變更，請重新載入。', 409, 'stage-revision');
       if (!loaded) throw new DomainError('找不到賽事', 404);
       const stored = materializeStoredPublication(loaded.stored);
+      if (!director && stored.event.stageArchived) throw archivedWriteError();
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
@@ -252,7 +253,7 @@ export function createNormalizedRepository(query: Sql) {
         for (const [key, old] of Object.entries(raw.results))
           if (old.status === 'average' && canonical({ ...old, status: 'cancelled' }) === canonical(persisted.results[key]))
             persisted.results[key] = old;
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent);
+        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, { agent: !!agent, director });
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
@@ -309,8 +310,12 @@ export function createNormalizedRepository(query: Sql) {
   }
   async function appendClubConfirmationFailure(id: string, { at, round, tokenHash, reason }: ClubConfirmationFailure) {
     // Keep stage deletion from leaving orphaned audit rows. Versions remain read-only.
-    await sql()`WITH stage AS (
-        SELECT id, revision, table_mode FROM bridge_stages WHERE id = ${id} FOR KEY SHARE
+    const cap = captureSql();
+    cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+    cap.sql`WITH stage AS (
+        SELECT s.id, s.revision, s.table_mode FROM bridge_stages s
+        LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+        WHERE s.id = ${id} AND (s.archived OR c.archived) IS NOT TRUE FOR KEY SHARE OF s
       )
       INSERT INTO bridge_audit(event_id, seq, document)
       SELECT s.id, nextval('bridge_data_version'), jsonb_build_object(
@@ -325,6 +330,7 @@ export function createNormalizedRepository(query: Sql) {
           AND (a.ns = t.device_key OR a.ew = t.device_key)
         ORDER BY a.ordinal LIMIT 1
       ) seat ON true`;
+    await commitSql(sql(), cap.batches);
   }
   async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
     if (stage.status === 'finished') assertCanFinish(stage);

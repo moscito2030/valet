@@ -134,7 +134,7 @@ export async function agentRoute(
     const scopedCommand = { ...command, requestId: `agent:${hashSecret(canonical([actor.id, parsed.data.requestId]))}` };
     if (!writeRepo) return respond(previewMutation(stored, scopedCommand));
     try {
-      const next = await writeRepo.mutateEvent(eventId, scopedCommand, {
+      const next = await writeRepo.mutateEvent(eventId, scopedCommand, actor.role === 'referee', {
         validate(current) {
           assertEventAccess(current, actor);
           if (current.requests.includes(scopedCommand.requestId)) throw reusedRequest();

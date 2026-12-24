@@ -54,8 +54,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       throw new DomainError('請重新載入收分卡後再提交', 409, 'stage-revision');
     const command = { ...play, action: 'club-play' as const, tokenHash, revision,
       reason: play.confirm ? '搭檔確認本圈' : '搭檔輸入/更正' };
-    if (sql) await submitTablet(sql, id, command, await isDirector());
-    else await mutateEvent(id, command);
+    const director = await isDirector();
+    if (sql) await submitTablet(sql, id, command, director);
+    else await mutateEvent(id, command, director);
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     if (tokenHash && readingBody) {

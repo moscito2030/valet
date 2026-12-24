@@ -35,12 +35,16 @@ import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
-import type { EventRepository } from './repository';
+import { archivedWriteError, type EventRepository } from './repository';
 
 type LocalEvent = StoredEvent & {
   resultWrites?: ResultWrites;
   writeVersions?: Partial<LocalWriteVersions>;
 };
+
+function archived(data: StoredDocument[], event: BridgeEvent) {
+  return event.stageArchived || findCompetition(data, stageCompetitionId(event)).competition.archived;
+}
 
 function stageContents(event: BridgeEvent) {
   const { revision, updatedAt, audit, results, club, ...stage } = event;
@@ -180,7 +184,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       await localSave(data.filter((s) => !ids.has(documentKey(s))));
     });
   }
-  async function mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation, director = false): Promise<StoredEvent> {
     if (command.action === 'competition-settings') {
       await mutateCompetition(id, {
         name: command.name,
@@ -195,6 +199,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const index = data.findIndex((x) => isStage(x) && x.event.id === id);
       if (index < 0) throw new DomainError('找不到賽事', 404);
       const current = data[index] as LocalEvent;
+      if (!director && archived(data, current.event)) throw archivedWriteError();
       const before = present(current);
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });
@@ -229,7 +234,7 @@ export function createLocalRepository(directory: string): EventRepository & {
     return localLock(async () => {
       const data = await localRead();
       const stored = data.find((item) => isStage(item) && item.event.id === id);
-      if (!stored || !isStage(stored)) return;
+      if (!stored || !isStage(stored) || archived(data, stored.event)) return;
       const { event } = stored;
       const { at, round, tokenHash, reason } = failure;
       const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];

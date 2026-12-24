@@ -272,7 +272,7 @@ for (const kind of ['local', 'normalized'] as const)
         assert.ok(!competitionCatalog(indexes,records,false).flatMap(c=>c.stages).some(s=>s.id===e.id));
         assert.ok(competitionCatalog(indexes,records,false).flatMap(c=>c.stages).some(s=>s.id===other.id));
         assert.ok(competitionCatalog(indexes,records,true).flatMap(c=>c.stages).some(s=>s.id===e.id));
-        await repo.mutateEvent(e.id,command({action:'stage-archive',archived:false},archived.event.revision));
+        await repo.mutateEvent(e.id,command({action:'stage-archive',archived:false},archived.event.revision),true);
         assert.equal((await repo.getEvent(e.id)).event.stageArchived,false);
       });
       await t.test('archive persists across repositories, inherits to stages and survives metadata edits', async () => {

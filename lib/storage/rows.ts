@@ -56,14 +56,14 @@ export async function saveStage(
 
 export function queueStage(
   sql: Sql, stored: StoredEvent, writes: ResultWrites, prior?: LoadedStage,
-  command?: InteractiveMutation, agent = false,
+  command?: InteractiveMutation, { agent = false, director = true } = {},
 ) {
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
   const clientRevision = command?.revision;
   let stageChanged = !prior;
-  queueDataVersion(sql, event.id);
+  queueDataVersion(sql, event.id, director);
   if (!prior) {
     sql`INSERT INTO bridge_stages (id, revision, competition_id, settings, projection, updated_at)
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;

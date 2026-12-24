@@ -187,6 +187,7 @@ async function settleTabletRound(
   id: string,
   round: number,
   settings: BridgeEvent,
+  director: boolean,
   committedReceipts?: Record<string, unknown>[][],
 ) {
   if (settings.club?.finalized.includes(round)) return;
@@ -200,8 +201,9 @@ async function settleTabletRound(
     const [roundRows, roundScores, roster] = receipts;
     const event = tabletEvent(settings, roundRows, roundScores);
     if (roster) event.participants.length = Number(roster[0].n);
-    if (clubRoundReady(event, round)) await settleRound(sql, id, round);
+    if (clubRoundReady(event, round)) await settleRound(sql, id, round, director);
   } catch (error) {
+    if (error instanceof DomainError && error.code === 'event-archived') throw error;
     const message = redactLogMessage(error instanceof Error ? error.message : 'Unknown error');
     console.error(`Club settlement failed eventId=${id} round=${round} ${message}`);
     throw new DomainError('本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。', 503, 'club-settle-failed');
@@ -237,7 +239,7 @@ export async function submitTablet(
       if (event.club!.mode !== 'table' && head.pair !== clubRoles(event, assignment).confirmPair)
         throw new DomainError('輸入方不可確認，請由對方確認', 403);
       // The confirmation is already committed. Only the settlement may still need a write.
-      await settleTabletRound(sql, id, command.round, settings);
+      await settleTabletRound(sql, id, command.round, settings, director);
       return;
     }
     if (requests.length) return;
@@ -250,7 +252,7 @@ export async function submitTablet(
       r.matches.some(m => m.id === matchOf(assignment) && m.decision)))
       throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');
     const cap = captureSql();
-    queueDataVersion(cap.sql, id);
+    queueDataVersion(cap.sql, id, director);
     const confirmation = event.club!.confirmations[clubConfirmationKey(event, assignment!)];
     if (command.confirm)
       cap.sql`WITH upd AS (UPDATE bridge_assignments SET confirmation = ${JSON.stringify(confirmation)}::jsonb, accepted = true,
@@ -295,12 +297,12 @@ export async function submitTablet(
       if (attempt === 5) throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
       continue;
     }
-    if (command.confirm) await settleTabletRound(sql, id, command.round, settings, batches.slice(writeCount));
+    if (command.confirm) await settleTabletRound(sql, id, command.round, settings, director, batches.slice(writeCount));
     return;
   }
 }
 
-async function settleRound(sql: Sql, id: string, round: number) {
+async function settleRound(sql: Sql, id: string, round: number, director: boolean) {
   for (;;) {
     const prior = await loadStage(sql, id, false);
     const event = prior?.stored.event;
@@ -314,7 +316,7 @@ async function settleRound(sql: Sql, id: string, round: number) {
     settled.audit.push({ at, revision: settled.revision, action: '圈次結算', reason: '全桌確認',
       detail: `第 ${round} 圈全桌確認完成，自動結算並發布成績` });
     const cap = captureSql();
-    queueStage(cap.sql, storedWithProjection(settled, []), {}, prior);
+    queueStage(cap.sql, storedWithProjection(settled, []), {}, prior, undefined, { director });
     try {
       await commitSql(sql, cap.batches);
       return;

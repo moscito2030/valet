@@ -15,7 +15,7 @@ import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismatches';
-import { mutationSchema, resultKey, type Assignment, type Mutation } from '../lib/model';
+import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation } from '../lib/model';
 import { createNormalizedRepository, mutationResponse, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
 import { mergeEventProgress } from '../lib/round-progress';
@@ -92,11 +92,12 @@ test('per-table storage', async t => {
     await submitTablet(sql, id, command, false);
     await submitTablet(sql, id, command, false);
     assert.equal(batches.length, 1);
-    assert.deepEqual(batches[0].slice(1).map(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.[1]),
+    assert.deepEqual(batches[0].slice(2).map(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.[1]),
       ['bridge_assignments','bridge_results','bridge_requests','bridge_audit']);
   });
   await t.test('tablet guard checks both observed versions without changing the stage', () => {
-    assert.match(batches[0][1], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
+    assert.match(batches[0][1], /s.archived OR c.archived/);
+    assert.match(batches[0][2], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
     assert.doesNotMatch(batches[0].join(' '), /UPDATE bridge_stages|FOR UPDATE/);
   });
   await t.test('PATCH includes a second table committed between load and lock', async () => {
@@ -154,7 +155,7 @@ test('per-table storage', async t => {
     assert.equal(after.audit.filter(entry => entry.action === '圈次結算').length, 1);
   });
   await t.test('confirmation writes its assignment, audit and request', () => {
-    const confirm = batches.find(batch => batch[1]?.includes('SET confirmation'))!;
+    const confirm = batches.find(batch => batch[2]?.includes('SET confirmation'))!;
     assert.deepEqual(confirm.slice(1).flatMap(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.slice(1) ?? []),
       ['bridge_assignments','bridge_requests','bridge_audit']);
   });
@@ -597,4 +598,36 @@ test('migration preserves fifteen board documents, scores, audit, tokens, confir
   const publicView = await (await readScoreboard(sql, id, null, false)).json();
   const progress = await (await readProgress(sql, id, null, false)).json();
   assert.deepEqual(plain({ ...mergeEventProgress(publicView, progress), revision: legacy.event.revision }), plain(audienceEvent(legacy.event, full)));
+});
+
+test('F6 a parent archive between tablet confirmation and automatic settlement blocks settlement', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const { event } = await insertTestStage(repo, fixture());
+  const { id } = event;
+  const tables = event.assignments.filter(a => a.round === 1);
+  for (const row of tables) await submitTablet(db.sql, id, play(row), false);
+  const before = (await repo.getEvent(id)).event;
+  const confirm = (row: Assignment) => ({
+    ...play(row), tokenHash: row.ew, confirm: true, result: undefined, reviewVersion: clubReviewVersion(before, row),
+  });
+  await submitTablet(db.sql, id, confirm(tables[0]), false);
+  const delayed: Sql = (strings, ...values) => db.sql(strings, ...values);
+  let sealed: BridgeEvent | undefined;
+  delayed.transaction = async queries => {
+    if (!sealed && queries.some(q => q.text.includes('UPDATE bridge_stages'))) {
+      const { event: current } = await repo.getEvent(id);
+      const parent = current.competition!;
+      await repo.mutateCompetition(parent.id, { name: parent.name, venue: parent.venue,
+        revision: parent.revision, requestId: randomUUID(), archived: true, stages: [{ id, revision: current.revision }] });
+      sealed = (await repo.getEvent(id)).event;
+    }
+    return db.sql.transaction!(queries);
+  };
+  await assert.rejects(submitTablet(delayed, id, confirm(tables[1]), false), { status: 409, code: 'event-archived' });
+  assert.ok(sealed);
+  assert.equal(Object.keys(sealed.club!.confirmations).length, 2);
+  assert.deepEqual(sealed.club!.finalized, []);
+  assert.deepEqual((await repo.getEvent(id)).event, sealed);
 });

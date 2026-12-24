@@ -1,3 +1,4 @@
+import { DomainError } from '../domain-error';
 import type { z } from 'zod';
 import type { CompetitionDeletion } from '../competition-deletion';
 import type { StoredCompetition, competitionUpdateSchema } from '../competition-record';
@@ -6,6 +7,10 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import type { ClubConfirmationFailure } from '../club-submit';
 
 import type { Sql } from './neon';
+
+export function archivedWriteError() {
+  return new DomainError('賽事或賽段已封存，無法寫入。', 409, 'event-archived');
+}
 
 export type AgentWrite = {
   validate(stored: StoredEvent): void;
@@ -20,7 +25,7 @@ export interface EventRepository {
   getEvent(id: string): Promise<StoredEvent & { stageRevision?: number; scoreVersions?: Record<string, number> }>;
   deleteEvent(id: string, revision: number): Promise<void>;
   deleteCompetition(input: CompetitionDeletion): Promise<void>;
-  mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent & { stageRevision?: number }>;
+  mutateEvent(id: string, command: InteractiveMutation, director?: boolean): Promise<StoredEvent & { stageRevision?: number }>;
   appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure): Promise<void>;
   listCompetitionRecords(): Promise<StoredCompetition[]>;
   getCompetition(id: string): Promise<StoredCompetition>;

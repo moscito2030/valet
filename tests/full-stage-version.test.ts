@@ -1,6 +1,6 @@
 import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { Module } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -81,14 +81,15 @@ async function localFile(t: TestContext, documents: object[] = []) {
 
 // The route uses the real parser, permission check, repository and HTTP error mapping.
 // Substitute only the session and the server-only store, never a connection string.
-function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
+function routes(t: TestContext, repo: EventRepository, sql: Sql | null, director = true) {
   const modules = {
     '../lib/store': { ...repo, normalizedSql: () => sql, competitionRedirect: async () => null },
-    '../lib/auth': { isAdmin: async () => true, isDirector: async () => true },
+    '../lib/auth': { isAdmin: async () => true, isDirector: async () => director },
     '../lib/event-access': { getAccessibleEvent: repo.getEvent },
   };
   const paths = {
     patch: '../app/api/events/[id]/route',
+    tablet: '../app/api/club/[id]/route',
     club: '../app/api/admin/club/[id]/route',
     archive: '../app/api/competitions/[id]/route',
     createCompetition: '../app/api/competitions/route',
@@ -108,12 +109,12 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
       exports: modules[name as keyof typeof modules], loaded: true,
     });
   }
-  return async (route: keyof typeof paths, id: string, body: object) => {
+  return async (route: keyof typeof paths, id: string, body: object, token?: string) => {
     const method = route.startsWith('delete') ? 'DELETE'
       : route === 'patch' || route === 'archive' ? 'PATCH' : 'POST';
     const origin = 'https://valet.test';
     const req = new Request(origin + '/api/' + route, {
-      method, headers: { Host: 'valet.test', Origin: origin }, body: JSON.stringify(body),
+      method, headers: { Host: 'valet.test', Origin: origin, ...(token && { Authorization: 'Bearer ' + token }) }, body: JSON.stringify(body),
     });
     return require(paths[route])[method](req, { params: Promise.resolve({ id }) }) as Promise<Response>;
   };
@@ -301,7 +302,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const { id } = event;
       const before = await repo.mutateEvent(id, penalty(event, 3));
       const archived = await repo.mutateEvent(id, command(before.event.revision, { action: 'stage-archive', archived: true }));
-      await repo.mutateEvent(id, command(archived.event.revision, { action: 'stage-archive', archived: false }));
+      await repo.mutateEvent(id, command(archived.event.revision, { action: 'stage-archive', archived: false }), true);
       const reopened = await snapshot(repo, id);
       assert.deepEqual(reopened.event.penalties, before.event.penalties);
       for (const { id: participantId } of event.participants.slice(0, 2)) {
@@ -1007,7 +1008,7 @@ test('normalized writes check the full version after waiting for the lock, in th
   await t.test('finalization uses one snapshot read and one guarded batch on success', async () => {
     const { event } = await insertTestStage(writer, review());
     calls.length = 0;
-    await repo.mutateEvent(event.id, command(event.revision, finish));
+    await repo.mutateEvent(event.id, command(event.revision, finish), true);
     assert.equal(calls.length, 2);
     const [read, write] = calls;
     assert.match(read[0], /REPEATABLE READ/);
@@ -1044,5 +1045,78 @@ test('normalized writes check the full version after waiting for the lock, in th
       assert.deepEqual(await writer.getCompetition(competitionId), root);
       assert.equal((await writer.listEventIndex()).length, size);
     });
+  }
+});
+
+for (const storage of ['local', 'PGlite']) test(`F6 ${storage} archive races`, async t => {
+  const db = storage === 'PGlite' ? await createTestDb() : null;
+  if (db) t.after(db.close);
+  const writer = db ? createNeonRepository(db.sql) : await localFile(t);
+  let beforeLock: (() => Promise<void>) | undefined;
+  async function interleave() {
+    const run = beforeLock;
+    beforeLock = undefined;
+    await run?.();
+  }
+  const sql: Sql | null = db ? (strings, ...values) => db.sql(strings, ...values) : null;
+  if (sql && db) sql.transaction = async queries => {
+    if (queries[0].text.includes('pg_advisory_xact_lock')) await interleave();
+    return db.sql.transaction!(queries);
+  };
+  const delayed: EventRepository = sql ? createNeonRepository(sql) : {
+    ...writer,
+    async mutateEvent(...args) {
+      await interleave();
+      return writer.mutateEvent(...args);
+    },
+  };
+  const send = routes(t, delayed, sql, false);
+  for (const scope of ['competition', 'stage']) {
+    for (const operation of ['tablet score', 'tablet confirmation', 'staff clear']) {
+      await t.test(`${scope} archive blocks in-flight ${operation}`, async () => {
+        const e = fixture();
+        const a = e.assignments[0];
+        const token = randomUUID().replaceAll('-', '').repeat(2);
+        const tablet = operation !== 'staff clear';
+        if (tablet) e.club = {
+          enabled: true, mode: 'table', finalized: [], confirmations: {},
+          tokens: { [tableDeviceKey(e, a)]: createHash('sha256').update(token).digest('hex') },
+        };
+        if (operation !== 'tablet score') {
+          for (const b of a.boards) e.results[resultKey(a.id, b)] = {
+            ...score(a, 7, b), nsScore: 90, status: 'played', updatedAt: e.updatedAt,
+          };
+        }
+        const { event } = await insertTestStage(writer, e);
+        const { id, revision } = event;
+        const { competition: parent } = await writer.getCompetition(event.parentEventId!);
+        const state = async () => {
+          const { event: saved, requests } = await writer.getEvent(id);
+          return { revision: saved.revision, results: saved.results, confirmations: saved.club?.confirmations,
+            finalized: saved.club?.finalized, requests, audit: saved.audit };
+        };
+        let sealed: Awaited<ReturnType<typeof state>> | undefined;
+        beforeLock = async () => {
+          if (scope === 'competition') {
+            await writer.mutateCompetition(parent.id, { name: parent.name, venue: parent.venue,
+              revision: parent.revision, requestId: randomUUID(), archived: true, stages: [{ id, revision }] });
+          } else {
+            await writer.mutateEvent(id, command(revision, { action: 'stage-archive', archived: true }));
+          }
+          sealed = await state();
+        };
+        const response = tablet
+          ? await send('tablet', id, { requestId: randomUUID(), round: 1, localRevision: revision,
+              ...(operation === 'tablet score' ? { confirm: false, result: score(a), baseVersion: 0 }
+                : { confirm: true, reviewVersion: clubReviewVersion(event, a) }) }, token)
+          : await send('patch', id, command(revision, { action: 'clear-result', assignmentId: a.id, board: 1 }));
+        const body = await response.json();
+        assert.ok(sealed, 'archive must commit between the initial check and the write');
+        const after = await state();
+        assert.deepEqual([response.status, body.code, Object.keys(after.results).length, after.audit.length],
+          [409, 'event-archived', Object.keys(sealed.results).length, sealed.audit.length]);
+        assert.deepEqual(after, sealed);
+      });
+    }
   }
 });
