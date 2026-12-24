@@ -1,3 +1,4 @@
+import { assertCanFinish } from '../event-finalization';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -326,6 +327,7 @@ export function createNormalizedRepository(query: Sql) {
       ) seat ON true`;
   }
   async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
+    if (stage.status === 'finished') assertCanFinish(stage);
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = storedWithProjection(child, []);

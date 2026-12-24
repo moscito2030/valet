@@ -381,6 +381,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
   const repo = createNormalizedRepository(sql);
   const event = fixture(), id = event.id;
   event.status = 'finished';
+  event.club!.finalized = [1];
   for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
   let saved = await insertTestStage(repo, event);
   const progress = () => readProgress(sql, id, null, false).then(response => response.json());
@@ -754,4 +755,34 @@ test('admin ignores unmarked full BAM projections even after a legacy worker ove
       WHERE event_id = ${id} AND audience = 'full'`;
     assert.equal(cached.format, 'v2');
   }
+});
+
+test('C2 only an active imported VP award offers removal', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { ScorePanel } = await import('../components/admin/ScorePanel');
+  const { emptyScoreForm } = await import('../lib/contract-choice');
+  const event = fixture();
+  event.publicTiming = { ...manual, vp: 'board' };
+  const first = event.assignments[0];
+  const noop = () => {};
+  function canRemove() {
+    const html = renderToStaticMarkup(createElement(ScorePanel, {
+      event: { ...event, projection: project(event), canDirect: true },
+      assignment: first.id, board: 1, round: 1, input: emptyScoreForm(first.id, 1),
+      busy: false, correctionPending: false, refreshingStage: false, correctionConflict: false,
+      correctionVersion: 1, reason: '', reloadCorrection: async () => {},
+      save: async () => true, saveResult: async () => true,
+      setAssignment: noop, setBoard: noop, setRound: noop, setInput: noop, setReason: noop,
+    }));
+    return html.includes('移除本場暫定 VP');
+  }
+  for (const row of event.assignments) enter(event, row, 1);
+  assert.equal(canRemove(), false);
+  event.provisionalVp = { [first.matchId]: { vp: null } };
+  assert.equal(canRemove(), false);
+  event.provisionalVp[first.matchId].vp = [8, 12];
+  assert.equal(canRemove(), true);
+  for (const row of event.assignments) enter(event, row, 2);
+  assert.equal(canRemove(), false);
 });
