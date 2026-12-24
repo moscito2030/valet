@@ -552,10 +552,11 @@ for (const kind of ['teams', 'pairs'] as const) {
     await page.goto(`/?event=${id}&view=standings`);
     const table = page.locator('.ranking-table');
     await expect(table).toBeVisible();
-    await expect(table.locator('.penalty')).toHaveCount(team ? 4 : 0);
-    await mutate(page.request, id, { action: 'penalty', participantId, amount: 2 });
+    await expect(table.locator('.penalty')).toHaveCount(0);
+    const event = await mutate(page.request, id, { action: 'penalty', participantId, amount: 2 });
     await page.reload();
-    await expect(table.locator('.penalty')).toHaveCount(4);
+    await expect(table).toBeVisible();
+    await expect(table.locator('.penalty')).toHaveCount(team ? 0 : 4);
     await expect(table.locator('.penalty').filter({ hasText: '−2' })).toHaveCount(team ? 0 : 1);
     const label = table.locator('.tournament-name').filter({ hasText: names[0] });
     await expect(label).toHaveAttribute('title', names[0]);
@@ -611,6 +612,31 @@ for (const kind of ['teams', 'pairs'] as const) {
     await input.clear();
     await expect(table.locator('tbody tr')).toHaveCount(4);
     await checkRows();
+    if (team) {
+      const row = table.locator('tbody tr').filter({ hasText: names[0] });
+      const caption = row.locator('.participant-link small');
+      await expect(caption).toHaveText('T1');
+      const tables = event.assignments.filter((a) => a.round === 1);
+      await mutate(page.request, id, {
+        action: 'results',
+        results: tables.flatMap((a) => a.boards.map((n) => result(a.id, n))),
+      });
+      await mutate(page.request, id, {
+        action: 'board-publication',
+        board: tables[0].boards[0],
+        item: 'vp',
+        published: true,
+      });
+      await page.reload();
+      await expect(caption).toHaveText('T1 判罰 −2.00');
+      await expect(caption).toHaveCSS('white-space', 'nowrap');
+      await checkRows();
+      await row.locator('.contract-link').click();
+      await expect(row.locator('.player-detail-popover')).toContainText('判罰 −2.00 VP');
+      await expect(caption).toHaveText('T1', { useInnerText: true });
+      await page.keyboard.press('Escape');
+      await expect(caption).toHaveText('T1 判罰 −2.00', { useInnerText: true });
+    }
     await page
       .getByRole('button', { name: '圈次與對戰', exact: true })
       .filter({ visible: true })

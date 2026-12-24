@@ -489,7 +489,7 @@ for (const kind of ['teams', 'pairs'] as const) {
       assert.deepEqual(
         texts(table, 'thead th'),
         kind === 'teams'
-          ? ['排名', '隊伍', '判罰', '累計 VP', '']
+          ? ['排名', '隊伍', '累計 VP', '']
           : ['名次', '搭檔', '完成/安排牌數', '總百分比', ''],
       );
     }
@@ -557,7 +557,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(rows.querySelectorAll('.rank').length, 0);
   assert.deepEqual(
     [...rows.querySelectorAll('thead th')].map((th) => th.textContent),
-    ['排名', '隊伍', '判罰', '累計 VP', ''],
+    ['排名', '隊伍', '累計 VP', ''],
   );
   assert.equal(rows.querySelector('.tournament-name')?.getAttribute('title'), longName);
   assert.equal(rows.querySelector('.tournament-name + small')?.textContent, 'T1');
@@ -566,7 +566,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(hidden.penalties?.t1, undefined);
   assert.equal(hidden.projection.standings.find(s => s.id === 't1')?.penalty, undefined);
   assert.equal(e.penalties.t1, 12.5);
-  assert.equal(standings(e).querySelector('.penalty')?.textContent, '');
+  assert.doesNotMatch(standings(e).textContent!, /判罰/);
   assert.equal(rows.querySelector('.big-score .score-value')!.getAttribute('aria-label'), '—');
   e.boards.forEach((b) => {
     b.publishedVp = true;
@@ -588,11 +588,12 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(row.penalty, 12.5);
   assert.equal(row.score, -2.5);
   const published = standings(e);
+  assert.equal(published.querySelector('.penalty-col, td.penalty'), null);
   for (const [id, value] of [['t1', '−12.50'], ['t2', '−0.25'], ['t3', '−2.00']]) {
     const detail = published.querySelector(`#standing-${id}`)!;
-    const cell = detail.closest('tr')!.querySelector('.penalty')!;
-    assert.equal(cell.textContent, value);
-    assert.equal(cell.querySelector('.compact-imp-fraction')?.textContent, value.slice(-2));
+    const caption = detail.closest('tr')!.querySelector('.tournament-name + small')!;
+    assert.equal(caption.textContent, `${id.toUpperCase()}　判罰 ${value}`);
+    assert.equal(caption.querySelector('.compact-imp-fraction'), null);
     assert.equal(detail.lastElementChild?.textContent, `判罰 ${value} VP`);
     assert.ok(detail.lastElementChild?.querySelector('.score-value'));
   }
@@ -605,7 +606,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   e.boards.forEach(b => { b.publishedVp = true; });
   e.penalties.t1 = 0;
   const zero = standings(e).querySelector('#standing-t1')!;
-  assert.equal(zero.closest('tr')!.querySelector('.penalty')?.textContent, '');
+  assert.equal(zero.closest('tr')!.querySelector('.tournament-name + small')?.textContent, 'T1');
   assert.doesNotMatch(zero.textContent!, /判罰/);
   assert.equal(audienceEvent(e).projection.standings[0].score, 10);
 });

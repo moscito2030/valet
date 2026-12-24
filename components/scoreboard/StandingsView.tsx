@@ -1,4 +1,5 @@
 import { isImpKnockout } from '@/lib/knockout-status';
+import { formatScore } from '@/lib/score-format';
 import { displayedTeamScore } from '@/lib/scoring';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
@@ -81,7 +82,7 @@ export function StandingsView({
   }
   const team = event.kind === 'teams';
   if (team && !event.participants.length) return <EmptyCompetition title="參賽隊伍尚未公布" />;
-  const hasPenalty = team || event.projection.standings.some((s) => s.penalty);
+  const hasPairPenalty = !team && event.projection.standings.some((s) => s.penalty);
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
     ? event.projection.standings.filter((s) => {
@@ -157,7 +158,7 @@ export function StandingsView({
                     {team ? '隊伍' : '搭檔'}
                   </th>
                   {!team && <th className="pair-progress">完成/安排牌數</th>}
-                  {hasPenalty && <th className="penalty-col">判罰</th>}
+                  {hasPairPenalty && <th className="penalty-col">判罰</th>}
                   <th className="score-col">
                     {event.kind === 'teams'
                       ? '累計 VP'
@@ -211,7 +212,14 @@ export function StandingsView({
                             <span className="tournament-name" title={s.name}>
                               {s.name}
                             </span>
-                            <small>{participantNumber(s.id, event.kind)}</small>
+                            <small>
+                              {participantNumber(s.id, event.kind)}
+                              {team && penalty && (
+                                <span className="team-penalty">
+                                  {`　判罰 −${formatScore(s.penalty)}`}
+                                </span>
+                              )}
+                            </small>
                           </span>
                         </button>
                       </td>
@@ -222,7 +230,7 @@ export function StandingsView({
                           </span>
                         </td>
                       )}
-                      {hasPenalty && <td className="mono penalty">{penalty}</td>}
+                      {hasPairPenalty && <td className="mono penalty">{penalty}</td>}
                       <td className="big-score">
                         <button
                           className="contract-link"
