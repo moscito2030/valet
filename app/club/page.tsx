@@ -2,7 +2,7 @@
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
-import { ScrollingName } from '@/components/scrolling-name';
+import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
@@ -706,7 +706,7 @@ export default function ClubPage() {
             : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
         </h2>
         {data.assignment ? <>
-          <div className="club-matchup" aria-label="本桌搭檔">
+          <ScrollingNames className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
                 <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
@@ -714,7 +714,7 @@ export default function ClubPage() {
               </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}
-          </div>
+          </ScrollingNames>
           {!tableRoundActive && entryHint}
           {data.assignment.lockedBoards?.length ? (
             <p className="alert">
