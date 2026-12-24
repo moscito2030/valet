@@ -1,3 +1,4 @@
+import { readKnockout } from './legacy-knockout';
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
 import { resultUpdatedAt, staleClubResult } from '../club-submit';
@@ -73,6 +74,8 @@ function tabletEvent(
       ),
     ),
   };
+  if (settings.knockout)
+    event.knockout = readKnockout(settings.knockout, event.assignments);
   delete event.club!.inputOverrides;
   for (const row of rows)
     if (row.input_pair) {
@@ -115,7 +118,9 @@ export async function pollTablet(
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
   const round = settings.currentRound ?? 0;
-  const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
+  const nextRound = nextScheduledRound({
+    ...settings, knockout: readKnockout(settings.knockout, []), assignments: [],
+  }, round);
   const rows =
     await sql`SELECT document, confirmation, input_pair, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;

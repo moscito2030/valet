@@ -94,6 +94,15 @@ export type Match = {
   a: Source;
   b: Source;
   place?: 1 | 3;
+  // Only the public scheduling fields of an original node. The storage
+  // document (including decision bases and reasons) stays outside the view.
+  legacy?: {
+    name: string;
+    winnerPlace?: number;
+    loserPlace?: number;
+    published: boolean;
+    legs: { id: string; slot: number; boards: number[]; overtime: boolean }[];
+  };
   dealSet: string | null;
   started?: true;
   decision?: Decision;

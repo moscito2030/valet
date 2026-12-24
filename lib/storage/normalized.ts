@@ -1,3 +1,4 @@
+import { isLegacyKnockout } from './legacy-knockout';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -387,7 +388,7 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
   const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
   const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
   let snapshot: PublicEvent = stored;
-  if (live || storedVersion !== publicVersion) {
+  if (live || storedVersion !== publicVersion || isLegacyKnockout(stored.knockout)) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate
     // from the original schedule, switches and scores without writing on read.
     const key = JSON.stringify([id, tag]);

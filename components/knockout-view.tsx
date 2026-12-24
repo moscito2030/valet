@@ -15,6 +15,7 @@ import {
   tableProgress,
   teamName,
 } from '@/lib/knockout-display';
+import { matchPlaces } from '@/lib/knockout-status';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { scoreboardRound } from '@/lib/scoreboard-round';
 import { Modal } from './event-dialogs';
@@ -112,7 +113,7 @@ function BracketCard({
               : received
                 ? '未公開'
                 : ''}{' '}
-            IMP
+            {event.teamMethod === 'bam' ? 'BAM' : 'IMP'}
           </small>
           <button
             type="button"
@@ -172,19 +173,21 @@ export function KnockoutView({
   const detailRound = ko.rounds.find((r) => r.matches.some((m) => m.id === detail));
   const detailMatch = detailRound?.matches.find((m) => m.id === detail);
   const seeds = new Map<string, number>();
-  for (const match of ko.rounds[0].matches)
+  for (const match of matches(ko))
     for (const s of [match.a, match.b]) if (s.kind === 'team') seeds.set(s.id, s.seed);
   const podium = matches(ko).flatMap((m) => {
-    if (!m.place || !m.decision) return [];
-    return [m.decision.winner, m.decision.loser].flatMap((id, i) =>
-      id ? [{ id, place: m.place! + i }] : [],
-    );
+    if (!m.decision) return [];
+    const places = matchPlaces(m);
+    return [m.decision.winner, m.decision.loser].flatMap((id, i) => {
+      const place = places[i];
+      return id && place ? [{ id, place }] : [];
+    });
   });
   // A round selector moves between elimination rounds. A shared legacy URL
   // can still select an exact section, including a single match's overtime.
   function currentSlot(round: Round, match?: Match) {
     const options = slots.filter(
-      (s) => s.round === round && (!match || s.items.some((i) => i.match === match)),
+      (s) => s.items.some((i) => match ? i.match === match : round.matches.includes(i.match)),
     );
     const target = match && round === active ? selected : live;
     return options.findLast((s) => s.slot <= target) ?? options[0];
@@ -239,10 +242,10 @@ export function KnockoutView({
               slot={currentSlot(round, match) ?? currentSlot(round)}
             />
           );
-          const bronze = round.matches.find((m) => m.place === 3);
+          const bronze = round.matches.length === 2 && round.matches.find((m) => m.place === 3);
           return (
             <section
-              key={round.size}
+              key={round.matches[0].id}
               className={single ? 'knockout-stage match-grid' : 'knockout-stage'}
               style={{ '--span': 2 ** i } as CSSProperties}
             >
@@ -256,7 +259,7 @@ export function KnockoutView({
                     </span>
                   </h4>
                   {round.matches
-                    .filter((m) => m.place !== 3)
+                    .filter((m) => m !== bronze)
                     .map((match) => (
                       <div key={match.id} className={'tree-node' + (bronze ? ' with-third' : '')}>
                         {card(match)}

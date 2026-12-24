@@ -15,6 +15,8 @@ import type { AdminEvent } from './scoreboard-shared';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
 import { MatchStatus } from './competition-widgets';
+import { KnockoutView } from './knockout-view';
+import { legacyBracket } from '@/lib/knockout-status';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 import { KnockoutSetup } from './admin/KnockoutSetup';
 import { KnockoutReplacement } from './admin/KnockoutReplacement';
@@ -43,8 +45,9 @@ export function KnockoutPanel(props: KnockoutProps) {
   const { event, busy, save, error } = props;
   const ko = event.knockout;
   const [selected, setSelected] = useState<Selection>();
-  if (!event.canDirect || event.teamFormat !== 'knockout' || event.participants.length < 2)
-    return null;
+  if (!event.canDirect || event.participants.length < 2) return null;
+  if (legacyBracket(ko)) return <KnockoutView event={event} director />;
+  if (event.teamFormat !== 'knockout') return null;
   if (!ko) return <KnockoutSetup {...props} />;
   const { visible } = publicBracket(ko);
   const finished = event.status === 'finished';

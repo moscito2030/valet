@@ -1,3 +1,4 @@
+import { isLegacyKnockout, readKnockout } from './legacy-knockout';
 import { localClubStatus } from './club-status';
 import { clubAssignmentFinalized, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { canonical } from '../canonical-json';
@@ -158,6 +159,9 @@ export function createLocalRepository(directory: string): EventRepository & {
     const { resultWrites, writeVersions, ...rest } = stored as LocalEvent;
     void writeVersions;
     void resultWrites;
+    const { event } = rest;
+    if (isLegacyKnockout(event.knockout))
+      rest.event = { ...event, knockout: readKnockout(event.knockout, event.assignments, event.participants) };
     return materializeStoredPublication(rest);
   }
   async function getRawEvent(id: string): Promise<LocalEvent> {
@@ -232,7 +236,9 @@ export function createLocalRepository(directory: string): EventRepository & {
           }
         : next.stored;
       const writeVersions = trackVersions(before.event, next.stored.event, versions, command);
-      data[index] = { ...saved, resultWrites: next.writes, writeVersions } as LocalEvent;
+      const event = isLegacyKnockout(current.event.knockout)
+        ? { ...saved.event, knockout: current.event.knockout } : saved.event;
+      data[index] = { ...saved, event, resultWrites: next.writes, writeVersions } as LocalEvent;
       await localSave(data);
       return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
     });
@@ -249,7 +255,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const pairSeat = event.club?.mode === 'table' ? undefined
         : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
       const table = event.club?.mode === 'table'
-        ? tableDevices(event).find(({ key }) => key === device)?.label
+        ? tableDevices(present(stored).event).find(({ key }) => key === device)?.label
         : pairSeat && `第 ${pairSeat.table} 桌`;
       event.audit.push({ at, action: '收分卡確認失敗', reason, revision: event.revision,
         detail: `第 ${round ?? '?'} 圈 · ${table ?? '桌次未能辨識'}` });

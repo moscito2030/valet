@@ -108,7 +108,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       .then((e) => {
         if (!alive) return;
         setReady(true);
-        if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
+        if (e.canDirect && (e.knockout || e.teamFormat === 'knockout')) setSection('knockout');
         if (e.assignments.length) {
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
@@ -326,7 +326,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         {[
           ['publish', '比賽資訊'],
           ...(event.canDirect
-            ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
+            ? event.knockout || event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
                 ['import', '賽程與牌局管理'],
                 ['club', '圈次與裝置收分'],
               ]

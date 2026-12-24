@@ -1,6 +1,6 @@
 import { segments, sourceTeam } from './knockout';
 import type { Bracket, Match, Round } from './knockout-schema';
-import { matchOf } from './knockout-status';
+import { matchOf, matchPlaces } from './knockout-status';
 import { resultKey, type Assignment, type PublicEvent } from './model';
 import { boardRange } from './board-groups';
 
@@ -16,11 +16,13 @@ export const roundTitle = ({ size, name }: RoundLabel) =>
   name?.trim() || titles[size] || size + ' 強';
 
 export function matchTitle(round: RoundLabel, match: Match) {
+  if (match.legacy) return match.legacy.name;
   if (match.place === 3) return '季軍賽';
   return match.place === 1 ? roundTitle(round) : `${roundTitle(round)} · 第 ${match.table} 場`;
 }
 export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
-export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
+export const placeLabel = (place: number) =>
+  ['', '冠軍', '亞軍', '季軍', '第四名'][place] ?? '第 ' + place + ' 名';
 export const teamName = (e: Pick<PublicEvent, 'participants'>, id?: string | null) =>
   e.participants.find((p) => p.id === id)?.name ?? (id === null ? '輪空' : '待晉級');
 export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m: Match) {
@@ -50,8 +52,9 @@ export function reviewKnockoutOutcomes(event: Pick<PublicEvent, 'participants' |
       if (winner && next) parts.push('晉級' + next);
       if (loser && placement && method !== 'withdrawal')
         parts.push(teamName(event, loser) + ' 進入' + placement);
-      if (m.place && winner) parts.push(placeLabel(m.place) + ' · ' + teamName(event, winner));
-      if (m.place && loser) parts.push(placeLabel(m.place + 1) + ' · ' + teamName(event, loser));
+      const [winPlace, losePlace] = matchPlaces(m);
+      if (winPlace && winner) parts.push(placeLabel(winPlace) + ' · ' + teamName(event, winner));
+      if (losePlace && loser) parts.push(placeLabel(losePlace) + ' · ' + teamName(event, loser));
       lines.push(parts.join(' · '));
     }
   return lines;
@@ -67,7 +70,7 @@ export function knockoutSlots(ko: Bracket, teamId?: string) {
   }
   // Regular segments advance for the whole round. Extra segments count per match.
   const counts = new Map<Round | Match, number>();
-  return [...slots].map(([slot, items]) => {
+  const labels = [...slots].map(([slot, items]) => {
     const s = items[0];
     const round = ko.rounds.find((r) => r.matches.includes(s.match))!;
     // A shared slot names the round, except when viewing a bronze team's own schedule.
@@ -91,10 +94,23 @@ export function knockoutSlots(ko: Bracket, teamId?: string) {
     const label = s.overtime || round.segments.length > 1 ? title + suffix : title;
     return { slot, round, title, items, order, part, suffix, label, overtime: s.overtime };
   });
+  // Original node graphs can skip collection rounds. Pickers index by
+  // slot - 1, so a gap must not move every later label up one position.
+  if (!labels.length || labels.at(-1)!.slot === labels.length) return labels;
+  const indexed: typeof labels = [];
+  for (const item of labels) {
+    while (indexed.length < item.slot - 1) {
+      const slot = indexed.length + 1;
+      const label = '第 ' + slot + ' 圈';
+      indexed.push({ ...item, slot, label, title: label, items: [], overtime: false });
+    }
+    indexed.push(item);
+  }
+  return indexed;
 }
 
 export function segmentLabel(slot: ReturnType<typeof knockoutSlots>[number], match: Match) {
-  const title = slot.overtime || match.place === 3 ? matchTitle(slot.round, match) : slot.title;
+  const title = match.legacy || slot.overtime || match.place === 3 ? matchTitle(slot.round, match) : slot.title;
   return title + slot.suffix;
 }
 

@@ -1,13 +1,21 @@
 import type { Assignment, BridgeEvent } from './model';
-import type { Bracket } from './knockout-schema';
+import type { Bracket, Match } from './knockout-schema';
 
 export function isImpKnockout(event: Pick<BridgeEvent, 'teamFormat'>) {
   return event.teamFormat === 'knockout';
 }
 
-// Both rooms refer to the segment ID. Its prefix identifies the bracket match.
-export const matchOf = (segment: Pick<Assignment, 'matchId'> | string) =>
-  (typeof segment === 'string' ? segment : segment.matchId).split('-')[0];
+export const legacyBracket = (ko?: Bracket) => !!ko?.rounds[0]?.matches[0]?.legacy;
+
+export function matchPlaces(m: Match) {
+  return m.legacy ? [m.legacy.winnerPlace, m.legacy.loserPlace] : [m.place, m.place && m.place + 1];
+}
+
+// Legacy nodes could contain hyphens. Strip only the publisher's wrapper.
+export function matchOf(segment: Pick<Assignment, 'matchId'> | string) {
+  const id = typeof segment === 'string' ? segment : segment.matchId;
+  return /^ko-(.+)-r[0-9]+$/.exec(id)?.[1] ?? id.replace(/^(r[0-9]+m[0-9]+)-[so][0-9]+$/, '$1');
+}
 
 export function knockoutAssignments(event: Pick<BridgeEvent, 'assignments'>, matchId: string) {
   return event.assignments.filter((a) => matchOf(a) === matchId);

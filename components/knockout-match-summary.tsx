@@ -7,7 +7,7 @@ import { ScoreValue } from './score-value';
 
 export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
   const ko = event.knockout;
-  const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
+  const match = ko && matchId && matches(ko).find((m) => m.id === matchId || m.id === matchOf(matchId));
   if (!ko || !match) return null;
   const { decision, carryover, adjustment } = match;
   const slots = knockoutSlots(ko).flatMap((slot) =>
@@ -40,7 +40,7 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
       <table>
         <thead>
           <tr>
-            <th>IMP 淨差</th>
+            <th>{event.teamMethod === 'bam' ? 'BAM' : 'IMP 淨差'}</th>
             {[match.a, match.b].map((source, i) => {
               const label = name(sourceTeam(ko, source));
               return <th key={i} title={label}>{label}</th>;
@@ -51,8 +51,8 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
           {slots.map(({ label, score }) =>
             row(
               label,
-              score?.completed ? score.marginA : null,
-              score?.completed ? score.marginB : null,
+              score?.completed ? score.bamA ?? score.marginA : null,
+              score?.completed ? score.bamB ?? score.marginB : null,
             ),
           )}
           {carryover && row('帶分', carryover.a, carryover.b)}

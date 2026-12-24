@@ -10,7 +10,7 @@ import {
   syncSchedule,
 } from '../knockout';
 import type { KnockoutCommand, Match } from '../knockout-schema';
-import { knockoutAssignments, matchOf } from '../knockout-status';
+import { knockoutAssignments, legacyBracket, matchOf } from '../knockout-status';
 import { resultKey, type Assignment, type BridgeEvent } from '../model';
 import { clubRoundReady } from '../round-workflow';
 import { teamMatchScores } from '../scoring';
@@ -116,6 +116,8 @@ export function checkKnockoutWrite(context: MutationContext, action: string) {
 
 export function applyKnockoutCommand(context: MutationContext, command: KnockoutCommand) {
   const e = context.event;
+  // The seeded scheduler would regenerate every assignment ID on a node graph.
+  if (legacyBracket(e.knockout)) throw new DomainError('舊版對戰表僅供查閱，無法套用新版編排。');
   if (
     e.kind !== 'teams' ||
     e.teamFormat !== 'knockout' ||

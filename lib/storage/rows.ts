@@ -1,3 +1,4 @@
+import { isLegacyKnockout, readKnockout, type LegacyKnockout } from './legacy-knockout';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { boardPublicationItems, materializeBoardPublication, teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
@@ -29,6 +30,7 @@ import type { Sql } from './neon';
 const splitKeys = ['participants', 'assignments', 'boards', 'results', 'penalties', 'audit'] as const;
 
 export type LoadedStage = {
+  legacyKnockout?: LegacyKnockout;
   stored: StoredEvent;
   stageVersion: number;
   publicVersion: number | null;
@@ -59,7 +61,7 @@ export function queueStage(
 ) {
   const event = stored.event;
   const before = prior?.stored.event;
-  const settings = stageSettings(event);
+  const settings = stageSettings(event, prior?.legacyKnockout);
   const clientRevision = command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id);
@@ -67,7 +69,7 @@ export function queueStage(
     sql`INSERT INTO bridge_stages (id, revision, competition_id, settings, projection, updated_at)
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;
   } else {
-    const settingsChanged = canonical(settings) !== canonical(stageSettings(prior.stored.event));
+    const settingsChanged = canonical(settings) !== canonical(stageSettings(prior.stored.event, prior.legacyKnockout));
     const tableCommand = command && independentWrite(prior.stored.event, command);
     stageChanged = !tableCommand || settingsChanged ||
       canonical(before!.participants) !== canonical(event.participants) ||
@@ -282,11 +284,14 @@ function rejectStale(version: number, clientRevision?: number) {
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
 }
 
-function stageSettings(event: BridgeEvent) {
+function stageSettings(event: BridgeEvent, legacyKnockout?: LegacyKnockout) {
   const { prefix: _legacyPrefix, club, ...settings }: Partial<BridgeEvent> & { prefix?: unknown } = event;
   for (const key of splitKeys) delete settings[key];
   delete settings.revision;
   delete settings.updatedAt;
+  // Archiving or editing stage metadata must not replace a saved graph
+  // with its temporary display model.
+  if (legacyKnockout) Object.assign(settings, { knockout: legacyKnockout });
   if (!club) return settings;
   const { confirmations: _confirmations, tokens: _tokens, inputOverrides: _overrides, ...collection } = club;
   return { ...settings, club: collection };
@@ -369,6 +374,9 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
       ),
       audit: (auditRows.get(id) ?? []).map((row) => (row as unknown as { document: Audit }).document),
     };
+    const legacyKnockout = isLegacyKnockout(event.knockout) ? event.knockout : undefined;
+    if (legacyKnockout)
+      event.knockout = readKnockout(legacyKnockout, event.assignments, event.participants);
     if (event.club) {
       const overrides = assignments.filter(row => row.event_id === id && row.input_pair);
       const hadOverrides = event.club.inputOverrides !== undefined;
@@ -384,6 +392,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
       };
     }
     return {
+      ...(legacyKnockout && { legacyKnockout }),
       stageVersion: Number(stage.revision), publicVersion: stage.public_version == null ? null : Number(stage.public_version), assignmentVersions, penaltyVersions,
       stored: storedWithProjection(event, (requestRows.get(id) ?? []).map(row => String((row as unknown as { request_id: string }).request_id))),
     };

@@ -1,3 +1,4 @@
+import { legacyBracket } from '../knockout-status';
 import { publicVersion } from '../public-version';
 import { materializeBoardPublication } from '../board-publication';
 import type { BridgeEvent, Projection } from '../model';
@@ -21,8 +22,10 @@ export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: numb
 
 const fullVersion = 'v2';
 
+// The admin response now adapts legacy brackets. Invalidate old HTTP validators
+// independently of the stored scoring projection, without polling stage JSON.
 export function adminTag(version: unknown, competition: unknown) {
-  return `"${fullVersion}.${version}.${competition ?? version}"`;
+  return `"v3.${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {
@@ -32,6 +35,9 @@ export function cacheProjection(sql: Sql, id: string, audience: 'full', version:
 }
 
 export async function cachedProjection(sql: Sql, event: BridgeEvent): Promise<Projection> {
+  // Original v2 director caches predate the bracket view. Keep compatibility
+  // reads in memory and preserve the stored version and both cache rows.
+  if (legacyBracket(event.knockout)) return project(event);
   const [cached] = await sql`SELECT projection - 'fullVersion' AS projection FROM bridge_projection_cache
     WHERE event_id = ${event.id} AND audience = 'full' AND data_version = ${event.revision}
       AND projection->>'fullVersion' = ${fullVersion}`;
