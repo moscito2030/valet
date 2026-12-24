@@ -303,6 +303,7 @@ export default function Scoreboard() {
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
+  const completionLabel = event?.status === 'finished' ? '賽段已結束' : '成績覆核中';
   const slot = event?.knockout ? knockoutSlots(event.knockout).find(s => s.slot === progressRound) : undefined;
   const counts = dashboardResultCounts(event ?? { assignments: [], results: {} });
   const receipts = event?.knockout
@@ -452,7 +453,7 @@ export default function Scoreboard() {
                 <>
                   <section className="event-heading">
                     <div className="event-intro">
-                      {event.stageName && (
+                      {event.stageName && event.kind !== 'teams' && (
                         <div className="section-kicker">
                           {event.competition?.name ?? event.name}
                         </div>
@@ -521,7 +522,7 @@ export default function Scoreboard() {
                       比賽進度
                       {dashboardCollapsed &&
                         (competitionComplete
-                          ? ` · ${event.status === 'finished' ? '賽段已結束' : '成績覆核中'}`
+                          ? ` · ${completionLabel}`
                           : progressRound
                             ? slot ? ' · ' + slot.label : ` · 第 ${roundLabel(event, progressRound)} / ${roundLabel(event, event.rounds)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
                             : event.rounds
@@ -540,12 +541,12 @@ export default function Scoreboard() {
                       onClick={(e) => positionDetail(e.currentTarget)}
                     />
                     <Stat
-                      label={event.knockout ? '目前輪次' : '目前圈數'}
+                      label={event.knockout ? (competitionComplete ? completionLabel : '目前輪次') : '目前圈數'}
                       value={slot?.title ?? (event.knockout ? '—' : roundLabel(event, progressRound))}
                       suffix={event.knockout ? (slot ? ' · ' + slot.part : '') : ` / ${roundLabel(event, event.rounds)} 圈`}
                       detail={
                         competitionComplete
-                          ? (event.status === 'finished' ? '賽段已結束' : '成績覆核中')
+                          ? (event.knockout ? undefined : completionLabel)
                           : !progressRound
                             ? '尚未開始'
                             : roundOnBreak
@@ -557,8 +558,8 @@ export default function Scoreboard() {
                       onClick={(e) => positionDetail(e.currentTarget)}
                     />
                     <Stat
-                      label={slot ? '本節牌數' : '比賽牌數'}
-                      value={slot?.items[0].boards.length ?? event.boards.length}
+                      label={slot && !competitionComplete ? '本節牌數' : '比賽牌數'}
+                      value={slot && !competitionComplete ? slot.items[0].boards.length : event.boards.length}
                       suffix="副"
                       icon={<Spade />}
                       popoverTarget="movement-information"

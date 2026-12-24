@@ -107,6 +107,7 @@
   border-radius: 6px;
   background: var(--surface-control-hover);
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 .tree-podium li span {
   color: var(--caption-ink);
@@ -213,6 +214,19 @@
   grid-row: 3;
   border-style: dashed;
 }
+/* Four teams have two matches in each column. Line up the final with the
+   first semifinal and run the lower feeder up to that match only. */
+.knockout-stage:nth-child(2) .tree-node.with-third {
+  grid-template-rows: repeat(2, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.knockout-stage:nth-child(2) .tree-node.with-third > .knockout-card {
+  grid-row: auto;
+}
+.knockout-stage:nth-child(2) .tree-node.with-third::before {
+  top: 25%;
+}
 .knockout-grid.single {
   display: block;
   min-width: 0;
@@ -263,6 +277,7 @@
 .tree-name {
   flex: 1;
   overflow-wrap: anywhere;
+  text-wrap: balance;
   line-height: 1.35;
 }
 .tree-seed {
@@ -335,6 +350,36 @@
   gap: 10px;
   white-space: nowrap;
   padding: 7px 4px;
+}
+@container (max-width: 575px) {
+  .knockout-grid:not(.single) {
+    --column-min: calc(100cqi - 32px);
+    grid-template-rows: auto;
+  }
+  /* Only the round in view sets the height on a single-column display. */
+  .knockout-grid:not(.single) .knockout-stage {
+    display: block;
+  }
+  .knockout-grid:not(.single) .knockout-stage:not([data-visible]) {
+    contain: size;
+    overflow: clip;
+  }
+  .knockout-grid .knockout-stage .tree-node.with-third {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .knockout-stage:not(:first-child) .tree-node::before {
+    display: none;
+  }
+  .tree-jumps [aria-current] {
+    color: var(--text-primary);
+    font-weight: 700;
+  }
+  .bracket-scroll {
+    scroll-snap-type: x mandatory;
+  }
 }
 @container (min-width:880px) {
   .tree-jumps:not(:has(button:nth-child(4))) {
@@ -448,8 +493,10 @@
   margin: 0;
 }
 .standing-name {
+  display: block;
   overflow-wrap: anywhere;
   white-space: normal;
+  text-wrap: balance;
 }
 .league-panel .big-score button {
   font-weight: 700;
@@ -545,7 +592,9 @@
   }
   .tree-podium li {
     display: grid;
+    align-content: start;
     gap: 6px;
+    padding: 9px;
   }
 }
 .round-strip {
@@ -607,6 +656,7 @@
   font-weight: 600;
   line-height: 1.4;
   text-decoration: none;
+  text-wrap: balance;
 }
 .round-panel .match-team-link:enabled:hover strong {
   text-decoration: underline;
@@ -679,6 +729,11 @@
   flex: 0 0 5rem;
   text-align: right;
 }
+.ko-score-head > :nth-child(2):not(:last-child),
+.ko-round-card .match-team > span {
+  flex: 0 0 2.8rem;
+  text-align: right;
+}
 .ko-round-card .match-team > span {
   font-size: 1.05rem;
 }
@@ -728,6 +783,10 @@
   color: var(--caption-ink);
   overflow-wrap: anywhere;
 }
+.tournament-stage .stage-venue {
+  display: inline-block;
+  max-width: 100%;
+}
 .tournament-stage .stage-size {
   text-align: right;
 }
@@ -746,6 +805,17 @@
     grid-row: 1;
   }
 }
+main:has(.team-dashboard) {
+  padding-top: 20px;
+}
+main:has(.team-dashboard) .event-heading {
+  margin-bottom: 4px;
+}
+main:has(.team-dashboard) :is(.event-meta, .event-refresh-button, .section-collapse),
+.competition-home .competition-hero .button {
+  font-size: 12px;
+  color: var(--caption-ink);
+}
 .team-dashboard.stats-grid {
   gap: 10px;
   margin: 0 0 16px;
@@ -755,11 +825,62 @@
   padding: 12px 14px;
   min-width: 0;
 }
-.team-dashboard .stat-detail {
-  white-space: normal;
+.team-dashboard :is(.stat-detail, .stat-value small) {
+  display: inline-block;
+  white-space: nowrap;
 }
 .team-dashboard .stat-card :is(strong, b) {
   overflow-wrap: anywhere;
+}
+@container player-results-layout (min-width: 980px) {
+  .player-results-layout:has(.team-round-results) {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 16px;
+  }
+}
+.team-round-results table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.team-round-results tr > :is(th, td):nth-child(n) {
+  width: 5rem;
+  text-align: right;
+  padding: 7px 8px;
+  font-size: 1rem;
+  white-space: nowrap;
+}
+.team-round-results tr > th:nth-child(n) {
+  font-size: 12px;
+  color: var(--caption-ink);
+}
+.team-round-results tr > :is(th, td):first-child {
+  width: 3.5rem;
+  text-align: center;
+}
+.team-round-results tr > :is(th, td):nth-child(2) {
+  text-align: left;
+  width: auto;
+}
+.team-round-results button {
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--forest);
+  font-weight: 550;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.team-round-results button:hover {
+  text-decoration: underline;
+}
+.team-round-results tr:has([aria-current]) {
+  background: var(--win-bg);
+  font-weight: 700;
 }
 .team-player-results :is(th, td) {
   padding-block: 8px;
@@ -768,9 +889,9 @@
   flex-wrap: wrap;
   overflow-wrap: anywhere;
   padding: 14px 16px;
-  gap: 12px;
+  gap: 8px;
 }
-.player-results .team-player-results th {
+.player-results .team-player-results thead th:nth-child(n) {
   font-size: 0.92rem;
   color: var(--caption-ink);
 }
@@ -780,15 +901,55 @@
 .player-results .team-player-results .contract-link {
   overflow-wrap: anywhere;
 }
-.team-results-heading .player-result-filters {
-  max-width: 100%;
+.team-player-results .contract small {
+  font-size: 12px;
+  color: var(--caption-ink);
+}
+.team-player-results tbody tr:nth-child(even) {
+  background: var(--surface-table-stripe);
+}
+.team-results-heading .participant-picker-trigger {
+  height: auto;
+}
+.team-results-heading :is(.participant-picker-trigger, .participant-options button) > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.team-results-heading .participant-picker select {
+  padding-inline: 8px;
+}
+@container team-result-heading (max-width: 540px) {
+  .team-player-results .team-match-summary {
+    grid-template-columns: minmax(0, 1fr) 7rem;
+  }
+  .team-player-results .team-match-summary > :nth-child(even) {
+    font-size: 13px;
+  }
+  .team-results-heading .player-result-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(40%, max-content);
+    gap: 8px;
+  }
+  .team-results-heading .participant-picker-trigger {
+    padding: 6px 8px;
+    gap: 2px;
+  }
+  .team-results-heading .participant-picker select {
+    flex: 1;
+  }
+  .team-results-heading .participant-picker-number {
+    width: auto;
+    margin-right: 6px;
+  }
+}
+@container team-result-heading (max-width: 315px) {
+  .team-results-heading .player-result-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .team-results-heading .match-context-opponent {
   overflow-wrap: anywhere;
   white-space: normal;
-}
-.team-results-heading .participant-picker select {
-  max-width: 100%;
 }
 @media (min-width: 1650px) {
   :is(.bracket-panel, .round-panel, .league-panel, .tournament-stages) {
@@ -851,6 +1012,13 @@
 }
 .ko-tools {
   margin-bottom: 12px;
+}
+.ko-tools + .club-admin .round-workflow {
+  padding: 8px 0;
+  margin-bottom: 8px;
+}
+.ko-tools + .club-admin .round-workflow-description {
+  margin: 6px 0;
 }
 .ko-tools [aria-pressed='true'] {
   color: var(--text-on-action);
@@ -1027,6 +1195,13 @@
   }
 }
 @media (max-width: 620px) {
+  .ko-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-panel:has(.ko-console) .admin-panel-heading {
+    padding-block: 10px;
+  }
   .ko-setup-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1040,7 +1215,8 @@
     padding: 12px;
   }
   .team-dashboard .stat-card {
-    padding: 9px 11px;
+    padding: 8px 10px;
+    min-height: 0;
   }
   .team-dashboard .stat-value {
     font-size: 1.34rem;
@@ -1049,16 +1225,21 @@
     margin-left: 4px;
     font-size: 0.82rem;
   }
+  .main-shell:has(.team-dashboard) .mobile-tabs {
+    margin-bottom: 12px;
+  }
+  .main-shell:has(.team-dashboard) .mobile-tabs button {
+    font-size: 13px;
+    padding: 10px 5px;
+  }
+  .team-dashboard.stats-grid {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
 }
 @media (min-width: 1650px) and (min-height: 980px) {
-  .main-shell:has(.team-dashboard) .topbar {
-    height: 56px;
-  }
   main:has(.team-dashboard) {
     padding-block: 16px;
-  }
-  main:has(.team-dashboard) .event-heading {
-    margin-bottom: 4px;
   }
   main:has(.team-dashboard) .event-meta {
     margin-top: 4px;

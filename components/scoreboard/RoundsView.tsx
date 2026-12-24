@@ -403,6 +403,7 @@ function KnockoutRound({
             {teams.map((id, i) => {
               const won = !!id && m.decision?.winner === id;
               const points = i === 0 ? total.a : total.b;
+              const margin = result?.completed ? (i === 0 ? result.marginA : result.marginB) : null;
               return (
                 <div key={i} className={'match-team' + (won ? ' won' : '')}>
                   <button
@@ -417,18 +418,14 @@ function KnockoutRound({
                   </button>
                   {more && (
                     <span>
-                      <ScoreValue
-                        value={
-                          result?.completed ? (i === 0 ? result.marginA : result.marginB) : null
-                        }
-                        decimals={0}
-                      />
+                      <ScoreValue value={margin} decimals={0} signed={(margin ?? 0) > 0} />
                     </span>
                   )}
                   <b>
                     <ScoreValue
                       value={total.hasScore ? points : null}
                       decimals={Number.isInteger(points) ? 0 : 2}
+                      signed={points > 0}
                     />
                   </b>
                 </div>

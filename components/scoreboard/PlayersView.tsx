@@ -1,5 +1,5 @@
 import { isPlayed } from '@/lib/result-status';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { PairScoreValue } from '../score-value';
 import { TeamImpColumns } from '../team-imp-columns';
 import { knockoutSlots } from '@/lib/knockout-display';
@@ -16,6 +16,7 @@ import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
 import { PairScoreChart } from './PairScoreChart';
+import { TeamRoundResults } from './TeamRoundResults';
 
 type Props = {
   showContractButler?: boolean;
@@ -79,6 +80,7 @@ export function PlayersView({
   }
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const playerId = person || event?.participants[0]?.id;
+  const roundPicker = useRef<HTMLSelectElement>(null);
   const [hoveredRow, setHoveredRow] = useState<{ playerId: string; board: number } | null>(null);
   const playerMatch = event?.assignments.find(
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
@@ -139,8 +141,10 @@ export function PlayersView({
         .map((other) => event?.results[resultKey(other.id, b)])
         .filter(isPlayed);
       const datums = directionalDatum(scores);
+      // Keep scoring in open-room order, but present the selected team's NS table first.
+      const tables = a.ns === playerId ? [a, closed] : [closed, a];
       const calculateButlers = (opponent = false) =>
-        [a, closed].map((assignment) => {
+        tables.map((assignment) => {
           const result = assignment ? event?.results[resultKey(assignment.id, b)] : undefined;
           return isPlayed(result) &&
             assignment &&
@@ -153,7 +157,7 @@ export function PlayersView({
       return {
         a,
         b,
-        closed,
+        tables,
         impDiff,
         awardedImps,
         datums,
@@ -304,8 +308,9 @@ export function PlayersView({
           {event.kind === 'teams' && participantPicker('participant-options-teams')}
           {event.kind === 'teams' && (
             <label className="participant-picker">
-              查看圈次
+              {event.knockout ? '查看輪次' : '查看圈次'}
               <select
+                ref={roundPicker}
                 aria-label="選擇成績圈次"
                 value={playerRound}
                 onChange={(e) => setPlayerRound(Number(e.target.value))}
@@ -393,13 +398,13 @@ export function PlayersView({
             <thead>
               <tr>
                 <th>牌號</th>
-                <th>開室合約</th>
-                <th>閉室合約</th>
+                <th>南北合約</th>
+                <th>東西合約</th>
                 <th>{event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
               </tr>
             </thead>
             <tbody>
-              {teamPlayerRows.map(({ a, b, closed, impDiff, awardedImps, butlers, datums }) => {
+              {teamPlayerRows.map(({ a, b, tables, impDiff, awardedImps, butlers, datums }) => {
                 const averageId = `team-board-average-${a.id}-${b}`;
                 const openBoard = (assignment?: Assignment) => {
                   setSelectedResult(assignment?.id ?? '');
@@ -409,11 +414,11 @@ export function PlayersView({
                 return (
                   <tr key={`${a.matchId}-${b}`}>
                     <td>
-                      <button className="text-button" title="查看牌局" onClick={() => openBoard(a)}>
+                      <button className="text-button" title="查看牌局" onClick={() => openBoard(tables[0])}>
                         {displayBoardNumber(b)}
                       </button>
                     </td>
-                    {[a, closed].map((assignment, index) => {
+                    {tables.map((assignment, index) => {
                       const result = assignment
                         ? awardedResult(
                             event.results[resultKey(assignment.id, b)],
@@ -429,7 +434,7 @@ export function PlayersView({
                         <td key={index}>
                           <button
                             className="contract-link"
-                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '開' : '閉'}室成績`}
+                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '南北' : '東西'}合約`}
                             title="查看牌局" onClick={() => openBoard(assignment)}
                           >
                             {!result && assignment && event.enteredBoards?.[assignment.id] === assignment.boards.length ? <span className="muted">未公開</span> : <Contract result={result} />}
@@ -757,6 +762,13 @@ export function PlayersView({
         )}
       </div>
     </section>
+      {event.kind === 'teams' && !event.knockout && !event.teamMovement && (
+        <TeamRoundResults event={event} team={playerId} round={playerRound} onSelect={(round) => {
+          setPlayerRound(round);
+          roundPicker.current?.focus({ preventScroll: true });
+          roundPicker.current?.scrollIntoView?.({ block: 'center' });
+        }} />
+      )}
       {event.kind === 'pairs' && event.showScoreCandles !== false && <PairScoreChart key={`${event.id}:${playerId}`} event={event} person={playerId} hoveredBoard={hoveredRow?.playerId === playerId ? hoveredRow.board : null} />}
     </div>
     </div>

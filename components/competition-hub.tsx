@@ -178,7 +178,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
                     <h3>{s.name}</h3>
                     <p>
                       {dateRangeLabel(s)}
-                      {s.venue && ' · ' + s.venue}
+                      {s.venue && <> <span className="stage-venue">{s.venue}</span></>}
                     </p>
                   </div>
                   <div className="stage-size">

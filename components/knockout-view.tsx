@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowRight,
   Check,
@@ -145,6 +145,11 @@ function BracketCard({
   );
 }
 
+function jumpToRound(pane: HTMLDivElement, column: HTMLElement) {
+  const first = pane.querySelector<HTMLElement>('.knockout-stage');
+  if (first) pane.scrollLeft = column.offsetLeft - first.offsetLeft;
+}
+
 export function KnockoutView({
   event: input,
   director = false,
@@ -153,7 +158,16 @@ export function KnockoutView({
   director?: boolean;
 }) {
   const [detail, setDetail] = useState('');
+  const [scrollIndex, setScrollIndex] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
+  // Start at live play on narrow screens. Refreshes must not move spectators
+  // back while they're looking at a different round.
+  useLayoutEffect(() => {
+    const pane = viewport.current;
+    if (!pane || pane.scrollWidth <= pane.clientWidth) return;
+    const active = pane.querySelector<HTMLElement>('.knockout-stage:has([data-state="進行中"])');
+    if (active) jumpToRound(pane, active);
+  }, [input.id]);
   if (!input.knockout) return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   const ko = director ? input.knockout : publicBracket(input.knockout).knockout;
   const event = { ...input, knockout: ko };
@@ -169,6 +183,7 @@ export function KnockoutView({
     );
   });
   const single = ko.rounds.length === 1;
+  const visibleRound = Math.min(scrollIndex, ko.rounds.length - 1);
   return (
     <section className="panel bracket-panel">
       <div className="competition-heading">
@@ -230,10 +245,14 @@ export function KnockoutView({
             <button
               key={r.size}
               type="button"
+              aria-current={visibleRound === i ? 'step' : undefined}
               onClick={() => {
                 const pane = viewport.current;
                 const column = pane?.querySelectorAll<HTMLElement>('.knockout-stage')[i];
-                if (pane && column) pane.scrollTo({ left: column.offsetLeft - 16 });
+                if (pane && column) {
+                  jumpToRound(pane, column);
+                  pane.scrollIntoView({ block: 'nearest' });
+                }
               }}
             >
               {roundTitle(r.size)}
@@ -245,6 +264,12 @@ export function KnockoutView({
       <div
         className="bracket-scroll"
         ref={viewport}
+        onScroll={({ currentTarget: pane }) => {
+          const [first, second] = pane.querySelectorAll<HTMLElement>('.knockout-stage');
+          if (!second) return;
+          const step = second.offsetLeft - first.offsetLeft;
+          if (step > 0) setScrollIndex(Math.max(0, Math.round(pane.scrollLeft / step)));
+        }}
         role="region"
         aria-label="晉級路徑"
         tabIndex={0}
@@ -274,6 +299,7 @@ export function KnockoutView({
               <section
                 key={r.size}
                 className="knockout-stage"
+                data-visible={i === visibleRound || undefined}
                 style={{ '--span': 2 ** i } as CSSProperties}
               >
                 <h4>

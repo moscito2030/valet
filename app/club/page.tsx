@@ -13,6 +13,7 @@ import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
+import { vulNames } from '@/lib/board-labels';
 import { boardRange } from '@/lib/board-groups';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
@@ -638,7 +639,7 @@ export default function ClubPage() {
       <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : <>
       {data.mode === 'table' && <p className="footnote">
-        裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
+        裝置留在本桌，換圈後自動更新。{tableRoundActive && !reviewing && '填齊後進入核對。'}
       </p>}
       {departures && <section className="panel club-section club-departures" aria-label="離席指示">
         <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
@@ -682,7 +683,11 @@ export default function ClubPage() {
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
       <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
-        <h2>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.segmentLabel ?? (data.round ? `第 ${data.roundLabel} 圈` : '尚未開始')}</h2>
+        <h2>
+          {data.segmentLabel
+            ? <>{data.segmentLabel}{data.boards.length > 0 && <> · 牌號 {boardRange(data.boards.map(b => displayBoardNumber(b.number)))}</>}</>
+            : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
+        </h2>
         {data.assignment ? <>
           <div className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
@@ -731,13 +736,13 @@ export default function ClubPage() {
             </div>;
           })}</div>
           {tableRoundActive && entryHint}
-          <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
+          {(!tableRoundActive || !missing) && <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>}
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌尚未排賽，換輪後自動載入。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
       {draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
-        <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
+        <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board ? vulNames[board.vulnerability] : '—'}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
           showLead disabled={busy || refreshBoards.includes(draft.board)}

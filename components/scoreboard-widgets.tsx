@@ -64,7 +64,7 @@ export function RoundSelect({
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   return (
     <label className="round-select">
-      圈次{' '}
+      {event.knockout ? '輪次' : '圈次'}{' '}
       <select
         aria-label="選擇圈次"
         value={round}

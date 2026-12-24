@@ -126,6 +126,53 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   );
 });
 
+test('team results follow the selected seats and keep unpublished round scores private', async () => {
+  let e = createEvent({
+    kind: 'teams',
+    name: '循環賽',
+    venue: '',
+    date: '2026-12-24',
+    rounds: 3,
+    boardsPerRound: 1,
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+  });
+  const open = e.assignments.find((a) => a.round === 1 && a.room === 'open')!;
+  const closed = e.assignments.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
+  e = apply(e, { action: 'results', results: [result(open.id, 1, true), result(closed.id, 1)] });
+  e.boards[0].publishedContract = true;
+  const selected: number[] = [];
+  const view = (person: string) =>
+    createElement(PlayersView, {
+      ...props(e),
+      person,
+      playerRound: 1,
+      playerSort: 'board',
+      setPlayerSort: noop,
+      setPlayerRound: (round) => {
+        selected.push(typeof round === 'function' ? round(1) : round);
+      },
+      setTravellerSide: noop,
+    });
+  const scores = (person: string, selector: string) =>
+    [...dom(view(person)).querySelectorAll(selector)].map((node) => node.textContent);
+  const values = '.team-round-results tbody .score-value';
+  assert.deepEqual(scores(open.ns, values), Array(6).fill('—'));
+  e.boards[0].publishedVp = true;
+  assert.deepEqual(scores(open.ns, '.team-player-results > thead th'), ['牌號', '南北合約', '東西合約', 'IMP']);
+  assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);
+  assert.deepEqual(scores(open.ew, '.team-raw-score'), ['0', '-420']);
+  assert.equal(scores(open.ns, values)[0], '+9');
+  assert.equal(scores(open.ew, values)[0], '-9');
+  assert.deepEqual(scores(open.ew, values).slice(2), Array(4).fill('—'));
+  await withRenderedView(async ({ render }) => {
+    await render(view(open.ew));
+    const buttons = document.querySelectorAll<HTMLButtonElement>('.team-round-results button');
+    assert.equal(buttons[0].getAttribute('aria-current'), 'step');
+    await act(async () => buttons[1].click());
+    assert.deepEqual(selected, [2]);
+  });
+});
+
 test('a replacement has the right display number and position on traveller and player views', () => {
   let e = fixture(4, [[2], [1]]);
   e = apply(e, {
@@ -336,7 +383,7 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     history.replaceState(null, '', '/club?event=' + e.id + '#local-fixture');
     assert.ok(writeOutbox(outboxKey(before), queued));
     await render(createElement(ClubPage));
-    assert.match(document.querySelector('.club-section h2')!.textContent!, /決賽 · 第 1 節/);
+    assert.match(document.querySelector('.club-section h2')!.textContent!, /決賽 · 第 1 節 · 牌號 1, 2/);
     const cells = document.querySelectorAll('.club-board-result');
     assert.match(cells[0].textContent!, /牌 1/);
     assert.equal(cells[0].querySelector('button')!.disabled, false);

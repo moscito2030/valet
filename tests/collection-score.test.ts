@@ -12,10 +12,10 @@ test('collection follows pair seats and shared-device handoff, including accepte
   assert.equal(collectionScoreSide({...data,role:'shared',accepted:true},false),'NS');
 });
 test('collection score uses correct split award rather than negating the other side award', () => {
-  assert.equal(collectionScoreLabel({nsScore:70},'EW'),'EW -70');
-  assert.equal(collectionScoreLabel({nsScore:-50},'EW'),'EW +50');
-  assert.equal(collectionScoreLabel({nsScore:0},'EW'),'EW 0');
+  assert.equal(collectionScoreLabel({nsScore:70},'EW'),'東西 -70');
+  assert.equal(collectionScoreLabel({nsScore:-50},'EW'),'東西 +50');
+  assert.equal(collectionScoreLabel({nsScore:0},'EW'),'東西 0');
   const split={ns:{nsScore:110},ew:{nsScore:-50}} as Result['split'];
-  assert.equal(collectionScoreLabel({nsScore:110,split},'NS'),'NS +110');
-  assert.equal(collectionScoreLabel({nsScore:110,split},'EW'),'EW +50');
+  assert.equal(collectionScoreLabel({nsScore:110,split},'NS'),'南北 +110');
+  assert.equal(collectionScoreLabel({nsScore:110,split},'EW'),'東西 +50');
 });
