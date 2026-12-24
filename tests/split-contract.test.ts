@@ -203,7 +203,7 @@ test('progress counts agree with played standings for pairs, teams, split and ca
     assert.equal((await readProgress(sql, event.id, cold.headers.get('etag'), false)).status, 304);
     assert.equal(reads.length, 1);
     assert.doesNotMatch(reads[0].replace("c.document->>'disableAutoRefresh'", ''), /projection|document|\bsettings\b(?!\s*->)|bridge_results/);
-    await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'penalty', amount: 2, participantId: event.participants[0].id,
+    await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'penalty', round: 1, amount: 2, participantId: event.participants[0].id,
       revision: saved.event.revision, requestId: randomUUID(), reason: '測試判罰' }));
     const changed = await readProgress(sql, event.id, cold.headers.get('etag'), false);
     assert.equal(changed.status, 200);

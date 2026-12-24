@@ -553,7 +553,7 @@ for (const kind of ['teams', 'pairs'] as const) {
     const table = page.locator('.ranking-table');
     await expect(table).toBeVisible();
     await expect(table.locator('.penalty')).toHaveCount(0);
-    const event = await mutate(page.request, id, { action: 'penalty', participantId, amount: 2 });
+    const event = await mutate(page.request, id, { action: 'penalty', round: 1, participantId, amount: 2 });
     await page.reload();
     await expect(table).toBeVisible();
     await expect(table.locator('.penalty')).toHaveCount(team ? 0 : 4);
@@ -643,7 +643,7 @@ for (const kind of ['teams', 'pairs'] as const) {
     if (team) {
       const link = page.locator('.match-team-link').filter({ hasText: names[0] });
       await expect(link.locator('strong')).toHaveText(names[0]);
-      await expect(link.locator('small')).toBeVisible();
+      await expect(link.locator('small')).toHaveText('T1 / 8.00 VP / #4');
       await expect(link.locator('small')).toHaveCSS('display', 'block');
     } else {
       await expect(page.locator('.round-pair-summary').first()).toBeVisible();
@@ -651,3 +651,35 @@ for (const kind of ['teams', 'pairs'] as const) {
     await expectFits(page);
   });
 }
+
+test('director adds two penalties for one round and revokes only the chosen entry', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', name: '逐筆判罰', names: ['城市橋牌交流聯隊'.repeat(7), '飛魚', '夏日', '春風'],
+    date: '2026-10-28', venue: '', rounds: 3, boardsPerRound: 1,
+  });
+  await openAdmin(page, id);
+  await page.getByRole('button', { name: '判罰調整' }).click();
+  const form = page.locator('.penalty-form');
+  const rows = page.locator('.penalty-list li');
+  await expect(form.locator('[name=round]')).toHaveValue('1');
+  for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
+    await form.locator('[name=round]').selectOption('2');
+    await form.locator('[name=amount]').fill(amount);
+    await form.locator('[name=reason]').fill(reason);
+    await form.getByRole('button', { name: '新增判罰' }).click();
+    await expect(rows).toHaveCount(count);
+  }
+  await expectFits(page);
+  const first = rows.filter({ hasText: '程序違規' });
+  await expect(first).toContainText('第 2 圈');
+  await expect(first).toContainText('−3.00');
+  expect(await first.locator('[title]').first().evaluate(el =>
+    el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis')).toBe(true);
+  await first.getByRole('button', { name: '撤銷' }).click();
+  await page.getByLabel('撤銷原因').fill('重複登記');
+  await page.getByRole('button', { name: '確認撤銷' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('−0.25');
+  await expect(rows).toContainText('遲到');
+  await expectFits(page);
+});

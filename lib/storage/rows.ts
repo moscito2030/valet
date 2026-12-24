@@ -3,6 +3,7 @@ import { boardPublicationItems, materializeBoardPublication, teamBoardPublicatio
 import { boardsStillInPlay } from '../board-in-play';
 import { duplicateDeals } from '../deal-identity';
 import { audienceScoring } from '../read-models/public-event';
+import { readPenalties } from './penalties';
 import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
 import { normalizeResults } from '../result-status';
@@ -17,12 +18,13 @@ import {
   type Board,
   type BridgeEvent,
   type Participant,
+  type Penalty,
   type Result,
   type InteractiveMutation,
   type StoredEvent,
 } from '../model';
 import { storedWithProjection } from '../scoring';
-import { affectedTables, canonical, independentWrite, type ResultWrites } from './cell-write';
+import { affectedTables, canonical, independentWrite, isPenaltyWrite, type ResultWrites } from './cell-write';
 import { captureSql, commitSql, queueDataVersion } from './batch';
 import type { Sql } from './neon';
 
@@ -210,15 +212,15 @@ export function queueStage(
   for (const key of Object.keys(before?.penalties ?? {}))
     if (!(key in (event.penalties ?? {})))
       sql`DELETE FROM bridge_penalties WHERE event_id = ${event.id} AND participant_id = ${key}`;
-  for (const [key, amount] of Object.entries(event.penalties ?? {})) {
+  for (const [key, entries] of Object.entries(event.penalties ?? {})) {
     const previous = prior?.penaltyVersions[key];
-    if (command?.action === 'penalty' && command.participantId === key) rejectStale(previous ?? 0, clientRevision);
-    else if (before?.penalties?.[key] === amount) continue;
+    if (command && isPenaltyWrite(command) && command.participantId === key) rejectStale(previous ?? 0, clientRevision);
+    else if (canonical(before?.penalties?.[key]) === canonical(entries)) continue;
     if (previous === undefined)
       sql`INSERT INTO bridge_penalties(event_id, participant_id, amount, version)
-        VALUES (${event.id}, ${key}, ${JSON.stringify(amount)}::jsonb, current_setting('valet.data_version')::bigint)`;
+        VALUES (${event.id}, ${key}, ${JSON.stringify(entries)}::jsonb, current_setting('valet.data_version')::bigint)`;
     else
-      sql`WITH upd AS (UPDATE bridge_penalties SET amount = ${JSON.stringify(amount)}::jsonb, version = current_setting('valet.data_version')::bigint
+      sql`WITH upd AS (UPDATE bridge_penalties SET amount = ${JSON.stringify(entries)}::jsonb, version = current_setting('valet.data_version')::bigint
         WHERE event_id = ${event.id} AND participant_id = ${key} AND version = ${previous} RETURNING 1)
         SELECT 1 / (SELECT count(*)::int FROM upd)`;
   }
@@ -339,7 +341,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
   const assignmentRows = group(assignments as { event_id: unknown }[]);
   const boardRows = group(boards as { event_id: unknown }[]);
   const resultRows = group(results as { event_id: unknown }[]);
-  const penaltyRows = group(penalties as { event_id: unknown }[]);
+  const penaltyRows = group(penalties as { event_id: unknown; participant_id: string; amount: number | Penalty[] }[]);
   const auditRows = group(audits as { event_id: unknown }[]);
   const requestRows = group(requests as { event_id: unknown }[]);
   return stages.map((stage) => {
@@ -361,12 +363,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
           return [resultKey(result.assignmentId, result.board), result];
         }),
       ),
-      penalties: Object.fromEntries(
-        (penaltyRows.get(id) ?? []).map((row) => {
-          const typed = row as unknown as { participant_id: string; amount: number };
-          return [typed.participant_id, typed.amount];
-        }),
-      ),
+      penalties: readPenalties((penaltyRows.get(id) ?? []).map(row => [row.participant_id, row.amount])),
       audit: (auditRows.get(id) ?? []).map((row) => (row as unknown as { document: Audit }).document),
     };
     if (event.club) {

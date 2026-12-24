@@ -1,6 +1,6 @@
 import { displayedBoardNumber } from '../../board-navigation';
 import { createCompetition } from '../../competition-record';
-import { type Assignment, type BridgeEvent, type Result, type Seat, resultKey } from '../../model';
+import { type Assignment, type BridgeEvent, type Result, type Seat, penaltyAmountSchema, resultKey } from '../../model';
 import { contractScore, project, teamBoardImps } from '../../scoring';
 import { boardMetadata, cell, label, numeric, parseContract, parseDeals } from './bridge';
 import {
@@ -510,7 +510,12 @@ export function buildImport(zip: Buffer, options: ImportOptions, identity: Ident
     if (deferredTeams.has(team) && cop !== null && cop !== 0) {
       skippedCop.set(team, cop);
       compare({ source: 'RoundRobin', team }, 'COP', cop, null, 0, 'expected-by-decision');
-    } else if (cop !== null && cop < 0) event.penalties![teamId(team)] = -cop;
+    } else if (cop !== null && cop < 0) {
+      if (!penaltyAmountSchema.safeParse(-cop).success)
+        throw new Error(`RoundRobin 隊 ${team} 的 COP 扣分須介於 0.01 到 10000，最多兩位小數`);
+      const id = teamId(team);
+      event.penalties![id] = [{ id: `cop-${id}`, round: null, amount: -cop, reason: '匯入 COP' }];
+    }
     if (
       !skippedCop.has(team) &&
       ((cop !== null && cop > 0) || (cop === null && label(robin, row, 'U')))

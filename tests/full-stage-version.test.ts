@@ -14,7 +14,8 @@ import { exportMovement, exportPbn } from '../lib/imports';
 import { knockoutAssignments } from '../lib/knockout-status';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
-import { storedWithProjection } from '../lib/scoring';
+import { publicSnapshot } from '../lib/read-models/public-event';
+import { project, storedWithProjection } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import { createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
@@ -43,7 +44,11 @@ const score = (a: Assignment, tricks = 7, board = a.boards[0]) => ({
   declarer: 'N' as const, tricks, doubled: 1 as const, lead: '',
 });
 const penalty = (event: BridgeEvent, amount = 1) =>
-  command(event.revision, { action: 'penalty', participantId: event.participants[0].id, amount });
+  command(event.revision, { action: 'penalty', round: 1, participantId: event.participants[0].id, amount });
+const revoke = (event: BridgeEvent) => {
+  const participantId = event.participants[0].id;
+  return command(event.revision, { action: 'revoke-penalty', participantId, penaltyId: event.penalties![participantId][0].id });
+};
 const finish = { action: 'settings', status: 'finished' };
 const conflict = { status: 409, code: 'stage-revision' };
 // Cached projections have gone through JSON, which omits undefined properties.
@@ -269,14 +274,14 @@ for (const kind of ['local', 'normalized'] as const) {
       const reopened = await snapshot(repo, id);
       assert.deepEqual(reopened.event.penalties, before.event.penalties);
       for (const { id: participantId } of event.participants.slice(0, 2)) {
-        const stale = command(before.event.revision, { action: 'penalty', participantId, amount: 4 });
+        const stale = command(before.event.revision, { action: 'penalty', round: 1, participantId, amount: 4 });
         const response = await send('patch', id, stale);
         assert.equal(response.status, 409);
         assert.equal((await response.json()).code, 'stage-revision');
       }
       assert.deepEqual(await snapshot(repo, id), reopened);
       const fresh = await repo.mutateEvent(id, penalty(reopened.event, 2));
-      assert.equal(fresh.event.penalties![event.participants[0].id], 2);
+      assert.deepEqual(fresh.event.penalties![event.participants[0].id].map(p => p.amount), [3, 2]);
     });
 
     if (!db) await t.test('a pending MP penalty cannot become a Butler IMP deduction after collection', async () => {
@@ -316,7 +321,7 @@ for (const kind of ['local', 'normalized'] as const) {
           }))).event;
           for (const participant of current.participants) {
             await assert.rejects(repo.mutateEvent(event.id, command(previous.revision, {
-              action: 'penalty', participantId: participant.id, amount: 3,
+              action: 'penalty', round: 1, participantId: participant.id, amount: 3,
             })), conflict, JSON.stringify(settings));
           }
           for (const table of current.assignments) {
@@ -405,10 +410,11 @@ for (const kind of ['local', 'normalized'] as const) {
       }));
       await assert.rejects(repo.mutateEvent(event.id, penalty(event)), conflict);
       await repo.mutateEvent(event.id, command(event.revision, {
-        action: 'penalty', participantId: other.id, amount: 2,
+        action: 'penalty', round: 1, participantId: other.id, amount: 2,
       }));
       const saved = await repo.mutateEvent(event.id, penalty(renamed.event));
-      assert.deepEqual(saved.event.penalties, { [first.id]: 1, [other.id]: 2 });
+      assert.equal(saved.event.penalties![first.id][0].amount, 1);
+      assert.equal(saved.event.penalties![other.id][0].amount, 2);
     });
 
     if (!db) await t.test('a change back to MP cannot revive a stale withdrawal of an existing penalty', async () => {
@@ -418,10 +424,10 @@ for (const kind of ['local', 'normalized'] as const) {
         command(revision, { action: 'settings', status: 'live', pairMethod }));
       const imp = await change(before.event.revision, 'butler');
       const restored = await change(imp.event.revision, 'mp');
-      await assert.rejects(repo.mutateEvent(event.id, penalty(before.event, 0)), conflict);
+      await assert.rejects(repo.mutateEvent(event.id, revoke(before.event)), conflict);
       assert.deepEqual((await snapshot(repo, event.id)).event.penalties, before.event.penalties);
-      const withdrawn = await repo.mutateEvent(event.id, penalty(restored.event, 0));
-      assert.equal(withdrawn.event.penalties![event.participants[0].id], 0);
+      const withdrawn = await repo.mutateEvent(event.id, revoke(restored.event));
+      assert.deepEqual(withdrawn.event.penalties![event.participants[0].id], []);
     });
 
     if (!db) await t.test('regrouping pairs invalidates old penalty forms and KO cannot erase a league schedule', async () => {
@@ -717,13 +723,43 @@ for (const kind of ['local', 'normalized'] as const) {
       const { id, revision } = event;
       await repo.mutateEvent(id, penalty(event));
       const latest = await repo.mutateEvent(id, command(revision, {
-        action: 'penalty', participantId: event.participants[1].id, amount: 2,
+        action: 'penalty', round: 1, participantId: event.participants[1].id, amount: 2,
       }));
       await assert.rejects(repo.mutateEvent(id, penalty(event, 3)), conflict);
       const repeated = await repo.mutateEvent(id, penalty(latest.event));
       assert.ok(repeated.event.revision > latest.event.revision);
       await assert.rejects(repo.mutateEvent(id, command(latest.event.revision, finish)), conflict);
-      assert.deepEqual((await snapshot(repo, id)).event.penalties, latest.event.penalties);
+      assert.deepEqual((await snapshot(repo, id)).event.penalties, repeated.event.penalties);
+      assert.equal(repeated.event.penalties![event.participants[0].id].length, 2);
+    });
+
+    await t.test('same-round entries sum exactly, replay once and revoke by ID with a row version', async () => {
+      const { event } = await insertTestStage(repo, fixture());
+      const { id } = event;
+      const first = penalty(event, 0.1);
+      const added = await repo.mutateEvent(id, first);
+      const second = penalty(added.event, 0.2);
+      const latest = await repo.mutateEvent(id, second);
+      const replay = await repo.mutateEvent(id, second);
+      assert.equal(replay.event.revision, latest.event.revision);
+      assert.deepEqual(replay.event.penalties!.p1.map(p => p.amount), [0.1, 0.2]);
+      assert.equal(replay.projection.standings.at(-1)!.penalty, 0.3);
+      assert.equal(replay.projection.standings.at(-1)!.score, 49.7);
+      assert.match(replay.event.audit.at(-1)!.detail!, /P1 .*第 1 圈.*0.2/);
+      const view = db ? await (await readScoreboard(db.sql, id, null, false)).json() : publicSnapshot(replay.event);
+      assert.deepEqual(view.penalties!.p1, [{ round: 1, amount: 0.1 }, { round: 1, amount: 0.2 }]);
+      assert.ok(!JSON.stringify(view).includes(second.requestId));
+      assert.ok(!JSON.stringify(view).includes(second.reason));
+      await assert.rejects(repo.mutateEvent(id, revoke(added.event)), conflict);
+      const removed = await repo.mutateEvent(id, revoke(latest.event));
+      assert.deepEqual(removed.event.penalties!.p1, [latest.event.penalties!.p1[1]]);
+      assert.equal(removed.projection.standings.at(-1)!.penalty, 0.2);
+      assert.match(removed.event.audit.at(-1)!.detail!, /P1 .*第 1 圈.*0.1/);
+      assert.equal(removed.event.audit.at(-1)!.reason, '測試版本核對');
+      await assert.rejects(repo.mutateEvent(id, penalty(latest.event)), conflict);
+      const cleared = await repo.mutateEvent(id, revoke(removed.event));
+      assert.deepEqual(cleared.event.penalties!.p1, []);
+      await assert.rejects(repo.mutateEvent(id, penalty(removed.event)), conflict);
     });
 
     await t.test('an adjustment protects both rooms without locking out other matches', async () => {
@@ -773,6 +809,40 @@ for (const kind of ['local', 'normalized'] as const) {
   });
 }
 
+test('legacy local totals become stable undated entries and zero is empty', async t => {
+  const event = fixture();
+  const projection = project({ ...event, penalties: { p1: [{ round: null, amount: 2.5 }] } });
+  const repo = await localFile(t, [{
+    event: { ...event, penalties: { p1: 2.5, p2: 0 } }, projection, requests: [],
+  }]);
+  const loaded = await repo.getEvent(event.id);
+  const old = loaded.event.penalties!.p1[0];
+  assert.equal(old.round, null);
+  assert.equal(old.amount, 2.5);
+  assert.deepEqual(publicSnapshot(loaded.event).penalties, { p1: [{ round: null, amount: 2.5 }] });
+  assert.deepEqual(loaded.event.penalties!.p2, []);
+  const added = await repo.mutateEvent(event.id, penalty(loaded.event, 1));
+  assert.equal(added.projection.standings.at(-1)!.penalty, 3.5);
+  assert.equal(added.event.penalties!.p1[0].id, old.id);
+  const removed = await repo.mutateEvent(event.id, revoke(added.event));
+  assert.match(removed.event.audit.at(-1)!.detail!, /未記圈次.*2.5/);
+  assert.equal(removed.projection.standings.at(-1)!.penalty, 1);
+});
+
+test('penalties require a scheduled integer round and a positive amount with at most two decimals', () => {
+  const event = fixture();
+  const old = { action: 'penalty', participantId: 'p1', amount: 1, reason: '遲到', revision: 1, requestId: randomUUID() };
+  assert.equal(mutationSchema.safeParse(old).success, false);
+  for (const round of [null, 0, 1.5, '1'])
+    assert.equal(mutationSchema.safeParse({ ...old, round }).success, false);
+  for (const amount of [0, -1, 0.001, 1.001, 10000.01])
+    assert.equal(mutationSchema.safeParse({ ...old, round: 1, amount }).success, false);
+  for (const amount of [0.01, 0.29, 10000])
+    assert.equal(mutationSchema.safeParse({ ...old, round: 1, amount }).success, true);
+  const invalid = mutationSchema.parse({ ...old, round: 2 });
+  assert.throws(() => applyMutation(storedWithProjection(event, []), invalid), /圈次/);
+});
+
 for (const format of ['master', 'no receipts', 'partial receipts'] as const) {
   test('legacy local file with ' + format + ' protects existing and cleared penalties and missing table history', async t => {
     const event = teams();
@@ -797,13 +867,14 @@ for (const format of ['master', 'no receipts', 'partial receipts'] as const) {
     await assert.rejects(repo.mutateEvent(id, adjustment(a, first.event.revision)), conflict);
     // Persist the baseline once. The first unrelated write cannot erase it or
     // make previously current commands for other participants/tables stale.
-    await repo.mutateEvent(id, command(revision, { action: 'penalty', participantId: participants[1].id, amount: 2 }));
+    await repo.mutateEvent(id, command(revision, { action: 'penalty', round: 1, participantId: participants[1].id, amount: 2 }));
     await assert.rejects(repo.mutateEvent(id, stale), conflict);
     await assert.rejects(repo.mutateEvent(id, adjustment(a, first.event.revision)), conflict);
     await repo.mutateEvent(id, adjustment(a, revision));
     await repo.mutateEvent(id, adjustment(b, revision));
     const fresh = await repo.mutateEvent(id, penalty(latest.event, 3));
-    assert.deepEqual(fresh.event.penalties, { t1: 3, t2: 2 });
+    assert.deepEqual(fresh.event.penalties!.t1.map(p => p.amount), [2, 4, 3]);
+    assert.deepEqual(fresh.event.penalties!.t2.map(p => p.amount), [2]);
     assert.equal(Object.keys(fresh.event.results).length, 4);
   });
 }
@@ -874,7 +945,7 @@ test('local files without penalty history also protect removed values and reused
   const event = teams();
   event.assignments = [];
   const penalized = applyMutation(storedWithProjection(event, []), penalty(event, 2));
-  const cleared = applyMutation(penalized, penalty(penalized.event, 0));
+  const cleared = applyMutation(penalized, revoke(penalized.event));
   // Older files can omit zero penalties and their write history.
   cleared.event.penalties = {};
   const repo = await localFile(t, [{ ...cleared, writeVersions: { stage: cleared.event.revision, tables: {} } }]);

@@ -562,11 +562,15 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   );
   assert.equal(rows.querySelector('.tournament-name')?.getAttribute('title'), longName);
   assert.equal(rows.querySelector('.tournament-name + small')?.textContent, 'T1');
-  e.penalties = { t1: 12.5, t2: 0.25, t3: 2 };
+  e.penalties = {
+    t1: [{ id: 'fine1', round: 1, amount: 12.5, reason: '測試判罰' }],
+    t2: [{ id: 'fine2', round: 1, amount: 0.25, reason: '測試判罰' }],
+    t3: [{ id: 'fine3', round: 1, amount: 2, reason: '測試判罰' }],
+  };
   const hidden = audienceEvent(e);
   assert.equal(hidden.penalties?.t1, undefined);
   assert.equal(hidden.projection.standings.find(s => s.id === 't1')?.penalty, undefined);
-  assert.equal(e.penalties.t1, 12.5);
+  assert.equal(e.penalties.t1[0].amount, 12.5);
   assert.doesNotMatch(standings(e).textContent!, /判罰/);
   assert.equal(rows.querySelector('.big-score .score-value')!.getAttribute('aria-label'), '—');
   e.boards.forEach((b) => {
@@ -579,13 +583,13 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   const card = rounds(e, 1).querySelector('.match-card')!;
   assert.equal(card.querySelector('.match-meta')?.textContent, '第 1 桌 已收齊');
   assert.equal(card.querySelector('.match-team-link strong')?.textContent, longName);
-  assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / 10.00 VP / #1');
+  assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / -2.50 VP / #20');
   assert.deepEqual([...card.querySelectorAll('.match-team b')].map(b => b.textContent), ['10.00', '10.00']);
   assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP 0 : 0.*本場成績/);
   assert.equal(rounds(e, 2).querySelector('.match-meta span')?.textContent, '已比對 0 / 2 副');
   const view = audienceEvent(e);
   const row = view.projection.standings.find((s) => s.id === 't1')!;
-  assert.equal(view.penalties?.t1, 12.5);
+  assert.deepEqual(view.penalties?.t1, [{ round: 1, amount: 12.5 }]);
   assert.equal(row.penalty, 12.5);
   assert.equal(row.score, -2.5);
   const published = standings(e);
@@ -605,11 +609,39 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   e.boards.forEach(b => { b.publishedVp = false; });
   assert.equal(audienceEvent(e).penalties?.t1, undefined);
   e.boards.forEach(b => { b.publishedVp = true; });
-  e.penalties.t1 = 0;
+  e.penalties.t1 = [];
   const zero = standings(e).querySelector('#standing-t1')!;
   assert.equal(zero.closest('tr')!.querySelector('.tournament-name + small')?.textContent, 'T1');
   assert.doesNotMatch(zero.textContent!, /判罰/);
   assert.equal(audienceEvent(e).projection.standings[0].score, 10);
+});
+
+test('round cards and team results deduct once, with undated entries only in the last scheduled round', () => {
+  const e = createEvent({
+    kind: 'teams', name: '逐圈判罰', venue: '', date: '2026-12-24',
+    rounds: 16, boardsPerRound: 1, names: ['甲', '乙', '丙', '丁'],
+  });
+  for (const a of e.assignments) {
+    const n = a.boards[0];
+    e.results[a.id + ':' + n] = { ...result(a.id, n), nsScore: 0, updatedAt: e.updatedAt };
+  }
+  e.boards.forEach(b => { b.publishedVp = true; });
+  e.penalties = { t1: [
+    { id: 'one', round: 7, amount: 0.25, reason: '遲到' },
+    { id: 'two', round: 15, amount: 3, reason: '程序違規' },
+    { id: 'old', round: null, amount: 1, reason: '舊扣分' },
+  ] };
+  const card = (round: number) => texts(rounds(e, round), '.match-team-link small').find(s => s.startsWith('T1 '));
+  const player = (playerRound: number) => dom(createElement(PlayersView, {
+    ...props(e), person: 't1', playerRound, playerSort: 'board', setPlayerSort: noop, setTravellerSide: noop,
+  })).querySelector('#player-preround-summary .mono')!.textContent;
+  assert.equal(card(14), 'T1 / 139.75 VP / #4');
+  assert.equal(card(15), 'T1 / 146.75 VP / #4');
+  assert.equal(player(15), '139.75 → 146.75 VP');
+  assert.equal(player(16), '146.75 → 155.75 VP');
+  const row = audienceEvent(e).projection.standings.find(row => row.id === 't1')!;
+  assert.equal(row.score, 155.75);
+  assert.equal(card(16), `T1 / ${row.score} VP / #${row.rank}`);
 });
 
 test('pairs keep directional headers and summaries below names with the shared live picker', () => {
@@ -635,12 +667,12 @@ test('pairs keep directional headers and summaries below names with the shared l
   assert.match(view.querySelector('.round-pair-summary')!.textContent!, /^P\d+ \/ 50\.00% \/ #1$/);
   assert.equal(standings(e).querySelector('.table-footer span')?.textContent, '手動更新');
   assert.equal(standings(e).querySelector('.penalty'), null);
-  e.penalties = { p1: 1.5 };
+  e.penalties = { p1: [{ id: 'fine1', round: 1, amount: 1.5, reason: '測試判罰' }] };
   const row = standings(e).querySelector('#standing-p1')!.closest('tr')!;
   assert.equal(row.querySelector('.penalty')!.textContent, '−1.50');
   assert.match(row.querySelector('#standing-p1')!.textContent!, /判罰 −1\.50 百分點/);
   assert.equal(row.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '48.50 %');
-  e.penalties.p1 = 0;
+  e.penalties.p1 = [];
   assert.equal(standings(e).querySelector('.penalty'), null);
 });
 

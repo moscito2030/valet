@@ -14,7 +14,7 @@ test('equal scores display by numeric participant ID, not name or roster order',
  assert.deepEqual(projection.standings.map(p=>p.id),ids);
  assert.ok(projection.standings.every(p=>p.rank===1));
  if(kind==='teams')assert.deepEqual(teamStandingsThroughRound({...e,projection},1).map(p=>p.id),ids);
- e.penalties={[ids[0]]:1};
+ e.penalties={[ids[0]]: [{ id: 'fine1', round: 1, amount: 1, reason: '測試判罰' }]};
  const penalized=project(e).standings;
  assert.equal(penalized.at(-1)?.id,ids[0]);
  assert.equal(penalized.at(-1)?.rank,12);
@@ -33,7 +33,7 @@ test('existing persisted name-sorted standings normalize on read without mutatin
  for(const kind of ['pairs','teams'] as const){
  for(const double of kind==='pairs'?[false,true]:[false]){
  const event=createEvent({name:'Existing',kind,names:Array.from({length:24},(_,i)=>String(24-i)),date:'2026-10-20',venue:'',...(double?{rankingMode:'double' as const}:{})});
- event.penalties={[event.participants[0].id]:1};
+ event.penalties={[event.participants[0].id]: [{ id: 'fine1', round: 1, amount: 1, reason: '測試判罰' }]};
  const expected=project(event);
  const projection={...expected,standings:[...expected.standings].sort((a,b)=>(a.group==='EW'?1:0)-(b.group==='EW'?1:0)||a.rank-b.rank||a.name.localeCompare(b.name,'zh-Hant'))};
  const stored={event,projection,requests:[]};const before=JSON.stringify(stored);

@@ -13,6 +13,7 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
 import { column, parseContract, parseDeals } from '../lib/import/xlsx/bridge';
+import { importReport } from '../lib/import/xlsx/report';
 import { buildImport } from '../lib/import/xlsx/import';
 import { readWorkbook } from '../lib/import/xlsx/workbook';
 import { contractScore, imps, project, vp } from '../lib/scoring';
@@ -67,7 +68,7 @@ function fixtureScore(text: string) {
 
 function fixture(
   fault?:
-    'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
+    'scoring' | 'deal' | 'cop' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
   boardsPerRound = 2,
 ) {
   const sheets: Record<string, Cells> = {
@@ -116,7 +117,7 @@ function fixture(
     robin[`${column(i + 2)}1`] = i + 1;
     robin[`A${3 + 2 * i}`] = i + 1;
   }
-  robin.U3 = -2;
+  robin.U3 = fault === 'cop' ? -0.001 : -2;
   for (const [round, pairs] of roundPairs.entries()) {
     for (const name of ['Swiss R', 'Swiss T']) {
       const base = 2 + 6 * round;
@@ -388,7 +389,9 @@ test('validates decks, renumbers original boards and checks IMP and VP', () => {
       [2, 6],
     ],
   );
-  assert.deepEqual(data.event.penalties, { t1: 2 });
+  assert.deepEqual(data.event.penalties, { t1: [{ id: 'cop-t1', round: null, amount: 2, reason: '匯入 COP' }] });
+  assert.deepEqual(importReport(data, false).penalties, [{ team: 1, vp: 2 }]);
+  assert.throws(() => buildImport(fixture('cop'), {}, identity), /COP.*兩位小數/);
   assert.equal(data.event.organizerId, 'organizer');
   assert.ok(data.event.boards.every((board) => !board.published));
   assert.equal(data.event.stageArchived, false);

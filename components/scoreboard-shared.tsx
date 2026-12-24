@@ -4,7 +4,7 @@ import { seatNames } from '@/lib/board-labels';
 import { stageVenue } from '@/lib/competitions';
 import { formatScore, pairScoreFormat } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
-import type { Audit, Board, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
+import type { Audit, Board, BridgeEvent, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
 export { seatNames, vulNames } from '@/lib/board-labels';
 export type EventSummary = {
   id: string;
@@ -38,7 +38,12 @@ export function latestSnapshot<T extends Pick<PublicEvent, 'id' | 'revision' | '
   if (stage.revision === other.revision) return other;
   return { ...stage, competition, venue: stageVenue(competition.venue, stage.venueOverride) };
 }
-export type AdminEvent = Omit<PublicEvent, "boards"> & { boards: (Omit<import("@/lib/model").Board, "deal"> & { deal?: import("@/lib/model").Board["deal"] })[]; stageRevision?: number; audit?: Audit[]; canDirect?: boolean; publicTiming?: import("@/lib/model").BridgeEvent["publicTiming"]; club?: import("@/lib/model").BridgeEvent["club"] };
+export type AdminEvent = Omit<PublicEvent, 'boards' | 'penalties'> & Pick<BridgeEvent, 'penalties' | 'publicTiming' | 'club'> & {
+  boards: (Omit<Board, 'deal'> & { deal?: Board['deal'] })[];
+  stageRevision?: number;
+  audit?: Audit[];
+  canDirect?: boolean;
+};
 export const methodNames = { mp: 'MP', crossimp: 'CrossIMP', butler: 'ButlerIMP' };
 export function pairValue(value: number | null | undefined, top: number, method = 'mp') {
   const { value: score, ...options } = pairScoreFormat(value, top, method);

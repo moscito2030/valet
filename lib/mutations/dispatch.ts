@@ -30,6 +30,7 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'results':
     case 'results-import':
     case 'penalty':
+    case 'revoke-penalty':
     case 'split-contract':
     case 'clear-result':
     case 'adjusted-score':

@@ -28,6 +28,10 @@ export function isAdjustedScoreWrite(command: Mutation) {
     (command.action === 'settings' && command.adjustedSession !== undefined);
 }
 
+export function isPenaltyWrite(command: InteractiveMutation) {
+  return command.action === 'penalty' || command.action === 'revoke-penalty';
+}
+
 export type ResultWrites = Record<string, number>;
 
 // Only these writes can be applied to a newer snapshot. In particular an explicit
@@ -50,6 +54,7 @@ export function independentWrite(event: BridgeEvent, command: InteractiveMutatio
     case 'adjusted-score':
     case 'split-contract':
     case 'penalty':
+    case 'revoke-penalty':
       return true;
     default:
       return false;
@@ -160,7 +165,7 @@ export function applyVersionedMutation(
   if (command.revision > stored.event.revision ||
       (clubControl && versions.stage > command.revision) ||
       tables.some(id => versions.tables[id] > command.revision) ||
-      (command.action === 'penalty' && versions.penalties[command.participantId] > command.revision))
+      (isPenaltyWrite(command) && versions.penalties[command.participantId] > command.revision))
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests, command.revision);
 }

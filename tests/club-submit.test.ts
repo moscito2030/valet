@@ -57,7 +57,7 @@ test('a stale section revision is retryable and a settled-table rejection is not
   });
   const stored = { event, projection: project(event), requests: [] };
   const command = mutationSchema.parse({
-    action: 'penalty',
+    action: 'penalty', round: 1,
     participantId: event.participants[0].id,
     amount: 1,
     revision: event.revision + 5,

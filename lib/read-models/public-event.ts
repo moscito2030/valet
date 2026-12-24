@@ -175,7 +175,6 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,
     trim: event.trim,
-    penalties: event.penalties,
     demo: event.demo,
     participants: event.participants.map((p) => ({
       id: p.id,
@@ -202,23 +201,25 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     revision: event.revision,
     updatedAt: event.updatedAt,
   };
-  if (event.kind === 'teams') {
-    const snapshot = timedTeamSnapshot(event, original);
-    // The two public representations of a deduction follow the same VP visibility.
-    const penalties = event.penalties && Object.fromEntries(
-      snapshot.projection.standings
-        .filter(row => row.score !== null && row.penalty)
-        .map(row => [row.id, row.penalty!]),
-    );
-    return { ...data, ...snapshot, penalties };
-  }
+  const snapshot = event.kind === 'teams'
+    ? timedTeamSnapshot(event, original)
+    : pairSnapshot(event, projection);
+  // Only expose deductions for rows whose cumulative score is public.
+  const { penalties: entries } = event;
+  const penalties = entries && Object.fromEntries(
+    snapshot.projection.standings
+      .filter(row => row.score !== null && row.penalty)
+      .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
+  );
+  return { ...data, ...snapshot, penalties };
+}
+
+function pairSnapshot(event: BridgeEvent, projection?: Projection) {
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
-  const safe = { ...data, results };
-  const boards = presentBoards(event);
   return {
-    ...safe,
-    boards,
+    results,
+    boards: presentBoards(event),
     projection: Object.keys(results).length === Object.keys(event.results).length && projection && !event.knockout
       ? projection : project(publicScoring),
   };

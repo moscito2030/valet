@@ -491,7 +491,7 @@ for (const navigation of [
       await click('完成覆核並結束賽段');
       assert.deepEqual(writes, []);
       current = applyMutation(cached, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', round: 1, participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       await click('確認定案');
       assert.deepEqual(writes, [7]);
@@ -551,7 +551,7 @@ for (const source of [
     const partial = source === 'partial status' || source === 'progress without standings';
     const deduct = (participantId: string) => {
       current = applyMutation(current, mutationSchema.parse({
-        action: 'penalty', participantId, amount: 1, revision: current.event.revision,
+        action: 'penalty', round: 1, participantId, amount: 1, revision: current.event.revision,
         requestId: randomUUID(), reason: '覆核前判罰',
       }));
     };
@@ -698,7 +698,7 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       assert.equal(reads, 3);
       assert.equal(button('操作紀錄'), undefined);
       const archived = applyMutation(stored, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', round: 1, participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       archived.event.revision = 9;
       if (denial === 'staff') archived.event.stageArchived = true;
@@ -1409,7 +1409,7 @@ test('standings search finds captains and players without showing the empty stat
   assert.match(render('不存在'), /沒有符合的參賽者/);
 });
 
-test('round cards remain identical when only final-ranking penalties change', () => {
+test('round cards hide penalties while VP is hidden', () => {
   const raw = fixture();
   const render = () =>
     renderToStaticMarkup(
@@ -1425,7 +1425,7 @@ test('round cards remain identical when only final-ranking penalties change', ()
       }),
     );
   const before = render();
-  raw.penalties = { t1: 5, t2: 2 };
+  raw.penalties = { t1: [{ id: 'fine1', round: 1, amount: 5, reason: '測試判罰' }], t2: [{ id: 'fine2', round: 1, amount: 2, reason: '測試判罰' }] };
   assert.equal(render(), before);
 });
 
@@ -1778,7 +1778,7 @@ test('publication panel keeps director-only identity and archive controls out of
     renderToStaticMarkup(
       createElement(PublicationPanel, {
         section,
-        event: { ...event, canDirect, ...overrides },
+        event: { ...event, penalties: raw.penalties, canDirect, ...overrides },
         busy: false,
         save: async () => true,
       }),
@@ -1866,7 +1866,7 @@ test('finish-review button submits a valid audited command without a score corre
   const state: StoredEvent = { event: raw, projection: project(raw), requests: [] };
   let updated = state;
   const panel = createElement(RoundControlPanel, {
-    event: { ...audienceEvent(raw, state.projection), canDirect: true },
+    event: { ...raw, projection: state.projection, canDirect: true },
     busy: false,
     save: async (payload) => {
       const command = mutationSchema.parse({

@@ -69,7 +69,7 @@ async function main() {
     );
     await patch({ action: 'results', results });
     await login(process.env.ADMIN_PASSWORD ?? 'local-bridge-admin-2026');
-    await patch({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await patch({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await patch(
       { action: 'ruling', assignmentId: assignments[0].id, board: 1, cancelled: true },
       200,
@@ -84,9 +84,9 @@ async function main() {
     assert.equal((await call(`/api/admin/events/${id}`)).body.projection.received, 6);
     assert.equal(doc.projection.pairScores[`${assignments[0].id}:1`].cancelled, true);
     await patch({ action: 'results', results: [results[0]] }, 403);
-    await patch({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await patch({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     doc = (await call(`/api/events/${id}`)).body;
-    assert.equal(doc.projection.standings.find((s: { id: string }) => s.id === 'p1').penalty, 2);
+    assert.equal(doc.projection.standings.find((s: { id: string }) => s.id === 'p1').penalty, 4);
     await patch({
       action: 'ruling',
       assignmentId: assignments[0].id,

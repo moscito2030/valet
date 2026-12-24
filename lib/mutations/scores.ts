@@ -1,7 +1,9 @@
 import { clubConfirmationKey } from '../club-confirmation';
 import { DomainError } from '../domain-error';
+import { participantNumber } from '../participant-number';
+import { penaltyRound, penaltyUnit } from '../penalties';
 import { parseResultsCsv } from '../imports';
-import { Mutation, Result, ResultInput, resultKey } from '../model';
+import { Mutation, type Penalty, Result, ResultInput, resultKey } from '../model';
 import { clubAssignmentFinalized } from '../club-confirmation';
 import { isImpKnockout } from '../knockout-status';
 import type { MutationContext } from './context';
@@ -13,7 +15,7 @@ export function applyScoresCommand(
     Mutation,
     {
       action:
-        'adjusted-score' | 'clear-result' | 'results' | 'results-import' | 'penalty' | 'split-contract' | 'ruling';
+        'adjusted-score' | 'clear-result' | 'results' | 'results-import' | 'penalty' | 'revoke-penalty' | 'split-contract' | 'ruling';
     }
   >,
 ) {
@@ -95,14 +97,24 @@ export function applyScoresCommand(
       changes.push({ key, before: e.results[key] ?? null, after });
       e.results[key] = after;
     }
-  } else if (command.action === 'penalty') {
-    if (isImpKnockout(e) && command.amount !== 0) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
-    if (!e.participants.some((p) => p.id === command.participantId))
-      throw new DomainError('找不到參賽者');
+  } else if (command.action === 'penalty' || command.action === 'revoke-penalty') {
+    const participant = e.participants.find(p => p.id === command.participantId);
+    if (!participant) throw new DomainError('找不到參賽者');
     e.penalties ??= {};
-    detail = `${command.participantId} 扣分： ${e.penalties[command.participantId] ?? 0} → ${command.amount}`;
-    e.penalties[command.participantId] = command.amount;
+    const entries = e.penalties[participant.id] ??= [];
+    let entry: Penalty;
+    if (command.action === 'penalty') {
+      if (isImpKnockout(e)) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');
+      if (!Number.isInteger(command.round) || command.round < 1 || command.round > e.rounds)
+        throw new DomainError('判罰圈次不在賽程內');
+      entry = { id: command.requestId, round: command.round, amount: command.amount, reason: command.reason };
+      entries.push(entry);
+    } else {
+      const index = entries.findIndex(item => item.id === command.penaltyId);
+      if (index === -1) throw new DomainError('找不到這筆判罰');
+      [entry] = entries.splice(index, 1);
+    }
+    detail = `${participantNumber(participant.id, e.kind)} ${participant.name} · ${penaltyRound(entry.round)} · ${entry.amount} ${penaltyUnit(e)}`;
   } else if (command.action === 'split-contract') {
     if (e.kind !== 'teams') throw new DomainError('不平衡合約僅限隊制賽');
     if (e.status === 'finished') throw new DomainError('請先重新開放賽事');

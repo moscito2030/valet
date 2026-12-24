@@ -24,7 +24,7 @@ export function applyMutation(
   // Final scores are immutable, including alternate import/reset/schedule paths.
   if (stored.event.status === 'finished' && (
     ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
-      'split-contract', 'penalty', 'movement', 'movement-plan', 'participants-setup',
+      'split-contract', 'penalty', 'revoke-penalty', 'movement', 'movement-plan', 'participants-setup',
       'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
       'knockout-replace', 'knockout-carryover', 'knockout-decide', 'knockout-reopen',
       'knockout-adjust', 'knockout-overtime', 'knockout-forfeit',
@@ -159,6 +159,7 @@ export function applyMutation(
       'adjusted-score': command.action === 'adjusted-score' && command.award ? '裁定調整分' : '撤銷調整分',
       'split-contract': '不平衡合約',
       penalty: '判罰扣分',
+      'revoke-penalty': '撤銷判罰',
     }[command.action],
     reason: command.reason,
     revision: e.revision,

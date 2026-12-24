@@ -62,10 +62,10 @@ test('pending pure IMP stage has no VP table or penalty path and can clear legac
     venue: '',
   });
   e = apply(e, { action: 'participants-setup', names: ['A', 'B'] });
-  assert.throws(() => apply(e, { action: 'penalty', participantId: 't1', amount: 1 }), /對局 IMP/);
-  e.penalties = { t1: 1 };
-  e = apply(e, { action: 'penalty', participantId: 't1', amount: 0 });
-  assert.equal(e.penalties!.t1, 0);
+  assert.throws(() => apply(e, { action: 'penalty', round: 1, participantId: 't1', amount: 1 }), /對局 IMP/);
+  e.penalties = { t1: [{ id: 'old', round: null, amount: 1, reason: '原扣分' }] };
+  e = apply(e, { action: 'revoke-penalty', participantId: 't1', penaltyId: 'old' });
+  assert.deepEqual(e.penalties!.t1, []);
   const event = audienceEvent(e),
     noop = () => {};
   const html =
@@ -82,7 +82,7 @@ test('pending pure IMP stage has no VP table or penalty path and can clear legac
       }),
     ) +
     renderToStaticMarkup(
-      createElement(PenaltyPanel, { event, busy: false, save: async () => true }),
+      createElement(PenaltyPanel, { event: { ...event, penalties: e.penalties }, busy: false, save: async () => true }),
     );
   assert.doesNotMatch(html.replace(/<[^>]*>/g, ''), /\bVP\b/);
   assert.match(html, /待設定淘汰賽對戰表/);

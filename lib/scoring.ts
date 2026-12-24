@@ -1,9 +1,11 @@
 import { adjustedImps, adjustedMatchpoints, matchAward, neubergMatchpoints } from './adjusted-score';
+import { penaltyTotal } from './penalties';
 import { isImpKnockout } from './knockout-status';
 import { bamBoardPoints, type TeamScoring } from './team-method';
 import {
   BridgeEvent,
   Projection,
+  PublicEvent,
   MatchScore,
   Result,
   ResultInput,
@@ -71,7 +73,7 @@ export function displayedTeamScore(
 }
 
 export function teamStandingsThroughRound(
-  event: Pick<BridgeEvent, 'participants' | 'penalties'> & { projection: Projection },
+  event: Pick<PublicEvent, 'participants' | 'penalties' | 'rounds'> & { projection: Projection },
   round: number,
 ) {
   const rows = event.participants.map((p) => ({ ...p, score: 0, rank: 0 }));
@@ -83,11 +85,14 @@ export function teamStandingsThroughRound(
     rows.find((p) => p.id === match.a)!.score += match.vpA;
     rows.find((p) => p.id === match.b)!.score += match.vpB;
   }
-  rows.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id, 'en', { numeric: true }));
-  rows.forEach((row, i) => {
-    row.rank = i > 0 && Math.abs(row.score - rows[i - 1].score) < 1e-8 ? rows[i - 1].rank : i + 1;
-  });
-  return rows;
+  // A hidden total must not outrank a visible negative score.
+  const hidden = new Set(event.projection.standings.filter(row => row.score === null).map(row => row.id));
+  return rankStandings(rows.map(row => {
+    const entries = event.penalties?.[row.id]?.filter(entry =>
+      entry.round === null ? round === event.rounds : entry.round <= round,
+    );
+    return { ...row, score: hidden.has(row.id) ? null : row.score - penaltyTotal(entries) };
+  }));
 }
 export function impPairScore(
   score: number,
@@ -204,13 +209,12 @@ type ProjectionInput = Pick<
   | 'neuberg'
   | 'adjustedSession'
   | 'trim'
-  | 'penalties'
   | 'provisionalVp'
   | 'publicTiming'
   | 'byeVp'
   | 'swiss'
   | 'knockout'
-> & { boards: { number: number }[] };
+> & Pick<PublicEvent, 'penalties'> & { boards: { number: number }[] };
 
 export function pairStandingsBeforeRound(event: ProjectionInput, round: number): Standing[] {
   const assignments = event.assignments.filter((a) => a.round < round);
@@ -493,7 +497,7 @@ export function project(e: ProjectionInput): Projection {
     return projection;
   }
   for (const row of standing) {
-    row.penalty = e.penalties?.[row.id] ?? 0;
+    row.penalty = penaltyTotal(e.penalties?.[row.id]);
     if (row.score !== null) row.score -= row.penalty;
   }
   // Fixed-direction events rank each group independently; legacy events stay combined.

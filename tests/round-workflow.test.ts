@@ -1204,7 +1204,7 @@ test('director interface shows one next step, hides device setup, and has no pha
   const render = () =>
     renderToStaticMarkup(
       createElement(RoundControlPanel, {
-        event: { ...audienceEvent(s.state.event), club: s.state.event.club, canDirect: true },
+        event: { ...s.state.event, projection: s.state.projection, canDirect: true },
         busy: false,
         save: async () => true,
       }),
@@ -1216,7 +1216,7 @@ test('director interface shows one next step, hides device setup, and has no pha
   s.complete(1);
   assert.match(render(), /圈間休息/);
   assert.match(render(), /開始第 2 圈/);
-  const event = { ...audienceEvent(s.state.event), club: s.state.event.club, canDirect: true };
+  const event = { ...s.state.event, projection: s.state.projection, canDirect: true };
   const tools = renderToStaticMarkup(createElement(ClubAdmin, { event, reload: async () => event }));
   assert.match(tools, /收分詳細設定/);
   assert.doesNotMatch(tools, /<select|<details|手機可連線的網站網址/);
@@ -1227,7 +1227,7 @@ test('collection console keeps four controls and locks mutations after settlemen
   const render = () =>
     renderToStaticMarkup(
       createElement(RoundControlPanel, {
-        event: { ...audienceEvent(s.state.event), club: s.state.event.club, canDirect: true },
+        event: { ...s.state.event, projection: s.state.projection, canDirect: true },
         busy: false,
         save: async () => true,
         collection: { pending: 2, total: 2, toggle() {}, finish() {} },
@@ -1322,7 +1322,7 @@ for (const action of ['complete-table', 'ruling'] as const) {
           assert.equal(container.querySelector('.round-picker [aria-current]')?.textContent, '3');
         }
         const beforePoll = reads;
-        s.apply({ action: 'penalty', participantId: 'p1', amount: 5 });
+        s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 5 });
         await poll();
         const latest = structuredClone(s.state);
         await click(action === 'complete-table' ? '取消本桌未登分牌局並確認成績' : '取消此副');
@@ -1379,7 +1379,7 @@ test('a late full reload also invalidates a round-time preview made while switch
   const gate = Promise.withResolvers<void>();
   let reads = 0;
   await withReviewAdmin(t, s, true, async ({ container, click, button, writes }) => {
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await click('賽程與牌局管理');
     const type = container.querySelector('input[accept=".csv"]')!.closest('section')!.querySelector('select')!;
     await act(async () => {
@@ -1415,7 +1415,7 @@ test('refreshing the stage invalidates the PBN preview, overwrite and nonstandar
     assert.equal(confirmations().length, 2);
     for (const checkbox of confirmations()) await act(async () => checkbox.click());
     assert.equal(button('確認匯入')?.disabled, false);
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await poll();
     assert.equal(text().value, pbn);
     assert.deepEqual(confirmations(), []);
@@ -1432,7 +1432,7 @@ test('a background update cancels a standalone publication even when the board g
   s.complete(3);
   await withReviewAdmin(t, s, true, async ({ dialog, click, poll, writes }) => {
     assert.match(dialog()!.textContent!, /公開全部成績與牌型/);
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await poll();
     assert.equal(dialog(), null);
     assert.equal(writes.length, 0);
@@ -1453,14 +1453,14 @@ test('a refreshed last round requires a new acknowledgement and cancels a pendin
     const confirm = () => button('確認結算並進入覆核')!;
     await act(async () => checkbox().click());
     assert.equal(confirm().disabled, false);
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await poll();
     assert.equal(checkbox().checked, false);
     assert.equal(confirm().disabled, true);
     await act(async () => checkbox().click());
     await click('確認結算並進入覆核');
     assert.ok(button('公開並進入覆核'));
-    s.apply({ action: 'penalty', participantId: 'p2', amount: 1 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p2', amount: 1 });
     await poll();
     assert.equal(button('公開並進入覆核'), undefined);
     assert.equal(checkbox().checked, false);
@@ -1495,7 +1495,8 @@ test('a delayed tab refresh closes next-round publication before the stage can a
   const gate = Promise.withResolvers<void>();
   let reads = 0;
   await withReviewAdmin(t, s, true, async ({ click, dialog, writes }) => {
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 1 });
+    s.apply({ action: 'penalty', round: 2, participantId: 'p1', amount: 2 });
     await click('圈次與裝置收分');
     await click('開始第 2 圈');
     assert.match(dialog()!.textContent!, /公開並進入下一圈/);
@@ -1517,7 +1518,7 @@ test('forced settlement keeps the version from opening the checklist through a f
   await withReviewAdmin(t, s, true, async ({ click, poll, container, dialog, writes }) => {
     await click('圈次與裝置收分');
     await click('提前結束本圈');
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     const latest = structuredClone(s.state);
     await poll();
     assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
@@ -1626,7 +1627,7 @@ test('replacing the deal under the same board number cancels a pending adjustmen
   });
 });
 
-test('background reload discards an unfinished replacement of an updated penalty', async t => {
+test('background reload discards an unfinished draft after another penalty', async t => {
   const s = setup();
   await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
     await click('判罰調整');
@@ -1635,10 +1636,10 @@ test('background reload discards an unfinished replacement of an updated penalty
     const reason = () => form().querySelector<HTMLInputElement>('input[name=reason]')!;
     amount().value = '1';
     reason().value = '先前扣分';
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 4 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 4 });
     await poll();
-    assert.match(form().textContent!, /目前扣分 4/);
-    assert.equal(amount().value, '0');
+    assert.match(container.querySelector('.penalty-list')!.textContent!, /−4.00/);
+    assert.equal(amount().value, '');
     assert.equal(reason().value, '');
     assert.deepEqual(writes, []);
   });
@@ -1652,7 +1653,8 @@ test('a tab refresh shows the new leader before finishing and a background reloa
   let reads = 0;
   await withReviewAdmin(t, s, true, async ({ click, dialog, poll, writes, button }) => {
     t.mock.method(window, 'confirm', () => true);
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 1 });
+    s.apply({ action: 'penalty', round: 2, participantId: 'p1', amount: 2 });
     await click('圈次與裝置收分');
     const count = reads;
     await click('完成覆核並結束賽段');
@@ -1661,7 +1663,9 @@ test('a tab refresh shows the new leader before finishing and a background reloa
     const leader = () => dialog()?.querySelector('tbody tr')?.textContent;
     assert.match(leader()!, /丙丁/);
     assert.equal(dialog()!.querySelectorAll('tbody tr').length, 4);
-    s.apply({ action: 'penalty', participantId: 'p2', amount: 4 });
+    const penalized = [...dialog()!.querySelectorAll('tbody tr')].find(row => row.textContent?.includes('甲乙'))!;
+    assert.equal(penalized.querySelectorAll('td')[1].textContent, '3.00');
+    s.apply({ action: 'penalty', round: 1, participantId: 'p2', amount: 4 });
     await poll();
     assert.equal(button('確認定案'), undefined);
     assert.equal(writes.length, 0);
@@ -1688,7 +1692,7 @@ test('finish cannot adopt a newer compact poll, reloads the changed ranking and 
     t.mock.method(container.ownerDocument.defaultView!, 'confirm', () => true);
     await click('圈次與裝置收分');
     await click('完成覆核並結束賽段');
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 3 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 3 });
     await poll();
     const latest = structuredClone(s.state);
     await click('確認定案');
@@ -1711,7 +1715,7 @@ test('settlement recovery cannot adopt a penalty preceding the last tablet confi
   const displayed = s.state.event.revision;
   await withReviewAdmin(t, s, true, async ({ container, click, poll, writes }) => {
     await click('圈次與裝置收分');
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     s.complete(1);
     // Simulate the last tablet confirmation landing without automatic settlement.
     s.state.event.club!.finalized = [];
@@ -1738,7 +1742,7 @@ test('settlement recovery cannot adopt a later penalty from a compact poll', asy
     s.state.event.club!.finalized = [];
     s.state.event.roundPhase = 'playing';
     await poll();
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 2 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 2 });
     await poll();
     const latest = structuredClone(s.state);
     await click('補結算');
@@ -1757,7 +1761,7 @@ test('forced settlement does not authorize cancellation from a partial poll and 
     await click('圈次與裝置收分');
     await click('提前結束本圈');
     assert.match(dialog()!.textContent!, /1, 2/);
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 4 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 4 });
     await poll();
     const latest = structuredClone(s.state);
     await click('結算並開始第 2 圈');
@@ -1774,7 +1778,7 @@ test('a failed conflict reload reports the failure and allows manual retry', asy
   let fail = false;
   await withReviewAdmin(t, s, true, async ({ container, click, writes, standingsReloads }) => {
     await click('圈次與裝置收分');
-    s.apply({ action: 'penalty', participantId: 'p1', amount: 5 });
+    s.apply({ action: 'penalty', round: 1, participantId: 'p1', amount: 5 });
     fail = true;
     await click('暫停收分');
     const alert = container.querySelector('[role=alert]')!;
