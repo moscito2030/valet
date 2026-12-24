@@ -19,7 +19,7 @@ export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: numb
     SELECT 1 / (SELECT count(*)::int FROM saved)`;
 }
 
-const fullVersion = 'v2';
+const fullVersion = 'v3';
 
 export function adminTag(version: unknown, competition: unknown) {
   return `"${fullVersion}.${version}.${competition ?? version}"`;

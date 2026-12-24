@@ -12,9 +12,10 @@ import {
 } from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
 import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './MatchCard';
-import { MatchVpScale } from '../match-vp-scale';
+import { MatchVpScale, matchVp } from '../match-vp-scale';
+import { ScoreValue } from '../score-value';
 import { InterleavedRound } from '../interleaved-round';
-import { number, signed, Tab } from '../scoreboard-shared';
+import { number, Tab } from '../scoreboard-shared';
 import { RoundPicker } from '../round-picker';
 
 type Props = {
@@ -101,6 +102,10 @@ export function RoundsView({
               setPlayerRound(round);
               setTab('players');
             };
+            // The round in play starts level at 10 : 10, unless the director is still holding its scores.
+            const started = round === live && !!m.vpLive && event.status === 'live';
+            const vps = provisionalWithoutScores(m) ? [null, null] : matchVp(event, m);
+            const level = started && !m.completed && event.teamMethod !== 'bam';
             return (
               <MatchCard
                 key={m.id}
@@ -112,7 +117,7 @@ export function RoundsView({
                 progress={comparedBoards(m.completed, m.total)}
                 bottom={
                   <>
-                    <MatchVpScale event={event} match={m} />
+                    <MatchVpScale event={event} match={m} started={started} />
                     <MatchResultsLink onClick={() => openTeam(m.a)} />
                   </>
                 }
@@ -126,15 +131,20 @@ export function RoundsView({
                       name={name(id)}
                       onSelect={() => openTeam(id)}
                       score={
-                        provisionalWithoutScores(m)
-                          ? '—'
-                          : event.teamMethod === 'bam'
-                            ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
-                            : m.split
-                              ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
-                              : index === 0
-                                ? m.impsA
-                                : m.impsB
+                        provisionalWithoutScores(m) ? (
+                          '—'
+                        ) : event.teamMethod === 'bam' ? (
+                          `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
+                        ) : (
+                          <span className="match-vp">
+                            <ScoreValue value={level ? 10 : vps[index]} />
+                            {m.split && (
+                              <sup title="含不平衡裁定" aria-label="含不平衡裁定">
+                                *
+                              </sup>
+                            )}
+                          </span>
+                        )
                       }
                     >
                       {participantNumber(id, event.kind)}

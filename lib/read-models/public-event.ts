@@ -95,10 +95,16 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
     provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
       [id, hiddenMatches.has(id) ? { vp: null } : item]));
   }
+  const projection = publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp }));
+  if (!event.knockout && publication.timing.vp !== 'round') {
+    const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
+    const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));
+    projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
+  }
   return {
     results: filterResults(visibleBoards('contract')),
     boards: publicBoards(event, publication),
-    projection: publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp })),
+    projection,
   };
 }
 

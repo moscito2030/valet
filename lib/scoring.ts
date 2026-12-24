@@ -252,6 +252,7 @@ export function teamMatchScores(e: ProjectionInput) {
     };
     const pending = e.provisionalVp?.[match.id];
     let cancelled = 0;
+    const ruling: NonNullable<MatchScore['ruling']> = { imps: [0, 0], awards: [0, 0] };
     for (const board of open.boards) {
       const x = e.results[resultKey(open.id, board)],
         y = e.results[resultKey(closed.id, board)];
@@ -272,11 +273,16 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       match.marginA += imp;
       match.marginB += otherImp;
-      match.split ||= !!(x.split || y.split) || imp !== -otherImp;
+      const uneven = !!(x.split || y.split) || imp !== -otherImp;
+      match.split ||= uneven;
+      const side = uneven ? ruling.awards : ruling.imps;
+      side[0] += uneven ? imp : Math.max(0, imp);
+      side[1] += uneven ? otherImp : Math.max(0, otherImp);
       match.impsA += Math.max(0, imp);
       match.impsB += Math.max(0, otherImp);
       match.completed++;
     }
+    if (match.split) match.ruling = ruling;
     const provisionalVp = pending?.vp;
     const partial = match.completed < match.total;
     const perBoard = e.publicTiming?.vp === 'board' && match.hasComparedScore;

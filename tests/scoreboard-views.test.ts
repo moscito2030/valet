@@ -12,7 +12,7 @@ import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import Scoreboard from '../components/scoreboard';
 import { BoardsView } from '../components/scoreboard/BoardsView';
 import { InterleavedRound } from '../components/interleaved-round';
-import { MatchVpScale } from '../components/match-vp-scale';
+import { MatchVpScale, matchVp } from '../components/match-vp-scale';
 import { PlayersView } from '../components/scoreboard/PlayersView';
 import { RoundsView } from '../components/scoreboard/RoundsView';
 import { StandingsView } from '../components/scoreboard/StandingsView';
@@ -27,7 +27,7 @@ import { mutationSchema, resultKey, type Mutation, type StoredEvent } from '../l
 import { publicTag, publicVersion } from '../lib/public-version';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { eventProgress } from '../lib/round-progress';
-import { project } from '../lib/scoring';
+import { project, vp } from '../lib/scoring';
 import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { interleavedAssignments } from '../lib/team-movement';
@@ -1892,7 +1892,7 @@ test('finish-review button submits a valid audited command without a score corre
   assert.deepEqual(updated.event.results, raw.results);
   assert.equal(updated.event.audit.at(-1)?.reason, '完成覆核並結束賽段');
 });
-test('league cards keep integer IMP and open the home team in the selected round', async () => {
+test('league cards lead with VP, keep IMP below and open the home team in the selected round', async () => {
   const raw = createEvent({name:'導覽測試',kind:'teams',date:'2026-10-20',venue:'',names:['甲','乙','丙','丁'],rounds:2,boardsPerRound:2});
   const event = audienceEvent(raw, project(raw));
   let person = '', selectedRound = 0, tab = '';
@@ -1905,7 +1905,8 @@ test('league cards keep integer IMP and open the home team in the selected round
       setTab: (v) => { tab = String(v); },
     }));
     const card = document.querySelector('.match-card')!;
-    assert.deepEqual(Array.from(card.querySelectorAll('.match-team b'), b => b.textContent), ['0', '0']);
+    assert.deepEqual(Array.from(card.querySelectorAll('.match-team b'), b => b.textContent), ['—', '—']);
+    assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP — : —/);
     await act(async () => button('本場成績')!.click());
   });
   assert.equal(person, event.projection.matches.find(m=>m.round===2)!.a);
@@ -2139,19 +2140,18 @@ test('ongoing team matches show provisional VP without changing official standin
   const match = event.projection.matches.find((m) => m.completed > 0 && m.completed < m.total)!;
   const before = JSON.stringify(event.projection);
   const html = renderToStaticMarkup(createElement(MatchVpScale, {event, match}));
-  assert.match(html, /暫計 VP/);
   assert.match(html, /尚未計入總排名/);
   assert.match(html, /vp-scale-current/);
   const playerProps = {event,person:match.a,playerRound:match.round,playerSort:'round' as const,setBoard:noop,setPerson:noop,setPlayerRound:noop,setPlayerSort:noop,setRound:noop,setSelectedResult:noop,setTab:noop,setTravellerSide:noop};
   const playerHtml = renderToStaticMarkup(createElement(PlayersView, playerProps));
   assert.match(playerHtml, /暫計 VP/);
   assert.match(playerHtml, /vp-scale-current/);
-  assert.match(html, /暫計 VP<\/span> <b><span class="team-home">6\.55<\/span> : <span class="team-away">13\.45/);
+  assert.deepEqual(matchVp(event, match), [6.55, 13.45]);
   assert.match(playerHtml, /<span>6\.55<\/span><span>13\.45<\/span>/);
   assert.equal(match.vpA, null);
   assert.equal(JSON.stringify(event.projection), before);
   const finished = event.projection.matches.find((m) => m.vpA !== null)!;
-  assert.doesNotMatch(renderToStaticMarkup(createElement(MatchVpScale, {event, match:finished})), /暫計 VP/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(MatchVpScale, {event, match:finished})), /暫計成績/);
   for (const publishedVp of [false, undefined, true]) {
     for (const board of stored.event.boards)
       Object.assign(board, { publishedContract: !publishedVp, publishedVp });
@@ -2161,15 +2161,46 @@ test('ongoing team matches show provisional VP without changing official standin
     const player = renderToStaticMarkup(createElement(PlayersView, {...playerProps, event: visible}));
     if (publishedVp) {
       assert.equal(Object.keys(visible.results).length, 0);
-      assert.match(scale, /暫計 VP/);
+      assert.match(scale, /暫計成績/);
       assert.match(player, /暫計 VP/);
       assert.match(player, /<span>6\.55<\/span><span>13\.45<\/span>/);
     } else {
       assert.ok(Object.keys(visible.results).length > 0);
       assert.equal(score.completed, 0);
-      for (const view of [scale, player]) assert.doesNotMatch(view, /暫計 VP|vp-scale-current/);
+      for (const view of [scale, player]) assert.doesNotMatch(view, /暫計 VP|暫計成績|vp-scale-current/);
     }
   }
+});
+
+test('league cards start the round in play at 10 : 10, hold back unreleased scores and set uneven rulings apart', () => {
+  const raw = createEvent({name:'裁定測試',kind:'teams',date:'2026-10-20',venue:'',names:['甲','乙','丙','丁'],rounds:2,boardsPerRound:2});
+  raw.currentRound = 1;
+  raw.roundPhase = 'playing';
+  const rows = raw.assignments.filter(a => a.matchId === raw.assignments[0].matchId);
+  const card = (round = 1) => {
+    const fragment = JSDOM.fragment(renderToStaticMarkup(createElement(RoundsView, { event: audienceEvent(raw), round,
+      setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop, setSelectedResult: noop, setTab: noop })));
+    const el = fragment.querySelector('.match-card')!;
+    return [...[...el.querySelectorAll('.match-team > b')].map(b => b.textContent), el.querySelector('.match-vp-trigger')!.textContent];
+  };
+  assert.deepEqual(card(), ['—', '—', 'IMP — : —']);
+  for (const board of raw.boards) board.publishedVp = true;
+  assert.deepEqual(card(), ['10.00', '10.00', 'IMP 0 : 0']);
+  assert.deepEqual(card(2), ['—', '—', 'IMP — : —']);
+  raw.publicTiming = { vp: 'round', contract: 'manual', hands: 'manual' };
+  assert.deepEqual(card(), ['—', '—', 'IMP — : —']);
+  delete raw.publicTiming;
+  const [first, second] = rows[0].boards;
+  for (const row of rows) {
+    raw.results[resultKey(row.id, first)] = { assignmentId: row.id, board: first, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+      tricks: 7, lead: '', nsScore: row.room === 'open' ? 150 : 90, updatedAt: raw.updatedAt };
+    raw.results[resultKey(row.id, second)] = { assignmentId: row.id, board: second, level: 0, strain: 'NT', declarer: 'N', doubled: 1,
+      tricks: 0, lead: '', nsScore: 0, status: 'adjusted', adjusted: { ns: 'A−', ew: 'A−' }, updatedAt: raw.updatedAt };
+  }
+  assert.deepEqual(card(), [vp(-1, 2).toFixed(2) + '*', vp(-5, 2).toFixed(2) + '*', 'IMP 2 : 0 裁定 −3 / −3']);
+  for (const row of rows) raw.results[resultKey(row.id, second)].adjusted =
+    row.room === 'open' ? { ns: 'A+', ew: 'A−' } : { ns: 'A−', ew: 'A+' };
+  assert.deepEqual(card(), [vp(5, 2).toFixed(2), vp(-5, 2).toFixed(2), 'IMP 5 : 0']);
 });
 
 for (const [contract, vp, timing] of [

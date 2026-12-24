@@ -727,6 +727,10 @@ export type MatchScore = {
   marginA: number;
   marginB: number;
   split: boolean;
+  // Present when split: compared IMPs without the uneven boards, and what those boards gave each side.
+  ruling?: { imps: [number, number]; awards: [number, number] };
+  // Public snapshots only: VP appears as boards come in, without waiting for a release.
+  vpLive?: true;
   hasComparedScore?: true;
   completed: number;
   total: number;

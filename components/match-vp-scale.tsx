@@ -5,16 +5,50 @@ import type { MatchScore, PublicEvent } from '@/lib/model';
 import { canEstimateVp, provisionalWithoutScores, vp } from '@/lib/scoring';
 import { number, signed } from './scoreboard-shared';
 
-export function MatchVpScale({ event, match }: { event: PublicEvent; match: MatchScore }) {
+export function matchVp(event: Pick<PublicEvent, 'teamMethod'>, match: MatchScore): [number | null, number | null] {
+  if (!canEstimateVp(match)) return [match.vpA, match.vpB];
+  return event.teamMethod === 'bam'
+    ? [match.bamA ?? null, match.bamB ?? null]
+    : [vp(match.marginA, match.total), vp(match.marginB, match.total)];
+}
+
+const award = (n: number) => signed(n).replace('-', '−');
+
+function MatchImps({ match, shown }: { match: MatchScore; shown: boolean }) {
+  const [a, b] = match.ruling?.imps ?? [match.impsA, match.impsB];
+  return (
+    <>
+      <span className="muted">IMP</span>{' '}
+      <b>
+        <span className="team-home">{shown ? a : '—'}</span> :{' '}
+        <span className="team-away">{shown ? b : '—'}</span>
+      </b>
+      {match.ruling && (
+        <>
+          {' '}
+          <span className="muted">裁定</span>{' '}
+          <b>
+            <span className="team-home">{award(match.ruling.awards[0])}</span> /{' '}
+            <span className="team-away">{award(match.ruling.awards[1])}</span>
+          </b>
+        </>
+      )}
+    </>
+  );
+}
+
+export function MatchVpScale({ event, match, started = false }: { event: PublicEvent; match: MatchScore; started?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   if (event.knockout && event.teamMethod !== 'bam') return <span>純 IMP</span>;
   if (provisionalWithoutScores(match)) return <span>待進行</span>;
-  if (match.provisional) return <span>VP <b>{number(match.vpA)} : {number(match.vpB)}</b>（暫定）</span>;
+  if (match.provisional)
+    return event.teamMethod === 'bam'
+      ? <span>VP <b>{number(match.vpA)} : {number(match.vpB)}</b>（暫定）</span>
+      : <span className="match-imps"><MatchImps match={match} shown />（VP 暫定）</span>;
   const bam = event.teamMethod === 'bam';
   const provisional = canEstimateVp(match);
-  const vpA = provisional ? (bam ? match.bamA ?? null : vp(match.marginA, match.total)) : match.vpA;
-  const vpB = provisional ? (bam ? match.bamB ?? null : vp(match.marginB, match.total)) : match.vpB;
+  const [vpA, vpB] = matchVp(event, match);
   const scale =
     !bam && match.total > 0
       ? Array.from({ length: Math.ceil(15 * Math.sqrt(match.total)) + 1 }, (_, margin) => ({
@@ -47,11 +81,17 @@ export function MatchVpScale({ event, match }: { event: PublicEvent; match: Matc
           }
         }}
       >
-        <span className="muted">{provisional ? '暫計 VP' : 'VP'}</span>{' '}
-        <b>
-          <span className="team-home">{number(vpA)}</span> :{' '}
-          <span className="team-away">{number(vpB)}</span>
-        </b>
+        {bam ? (
+          <>
+            <span className="muted">{provisional ? '暫計 VP' : 'VP'}</span>{' '}
+            <b>
+              <span className="team-home">{number(vpA)}</span> :{' '}
+              <span className="team-away">{number(vpB)}</span>
+            </b>
+          </>
+        ) : (
+          <MatchImps match={match} shown={started || match.completed > 0} />
+        )}
       </button>
       <dialog
         ref={dialog}
