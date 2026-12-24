@@ -54,7 +54,7 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     const url = origin + '/api/club/' + id;
     const headers = { Origin: origin, Host: 'valet.test', Authorization: 'Bearer ' + token };
     const ctx = { params: Promise.resolve({ id }) };
-    const read = async (): Promise<ClubView> => {
+    const read = async (): Promise<ClubView & { localRevision?: number }> => {
       const response = await route.GET(new Request(url, { headers }), ctx);
       assert.equal(response.status, 200);
       return response.json();
@@ -109,6 +109,39 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     assert.equal(await post(prepare(card, 1)), 409);
   });
 
+  for (const change of ['rename', 'lineup']) {
+    await t.test('stale tablet confirmation after ' + change + ' and poll', async () => {
+      const { a, event, read, post, mutate } = await fixture(change === 'rename' ? 'pairs' : 'teams');
+      const lineup = (N: string) => ({ action: 'table-lineup', assignmentId: a.id, playerNames: { N, E: '', S: '', W: '' } });
+      if (change === 'lineup') {
+        await mutate({ action: 'team-roster', participantId: a.ns, players: ['N1', 'N2'], captain: '' });
+        await mutate(lineup('N1'));
+      }
+      await mutate({ action: 'results', results: a.boards.map(b => score(a, b)) });
+      const confirm = (card: Awaited<ReturnType<typeof read>>) => post({
+        confirm: true, requestId: randomUUID(), round: card.round,
+        localRevision: card.localRevision, reviewVersion: card.reviewVersion,
+      });
+      const before = await read();
+      await mutate(change === 'rename' ? { action: 'pair-name', participantId: a.ns, name: 'New' } : lineup('N2'));
+      const fresh = await read();
+      assert.equal(await confirm(before), 409);
+      assert.deepEqual((await repo.getEvent(event.id)).event.club!.confirmations, {});
+      assert.notEqual(fresh.reviewVersion, before.reviewVersion);
+      assert.equal(await confirm({ ...fresh, reviewVersion: before.reviewVersion }), 409);
+      assert.ok(!JSON.stringify(fresh).includes('"identityVersion"'));
+      const other = event.assignments.find(row => row.round === 1 && row.ns !== a.ns && row.ew !== a.ns)!;
+      await mutate({ action: 'results', results: [score(other, other.boards[0])] });
+      assert.equal(await confirm(fresh), 200);
+      assert.equal((await read()).accepted, true);
+      // Later roster corrections must not undo a completed confirmation.
+      const current = (await repo.getEvent(event.id)).event;
+      await mutate(change === 'rename' ? { action: 'pair-name', participantId: a.ns, name: 'Again' } : lineup('N1'),
+        current.revision);
+      assert.equal((await read()).accepted, true);
+    });
+  }
+
   await t.test('F4 rename blocks stale clear', async () => {
     const { a, mutate, results } = await fixture('pairs');
     const entered = await mutate({ action: 'results', results: [score(a)] });
@@ -159,6 +192,34 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     assert.equal(await post(original), 200, 'same request id is idempotent');
     assert.deepEqual(await results(), before);
   });
+
+  if (db) for (const operation of ['penalty', 'confirmation']) {
+    await t.test('rename between ' + operation + ' read and lock blocks retry', async t => {
+      const { a, event, mutate, read, post } = await fixture('pairs');
+      await mutate({ action: 'results', results: a.boards.map(b => score(a, b)) });
+      const before = await read();
+      const transaction = db.sql.transaction!;
+      t.after(() => { db.sql.transaction = transaction; });
+      let interrupted = false;
+      db.sql.transaction = async statements => {
+        if (!interrupted && statements[0].text.includes('pg_advisory_xact_lock')) {
+          interrupted = true;
+          await mutate({ action: 'pair-name', participantId: a.ns, name: 'Changed' });
+        }
+        return transaction(statements);
+      };
+      if (operation === 'penalty')
+        await assert.rejects(mutate({ action: 'penalty', participantId: a.ns, amount: 2, pairMethod: 'mp' }),
+          { status: 409, code: 'stage-revision' });
+      else
+        assert.equal(await post({ confirm: true, requestId: randomUUID(), round: before.round,
+          reviewVersion: before.reviewVersion }), 409);
+      assert.ok(interrupted);
+      const { event: saved } = await repo.getEvent(event.id);
+      assert.deepEqual(saved.penalties, {});
+      assert.deepEqual(saved.club!.confirmations, {});
+    });
+  }
 
   if (db) await t.test('B3 clear between tablet read and lock still blocks retry', async t => {
     const { a, read, post, prepare, mutate, results } = await fixture();

@@ -1,6 +1,6 @@
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
-import { checkScoreVersion, type ResultWrites } from './cell-write';
+import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
 import { clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
 import {
@@ -110,14 +110,15 @@ export async function pollTablet(
   if (v === head.v) return { unchanged: true };
   const [[stage], people] = await Promise.all([
     sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
-    sql`SELECT document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
+    sql`SELECT document - 'identityVersion' AS document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
   ]);
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
   const round = settings.currentRound ?? 0;
   const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
   const rows =
-    await sql`SELECT document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+    await sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
+      document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
       confirmation, input_pair, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
   const mine = (r: number) => {
@@ -167,7 +168,8 @@ export async function pollTablet(
         table: String(row.table_label),
         boards: row.boards as number[],
       })),
-    }, (current?.score_versions as ResultWrites) ?? {}),
+    }, (current?.score_versions as ResultWrites) ?? {},
+      assignment ? { [assignment.id]: Number(current?.identity_version ?? 0) } : {}),
     v: head.v,
   };
 }
@@ -220,7 +222,8 @@ export async function submitTablet(
     const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined);
     const [[stage], rows, requests] = await Promise.all([
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
-      sql`SELECT document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+      sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
+        document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
         confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
@@ -232,9 +235,11 @@ export async function submitTablet(
     const event = tabletEvent(settings, rows, scores);
     event.boards = boards;
     event.club!.tokens[head.pair] = command.tokenHash;
+    // Recheck the original dialog on every retry after the guarded UPDATE.
+    const play = unwrapTabletReview(command, Number(rows[0]?.identity_version ?? 0));
     if (command.confirm && assignment && (requests.length || clubAccepted(event, assignment))) {
       if (command.result) throw new DomainError('確認不可同時提交成績');
-      if (command.reviewVersion !== clubReviewVersion(event, assignment))
+      if (play.reviewVersion !== clubReviewVersion(event, assignment))
         throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
       if (event.club!.mode !== 'table' && head.pair !== clubRoles(event, assignment).confirmPair)
         throw new DomainError('輸入方不可確認，請由對方確認', 403);
@@ -247,7 +252,7 @@ export async function submitTablet(
     // version. A concurrent change retries with the original card revision.
     checkScoreVersion((rows[0]?.score_versions as ResultWrites) ?? {}, command, assignment);
     const context: MutationContext = { event, at: new Date().toISOString(), changes: [] };
-    applyCollectionCommand(context, command, assignment);
+    applyCollectionCommand(context, play, assignment);
     if (command.result && assignment && event.knockout?.rounds.some(r =>
       r.matches.some(m => m.id === matchOf(assignment) && m.decision)))
       throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');

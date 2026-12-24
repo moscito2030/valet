@@ -32,10 +32,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const sql = normalizedSql();
     if (sql) return NextResponse.json(await pollTablet(sql, id, tokenHash, new URL(request.url).searchParams.get('v'), await isDirector()),
       { headers: { 'Cache-Control': 'no-store' } });
-    const { event, scoreVersions } = await getEvent(id);
+    const { event, scoreVersions, tableIdentities } = await getEvent(id);
     const pair = Object.entries(event.club?.tokens ?? {}).find(([, h]) => h === tokenHash)?.[0];
     if (!event.club?.enabled || !pair) throw new DomainError('連結已失效或收分模式未開啟', 403);
-    return NextResponse.json({ ...clubView(event, pair, undefined, scoreVersions), localRevision: event.revision }, { headers: { 'Cache-Control': 'no-store' } });
+    const view = clubView(event, pair, undefined, scoreVersions, tableIdentities);
+    return NextResponse.json({ ...view, localRevision: event.revision }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) { return errorResponse(e); }
 }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {

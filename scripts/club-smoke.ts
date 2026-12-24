@@ -37,22 +37,30 @@ async function main() {
     assert.equal((await command({ action: 'input-rule', inputRule: 'ns' })).status, 200);
     const payload = (board: number, tricks = 9) => ({ assignmentId: a.id, board, level: 3, strain: 'NT', doubled: 1, declarer: 'N', tricks, lead: '' });
     const submit = (pair: string, body: object) => call(`/api/club/${id}`, 'POST', { requestId: randomUUID(), round: 1, ...body }, tokens[pair]);
+    const submitScore = async (pair: string, result: ReturnType<typeof payload>) => {
+      // Always use the target table's version, even when testing a different submitter.
+      const card = await call(`/api/club/${id}`, 'GET', undefined, tokens[a.ns]);
+      assert.equal(card.status, 200);
+      const board = card.body.boards.find((b: { number: number }) => b.number === result.board);
+      assert.ok(Number.isSafeInteger(board?.scoreVersion));
+      return submit(pair, { confirm: false, result, baseVersion: board.scoreVersion });
+    };
     assert.equal((await submit(a.ns, { confirm: true })).status, 403);
     assert.equal((await submit(a.ew, { confirm: true })).status, 400);
     const other = e.assignments.find((x: any) => x.id !== a.id);
-    assert.equal((await submit(other.ns, { confirm: false, result: payload(1) })).status, 403);
+    assert.equal((await submitScore(other.ns, payload(1))).status, 403);
     // Two shared-token devices may both submit; persistence must retry optimistic conflicts.
-    const simultaneous = await Promise.all(a.boards.map((b: number) => submit(a.ns, { confirm: false, result: payload(b) })));
+    const simultaneous = await Promise.all(a.boards.map((b: number) => submitScore(a.ns, payload(b))));
     simultaneous.forEach(r => assert.equal(r.status, 200));
-    assert.equal((await submit(a.ew, { confirm: false, result: payload(1) })).status, 403);
+    assert.equal((await submitScore(a.ew, payload(1))).status, 403);
     const review = await call('/api/club/' + id, 'GET', undefined, tokens[a.ew]);
     assert.equal(review.body.role, 'confirm');
-    assert.equal((await submit(a.ns, { confirm: false, result: payload(1, 10) })).status, 200);
+    assert.equal((await submitScore(a.ns, payload(1, 10))).status, 200);
     assert.equal((await submit(a.ew, { confirm: true, reviewVersion: review.body.reviewVersion })).status, 409);
     const latest = await call('/api/club/' + id, 'GET', undefined, tokens[a.ew]);
     assert.equal((await submit(a.ew, { confirm: true, reviewVersion: latest.body.reviewVersion })).status, 200);
-    assert.equal((await submit(a.ns, { confirm: false, result: payload(1, 10) })).status, 403);
-    assert.equal((await submit(a.ew, { confirm: false, result: payload(1, 10) })).status, 403);
+    assert.equal((await submitScore(a.ns, payload(1, 10))).status, 403);
+    assert.equal((await submitScore(a.ew, payload(1, 10))).status, 403);
     const own = await call(`/api/club/${id}`, 'GET', undefined, tokens[a.ns]);
     assert.equal(own.body.locked, true); assert.equal(own.body.boards[0].result.tricks, 10);
     assert.ok(!JSON.stringify(own.body).includes('token')); assert.ok(!JSON.stringify(own.body).includes('"deal"'));
@@ -71,7 +79,7 @@ async function main() {
     });
     assert.equal(publish.status, 200);
     assert.ok(Object.keys((await call(`/api/events/${id}`)).body.results).length > 0);
-    assert.equal((await submit(a.ew, { confirm: false, result: payload(1) })).status, 409);
+    assert.equal((await submitScore(a.ew, payload(1))).status, 409);
     const replacement = await command({ action: 'issue', pair: a.ew }); assert.equal(replacement.status, 200);
     assert.equal((await call(`/api/club/${id}`, 'GET', undefined, tokens[a.ew])).status, 403);
     assert.equal((await fetch(origin + '/club?event=' + id)).status, 200);

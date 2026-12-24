@@ -64,6 +64,8 @@ function trackVersions(
   const { revision } = after;
   const tables = { ...versions.tables };
   const penalties = { ...versions.penalties };
+  const tableIdentities = { ...versions.tableIdentities };
+  for (const id of changes.tableIdentities) tableIdentities[id] = revision;
   for (const id of changes.tables.keys()) tables[id] = revision;
   for (const id of changes.identities) penalties[id] = revision;
   if (command.action === 'penalty') penalties[command.participantId] = revision;
@@ -72,7 +74,7 @@ function trackVersions(
     // A last score can also settle the round. A deduction or a lineup edit
     // remains local even though it appears in the status poll's settings tag.
     if (command.action === 'penalty' || command.action === 'table-lineup' || stageContents(before) === stageContents(after))
-      return { revision, stage: versions.stage, tables, penalties };
+      return { revision, stage: versions.stage, tables, penalties, tableIdentities };
   }
 
   // An explicit import is a write even if it repeats the same values.
@@ -100,7 +102,7 @@ function trackVersions(
     }
   }
   for (const old of previous.values()) reseated(old);
-  return { revision, stage: revision, tables, penalties };
+  return { revision, stage: revision, tables, penalties, tableIdentities };
 }
 
 export function createLocalRepository(directory: string): EventRepository & {
@@ -158,6 +160,7 @@ export function createLocalRepository(directory: string): EventRepository & {
     return Object.assign(hydrateEvent(stored, root.competition), {
       stageRevision: localStageRevision(stored.event),
       scoreVersions: seedResultWrites(raw.event, raw.resultWrites),
+      tableIdentities: localWriteVersions(raw.event, raw.writeVersions).tableIdentities,
     });
   }
   async function deleteEvent(id: string, revision: number) {
@@ -304,9 +307,10 @@ export function createLocalRepository(directory: string): EventRepository & {
       const headers = { ETag: `"${raw.event.revision}"`, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
       if (headers.ETag === validator) return new Response(null, { status: 304, headers });
       const { event } = present(raw);
+      const versions = localWriteVersions(event, raw.writeVersions);
       const status = localClubStatus(
         { ...event, results: normalizeResults(event.results) }, correctionId, reviewId,
-        localStageRevision(event), localWriteVersions(event, raw.writeVersions).tables,
+        localStageRevision(event), versions.tables, versions.tableIdentities,
       );
       return Response.json(status, { headers });
     },

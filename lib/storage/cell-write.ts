@@ -1,4 +1,4 @@
-import { clubAssignmentFinalized, clubConfirmationKey, clubRoles } from '../club-confirmation';
+import { clubAssignmentFinalized, clubConfirmationKey, clubRoles, tabletReviewPrefix } from '../club-confirmation';
 import { canonical } from '../canonical-json';
 import { DomainError } from '../domain-error';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
@@ -102,10 +102,12 @@ export function scoreChanges(before: BridgeEvent, after: BridgeEvent) {
     entry.changes?.map(change => change.key) ?? []));
   const previous = new Map(before.assignments.map(a => [a.id, a]));
   const tables = new Map<string, number[]>();
+  const tableIdentities = new Set<string>();
   for (const a of after.assignments) {
     const old = previous.get(a.id);
-    const all = reset || identities.has(a.ns) || identities.has(a.ew) ||
-      before.teamMovement !== after.teamMovement || !old || canonical(old) !== canonical(a) ||
+    const identityChanged = !old || identities.has(a.ns) || identities.has(a.ew) || canonical(old) !== canonical(a);
+    if (identityChanged) tableIdentities.add(a.id);
+    const all = reset || identityChanged || before.teamMovement !== after.teamMovement ||
       collectionKey(before, old) !== collectionKey(after, a) ||
       canonical(before.provisionalVp?.[a.matchId]) !== canonical(after.provisionalVp?.[a.matchId]);
     const changed = a.boards.filter(board => {
@@ -115,7 +117,18 @@ export function scoreChanges(before: BridgeEvent, after: BridgeEvent) {
     });
     if (changed.length) tables.set(a.id, changed);
   }
-  return { tables, identities };
+  return { tables, identities, tableIdentities };
+}
+
+export function unwrapTabletReview(
+  command: Extract<Mutation, { action: 'club-play' }>, identityVersion: number | undefined,
+) {
+  if (!command.confirm || !identityVersion) return command;
+  const prefix = tabletReviewPrefix(identityVersion);
+  // Only a card for this lineup can supply an approval. The usual role,
+  // completeness and review checks still run in their original order.
+  return { ...command, reviewVersion: command.reviewVersion?.startsWith(prefix)
+    ? command.reviewVersion.slice(prefix.length) : undefined };
 }
 
 export function checkScoreVersion(
@@ -135,11 +148,13 @@ export function checkScoreVersion(
 export type WriteVersions = {
   stage: number;
   tables: Record<string, number>;
+  tableIdentities: Record<string, number>;
   penalties: Record<string, number>;
+  participantIdentities?: Record<string, number>;
   scores: ResultWrites;
 };
 
-export type LocalWriteVersions = Omit<WriteVersions, 'scores'> & { revision: number };
+export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIdentities'> & { revision: number };
 
 // Older receipts covered only some dependencies, even when a table had an
 // entry. Establish a conservative floor once at migration. The revision also
@@ -150,7 +165,8 @@ export function localWriteVersions(event: BridgeEvent, saved?: Partial<LocalWrit
   const penalties = { ...history?.penalties };
   for (const { id } of event.assignments) tables[id] ??= event.revision;
   for (const { id } of event.participants) penalties[id] ??= event.revision;
-  return { revision: event.revision, stage: history?.stage ?? event.revision, tables, penalties };
+  return { revision: event.revision, stage: history?.stage ?? event.revision,
+    tables, penalties, tableIdentities: { ...history?.tableIdentities } };
 }
 
 export function applyVersionedMutation(
@@ -164,7 +180,11 @@ export function applyVersionedMutation(
   if (command.revision > stored.event.revision ||
       (clubControl && versions.stage > command.revision) ||
       tables.some(id => versions.tables[id] > command.revision) ||
-      (command.action === 'penalty' && versions.penalties[command.participantId] > command.revision))
+      (command.action === 'penalty' && Math.max(versions.penalties[command.participantId] ?? 0,
+        versions.participantIdentities?.[command.participantId] ?? 0) > command.revision))
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
-  return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests, command.revision);
+  const checked = command.action === 'club-play' && command.confirm
+    ? unwrapTabletReview(command, versions.tableIdentities[tables[0]])
+    : command;
+  return applyMutation(stored, { ...checked, revision: stored.event.revision }, durableRequests, command.revision);
 }

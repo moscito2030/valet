@@ -162,14 +162,17 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
         noteRevision(next.revision);
-        if (next.stageRevision === stageRevision && (section === 'club' || section === 'knockout' || correctionId)) {
+        // Receipts carry scores, but no lineup. Never let them authorize a
+        // write under names from an older snapshot, including the other room.
+        const sameContext = next.stageRevision === stageRevision && next.identityVersion <= revision!;
+        if (sameContext && (section === 'club' || section === 'knockout' || correctionId)) {
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
         // While waiting for a full snapshot, follow even a return to the
         // original local tag (A → B → A). A delayed B must not unlock writes.
         setRequired(current => {
           if (current && current.revision >= next.revision) return current;
-          if (section !== 'knockout' && next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
+          if (section !== 'knockout' && sameContext && (!current || current.revision <= revision!)) return current;
           return { stageRevision: next.stageRevision, revision: next.revision };
         });
         seenRevision = next.revision;

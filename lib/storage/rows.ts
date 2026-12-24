@@ -34,6 +34,8 @@ export type LoadedStage = {
   publicVersion: number | null;
   scoreVersions: ResultWrites;
   assignmentVersions: Record<string, number>;
+  tableIdentities: Record<string, number>;
+  participantIdentities: Record<string, number>;
   penaltyVersions: Record<string, number>;
 };
 
@@ -95,13 +97,21 @@ export function queueStage(
     if (before && stageCompetitionId(before) !== stageCompetitionId(event))
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
+  const changes = before && scoreChanges(before, event);
+  // The guarded write must follow this snapshot. Its sequence value can
+  // skip numbers, so use the first revision the old snapshot cannot cover.
+  const nextVersion = before && before.revision + 1;
   for (const row of before?.participants ?? [])
     if (!event.participants.some(p => p.id === row.id))
       sql`DELETE FROM bridge_participants WHERE event_id = ${event.id} AND participant_id = ${row.id}`;
   for (const [ordinal, row] of event.participants.entries()) {
-    if (canonical(row) === canonical(before?.participants[ordinal])) continue;
+    const changed = changes?.identities.has(row.id);
+    if (!changed && canonical(row) === canonical(before?.participants[ordinal])) continue;
+    // A participant can change before their first penalty row exists.
+    const identityVersion = changed ? nextVersion : prior?.participantIdentities[row.id];
+    const document = identityVersion ? { ...row, identityVersion } : row;
     sql`INSERT INTO bridge_participants(event_id, participant_id, ordinal, document)
-      VALUES (${event.id}, ${row.id}, ${ordinal}, ${JSON.stringify(row)}::jsonb)
+      VALUES (${event.id}, ${row.id}, ${ordinal}, ${JSON.stringify(document)}::jsonb)
       ON CONFLICT(event_id, participant_id) DO UPDATE SET ordinal = excluded.ordinal, document = excluded.document`;
   }
   for (const row of before?.assignments ?? [])
@@ -154,7 +164,6 @@ export function queueStage(
         AND version > ${before!.revision}))::int`;
     }
   }
-  const changedScores = before && scoreChanges(before, event).tables;
   const exempt = knockoutExemptAssignments(event);
   const oldExempt = before && knockoutExemptAssignments(before);
   // A round switch or a deletion changes progress even when the surviving schedules are identical.
@@ -172,7 +181,7 @@ export function queueStage(
       !!event.provisionalVp?.[row.matchId] === !!before.provisionalVp?.[row.matchId] &&
       (!confirmation || clubRoles(event, row).inputPair === clubRoles(before, old).inputPair) &&
       canonical(confirmation) === canonical(before.club?.confirmations[clubConfirmationKey(before, old)]);
-    const changed = changedScores?.get(row.id);
+    const changed = changes?.tables.get(row.id);
     if (unchanged && !changed && !changedTables.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
     if (prior && prior.assignmentVersions[row.id] !== undefined) {
       const version = prior.assignmentVersions[row.id];
@@ -187,10 +196,12 @@ export function queueStage(
     const scoreVersions: ResultWrites = {};
     for (const number of row.boards) {
       const key = resultKey(row.id, number);
-      const version = changed?.includes(number) ? before!.revision + 1 : prior?.scoreVersions[key];
+      const version = changed?.includes(number) ? nextVersion : prior?.scoreVersions[key];
       if (version !== undefined) scoreVersions[key] = version;
     }
-    const document = Object.keys(scoreVersions).length ? { ...row, scoreVersions } : row;
+    const identityVersion = changes?.tableIdentities.has(row.id) ? nextVersion : prior?.tableIdentities[row.id];
+    const document = { ...row, ...(identityVersion && { identityVersion }),
+      ...(Object.keys(scoreVersions).length && { scoreVersions }) };
     if (unchanged) {
       sql`UPDATE bridge_assignments SET document = ${JSON.stringify(document)}::jsonb, accepted = ${accepted}, version = current_setting('valet.data_version')::bigint
         WHERE event_id = ${event.id} AND assignment_id = ${row.id}`;
@@ -328,8 +339,11 @@ export async function loadStages(sql: Sql, competitionId?: string): Promise<Load
 }
 
 function queueChildren(sql: Sql, ids: string, history: boolean) {
-    sql`SELECT event_id, ordinal, document FROM bridge_participants WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
-    sql`SELECT event_id, ordinal, document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+    sql`SELECT event_id, ordinal, participant_id, document - 'identityVersion' AS document,
+      document -> 'identityVersion' AS identity_version FROM bridge_participants
+      WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
+    sql`SELECT event_id, ordinal, document - 'scoreVersions' - 'identityVersion' AS document,
+      document -> 'scoreVersions' AS score_versions, document -> 'identityVersion' AS identity_version,
       confirmation, input_pair, assignment_id, version FROM bridge_assignments WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, ordinal, document_json FROM bridge_boards WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, document FROM bridge_results WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, assignment_id, board`;
@@ -362,6 +376,10 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
     const id = String(stage.id);
     const { prefix: _legacyPrefix, ...settings } = stage.settings as BridgeEvent & { prefix?: unknown };
     const assignmentVersions = Object.fromEntries(assignments.filter(r => r.event_id === id).map(r => [String(r.assignment_id), Number(r.version)]));
+    const tableIdentities = Object.fromEntries(assignments.filter(r => r.event_id === id && r.identity_version)
+      .map(r => [String(r.assignment_id), Number(r.identity_version)]));
+    const participantIdentities = Object.fromEntries(participants.filter(r => r.event_id === id && r.identity_version)
+      .map(r => [String(r.participant_id), Number(r.identity_version)]));
     const penaltyVersions = Object.fromEntries(penalties.filter(r => r.event_id === id).map(r => [String(r.participant_id), Number(r.version)]));
     const event: BridgeEvent = {
       ...settings,
@@ -400,6 +418,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
       };
     }
     return {
+      tableIdentities, participantIdentities,
       scoreVersions: Object.assign({}, ...(assignmentRows.get(id) ?? []).map(row => row.score_versions)),
       stageVersion: Number(stage.revision), publicVersion: stage.public_version == null ? null : Number(stage.public_version), assignmentVersions, penaltyVersions,
       stored: storedWithProjection(event, (requestRows.get(id) ?? []).map(row => String((row as unknown as { request_id: string }).request_id))),

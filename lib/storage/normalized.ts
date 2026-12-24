@@ -180,7 +180,9 @@ export function createNormalizedRepository(query: Sql) {
     const event = { ...stored.event, results: normalizeResults(stored.event.results) };
     const projection = rankings ? await cachedProjection(query, event) : null;
     const record = projection ? { event, requests: stored.requests, projection } : storedWithProjection(event, stored.requests);
-    return Object.assign(inheritCompetition(record, root.competition, organizer.name), { stageRevision: stage.stageVersion, scoreVersions: stage.scoreVersions });
+    return Object.assign(inheritCompetition(record, root.competition, organizer.name), {
+      stageRevision: stage.stageVersion, scoreVersions: stage.scoreVersions, tableIdentities: stage.tableIdentities,
+    });
   }
   async function deleteEvent(id: string, revision: number) {
     const stage = await loadStage(sql(), id);
@@ -238,7 +240,8 @@ export function createNormalizedRepository(query: Sql) {
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
       const next = applyVersionedMutation(stored, command, true, {
-        stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions, scores: loaded.scoreVersions,
+        stage: loaded.stageVersion, tables: loaded.assignmentVersions, tableIdentities: loaded.tableIdentities,
+        penalties: loaded.penaltyVersions, participantIdentities: loaded.participantIdentities, scores: loaded.scoreVersions,
       });
       try {
         const raw = loaded.stored.event;

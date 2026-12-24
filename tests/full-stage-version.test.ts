@@ -1,11 +1,16 @@
 import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
+import { act, createElement } from 'react';
+import { AdminPanel } from '../components/admin-panel';
+import { withRenderedView } from './helpers/render-view';
+import { readClubStatus } from '../lib/storage/club-status';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { Module } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { clubView } from '../lib/club-view';
 import { clubReviewVersion, clubRoles } from '../lib/club-confirmation';
 import { createCompetition } from '../lib/competition-record';
 import { makeBoard, standardBoardMetadata } from '../lib/domain/board-factory';
@@ -17,7 +22,7 @@ import { applyMutation } from '../lib/mutations/apply';
 import { storedWithProjection } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
-import { createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
+import { adminResponse, createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
 import type { EventRepository } from '../lib/storage/repository';
 import { saveStage } from '../lib/storage/rows';
 import { submitTablet } from '../lib/storage/tablet';
@@ -157,12 +162,127 @@ test('the director creates an empty competition before adding a stage and can de
 for (const kind of ['local', 'normalized'] as const) {
   test(kind + ' full-stage writes', async t => {
     const db = kind === 'normalized' ? await createTestDb() : null;
-    let repo: EventRepository;
-    if (db) {
-      t.after(db.close);
-      repo = createNeonRepository(db.sql);
-    } else repo = await localFile(t);
+    const local = db ? null : await localFile(t);
+    if (db) t.after(db.close);
+    const repo = local ?? createNeonRepository(db!.sql);
     const send = routes(t, repo, db?.sql ?? null);
+
+    for (const change of ['lineup', 'other room lineup', 'RENAME', 'SWAP', 'PBN', 'REPLACE']) {
+      await t.test('F4 correction poll after ' + change, async t => {
+        const pairs = change === 'RENAME' || change === 'SWAP';
+        const deal = change === 'PBN' || change === 'REPLACE';
+        const e = pairs ? fixture(3) : teams();
+        e.currentRound = 1;
+        const [a, second, third] = e.assignments;
+        const target = change === 'other room lineup' ? second : a;
+        const lineup = (N: string) => ({
+          action: 'table-lineup', assignmentId: target.id, playerNames: { N, E: '', S: '', W: '' },
+        });
+        const pbn = (seed: number) => ({
+          action: 'pbn', confirmOverwrite: true,
+          pbn: exportPbn({ boards: [{ ...makeBoard(1), deal: makeBoard(seed).deal }] }),
+        });
+        if (change.includes('lineup')) e.participants.find(p => p.id === target.ns)!.players = 'N1、N2';
+        const { event } = await insertTestStage(repo, e);
+        const { id } = event;
+        let revision = event.revision;
+        async function edit(body: object) {
+          revision = (await repo.mutateEvent(id, command(revision, body))).event.revision;
+        }
+        if (change.includes('lineup')) await edit(lineup('N1'));
+        if (change === 'REPLACE') await edit(pbn(1));
+        if (!deal) await edit({ action: 'results', results: [score(a)] });
+        const before = await repo.getEvent(id);
+        const old = revision;
+        const cell = { assignmentId: a.id, board: a.boards[0] };
+        const stale = [adjustment(a, old)];
+        if (change !== 'other room lineup') {
+          stale.push(command(old, { action: 'results', results: [score(a, 9)] }),
+            command(old, { action: 'ruling', ...cell, cancelled: true }));
+          if (!deal) stale.push(command(old, { action: 'clear-result', ...cell }));
+          if (change === 'lineup') stale.push(command(old, { action: 'split-contract', ...cell,
+            contracts: { ns: score(a), ew: score(a, 8) } }));
+        }
+
+        // Use the stores' actual compact and full responses. Hold the full
+        // response to exercise the gap in which only the receipt is available.
+        let receipt: Response | undefined;
+        const reload = Promise.withResolvers<Response>();
+        let submitted: Promise<Response> | undefined;
+        let sentRevision = 0;
+        t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+          if (options?.method === 'PATCH') {
+            const body = JSON.parse(String(options.body));
+            sentRevision = body.revision;
+            submitted = send('patch', id, body);
+            return submitted;
+          }
+          if (url.includes('/status')) {
+            assert.equal(new URL(url, 'http://localhost').searchParams.get('correction'), a.id);
+            return receipt?.clone() ?? new Response(null, { status: 304 });
+          }
+          return receipt ? reload.promise : adminResponse(before, true, null);
+        });
+        await withRenderedView(async ({ render, button }) => {
+          Object.defineProperty(document, 'hidden', { value: false });
+          window.confirm = () => true;
+          await render(createElement(AdminPanel, { eventId: id, onSaved() {} }));
+          await act(async () => button('裁判更正成績')!.click());
+          const north = () => document.querySelector<HTMLSelectElement>('select[name=seat-N]')!.value;
+          const reason = () => document.querySelector<HTMLInputElement>('input[name=reason]')!;
+          const lead = () => document.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
+          if (change === 'lineup') assert.equal(north(), 'N1');
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(lead(), 'SA');
+            lead().dispatchEvent(new window.Event('input', { bubbles: true }));
+          });
+          assert.equal(lead().value, 'SA');
+          reason().value = '舊的調整分';
+          if (pairs) {
+            const name = (id: string) => e.participants.find(p => p.id === id)!.name;
+            const rename = (participantId: string, name: string) => edit({ action: 'pair-name', participantId, name });
+            if (change === 'SWAP') {
+              await rename(a.ns, '過渡名稱');
+              await rename(third.ew, name(a.ns));
+              await rename(a.ns, name(third.ew));
+            } else await rename(a.ns, '新搭檔');
+          } else if (deal) await edit(pbn(17));
+          else await edit(lineup('N2'));
+          const after = await repo.getEvent(id);
+          receipt = db ? await readClubStatus(db.sql, id, `"${old}"`, a.id)
+            : await local!.readClubStatus(id, `"${old}"`, a.id);
+          assert.equal(receipt.status, 200);
+          await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+          assert.ok(!button('清除此副成績'));
+          assert.ok(!button('儲存調整分'));
+          assert.ok(!button('儲存更正並重算'));
+          for (const body of stale) {
+            const response = await send('patch', id, body);
+            assert.equal(response.status, 409, body.action);
+            assert.equal((await response.json()).code, 'stage-revision');
+          }
+          assert.deepEqual((await repo.getEvent(id)).event.results, after.event.results);
+          await act(async () => reload.resolve(adminResponse(after, true, null)));
+          assert.equal(reason().value, '');
+          assert.equal(lead().value, change === 'other room lineup' ? 'SA' : '');
+          if (pairs) assert.equal(document.querySelector('.seating-name span')!.textContent,
+            after.event.participants.find(p => p.id === a.ns)!.name);
+          if (change === 'lineup') {
+            assert.equal(north(), 'N2');
+            await act(async () => {
+              button('清除此副成績')!.click();
+              await submitted;
+            });
+            assert.equal(sentRevision, after.event.revision);
+            assert.equal((await submitted)?.status, 200);
+            assert.deepEqual((await repo.getEvent(id)).event.results, {});
+          }
+          // An edit opened on an unrelated table remains valid throughout.
+          const other = deal ? e.assignments.find(row => row.round === 2)! : pairs ? second : third;
+          assert.equal((await send('patch', id, adjustment(other, old))).status, 200);
+        });
+      });
+    }
 
     await t.test('a movement import reusing both room IDs rejects old awards, lineups and scores only for reassigned tables', async () => {
       const { event } = await insertTestStage(repo, teams());
@@ -426,12 +546,12 @@ for (const kind of ['local', 'normalized'] as const) {
       }
     });
 
-    if (!db) await t.test('swapping pair names protects both sides of the affected tables without blocking other tables', async () => {
+    await t.test('swapping pair names protects both sides of the affected tables without blocking other tables', async () => {
       const e = fixture(3);
-      await insertTestStage(repo, e);
-      const { id, assignments } = e;
+      const { event: initial } = await insertTestStage(repo, e);
+      const { id, assignments } = initial;
       const [first, other, last] = assignments;
-      const { event } = await repo.mutateEvent(id, command(e.revision, {
+      const { event } = await repo.mutateEvent(id, command(initial.revision, {
         action: 'results', results: assignments.map(a => score(a)),
       }));
       const { revision } = event;
@@ -481,18 +601,27 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.deepEqual((await withdraw(restored.event.revision)).event.results, {});
     });
 
-    if (!db) await t.test('renaming a pair invalidates only that pair’s pending penalty', async () => {
+    await t.test('renaming a pair invalidates only that pair’s pending penalty', async t => {
+      const staff = routes(t, repo, db?.sql ?? null, false);
       const { event } = await insertTestStage(repo, fixture());
       const [first, other] = event.participants;
       const renamed = await repo.mutateEvent(event.id, command(event.revision, {
         action: 'pair-name', participantId: first.id, name: '新搭檔名稱',
       }));
-      await assert.rejects(repo.mutateEvent(event.id, penalty(event)), conflict);
+      const stale = await staff('patch', event.id, penalty(event, 2));
+      assert.equal(stale.status, 409);
+      assert.equal((await stale.json()).code, 'stage-revision');
+      assert.deepEqual((await repo.getEvent(event.id)).event.penalties, {});
       await repo.mutateEvent(event.id, command(event.revision, {
         action: 'penalty', pairMethod: 'mp', participantId: other.id, amount: 2,
       }));
       const saved = await repo.mutateEvent(event.id, penalty(renamed.event));
       assert.deepEqual(saved.event.penalties, { [first.id]: 1, [other.id]: 2 });
+      await repo.mutateEvent(event.id, command(saved.event.revision, {
+        action: 'pair-name', participantId: first.id, name: first.name,
+      }));
+      assert.equal((await staff('patch', event.id, penalty(saved.event, 0))).status, 409);
+      assert.deepEqual((await repo.getEvent(event.id)).event.penalties, saved.event.penalties);
     });
 
     await t.test('F3 a change back to Butler cannot revive a stale withdrawal of an existing IMP penalty', async () => {
@@ -554,11 +683,11 @@ for (const kind of ['local', 'normalized'] as const) {
         [first.ns + '乙', second.ns + '甲', other.ns + '乙']);
     });
 
-    if (!db) for (const action of ['team-roster', 'rosters-import', 'lineups-import'] as const) {
+    for (const action of ['team-roster', 'rosters-import', 'lineups-import'] as const) {
       await t.test(action + ' protects edits for the changed team across rooms and rounds', async () => {
         const e = teams();
-        await insertTestStage(repo, e);
-        const { event } = await repo.mutateEvent(e.id, command(e.revision, {
+        const { event: initial } = await insertTestStage(repo, e);
+        const { event } = await repo.mutateEvent(e.id, command(initial.revision, {
           action: 'results', results: [score(e.assignments[0])],
         }));
         const { id, revision, assignments } = event;
@@ -653,7 +782,15 @@ for (const kind of ['local', 'normalized'] as const) {
         await assert.rejects(repo.mutateEvent(id, play(first, false)), conflict);
         await repo.mutateEvent(id, play(other, true));
         await repo.mutateEvent(id, play(pending, false, 0));
-        await repo.mutateEvent(id, play(first, true, renamed.event.revision));
+        const stale = play(first, true, renamed.event.revision);
+        await assert.rejects(repo.mutateEvent(id, stale), { status: 409, code: 'club-review-version' });
+        const fresh = await repo.getEvent(id);
+        const device = mode === 'table' ? tableDeviceKey(event, first) : clubRoles(event, first).confirmPair;
+        const card = clubView(fresh.event, device, undefined, fresh.scoreVersions, fresh.tableIdentities);
+        await repo.mutateEvent(id, command(fresh.event.revision, {
+          action: 'club-play', round: first.round, confirm: true, tokenHash: event.club!.tokens[device],
+          reviewVersion: card.reviewVersion,
+        }));
       });
     }
 
