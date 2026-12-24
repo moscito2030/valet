@@ -481,7 +481,7 @@ export function ClubAdmin({
                 {leadMismatches.map(({ assignmentId, result, lead, leader, kind }) => {
                   const assignment = byId.get(assignmentId);
                   if (!assignment) return null;
-                  const round = roundLabel(event, assignment.round);
+                  const round = slots[assignment.round - 1]?.label ?? roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
                   return (
@@ -493,7 +493,7 @@ export function ClubAdmin({
                           type="button"
                           className="club-progress-trigger"
                           aria-haspopup="dialog"
-                          aria-label={`第 ${round} 圈 · ${table} · 第 ${board} 副成績核對`}
+                          aria-label={`${slotLabel(assignment.round)} · ${table} · 第 ${board} 副成績核對`}
                           onClick={() => setReviewId(assignment.id)}
                         >
                           <strong>{board}</strong>

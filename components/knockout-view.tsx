@@ -1,15 +1,7 @@
 'use client';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import {
-  ArrowRight,
-  Check,
-  ChevronRight,
-  Download,
-  GitFork,
-  Medal,
-  Printer,
-  Trophy,
-} from 'lucide-react';
+import { Check, ChevronRight, Download, Medal, Printer, Trophy } from 'lucide-react';
+import { formatImp } from '@/lib/score-format';
 import type { PublicEvent } from '@/lib/model';
 import { exportKnockoutCsv, knockoutPrintHtml } from '@/lib/knockout-report';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
@@ -24,25 +16,9 @@ import {
 } from '@/lib/knockout-display';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
+import { EmptyCompetition, MatchStatus } from './competition-widgets';
 import { ScoreValue } from './score-value';
 import { KnockoutMatchSummary } from './knockout-match-summary';
-
-export function MatchStatus({ state }: { state: string }) {
-  return (
-    <span className="match-status" data-state={state}>
-      {state}
-    </span>
-  );
-}
-
-export function EmptyCompetition({ title }: { title: string }) {
-  return (
-    <section className="panel competition-empty">
-      <GitFork size={30} aria-hidden />
-      <h3>{title}</h3>
-    </section>
-  );
-}
 
 function BracketCard({
   event,
@@ -64,9 +40,7 @@ function BracketCard({
   const score = knockoutScore(match, event.projection);
   const bye = state === '輪空' || state === '免賽';
   const numberOfSections = round.segments.length;
-  const title = match.place
-    ? matchTitle(match)
-    : roundTitle(round.size) + ' · ' + matchTitle(match);
+  const title = matchTitle(round, match);
   const winner = decision?.winner;
   const visible = score.hasScore && !bye;
   return (
@@ -127,17 +101,21 @@ function BracketCard({
           </span>
           {carryover && (
             <span>
-              帶分 {carryover.a.toFixed(1)} / {carryover.b.toFixed(1)}
+              帶分 {formatImp(carryover.a, 1)} / {formatImp(carryover.b, 1)}
             </span>
           )}
           {adjustment && (
             <span>
-              調整 {adjustment.a} / {adjustment.b}
+              調整 {formatImp(adjustment.a)} / {formatImp(adjustment.b)}
             </span>
           )}
           <span className="tree-more">
-            {visible && !score.complete ? '暫計' : !visible && received > 0 ? '未公開' : ''} IMP{' '}
-            <ChevronRight size={14} />
+            {visible && !score.complete
+              ? `暫計 ${score.counted} 副`
+              : !visible && received > 0
+                ? '未公開'
+                : ''}{' '}
+            IMP <ChevronRight size={14} />
           </span>
         </button>
       )}
@@ -166,13 +144,17 @@ export function KnockoutView({
     const pane = viewport.current;
     if (!pane || pane.scrollWidth <= pane.clientWidth) return;
     const active = pane.querySelector<HTMLElement>('.knockout-stage:has([data-state="進行中"])');
-    if (active) jumpToRound(pane, active);
+    if (active) {
+      jumpToRound(pane, active);
+      setScrollIndex([...pane.querySelectorAll('.knockout-stage')].indexOf(active));
+    }
   }, [input.id]);
   if (!input.knockout) return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   const ko = director ? input.knockout : publicBracket(input.knockout).knockout;
   const event = { ...input, knockout: ko };
   const all = matches(ko);
-  const selected = all.find((m) => m.id === detail);
+  const selectedRound = ko.rounds.find((r) => r.matches.some((m) => m.id === detail));
+  const selected = selectedRound?.matches.find((m) => m.id === detail);
   const seeds = new Map<string, number>();
   for (const match of ko.rounds[0].matches)
     for (const s of [match.a, match.b]) if (s.kind === 'team') seeds.set(s.id, s.seed);
@@ -217,6 +199,23 @@ export function KnockoutView({
               page.opener = null;
               page.document.write(knockoutPrintHtml(event));
               page.document.close();
+              // A blank print window has no app stylesheet. Carry over the active palette
+              // synchronously so the preview is ready when the print dialog opens.
+              const palette = getComputedStyle(document.documentElement);
+              for (const role of [
+                '--text-primary',
+                '--text-muted',
+                '--border-control',
+                '--border-default',
+                '--action-secondary',
+                '--surface-table-heading',
+                '--surface-bg',
+              ]) {
+                page.document.documentElement.style.setProperty(
+                  role,
+                  palette.getPropertyValue(role),
+                );
+              }
               page.focus();
               page.print();
             }}
@@ -251,12 +250,11 @@ export function KnockoutView({
                 const column = pane?.querySelectorAll<HTMLElement>('.knockout-stage')[i];
                 if (pane && column) {
                   jumpToRound(pane, column);
-                  pane.scrollIntoView({ block: 'nearest' });
+                  setScrollIndex(i);
                 }
               }}
             >
-              {roundTitle(r.size)}
-              {i < ko.rounds.length - 1 && <ArrowRight size={13} />}
+              {roundTitle(r)}
             </button>
           ))}
         </nav>
@@ -303,7 +301,7 @@ export function KnockoutView({
                 style={{ '--span': 2 ** i } as CSSProperties}
               >
                 <h4>
-                  <span>{roundTitle(r.size)}</span>
+                  <span>{roundTitle(r)}</span>
                   <small>
                     {r.segments.length > 1
                       ? r.segments.join(' + ') + ' 牌'
@@ -323,8 +321,11 @@ export function KnockoutView({
           })}
         </div>
       </div>
-      {selected && (
-        <Modal title={matchTitle(selected) + ' · 比數明細'} onClose={() => setDetail('')}>
+      {selected && selectedRound && (
+        <Modal
+          title={matchTitle(selectedRound, selected) + ' · 比數明細'}
+          onClose={() => setDetail('')}
+        >
           <KnockoutMatchSummary event={event} matchId={selected.id} />
         </Modal>
       )}

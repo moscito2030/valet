@@ -72,7 +72,7 @@ export function KnockoutReplacement({
       }}
     >
       <p>
-        {roundTitle(round.size)} · {match ? matchTitle(match) : '整輪 ' + targets.length + ' 場'} ·{' '}
+        {match ? matchTitle(round, match) : roundTitle(round) + ' · 整輪 ' + targets.length + ' 場'} ·{' '}
         {extra ? '加賽 ' + extra : '常規牌'}
       </p>
       {overtime.length > 0 && (

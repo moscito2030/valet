@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { PublicEvent } from '../lib/model';
 import { KnockoutView } from '../components/knockout-view';
 import { matches, knockoutScore, segments, sourceTeam } from '../lib/knockout';
+import { knockoutSlots, matchProgress, roundTitle } from '../lib/knockout-display';
 import { knockoutAssignments } from '../lib/knockout-status';
 import { winAwardStats } from '../lib/win-awards';
 import { project } from '../lib/scoring';
@@ -226,6 +228,7 @@ test('strict director-only actions never enter the agent allowlist', () => {
   const matchId = 'r1m1';
   for (const payload of [
     { action: 'knockout-config', seeds: ['t1', 't2'], rounds: [{ segments: [1] }] },
+    { action: 'knockout-round-name', round: 1, name: '總決賽' },
     { action: 'knockout-carryover', matchId, a: 0.1, b: 0.5 },
     { action: 'knockout-adjust', matchId, a: -2, b: 0 },
     { action: 'knockout-overtime', matchId, boards: 1, start: 1 },
@@ -278,4 +281,73 @@ test('overtime enforces the player path limit before committing a new set', () =
   );
   assert.equal(e.boards.length, 1024);
   assert.deepEqual(Object.keys(e.knockout!.dealSets), ['r1']);
+});
+
+test('bronze match: 25 receipts, 11 published boards, 12 scored boards; publishing the last comparison reconciles IMP', () => {
+  let e = fixture(4, [[10], [8, 8]], true);
+  for (const matchId of ['r1m1', 'r1m2']) {
+    e = decide(play(e, matchId), matchId);
+    e = apply(e, { action: 'knockout-release', matchId, published: true });
+  }
+  const bronze = e.knockout!.rounds[1].matches[1];
+  for (const a of knockoutAssignments(e, bronze.id)) {
+    const open = a.room === 'open';
+    for (const n of a.boards) {
+      const board = e.boards[n - 1];
+      const number = board.displayNumber!;
+      if (number > (open ? 13 : 12)) continue;
+      board.publishedVp = number <= 11;
+      const nsScore =
+        number === 12 ? (open ? 130 : 150) : open && (number === 1 || number === 9) ? 420 : 0;
+      e.results[a.id + ':' + n] = { ...result(a.id, n), nsScore, updatedAt: e.updatedAt };
+    }
+  }
+  const score = (view: PublicEvent) => {
+    const m = view.knockout!.rounds[1].matches[1];
+    const { received, expected } = matchProgress(view, m);
+    assert.deepEqual([received, expected], [25, 32]);
+    const { a, b, counted } = knockoutScore(m, view.projection);
+    return [a, b, counted];
+  };
+  const director = { ...e, projection: project(e) };
+  assert.deepEqual(score(director), [17, -17, 12]);
+  assert.deepEqual(score(audienceEvent(e)), [18, -18, 11]);
+  e.boards[21].publishedVp = true;
+  assert.deepEqual(score(audienceEvent(e)), score(director));
+  assert.deepEqual(audienceEvent(e).results, {}, 'publishing IMP never publishes contracts');
+});
+
+test('round names are optional, escaped, stable across overtime, and independent of the schedule', () => {
+  let e = apply(pending(), {
+    action: 'knockout-config',
+    seeds: ['t1', 't2', 't3', 't4'],
+    rounds: [
+      { segments: [1], name: '  複賽  ' },
+      { segments: [2, 3], name: '　 ' },
+    ],
+    thirdPlace: true,
+  });
+  assert.equal(e.knockout!.rounds[0].name, '複賽');
+  assert.equal(e.knockout!.rounds[1].name, undefined);
+  assert.equal(roundTitle({ size: 8, name: '  ' }), '八強');
+  e = apply(play(e, 'r1m1', true), { action: 'knockout-overtime', matchId: 'r1m1', boards: 1 });
+  const rename = { action: 'knockout-round-name', round: 2, name: ' <總決賽> ' };
+  assert.throws(() => apply(e, { ...rename, round: 3 }), /找不到淘汰輪次/);
+  const renamed = apply(e, rename);
+  assert.deepEqual(renamed.assignments, e.assignments);
+  assert.deepEqual(renamed.boards, e.boards);
+  assert.deepEqual(renamed.results, e.results);
+  assert.deepEqual(
+    knockoutSlots(renamed.knockout!).map((s) => s.label),
+    ['複賽', '複賽 · 第 1 場 · 加賽 1', '<總決賽> · 第 1 節', '<總決賽> · 第 2 節'],
+  );
+  const view = audienceEvent(renamed);
+  assert.match(exportKnockoutCsv(view), /<總決賽> · 季軍賽/);
+  assert.match(knockoutPrintHtml(view), /&lt;總決賽&gt;/);
+  assert.doesNotMatch(knockoutPrintHtml(view), /<總決賽>/);
+  for (const name of [' ', '', '　']) {
+    const cleared = apply(renamed, { ...rename, name });
+    assert.deepEqual(cleared.knockout, e.knockout);
+    assert.equal(roundTitle(cleared.knockout!.rounds[1]), '決賽');
+  }
 });

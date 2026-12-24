@@ -11,7 +11,10 @@ const base = {
 const match = { ...base, matchId: id };
 const count = z.number().int().min(1).max(16);
 const imp = z.number().min(-10000).max(10000);
+export const MAX_ROUND_NAME = 80;
+const roundName = z.string().trim().max(MAX_ROUND_NAME);
 const round = z.strictObject({
+  name: roundName.optional(),
   segments: z.array(count).min(1).max(MAX_PLAYER_BOARDS),
   // True for all matches, or the one-based table numbers to separate.
   independent: z
@@ -25,6 +28,12 @@ export const knockoutCommands = [
     seeds: z.array(id).min(2).max(MAX_KNOCKOUT_TEAMS),
     rounds: z.array(round).min(1).max(Math.log2(MAX_KNOCKOUT_TEAMS)),
     thirdPlace: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...base,
+    action: z.literal('knockout-round-name'),
+    round: z.number().int().positive(),
+    name: roundName,
   }),
   z.strictObject({ ...match, action: z.literal('knockout-decide'), winner: id.optional() }),
   z.strictObject({ ...match, action: z.literal('knockout-reopen') }),
@@ -92,6 +101,7 @@ export type Match = {
   adjustment?: { a: number; b: number };
 };
 export type Round = {
+  name?: string;
   size: number;
   segments: number[];
   matches: Match[];

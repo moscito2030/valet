@@ -1,5 +1,7 @@
 import type { PublicEvent } from './model';
-import { knockoutScore, matchName, segments, sourceTeam } from './knockout';
+import { knockoutScore, segments, sourceTeam } from './knockout';
+import { displayRange, knockoutSlots, matchTitle, teamName } from './knockout-display';
+import { formatImp } from './score-format';
 import { csvCell } from './csv-cell';
 
 type ReportEvent = Pick<
@@ -54,7 +56,7 @@ export function knockoutReportRows(event: ReportEvent) {
         event.stageName ?? event.name,
         index + 1,
         match.id,
-        matchName(round, match),
+        matchTitle(round, match),
         name(sourceTeam(ko, match.a)),
         name(sourceTeam(ko, match.b)),
       ];
@@ -112,6 +114,77 @@ export function knockoutPrintHtml(event: ReportEvent) {
       /[&<>"']/g,
       (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s]!,
     );
-  const [header, ...rows] = knockoutReportRows(event);
-  return `<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>${escape(event.stageName ?? event.name)} 淘汰賽成績</title><style>@page{size:A3 landscape;margin:10mm}body{font:12px system-ui}table{border-collapse:collapse;width:100%}th,td{border:1px solid #aaa;padding:5px;text-align:left}thead{display:table-header-group}tr{break-inside:avoid}</style><h1>${escape(event.stageName ?? event.name)} 淘汰賽成績</h1><p>未打牌局不補造結果；未確認名次保留空白。</p><table><thead><tr>${header.map((c) => `<th>${escape(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${escape(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></html>`;
+  const title = escape(event.stageName ?? event.name) + ' · 對戰成績';
+  const ko = event.knockout;
+  const slots = ko ? knockoutSlots(ko) : [];
+  const name = (id?: string | null) => escape(teamName(event, id));
+  const tables = ko?.rounds.flatMap((round, index) =>
+    round.matches.map((match) => {
+      const { decision, place, carryover, adjustment } = match;
+      const total = knockoutScore(match, event.projection);
+      const rows = slots.flatMap((slot) =>
+        slot.items
+          .filter((s) => s.match === match)
+          .map((s) => {
+            const score = event.projection.matches.find((m) => m.id === s.id);
+            return `<tr><th>${s.overtime ? '加賽節 ' + slot.order : slot.part}</th>
+        <td>${slot.slot}</td><td>${displayRange(event, s.boards)}</td>
+        <td>${score?.completed ?? 0} / ${s.boards.length}</td>
+        <td>${score?.completed ? formatImp(score.marginA) : '—'}</td>
+        <td>${score?.completed ? formatImp(score.marginB) : '—'}</td></tr>`;
+          }),
+      );
+      const sum = (label: string, value?: { a: number; b: number }, decimals?: number) =>
+        value
+          ? `<tr><th colspan="4">${label}</th>
+        <td>${formatImp(value.a, decimals)}</td><td>${formatImp(value.b, decimals)}</td></tr>`
+          : '';
+      const outcome = decision
+        ? [
+            knockoutDecisionLabel(decision.method),
+            decision.winner &&
+              '勝方 ' + name(decision.winner) + (place ? `（第 ${place} 名）` : ''),
+            decision.loser &&
+              '敗方 ' + name(decision.loser) + (place ? `（第 ${place + 1} 名）` : ''),
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '';
+      return `<section><h2>${escape(matchTitle(round, match))} <small>第 ${index + 1} 輪 · 第 ${match.table} 桌</small></h2>
+      <table><thead><tr><th>分節</th><th>收分圈</th><th>牌號</th><th>已計 / 副數</th>
+      <th>${name(sourceTeam(ko, match.a))} (IMP)</th><th>${name(sourceTeam(ko, match.b))} (IMP)</th></tr></thead>
+      <tbody>${rows.join('')}${sum('帶分', carryover, 1)}${sum('調整', adjustment)}</tbody>
+      <tfoot>${sum(total.complete ? '合計' : '暫計', total.hasScore ? total : undefined)}</tfoot></table>
+      ${outcome ? `<p>${outcome}</p>` : ''}</section>`;
+    }),
+  );
+  return `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${title}</title>
+    <style>
+      @page { size: A3 landscape; margin: 10mm }
+      body { background:var(--surface-bg); font: 14px/1.4 'DM Sans','Noto Sans TC',system-ui,sans-serif; color: var(--text-primary);
+        font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin: 16px }
+      main { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr)); align-items:start }
+      section { break-inside:avoid; border:1px solid var(--border-control); border-radius:8px }
+      h1 { font-size:22px; border-bottom:2px solid var(--action-secondary); padding-bottom:8px }
+      h2, p { padding:10px; margin:0 }
+      h2 { font-size:16px }
+      small { color:var(--text-muted); font-weight:400 }
+      table { width:100%; border-collapse:collapse; table-layout:fixed }
+      th, td { border-top:1px solid var(--border-default); padding:6px; text-align:right }
+      th:first-child { text-align:left }
+      th:nth-child(n+5) { width:22% }
+      thead, tfoot { background:var(--surface-table-heading); font-weight:600 }
+      tfoot { color:var(--action-secondary) }
+      tr { break-inside:avoid }
+      @media screen and (max-width:560px) { body { margin:8px; font-size:12px } th,td { padding:5px 2px } }
+      @media print {
+        body { margin:0; font-size:12px; color:CanvasText; background:Canvas }
+        small, tfoot { color:inherit }
+        thead, tfoot { background:Canvas }
+        main { display:block; columns:2 }
+        section { margin-bottom:12px }
+      }
+    </style></head><body><h1>${title}</h1><main>${tables?.join('') ?? ''}</main></body></html>`;
 }

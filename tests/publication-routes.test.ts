@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import { createEvent, makeBoard } from '../lib/events';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { mutationSchema, type PublicEvent } from '../lib/model';
+import { roundTitle } from '../lib/knockout-display';
 import { publicVersion } from '../lib/public-version';
 import type { Sql } from '../lib/storage/neon';
 import { createNormalizedRepository } from '../lib/storage/normalized';
@@ -304,10 +305,30 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
   const config = {
     action: 'knockout-config',
     seeds,
-    rounds: [{ segments: [10] }, { segments: [16] }],
+    rounds: [{ segments: [10], name: '  複賽 ' }, { segments: [16], name: '  ' }],
   };
   await patch(config, 403);
   const configured: PublicEvent = await patch(config);
+  async function checkNames(names: string[]) {
+    const progress = await (await routes.progress.GET(get, ctx)).json();
+    const tag = progress.snapshotTag.slice(1, -1);
+    for (const response of [
+      await routes.event.GET(get, ctx),
+      await routes.standings.GET(get, { params: Promise.resolve({ id, tag }) }),
+    ]) {
+      const view: PublicEvent = await response.json();
+      assert.deepEqual(view.knockout!.rounds.map(roundTitle), names);
+    }
+  }
+  await checkNames(['複賽', '決賽']);
+  const rename = { action: 'knockout-round-name', round: 2, name: ' 冠軍決戰 ' };
+  await patch(rename, 403);
+  await patch(rename);
+  await checkNames(['複賽', '冠軍決戰']);
+  await patch({ ...rename, name: '　 ' });
+  await checkNames(['複賽', '決賽']);
+  await patch({ ...rename, round: 1, name: '' });
+  await checkNames(['四強', '決賽']);
   const pass = (assignmentId: string, board: number) => ({
     assignmentId,
     board,

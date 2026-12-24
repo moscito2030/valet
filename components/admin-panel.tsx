@@ -322,7 +322,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const formKey = `${event.revision}:${conflicts}`;
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
-      <div className="panel-heading admin-panel-heading">
+      <div className="competition-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
       </div>
       <div className="admin-tabs">

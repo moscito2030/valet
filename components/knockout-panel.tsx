@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { formatImp } from '@/lib/score-format';
 import { knockoutScore, sourceTeam } from '@/lib/knockout';
-import type { Match, Round } from '@/lib/knockout-schema';
+import { MAX_ROUND_NAME, type Match, type Round } from '@/lib/knockout-schema';
 import {
   matchProgress,
   matchTitle,
@@ -13,7 +14,7 @@ import {
 import type { AdminEvent } from './scoreboard-shared';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
-import { MatchStatus } from './knockout-view';
+import { MatchStatus } from './competition-widgets';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 import { KnockoutSetup } from './admin/KnockoutSetup';
 import { KnockoutReplacement } from './admin/KnockoutReplacement';
@@ -25,6 +26,7 @@ export type KnockoutProps = {
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
 };
 const commands = {
+  rename: '修改輪次名稱',
   carryover: '帶分',
   adjust: '調整 IMP',
   overtime: '加賽',
@@ -54,19 +56,30 @@ export function KnockoutPanel(props: KnockoutProps) {
           <section key={round.size} className="ko-round">
             <header>
               <h4>
-                {roundTitle(round.size)} <small>{round.segments.join(' + ')} 牌</small>
+                {roundTitle(round)} <small>{round.segments.join(' + ')} 牌</small>
               </h4>
-              {!finished && (
+              <div className="ko-actions">
                 <button
                   type="button"
                   className="button subtle"
-                  disabled={busy || !canReplace}
-                  title={canReplace ? undefined : '請先撤銷本輪已確認的勝負'}
-                  onClick={() => setSelected({ round, action: 'replace' })}
+                  disabled={busy}
+                  aria-label={'修改輪次名稱 · ' + roundTitle(round)}
+                  onClick={() => setSelected({ round, action: 'rename' })}
                 >
-                  整輪換牌
+                  修改名稱
                 </button>
-              )}
+                {!finished && (
+                  <button
+                    type="button"
+                    className="button subtle"
+                    disabled={busy || !canReplace}
+                    title={canReplace ? undefined : '請先撤銷本輪已確認的勝負'}
+                    onClick={() => setSelected({ round, action: 'replace' })}
+                  >
+                    整輪換牌
+                  </button>
+                )}
+              </div>
             </header>
             {round.matches.map((match) => {
               const { decision } = match;
@@ -84,7 +97,7 @@ export function KnockoutPanel(props: KnockoutProps) {
                 : progress.complete && !decision
                   ? '待確認'
                   : progress.state;
-              const title = roundTitle(round.size) + ' · ' + matchTitle(match);
+              const title = matchTitle(round, match);
               const open = (action: Action, label = commands[action]) => (
                 <button
                   type="button"
@@ -100,13 +113,14 @@ export function KnockoutPanel(props: KnockoutProps) {
                   <div className="ko-match-data">
                     <div>
                       <strong>
-                        第 {match.table} 桌{match.place ? ' · ' + matchTitle(match) : ''}
+                        第 {match.table} 桌{match.place ? ' · ' + title : ''}
                       </strong>
                       <MatchStatus state={state} />
                       {!!progress.expected && (
                         <span>
                           {progress.complete ? '已收齊 · ' : ''}
                           {progress.received} / {progress.expected} 筆
+                          {score.hasScore && !score.complete && ` · 暫計 ${score.counted} 副`}
                         </span>
                       )}
                     </div>
@@ -115,17 +129,17 @@ export function KnockoutPanel(props: KnockoutProps) {
                         <strong>{teamName(event, id)}</strong>
                         {!!id && decision?.winner === id && decision.loser && <span>勝方</span>}
                         {match.carryover && (
-                          <span>帶分 {(i ? match.carryover.b : match.carryover.a).toFixed(1)}</span>
+                          <span>
+                            帶分 {formatImp(i ? match.carryover.b : match.carryover.a, 1)}
+                          </span>
                         )}
                         {match.adjustment && (
-                          <span>調整 {i ? match.adjustment.b : match.adjustment.a}</span>
+                          <span>調整 {formatImp(i ? match.adjustment.b : match.adjustment.a)}</span>
                         )}
                         {ready && (
                           <b>
                             {score.hasScore || match.carryover || match.adjustment
-                              ? i
-                                ? score.b
-                                : score.a
+                              ? formatImp(i ? score.b : score.a)
                               : '—'}{' '}
                             IMP
                           </b>
@@ -195,7 +209,38 @@ export function KnockoutPanel(props: KnockoutProps) {
       })}
       {selected && (
         <Modal title={commands[selected.action]} onClose={() => !busy && setSelected(undefined)}>
-          {selected.action === 'replace' ? (
+          {selected.action === 'rename' ? (
+            <form
+              className="ko-command"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const name = new FormData(e.currentTarget).get('name');
+                if (
+                  await save({
+                    action: 'knockout-round-name',
+                    round: ko.rounds.findIndex((r) => r.size === selected.round.size) + 1,
+                    name,
+                    reason: '修改淘汰賽輪次名稱',
+                  })
+                )
+                  setSelected(undefined);
+              }}
+            >
+              <label className="field">
+                輪次名稱（選填）
+                <input
+                  name="name"
+                  defaultValue={selected.round.name}
+                  maxLength={MAX_ROUND_NAME}
+                  placeholder={roundTitle({ size: selected.round.size })}
+                />
+              </label>
+              <p className="footnote">留空恢復「{roundTitle({ size: selected.round.size })}」。</p>
+              <button className="button primary" disabled={busy}>
+                儲存輪次名稱
+              </button>
+            </form>
+          ) : selected.action === 'replace' ? (
             <KnockoutReplacement {...props} {...selected} />
           ) : (
             selected.match && <MatchCommand {...props} {...selected} match={selected.match} />
@@ -261,7 +306,7 @@ function MatchCommand({
       }}
     >
       <strong>
-        {roundTitle(round.size)} · {matchTeams(event, ko, match)}
+        {roundTitle(round)} · {matchTeams(event, ko, match)}
       </strong>
       {(carry || action === 'adjust') &&
         (['a', 'b'] as const).map((side, i) => (

@@ -18,10 +18,6 @@ export function sourceTeam(bracket: Bracket, source: Source) {
   return decision.method === 'withdrawal' ? null : (decision.loser ?? null);
 }
 
-export function matchName(round: Round, m: Match) {
-  return m.place === 3 ? '季軍賽' : m.place === 1 ? '決賽' : `${round.size} 強賽 ${m.table}`;
-}
-
 export function allocateSet(event: BridgeEvent, id: string, segments: number[], start = 1) {
   const boards: number[] = [];
   let number = event.boards.at(-1)?.number ?? 0;
@@ -44,8 +40,7 @@ export function allocateSet(event: BridgeEvent, id: string, segments: number[], 
 
 export function seedOrder(count: number) {
   let order = [1, 2];
-  while (order.length < count)
-    order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);
+  while (order.length < count) order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);
   return order;
 }
 
@@ -81,9 +76,9 @@ export function configureBracket(
     seeds[seed - 1] ? { kind: 'team', seed, id: seeds[seed - 1] } : { kind: 'bye' },
   );
   const bracket: Bracket = { rounds: [], dealSets: {} };
-  for (const [index, { segments, independent }] of rounds.entries()) {
+  for (const [index, { name, segments, independent }] of rounds.entries()) {
     const size = sources.length;
-    const round: Round = { size, segments, matches: [], overtime: [] };
+    const round: Round = { size, ...(name && { name }), segments, matches: [], overtime: [] };
     const feeds = Array.from({ length: size / 2 }, (_, i) => sources.slice(i * 2, i * 2 + 2));
     if (size === 2 && thirdPlace)
       feeds.push(
@@ -257,6 +252,8 @@ export function knockoutScore(match: Match, projection: Pick<Projection, 'matche
     a,
     b,
     tied: a === b,
+    // Counts both public and director projections on their own visible board set.
+    counted: scores.reduce((sum, s) => sum + s.completed, 0),
     hasScore: scores.some((s) => s.completed > 0),
     complete: scores.length > 0 && scores.every((s) => s.completed === s.total),
   };

@@ -11,9 +11,17 @@ const titles: Record<number, string> = {
   16: '十六強',
   32: '三十二強',
 };
-export const roundTitle = (size: number) => titles[size] ?? size + ' 強';
-export const matchTitle = (m: Match) =>
-  m.place === 1 ? '決賽' : m.place === 3 ? '季軍賽' : `第 ${m.table} 場`;
+type RoundLabel = Pick<Round, 'size' | 'name'>;
+export const roundTitle = ({ size, name }: RoundLabel) =>
+  name?.trim() || titles[size] || size + ' 強';
+
+function matchSuffix(m: Match) {
+  return m.place === 1 ? '' : m.place === 3 ? '季軍賽' : `第 ${m.table} 場`;
+}
+export function matchTitle(round: RoundLabel, match: Match) {
+  if (match.place === 3 && !round.name?.trim()) return matchSuffix(match);
+  return [roundTitle(round), matchSuffix(match)].filter(Boolean).join(' · ');
+}
 export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
 export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
 export const teamName = (e: Pick<PublicEvent, 'participants'>, id?: string | null) =>
@@ -35,18 +43,24 @@ export function knockoutSlots(ko: Bracket) {
   return [...slots].map(([slot, items]) => {
     const s = items[0];
     const round = ko.rounds.find((r) => r.matches.includes(s.match))!;
-    const title = roundTitle(round.size);
+    const title = roundTitle(round);
     const owner = s.overtime ? s.match : round;
     const order = (counts.get(owner) ?? 0) + 1;
     counts.set(owner, order);
     const part = s.overtime ? `加賽 ${order}` : `第 ${order} 節`;
+    const suffix = ' · ' + part;
     const label = s.overtime
-      ? [title, s.match.place === 1 ? '' : matchTitle(s.match), part].filter(Boolean).join(' · ')
+      ? matchTitle(round, s.match) + suffix
       : round.segments.length === 1
         ? title
-        : title + ' · ' + part;
-    return { slot, round, title, items, part, label, overtime: s.overtime };
+        : title + suffix;
+    return { slot, round, title, items, order, part, suffix, label, overtime: s.overtime };
   });
+}
+
+export function segmentLabel(slot: ReturnType<typeof knockoutSlots>[number], match: Match) {
+  const title = slot.overtime || match.place === 3 ? matchTitle(slot.round, match) : slot.title;
+  return title + slot.suffix;
 }
 
 export function dealSetOptions(ko: Bracket) {
@@ -55,21 +69,13 @@ export function dealSetOptions(ko: Bracket) {
     for (const match of round.matches) {
       if (!match.dealSet) continue;
       const shared = round.matches.filter((m) => m.dealSet === match.dealSet).length > 1;
-      const title = roundTitle(round.size);
-      options.set(
-        match.dealSet,
-        shared ? title + ' · 共用' : match.place === 1 ? title : title + ' · ' + matchTitle(match),
-      );
+      const title = roundTitle(round);
+      options.set(match.dealSet, shared ? title + ' · 共用' : matchTitle(round, match));
     }
     for (const ot of round.overtime) {
       const m = round.matches.find((m) => m.id === ot.matchId)!;
       const nth = round.overtime.filter((t) => t.matchId === m.id).indexOf(ot) + 1;
-      options.set(
-        ot.dealSet,
-        [roundTitle(round.size), m.place === 1 ? '' : matchTitle(m), '加賽 ' + nth]
-          .filter(Boolean)
-          .join(' · '),
-      );
+      options.set(ot.dealSet, matchTitle(round, m) + ' · 加賽 ' + nth);
     }
     return [...options].map(([id, label]) => ({ id, label, boards: ko.dealSets[id] }));
   });
@@ -135,7 +141,9 @@ export function knockoutBoardGroups(ko: Bracket) {
     const multiple = new Set(items.map((s) => s.match.dealSet)).size > 1;
     const groups: { round: number; label: string; boards: number[] }[] = [];
     for (const [id, owner] of owners) {
-      const title = multiple ? label + ' · ' + (owner ? matchTitle(owner) : '共用') : label;
+      const title = multiple
+        ? [label, owner ? matchSuffix(owner) : '共用'].filter(Boolean).join(' · ')
+        : label;
       const last = groups.at(-1);
       if (last?.label === title) last.boards.push(id);
       else groups.push({ round: slot, label: title, boards: [id] });

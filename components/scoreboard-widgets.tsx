@@ -1,6 +1,5 @@
 'use client';
 import { SuitSymbol } from './suit-symbol';
-import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent, Seat } from '@/lib/model';
 import { Activity, LockKeyhole } from 'lucide-react';
@@ -61,10 +60,9 @@ export function RoundSelect({
   round: number;
   setRound: (n: number) => void;
 }) {
-  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   return (
     <label className="round-select">
-      {event.knockout ? '輪次' : '圈次'}{' '}
+      圈次{' '}
       <select
         aria-label="選擇圈次"
         value={round}
@@ -72,7 +70,7 @@ export function RoundSelect({
       >
         {Array.from({ length: count }, (_, i) => (
           <option key={i} value={i + 1}>
-            {slots[i]?.label ?? `第 ${roundLabel(event, i + 1)} 圈`}
+            {`第 ${roundLabel(event, i + 1)} 圈`}
           </option>
         ))}
       </select>

@@ -1,7 +1,7 @@
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
-import { knockoutSlots, matchTitle } from './knockout-display';
+import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
@@ -150,7 +150,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
     round,
     ...(slot && segment && {
-      segmentLabel: (segment.match.place === 3 ? matchTitle(segment.match) : slot.title) + ' · ' + slot.part,
+      segmentLabel: segmentLabel(slot, segment.match),
       knockout: {
         round: event.knockout!.rounds.indexOf(slot.round) + 1,
         matchId: segment.match.id,

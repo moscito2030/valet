@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { PublicEvent } from '@/lib/model';
 import { winAwardStats } from '@/lib/win-awards';
-import { roundTitle, matchTitle } from '@/lib/knockout-display';
+import { matchTitle } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { Modal } from '../event-dialogs';
 export function WinAwards({
@@ -17,7 +17,7 @@ export function WinAwards({
   const rows = winAwardStats(event),
     selectedRow = rows.find((r) => r.id === selected);
   const labels = { win: '勝', loss: '負', draw: '和', pending: '待定', excluded: '不計' };
-  const matchLabels = new Map(event.knockout?.rounds.flatMap(r => r.matches.map(m => [m.id, m.place ? matchTitle(m) : roundTitle(r.size) + ' · ' + matchTitle(m)] as const)));
+  const matchLabels = new Map(event.knockout?.rounds.flatMap(r => r.matches.map(m => [m.id, matchTitle(r, m)] as const)));
   const scoreLabel = event.kind === 'pairs' && (event.pairMethod ?? 'mp') === 'mp' ? '%' : event.teamMethod === 'bam' ? ' VP 差' : ' IMP';
   return (
     <div className="win-awards">

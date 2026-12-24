@@ -108,7 +108,10 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     names: Array.from({ length: 20 }, (_, i) => (i ? '隊伍 ' + i : longName)),
   });
   assert.equal(standings(e).querySelector('.rank'), null);
-  assert.equal(rounds(e, 1).querySelectorAll('.round-strip button').length, 19);
+  const picker = rounds(e, 15);
+  assert.equal(picker.querySelector('.round-strip, select'), null);
+  assert.equal(picker.querySelectorAll('.round-picker-grid button').length, 19);
+  assert.equal(picker.querySelector('.round-picker [aria-current]')?.textContent, '15');
   for (const a of e.assignments.filter((a) => a.round === 1))
     for (const n of a.boards)
       e.results[a.id + ':' + n] = { ...result(a.id, n), nsScore: 0, updatedAt: e.updatedAt };
@@ -158,7 +161,12 @@ test('team results follow the selected seats and keep unpublished round scores p
   const values = '.team-round-results tbody .score-value';
   assert.deepEqual(scores(open.ns, values), Array(6).fill('—'));
   e.boards[0].publishedVp = true;
-  assert.deepEqual(scores(open.ns, '.team-player-results > thead th'), ['牌號', '南北合約', '東西合約', 'IMP']);
+  assert.deepEqual(scores(open.ns, '.team-player-results > thead th'), [
+    '牌號',
+    '南北合約',
+    '東西合約',
+    'IMP',
+  ]);
   assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);
   assert.deepEqual(scores(open.ew, '.team-raw-score'), ['0', '-420']);
   assert.equal(scores(open.ns, values)[0], '+9');
@@ -273,6 +281,7 @@ test('director swaps seeds, previews byes and stops after one round', () =>
   directors(pending(6), async (event) => {
     await change('[aria-label="第 1 種子"]', 't6');
     await change('input[name="segments-0"]', '4+6');
+    await change('input[name="name-0"]', '  第一輪  ');
     await change('.ko-setup-heading select', '1');
     await change('[name="scope-0"]', 'select');
     await act(async () => document.querySelector<HTMLInputElement>('[name="tables-0"]')!.click());
@@ -280,6 +289,7 @@ test('director swaps seeds, previews byes and stops after one round', () =>
     await click('建立 1 輪對戰表');
     const ko = event().knockout!;
     assert.equal(ko.rounds.length, 1);
+    assert.equal(ko.rounds[0].name, '第一輪');
     assert.deepEqual(ko.rounds[0].segments, [4, 6]);
     assert.equal(ko.rounds[0].matches[0].decision?.winner, 't6');
     assert.equal(ko.rounds[0].matches[1].dealSet, 'r1m2');
@@ -292,6 +302,7 @@ test('director enters tenth IMP, adjustment, decision, publication and withdrawa
     await click('確認帶分');
     await refresh();
     assert.equal(event().knockout!.rounds[0].matches[0].carryover?.a, 1.3);
+    assert.match(document.querySelector('.ko-side b')!.textContent!, /\+10.3 IMP/);
     await click('調整 IMP');
     await change('input[name="b"]', '0.25');
     await change('input[name="reason"]', '裁判更正');
@@ -383,7 +394,10 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     history.replaceState(null, '', '/club?event=' + e.id + '#local-fixture');
     assert.ok(writeOutbox(outboxKey(before), queued));
     await render(createElement(ClubPage));
-    assert.match(document.querySelector('.club-section h2')!.textContent!, /決賽 · 第 1 節 · 牌號 1, 2/);
+    assert.match(
+      document.querySelector('.club-section h2')!.textContent!,
+      /決賽 · 第 1 節 · 牌號 1, 2/,
+    );
     const cells = document.querySelectorAll('.club-board-result');
     assert.match(cells[0].textContent!, /牌 1/);
     assert.equal(cells[0].querySelector('button')!.disabled, false);
@@ -469,5 +483,67 @@ test('director uses the same panel for scoped PBN import, tablet settings, mixed
       false,
     );
     assert.equal(document.querySelector('.admin-tabs .selected')?.textContent, '淘汰賽');
+  });
+});
+
+test('director edits and clears the same round name on bracket, rounds, board, team and tablet', async () => {
+  const e = fixture(2, [[2, 2]]);
+  e.currentRound = 1;
+  e.roundPhase = 'playing';
+  e.club = { mode: 'table', enabled: true, confirmations: {}, tokens: {}, finalized: [] };
+  await directors(e, async (event, refresh) => {
+    for (const [input, expected] of [
+      [' 冠軍決戰 ', '冠軍決戰'],
+      ['  ', '決賽'],
+    ]) {
+      await click('修改名稱');
+      await change('.ko-command input[name="name"]', input);
+      await click('儲存輪次名稱');
+      await refresh();
+      const current = event();
+      const segment = expected + ' · 第 1 節';
+      assert.ok(document.querySelector('.ko-round h4')!.textContent!.includes(expected));
+      assert.equal(
+        standings(current).querySelector('.knockout-stage h4 span')?.textContent,
+        expected,
+      );
+      const schedule = rounds(current, 1);
+      assert.equal(schedule.querySelector('select'), null);
+      assert.equal(schedule.querySelector('.round-strip [aria-current]')?.textContent, segment);
+      const team = dom(
+        createElement(PlayersView, {
+          ...props(current),
+          person: 't1',
+          playerRound: 1,
+          playerSort: 'board',
+          setPlayerSort: noop,
+          setTravellerSide: noop,
+        }),
+      );
+      assert.equal(team.querySelector('.round-strip [aria-current]')?.textContent, segment);
+      const board = dom(
+        createElement(BoardsView, {
+          ...props(current),
+          board: 1,
+          awayPerspective: false,
+          director: false,
+          previewDeal: async () => {},
+          previewing: false,
+          privateDeal: null,
+          resultSelection: 0,
+          resultSort: 'table',
+          selectedResult: '',
+          setAwayPerspective: noop,
+          setPrivateDeal: noop,
+          setResultSelection: noop,
+          setResultSort: noop,
+          setTravellerSide: noop,
+          travellerSide: 'ns',
+        }),
+      );
+      assert.ok(board.querySelector('.board-stage')?.textContent?.includes(segment));
+      const device = tableDeviceKey(current, current.assignments[0]);
+      assert.equal(clubView(current, device).segmentLabel, segment);
+    }
   });
 });

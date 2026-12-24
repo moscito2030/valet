@@ -2,7 +2,8 @@ import { isImpKnockout } from '@/lib/knockout-status';
 import { tableProgress } from '@/lib/knockout-display';
 import { displayedTeamScore } from '@/lib/scoring';
 import { ScoreValue } from '../score-value';
-import { EmptyCompetition, KnockoutView, MatchStatus } from '../knockout-view';
+import { KnockoutView } from '../knockout-view';
+import { EmptyCompetition, MatchStatus } from '../competition-widgets';
 import { WinAwards } from './WinAwards';
 import { awardPlacesFor } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
@@ -111,10 +112,8 @@ export function StandingsView({
     : [{ group: undefined, rows: visibleStandings }];
 
   return (
-    <section
-      className={doubleWinner ? 'double-winner-ranking' : team ? 'panel league-panel' : 'panel'}
-    >
-      <div className={team ? 'competition-heading' : 'panel-heading'}>
+    <section className={doubleWinner ? 'double-winner-ranking league-panel' : 'panel league-panel'}>
+      <div className="competition-heading">
         <div>
           <h3>
             總排名{' '}
@@ -131,13 +130,15 @@ export function StandingsView({
                 }
               />
             ) : (
-              <span className="badge">
-                {competitionComplete
-                  ? '最終成績'
-                  : event.status === 'review'
-                    ? '成績覆核中'
-                    : '暫定成績'}
-              </span>
+              <MatchStatus
+                state={
+                  competitionComplete
+                    ? '最終成績'
+                    : event.status === 'review'
+                      ? '成績覆核中'
+                      : '暫定成績'
+                }
+              />
             )}
           </h3>
         </div>
@@ -155,7 +156,7 @@ export function StandingsView({
         {tables.map(({ group, rows }) => (
           <div className={group ? 'panel table-scroll' : 'table-scroll'} key={group ?? 'all'}>
             <table
-              className={`ranking-table${event.kind === 'teams' ? ' team-ranking-table' : ''}`}
+              className={`ranking-table${event.kind === 'teams' ? ' team-ranking-table' : ' pair-ranking-table'}`}
             >
               {group && (
                 <caption className="ranking-group-title">

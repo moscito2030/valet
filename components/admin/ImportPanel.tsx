@@ -1,6 +1,6 @@
 import { ParticipantsSetup } from '../participants-setup';
 
-import { dealSetOptions, displayRange } from '@/lib/knockout-display';
+import { dealSetOptions, displayRange, knockoutSlots } from '@/lib/knockout-display';
 import { boardRange } from '@/lib/board-groups';
 import { importedNumbers } from '@/lib/pbn-import';
 import {
@@ -113,10 +113,12 @@ export function ImportPanel({
         );
       } else if (importType === 'round-times') {
         const rows = parseRoundTimes(text, event);
+        const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+        const label = (r: number) => slots[r - 1]?.label ?? `第 ${roundLabel(event, r)} 圈`;
         const local = (value: string) =>
           new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
         setPreview(
-          `共 ${rows.length} 圈時間（臺灣時間），僅更新所列圈次：\n${rows.map((row) => `第 ${roundLabel(event, row.round)} 圈：${row.startAt && row.endAt ? `${local(row.startAt)} — ${local(row.endAt)}` : '清除時間'}`).join('\n')}`,
+          `共 ${rows.length} 圈時間（臺灣時間），僅更新所列圈次：\n${rows.map((row) => `${label(row.round)}：${row.startAt && row.endAt ? `${local(row.startAt)} — ${local(row.endAt)}` : '清除時間'}`).join('\n')}`,
         );
       } else if (importType === 'pbn') {
         pbn.validate(text);

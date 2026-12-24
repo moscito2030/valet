@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { MAX_ROUND_NAME } from '@/lib/knockout-schema';
 import { seedOrder } from '@/lib/knockout';
 import { roundTitle, teamName } from '@/lib/knockout-display';
 import type { KnockoutProps } from '../knockout-panel';
@@ -35,7 +36,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
               : scope === 'select'
                 ? data.getAll('tables-' + i).map(Number)
                 : undefined;
-          return { segments, independent };
+          return { name: data.get('name-' + i), segments, independent };
         });
         if (plan.some((r) => r.segments.some((n) => !Number.isInteger(n) || n < 1 || n > 16)))
           return setError('每節限 1 至 16 副，分節請用 + 分隔。');
@@ -84,7 +85,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
             <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
               {Array.from({ length: depth }, (_, i) => (
                 <option key={i} value={i + 1}>
-                  {roundTitle(order.length / 2 ** i)}
+                  {roundTitle({ size: order.length / 2 ** i })}
                 </option>
               ))}
             </select>
@@ -105,14 +106,23 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
         return (
           <div className="ko-setup-row" key={size}>
             <strong>
-              {roundTitle(size)}
+              {roundTitle({ size })}
               {size === 2 && thirdPlace ? '、季軍賽' : ''}
             </strong>
+            <label className="field">
+              輪次名稱（選填）
+              <input
+                name={'name-' + i}
+                aria-label={roundTitle({ size }) + '輪次名稱（選填）'}
+                maxLength={MAX_ROUND_NAME}
+                placeholder={roundTitle({ size })}
+              />
+            </label>
             <label className="field">
               副數或分節
               <input
                 name={'segments-' + i}
-                aria-label={roundTitle(size) + '副數或分節'}
+                aria-label={roundTitle({ size }) + '副數或分節'}
                 required
                 defaultValue="8"
                 placeholder="4+6"
@@ -137,7 +147,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
                 {available.map((n) => (
                   <label key={n}>
                     <input type="checkbox" name={'tables-' + i} value={n} />{' '}
-                    {size === 2 ? (n === 1 ? '決賽' : '季軍賽') : `第 ${n} 桌`}
+                    {size === 2 ? (n === 1 ? roundTitle({ size }) : '季軍賽') : `第 ${n} 桌`}
                   </label>
                 ))}
               </div>

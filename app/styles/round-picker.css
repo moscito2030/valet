@@ -1,0 +1,74 @@
+.round-picker {
+  display: inline-flex;
+  align-items: center;
+  justify-self: end;
+  border-radius: 8px;
+  border: 1px solid var(--border-control);
+  background: var(--surface-bg);
+  font-variant-numeric: tabular-nums;
+}
+.round-picker button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+  color: var(--text-primary);
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.round-picker > [aria-controls] {
+  min-width: 7em;
+  padding-inline: 8px;
+  border-inline: 1px solid var(--border-default);
+  border-radius: 0;
+  background: var(--surface-soft);
+  white-space: nowrap;
+}
+.round-picker button:enabled:hover,
+.round-picker button[aria-expanded='true'] {
+  color: var(--action-secondary);
+  background: var(--surface-control-hover);
+}
+.round-picker button:focus-visible {
+  outline-offset: -3px;
+}
+.round-picker-grid {
+  position: fixed;
+  inset: auto;
+  width: min(342px, 100vw - 24px);
+  margin: 0;
+  padding: 8px;
+  max-height: min(55dvh, 330px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  background: var(--surface-bg);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+.round-picker-grid:popover-open {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 2px;
+}
+.round-picker-grid button {
+  position: relative;
+}
+.round-picker-grid button[aria-current],
+.round-picker-grid button[aria-current]:hover {
+  color: var(--text-on-action);
+  background: var(--action-secondary);
+}
+.round-picker-grid i {
+  position: absolute;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}

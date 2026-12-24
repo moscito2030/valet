@@ -1,11 +1,12 @@
 import { Modal } from '../event-dialogs';
-import { useEffect, useRef, useState } from 'react';
-import { MatchStatus, EmptyCompetition } from '../knockout-view';
+import { useState } from 'react';
+import { MatchStatus, EmptyCompetition } from '../competition-widgets';
 import {
   displayRange,
   knockoutSlots,
   matchProgress,
   matchTitle,
+  segmentLabel,
   tableProgress,
   teamName,
 } from '@/lib/knockout-display';
@@ -28,6 +29,7 @@ import { ArrowRight } from 'lucide-react';
 import { MatchVpScale } from '../match-vp-scale';
 import { InterleavedRound } from '../interleaved-round';
 import { number, signed, Tab } from '../scoreboard-shared';
+import { RoundPicker, RoundStrip } from '../round-picker';
 import { RoundSelect } from '../scoreboard-widgets';
 
 type Props = {
@@ -51,7 +53,10 @@ export function RoundsView({
   setTab,
 }: Props) {
   if (!event.rounds) return <EmptyCompetition title="賽程尚未公布" />;
-  const slot = event.knockout ? knockoutSlots(event.knockout)[round - 1] : undefined;
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+  const slot = slots[round - 1];
+  const live = event.roundPhase === 'playing' ? event.currentRound : undefined;
+  const labels = Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1));
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const pairMethod = event?.pairMethod ?? 'mp';
   const selectedRoundMatches =
@@ -75,9 +80,25 @@ export function RoundsView({
     <section className="panel round-panel">
       <div className="competition-heading">
         <h3>圈次與對戰</h3>
-        <RoundSelect event={event} count={event.rounds} round={round} setRound={setRound} />
+        {event.kind === 'pairs' ? (
+          <RoundSelect event={event} count={event.rounds} round={round} setRound={setRound} />
+        ) : (
+          !event.knockout && (
+            <RoundPicker labels={labels} round={round} onSelect={setRound} live={live} />
+          )
+        )}
       </div>
-      <RoundStrip event={event} round={round} onSelect={setRound} />
+      {event.knockout && (
+        <RoundStrip
+          labels={slots.map((s) => s.label)}
+          round={round}
+          onSelect={setRound}
+          live={live}
+        />
+      )}
+      {event.kind === 'pairs' && labels.length > 1 && (
+        <RoundStrip labels={labels} round={round} onSelect={setRound} live={live} numeric />
+      )}
       {event.teamMovement === 'interleaved' && (
         <InterleavedRound
           event={event}
@@ -300,46 +321,6 @@ function Receipt({ received, expected }: { received: number; expected: number })
   );
 }
 
-function RoundStrip({
-  event,
-  round,
-  onSelect,
-}: {
-  event: PublicEvent;
-  round: number;
-  onSelect: (n: number) => void;
-}) {
-  const ref = useRef<HTMLElement>(null);
-  const labels = event.knockout
-    ? knockoutSlots(event.knockout).map((s) => s.label)
-    : Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1));
-  useEffect(() => {
-    const list = ref.current;
-    const selected = list?.querySelector<HTMLElement>('[aria-current]');
-    if (list && selected)
-      list.scrollLeft = selected.offsetLeft - (list.clientWidth - selected.offsetWidth) / 2;
-  }, [round]);
-  if (labels.length < 2) return null;
-  return (
-    <nav className="round-strip" ref={ref} aria-label="切換圈次">
-      {labels.map((label, i) => (
-        <button
-          type="button"
-          key={i}
-          aria-current={round === i + 1 ? 'step' : undefined}
-          aria-label={event.knockout ? label : `第 ${label} 圈`}
-          onClick={() => onSelect(i + 1)}
-        >
-          {label}
-          {event.currentRound === i + 1 && event.roundPhase === 'playing' && (
-            <i aria-label="進行中" />
-          )}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
 function KnockoutRound({
   event,
   slot,
@@ -388,17 +369,17 @@ function KnockoutRound({
           <article className="match-card ko-round-card" key={s.id}>
             <header className="match-meta">
               <strong>
-                {m.place ? matchTitle(m) + ' · ' : ''}第 {m.table} 桌
+                {m.place ? matchTitle(slot.round, m) + ' · ' : ''}第 {m.table} 桌
               </strong>
               <span>牌號 {displayRange(event, s.boards)}</span>
               <MatchStatus state={state} />
             </header>
             <div className="ko-score-head">
-              <span>
-                {slot.title} · {slot.part}
-              </span>
+              <span>{segmentLabel(slot, m)}</span>
               {more && <span>本節</span>}
-              <span>{total.hasScore && !total.complete ? '暫計' : '累積'} IMP</span>
+              <span>
+                {total.hasScore && !total.complete ? `暫計 ${total.counted} 副` : '累積'} IMP
+              </span>
             </div>
             {teams.map((id, i) => {
               const won = !!id && m.decision?.winner === id;
@@ -446,9 +427,7 @@ function KnockoutRound({
             </div>
             {result && detail === s.id && (
               <Modal
-                title={
-                  (m.place ? matchTitle(m) : slot.title + ' · ' + matchTitle(m)) + ' · 分節明細'
-                }
+                title={matchTitle(slot.round, m) + ' · 分節明細'}
                 onClose={() => setDetail('')}
               >
                 <KnockoutMatchSummary event={event} matchId={s.id} />

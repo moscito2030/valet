@@ -2,6 +2,7 @@ import { isPlayed } from '@/lib/result-status';
 import { useRef, useState } from 'react';
 import { PairScoreValue } from '../score-value';
 import { TeamImpColumns } from '../team-imp-columns';
+import { RoundPicker, RoundStrip } from '../round-picker';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { directionalDatum } from '@/lib/datum';
@@ -80,7 +81,7 @@ export function PlayersView({
   }
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const playerId = person || event?.participants[0]?.id;
-  const roundPicker = useRef<HTMLSelectElement>(null);
+  const roundPicker = useRef<HTMLButtonElement>(null);
   const [hoveredRow, setHoveredRow] = useState<{ playerId: string; board: number } | null>(null);
   const playerMatch = event?.assignments.find(
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
@@ -306,22 +307,21 @@ export function PlayersView({
           className={`player-result-filters${event.kind === 'teams' ? '' : ' pairs-result-filters'}`}
         >
           {event.kind === 'teams' && participantPicker('participant-options-teams')}
-          {event.kind === 'teams' && (
-            <label className="participant-picker">
-              {event.knockout ? '查看輪次' : '查看圈次'}
-              <select
-                ref={roundPicker}
-                aria-label="選擇成績圈次"
-                value={playerRound}
-                onChange={(e) => setPlayerRound(Number(e.target.value))}
-              >
-                {Array.from({ length: event.rounds }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {slots[i]?.label ?? `第 ${roundLabel(event, i + 1)} 圈`}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {event.knockout ? (
+            <RoundStrip
+              labels={slots.map(s => s.label)}
+              round={playerRound}
+              onSelect={setPlayerRound}
+              live={event.roundPhase === 'playing' ? event.currentRound : undefined}
+            />
+          ) : event.rounds > 0 && (
+            <RoundPicker
+              labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
+              round={playerRound}
+              onSelect={setPlayerRound}
+              live={event.roundPhase === 'playing' ? event.currentRound : undefined}
+              triggerRef={roundPicker}
+            />
           )}
         </div>
         {event.kind === 'teams' && !event.teamMovement && (

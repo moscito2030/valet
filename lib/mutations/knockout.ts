@@ -120,7 +120,9 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
     e.kind !== 'teams' ||
     e.teamFormat !== 'knockout' ||
     e.teamMethod === 'bam' ||
-    (e.status === 'finished' && command.action !== 'knockout-release')
+    (e.status === 'finished' &&
+      command.action !== 'knockout-release' &&
+      command.action !== 'knockout-round-name')
   )
     throw new DomainError('請使用尚未定案的純 IMP 淘汰賽賽段');
   if (command.action === 'knockout-config') {
@@ -130,6 +132,15 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
   }
   const ko = e.knockout;
   if (!ko) throw new DomainError('請先建立淘汰賽對戰表');
+  if (command.action === 'knockout-round-name') {
+    // The bracket round is stable even when overtime changes collection slots.
+    const round = ko.rounds[command.round - 1];
+    if (!round) throw new DomainError('找不到淘汰輪次');
+    if (command.name) round.name = command.name;
+    else delete round.name;
+    context.detail = `第 ${command.round} 輪 · ${command.name || '恢復自動名稱'}`;
+    return;
+  }
   if (command.action === 'knockout-replace') {
     const rows = replaceDeals(context, command);
     reopenTables(e, rows);

@@ -1,8 +1,10 @@
 import type { PublicEvent } from '@/lib/model';
 import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
+import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { useState } from 'react';
 export function RoundStateFields({ event }: { event: PublicEvent }) {
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   const progress = roundProgress(event);
   const [selectedRound, setSelectedRound] = useState(progress.round);
   const complete = event.status !== 'live' || allRoundsComplete(event);
@@ -27,7 +29,7 @@ export function RoundStateFields({ event }: { event: PublicEvent }) {
               value={i + 1}
               disabled={!event.assignments.some((a) => a.round === i + 1)}
             >
-              第 {roundLabel(event, i + 1)} 圈
+              {slots[i]?.label ?? `第 ${roundLabel(event, i + 1)} 圈`}
             </option>
           ))}
         </select>

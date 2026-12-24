@@ -284,7 +284,7 @@
     color: var(--accent);
   }
   .panel-heading {
-    padding: 18px 15px;
+    padding: 12px;
     gap: 14px;
   }
   .panel-heading h3 {
@@ -325,8 +325,8 @@
     font-size: 21px;
   }
   .table-footer {
-    padding: 13px 15px;
-    font-size: 9px;
+    padding: 10px 12px;
+    font-size: 0.84rem;
     gap: 9px;
   }
   .match-grid {
@@ -371,9 +371,7 @@
     padding: 0 15px;
     gap: 20px;
   }
-  .admin-tabs button {
-    font-size: 11px;
-  }
+
   .setting-row {
     flex-direction: column;
     align-items: flex-start;
@@ -383,7 +381,7 @@
     gap: 6px;
   }
   .button-row .button {
-    font-size: 10px;
+    font-size: 0.9rem;
     padding: 9px 10px;
   }
   .modal {

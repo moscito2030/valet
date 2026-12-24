@@ -156,7 +156,10 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   ).toBeTruthy();
-  await page.getByLabel('選擇成績圈次').selectOption(String(extra.round));
+  await page
+    .locator('.player-results .round-strip')
+    .getByRole('button', { name: /加賽 1/ })
+    .click();
   await page.locator('.match-context-trigger').click();
   await expect(
     page.locator('#player-preround-summary tr').filter({ hasText: '調整' }).locator('td'),
@@ -208,4 +211,105 @@ test('unfinished match can forfeit through the API without fabricated scores and
     },
   });
   expect(denied.status()).toBe(403);
+});
+
+test('league round picker starts on the live round and supports the keyboard and endpoints', async ({
+  page,
+}, info) => {
+  const id = await addStage(page.request, origin, {
+    name: `星橋循環賽 ${info.project.name}`,
+    kind: 'teams',
+    teamMethod: 'imp',
+    names: Array.from({ length: 20 }, (_, i) => `星橋第${i + 1}隊`),
+    date: '2026-10-28',
+    venue: '',
+    rounds: 19,
+    boardsPerRound: 2,
+  });
+  await mutate(page.request, id, { action: 'round-control', round: 15, phase: 'playing' });
+  await page.goto(`/?event=${id}&view=rounds`);
+  const picker = page.getByRole('group', { name: '切換圈次' });
+  const trigger = picker.locator('[aria-controls]');
+  const grid = picker.getByRole('group', { name: '選擇圈次' });
+  await expect(page.locator('.round-panel select, .round-strip')).toHaveCount(0);
+  await expect(trigger).toHaveText('第 15 圈');
+  await trigger.press('ArrowRight');
+  await expect(trigger).toHaveText('第 16 圈');
+  await trigger.press('ArrowLeft');
+  await trigger.press('Enter');
+  await expect(grid.getByRole('button', { name: '第 15 圈' })).toBeFocused();
+  expect(
+    await picker.getByRole('button').evaluateAll((buttons) =>
+      buttons.every((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return width >= 44 && height >= 44;
+      }),
+    ),
+  ).toBe(true);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Space');
+  await expect(grid).toBeHidden();
+  await expect(trigger).toHaveText('第 14 圈');
+  await trigger.press('Space');
+  await expect(grid).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(grid).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await grid.getByRole('button').first().click();
+  await expect(picker.getByLabel('上一圈')).toBeDisabled();
+  await trigger.click();
+  await grid.getByRole('button').last().click();
+  await expect(picker.getByLabel('下一圈')).toBeDisabled();
+  await expect(trigger).toHaveText('第 19 圈');
+});
+
+test('bracket navigation tracks horizontal scroll and draws connectors only across columns', async ({
+  page,
+}, info) => {
+  const id = await addStage(page.request, origin, {
+    name: `山海淘汰賽 ${info.project.name}`,
+    kind: 'teams',
+    teamMethod: 'imp',
+    teamFormat: 'knockout',
+    names: Array.from({ length: 8 }, (_, i) => `星橋第${i + 1}隊`),
+    date: '2026-10-28',
+    venue: '',
+  });
+  await mutate(page.request, id, {
+    action: 'knockout-config',
+    seeds: (await get(page.request, id)).participants.map((team) => team.id),
+    rounds: [{ segments: [8] }, { segments: [10], name: '複賽' }, { segments: [8, 8] }],
+    thirdPlace: true,
+  });
+  await page.goto(`/?event=${id}&view=standings`);
+  const stages = page.locator('.knockout-stage');
+  await expect(stages).toHaveCount(3);
+  const jumps = page.getByRole('navigation', { name: '跳至淘汰輪' });
+  const connectors = () =>
+    page
+      .locator('.tree-node')
+      .evaluateAll((nodes) =>
+        nodes.some((node) =>
+          ['::before', '::after'].some((side) => getComputedStyle(node, side).content !== 'none'),
+        ),
+      );
+  if (page.viewportSize()!.width >= 1200) {
+    await expect(jumps).toBeHidden();
+    expect(await connectors()).toBe(true);
+    return;
+  }
+  await expect(jumps).toBeVisible();
+  const check = async (name: string) => {
+    await expect(jumps.locator('[aria-current]')).toHaveText(name);
+    await expect(stages.locator('h4').getByText(name, { exact: true })).toBeInViewport();
+    expect(await connectors()).toBe(false);
+  };
+  await check('八強');
+  await jumps.getByRole('button', { name: '決賽' }).click();
+  await check('決賽');
+  await stages
+    .nth(1)
+    .evaluate((node) => node.scrollIntoView({ block: 'nearest', inline: 'start' }));
+  await check('複賽');
 });

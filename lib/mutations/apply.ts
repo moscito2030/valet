@@ -122,6 +122,7 @@ export function applyMutation(
       'knockout-overtime': '追加淘汰加賽',
       'knockout-forfeit': '淘汰對局棄權/退賽',
       'knockout-config': '設定淘汰賽對戰表',
+      'knockout-round-name': '修改淘汰賽輪次名稱',
       'knockout-release': '公開淘汰賽勝負設定',
       'knockout-carryover': '淘汰賽帶分',
       'knockout-replace': '洩題換牌',

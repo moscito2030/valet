@@ -26,7 +26,11 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
       <th scope="row">{label}</th>
       {[a, b].map((v, i) => (
         <td key={i}>
-          <ScoreValue value={v} decimals={label === '帶分' ? 1 : Number.isInteger(v) ? 0 : 2} />
+          <ScoreValue
+            value={v}
+            signed={(v ?? 0) > 0}
+            decimals={label === '帶分' ? 1 : Number.isInteger(v) ? 0 : 2}
+          />
         </td>
       ))}
     </tr>

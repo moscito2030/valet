@@ -34,7 +34,7 @@ import { Breadcrumbs } from './breadcrumbs';
 import { Modal } from './event-dialogs';
 import { ManualLink } from './manual-link';
 import { api, EventSummary, methodNames, Tab } from './scoreboard-shared';
-import { EmptyCompetition } from './knockout-view';
+import { EmptyCompetition } from './competition-widgets';
 import { Stat } from './scoreboard-widgets';
 import { PlayersView } from './scoreboard/PlayersView';
 import { RoundsView } from './scoreboard/RoundsView';
@@ -89,7 +89,7 @@ export default function Scoreboard() {
   }
   const [resultSort, setResultSort] = useState('table-asc');
   const [playerSort, setPlayerSort] = useState<'round' | 'board' | 'opponent'>('round');
-  const [playerRound, setPlayerRound] = useState(1);
+  const [chosenPlayerRound, setPlayerRound] = useState(0);
   const [showContractButler, setShowContractButler] = useState(false);
   const [roundInformationOpen, setRoundInformationOpen] = useState(false);
   const [travellerSide, setTravellerSide] = useState<'ns' | 'ew'>('ns');
@@ -148,6 +148,9 @@ export default function Scoreboard() {
     setError,
   );
   const firstLoad = useRef(true);
+  const playerRound = event?.kind === 'teams'
+    ? scoreboardRound(event, chosenPlayerRound)
+    : chosenPlayerRound || 1;
   const requestedResults = useRef<URLSearchParams | null>(null);
   const listRequest = useRef(0);
   const refreshList = useCallback(async () => {
@@ -212,6 +215,7 @@ export default function Scoreboard() {
     setQuery('');
     setPerson('');
     setSelectedRound(null);
+    setPlayerRound(0);
     if (!firstLoad.current) setBoard(1);
     firstLoad.current = false;
     refreshEvent(controller.signal).catch((e) => {
@@ -224,11 +228,12 @@ export default function Scoreboard() {
   }, [refreshEvent, resetEvent]);
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
+    const specified = requestedResults.current.has('round');
     const selection = resultsSelection(requestedResults.current, event);
     requestedResults.current = null;
     if (selection) {
       setPerson(selection.person);
-      setPlayerRound(selection.round);
+      if (specified) setPlayerRound(selection.round);
     }
   }, [event, id]);
   useEffect(() => {
@@ -531,7 +536,7 @@ export default function Scoreboard() {
                     </span>
                     <ChevronDown size={15} className={dashboardCollapsed ? 'collapsed' : ''} />
                   </button>
-                  <div id="event-dashboard" className={event.kind === 'teams' ? 'stats-grid team-dashboard' : 'stats-grid'} hidden={dashboardCollapsed}>
+                  <div id="event-dashboard" className="stats-grid event-dashboard" hidden={dashboardCollapsed}>
                     <Stat
                       label={event.kind === 'teams' ? '參賽隊伍' : '參賽搭檔'}
                       value={event.participants.length}
@@ -543,7 +548,7 @@ export default function Scoreboard() {
                     <Stat
                       label={event.knockout ? (competitionComplete ? completionLabel : '目前輪次') : '目前圈數'}
                       value={slot?.title ?? (event.knockout ? '—' : roundLabel(event, progressRound))}
-                      suffix={event.knockout ? (slot ? ' · ' + slot.part : '') : ` / ${roundLabel(event, event.rounds)} 圈`}
+                      suffix={event.knockout ? (slot?.suffix ?? '') : ` / ${roundLabel(event, event.rounds)} 圈`}
                       detail={
                         competitionComplete
                           ? (event.knockout ? undefined : completionLabel)
@@ -596,7 +601,7 @@ export default function Scoreboard() {
                       {event.movementDescription || '尚未提供詳細說明'}
                     </div>
                     <div>
-                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r.size)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌，共 ${event.boards.length} 副牌。`}
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌，共 ${event.boards.length} 副牌。`}
                     </div>
                     <div>實際對戰、牌組與輪空請見「圈次與對戰」。</div>
                   </div>

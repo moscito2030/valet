@@ -1,6 +1,6 @@
 'use client';
 import { SuitSymbol } from './suit-symbol';
-import { MatchStatus } from './knockout-view';
+import { MatchStatus } from './competition-widgets';
 import { AppVersion } from './app-version';
 import { ManualLink } from './manual-link';
 import { Breadcrumbs } from './breadcrumbs';
@@ -222,7 +222,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
           <div className="competition-grid competition-list">{matches.map(c => <a key={c.id} className="panel competition-card competition-card-compact" href={`/?competition=${encodeURIComponent(c.id)}`}>
             <span className={`event-icon ${c.stages[0]?.kind ?? ''}`} aria-hidden="true"><Users size={23} /></span>
             <div className="competition-card-copy"><h2>{c.name}</h2><p>{c.organizerName && <span>{c.organizerName}</span>}<span>{`${c.stages.length} 個賽段`}</span><time dateTime={c.date}>{competitionDateLabel(c)}</time></p></div>
-            <span className="competition-status">{c.statusLabel ?? competitionStatusLabel(c, c.stages)}</span>
+            <MatchStatus className="competition-status" state={c.statusLabel ?? competitionStatusLabel(c, c.stages)} />
           </a>)}</div>
           {!competitions.length && <div className="empty">尚未建立賽事，請裁判登入後建立。</div>}
           {!!competitions.length && !matches.length && <div className="empty">沒有符合的賽事。</div>}
