@@ -1,8 +1,10 @@
 import { isImpKnockout } from '@/lib/knockout-status';
+import { roundProgress } from '@/lib/round-progress';
 import { displayedTeamScore } from '@/lib/scoring';
+import { roundLabel } from '@/lib/team-movement';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
-import { EmptyCompetition, MatchStatus } from '../competition-widgets';
+import { EmptyCompetition } from '../competition-widgets';
 import { WinAwards } from './WinAwards';
 import { awardPlacesFor } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
@@ -10,6 +12,17 @@ import { participantNumber } from '@/lib/participant-number';
 import { Search, Star, Trophy } from 'lucide-react';
 import { number, Tab } from '../scoreboard-shared';
 import { standingsRefreshFooter } from './refresh-copy';
+
+function standingsTitle(event: PublicEvent) {
+  if (event.status === 'finished') return '最終排名';
+  if (event.status === 'review') return '成績覆核中';
+  const { round, received, expected } =
+    event.collectionProgress ?? roundProgress(event, event.enteredBoards);
+  if (!round) return '尚未開始';
+  const onBreak =
+    event.roundPhase === 'break' || (!event.clubEnabled && expected > 0 && received === expected);
+  return `第 ${roundLabel(event, round)} 圈${onBreak ? '已結束' : '進行中'}`;
+}
 
 type Props = {
   event: PublicEvent;
@@ -81,21 +94,6 @@ export function StandingsView({
   const team = event.kind === 'teams';
   if (team && !event.participants.length) return <EmptyCompetition title="參賽隊伍尚未公布" />;
   const hasPenalty = team || event.projection.standings.some((s) => s.penalty);
-  const started = event.currentRound || Object.values(event.enteredBoards ?? {}).some(Boolean);
-  const state =
-    event.status === 'finished'
-      ? team
-        ? '已定案'
-        : '最終成績'
-      : event.status === 'review'
-        ? team
-          ? '覆核中'
-          : '成績覆核中'
-        : !team
-          ? '暫定成績'
-          : started
-            ? '進行中'
-            : '未開賽';
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
     ? event.projection.standings.filter((s) => {
@@ -127,16 +125,18 @@ export function StandingsView({
       }))
     : [{ group: undefined, rows: visibleStandings }];
 
-  return (
+  const panel = (
     <section className={doubleWinner ? 'double-winner-ranking league-panel' : 'panel league-panel'}>
       <h2 className="sr-only">總排名</h2>
       <div className="panel-heading">
-        <MatchStatus state={state} />
+        <h3>{standingsTitle(event)}</h3>
         <label className="search">
           <Search size={17} />
           <input
-            aria-label="搜尋參賽者"
-            placeholder={event.kind === 'teams' ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…'}
+            aria-label={
+              team ? '搜尋參賽者（隊名、隊號、隊員或隊長）' : '搜尋參賽者（姓名、搭檔或搭檔編號）'
+            }
+            placeholder={team ? '搜尋隊伍' : '搜尋搭檔'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -158,7 +158,7 @@ export function StandingsView({
                   <th className="rank-col">名次</th>
                   <th>{team ? '隊名' : '搭檔'}</th>
                   {!team && <th className="pair-progress">完成/安排牌數</th>}
-                  {hasPenalty && <th>判罰</th>}
+                  {hasPenalty && <th className="penalty-col">判罰</th>}
                   <th className="score-col">
                     {event.kind === 'teams'
                       ? '累計 VP'
@@ -175,7 +175,12 @@ export function StandingsView({
                 {rows.map((s) => {
                   // The public projection already includes the cumulative deduction.
                   const score = displayedTeamScore(event, s.id, s.score);
-                  const penalty = score === null ? undefined : s.penalty;
+                  const penalty =
+                    score !== null && s.penalty ? (
+                      <>
+                        −<ScoreValue value={s.penalty} />
+                      </>
+                    ) : null;
                   return (
                     <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
                       <td>
@@ -218,9 +223,7 @@ export function StandingsView({
                           </span>
                         </td>
                       )}
-                      {hasPenalty && (
-                        <td className="mono penalty">{penalty ? '−' + penalty : null}</td>
-                      )}
+                      {hasPenalty && <td className="mono penalty">{penalty}</td>}
                       <td className="big-score">
                         <button
                           className="contract-link"
@@ -268,9 +271,9 @@ export function StandingsView({
                                 {b.awarded ? '已計入' : '待收齊'}）
                               </div>
                             ))}
-                          {!!penalty && (
+                          {penalty && (
                             <div>
-                              判罰 −{penalty} {team ? 'VP' : pairMethod === 'mp' ? '百分點' : 'IMP'}
+                              判罰 {penalty} {team ? 'VP' : pairMethod === 'mp' ? '百分點' : 'IMP'}
                             </div>
                           )}
                         </div>
@@ -317,6 +320,7 @@ export function StandingsView({
       </div>
     </section>
   );
+  return <div className="standings-layout">{panel}</div>;
 }
 
 // Receipt count from stored results, including an unconfirmed club entry.

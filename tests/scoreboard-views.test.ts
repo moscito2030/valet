@@ -508,7 +508,7 @@ for (const navigation of [
         assert.equal(alert(), '');
         assert.equal(reloads, navigation === 'log out during reload' ? 1 : 0);
         assert.equal(leader(), '甲搭檔');
-        assert.equal(document.querySelector('.ranking-table #standing-p1')?.textContent?.includes('判罰 −1 百分點'), false);
+        assert.equal(document.querySelector('.ranking-table #standing-p1')?.textContent?.includes('判罰 −1.00 百分點'), false);
         return;
       }
       if (navigation !== 'stay in admin') await click('總排名');
@@ -527,7 +527,7 @@ for (const navigation of [
       }
       assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
       assert.equal(leader(), '乙搭檔');
-      assert.match(document.querySelector('#standing-p1')!.textContent!, /判罰 −1 百分點/);
+      assert.match(document.querySelector('#standing-p1')!.textContent!, /判罰 −1\.00 百分點/);
       // The public endpoint can still be serving the old tag after switching tabs.
       await click('手動更新');
       assert.equal(leader(), '乙搭檔');
@@ -652,7 +652,7 @@ for (const source of [
       }
       assert.doesNotMatch(document.querySelector('.table-footer')!.textContent!, /· v\d+/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')!.textContent, '丙搭檔');
-      assert.match(document.querySelector('#standing-p2')!.textContent!, /判罰 −1 百分點/);
+      assert.match(document.querySelector('#standing-p2')!.textContent!, /判罰 −1\.00 百分點/);
       assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
       assert.match(document.body.textContent!, /新賽事名稱/);
       if (source === 'reopening and leaving again')
@@ -705,7 +705,7 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       else archived.event.competition = { id: event.id, revision: 3, name: '已封存', venue: '', hasStages: true, archived: true };
       await act(async () => gate.resolve(adminResponse(archived, true, null)));
       await click('總排名');
-      assert.doesNotMatch(document.body.textContent!, /已封存|判罰 −1 百分點/);
+      assert.doesNotMatch(document.body.textContent!, /已封存|判罰 −1\.00 百分點/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')?.textContent, '甲搭檔');
     });
   });

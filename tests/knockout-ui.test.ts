@@ -138,6 +138,34 @@ test('open segment details follow publication of scores, carryover and the final
     assert.doesNotMatch(detail().textContent!, /帶分|勝方|22\.5/);
   }));
 
+for (const kind of ['teams', 'pairs'] as const) {
+  test(`${kind} standings title follows the round, break, review and final result`, () => {
+    const e = createEvent({
+      kind,
+      name: '排名測試',
+      venue: '',
+      date: '2026-12-24',
+      rounds: 3,
+      boardsPerRound: 2,
+      names: ['甲', '乙', '丙', '丁'],
+    });
+    const title = () => standings(e).querySelector('.panel-heading h3')?.textContent;
+    assert.equal(title(), '尚未開始');
+    const input = standings(e).querySelector('.search input')!;
+    assert.equal(input.getAttribute('placeholder'), kind === 'teams' ? '搜尋隊伍' : '搜尋搭檔');
+    assert.match(input.getAttribute('aria-label')!, kind === 'teams' ? /隊員.*隊長/ : /姓名.*搭檔/);
+    e.currentRound = 2;
+    e.roundPhase = 'playing';
+    assert.equal(title(), '第 2 圈進行中');
+    e.roundPhase = 'break';
+    assert.equal(title(), '第 2 圈已結束');
+    e.status = 'review';
+    assert.equal(title(), '成績覆核中');
+    e.status = 'finished';
+    assert.equal(title(), '最終排名');
+  });
+}
+
 test('standings cover empty stages and 20 teams with 19 scheduled rounds and private scores', () => {
   assert.match(standings(pending()).textContent!, /待設定/);
   const e = createEvent({
@@ -158,6 +186,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     for (const n of a.boards)
       e.results[a.id + ':' + n] = { ...result(a.id, n), nsScore: 0, updatedAt: e.updatedAt };
   const rows = standings(e);
+  assert.equal(rows.querySelector('.panel-heading h3')?.textContent, '第 1 圈已結束');
   assert.equal(rows.querySelectorAll('tbody tr').length, 20);
   assert.equal(rows.querySelectorAll('.rank').length, 0);
   assert.deepEqual(
@@ -165,11 +194,11 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     ['名次', '隊名', '判罰', '累計 VP', ''],
   );
   assert.equal(rows.querySelector('.tournament-name')?.getAttribute('title'), longName);
-  e.penalties = { t1: 2 };
+  e.penalties = { t1: 12.5, t2: 0.25, t3: 2 };
   const hidden = audienceEvent(e);
   assert.equal(hidden.penalties?.t1, undefined);
   assert.equal(hidden.projection.standings.find(s => s.id === 't1')?.penalty, undefined);
-  assert.equal(e.penalties.t1, 2);
+  assert.equal(e.penalties.t1, 12.5);
   assert.equal(standings(e).querySelector('.penalty')?.textContent, '');
   assert.equal(rows.querySelector('.big-score .score-value')!.getAttribute('aria-label'), '—');
   e.boards.forEach((b) => {
@@ -181,19 +210,29 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   );
   const view = audienceEvent(e);
   const row = view.projection.standings.find((s) => s.id === 't1')!;
-  assert.equal(view.penalties?.t1, 2);
-  assert.equal(row.penalty, 2);
-  assert.equal(row.score, 8);
+  assert.equal(view.penalties?.t1, 12.5);
+  assert.equal(row.penalty, 12.5);
+  assert.equal(row.score, -2.5);
+  const published = standings(e);
+  for (const [id, value] of [['t1', '−12.50'], ['t2', '−0.25'], ['t3', '−2.00']]) {
+    const detail = published.querySelector(`#standing-${id}`)!;
+    const cell = detail.closest('tr')!.querySelector('.penalty')!;
+    assert.equal(cell.textContent, value);
+    assert.equal(cell.querySelector('.compact-imp-fraction')?.textContent, value.slice(-2));
+    assert.equal(detail.lastElementChild?.textContent, `判罰 ${value} VP`);
+    assert.ok(detail.lastElementChild?.querySelector('.score-value'));
+  }
   const filtered = dom(createElement(StandingsView, { ...props(e), query: 'T1' }));
   const team = filtered.querySelector('#standing-t1')!.closest('tr')!;
-  assert.equal(team.querySelector('.penalty')?.textContent, '−2');
-  assert.equal(team.querySelector('.score-value')?.getAttribute('aria-label'), '8.00');
+  assert.equal(team.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '-2.50');
   assert.equal(filtered.querySelector('#standing-t2'), null);
   e.boards.forEach(b => { b.publishedVp = false; });
   assert.equal(audienceEvent(e).penalties?.t1, undefined);
   e.boards.forEach(b => { b.publishedVp = true; });
   e.penalties.t1 = 0;
-  assert.equal(standings(e).querySelector('.penalty')?.textContent, '');
+  const zero = standings(e).querySelector('#standing-t1')!;
+  assert.equal(zero.closest('tr')!.querySelector('.penalty')?.textContent, '');
+  assert.doesNotMatch(zero.textContent!, /判罰/);
   assert.equal(audienceEvent(e).projection.standings[0].score, 10);
 });
 
@@ -221,8 +260,9 @@ test('pairs share the live round picker, Chinese headers and a revision-free ref
   assert.equal(standings(e).querySelector('.penalty'), null);
   e.penalties = { p1: 1.5 };
   const row = standings(e).querySelector('#standing-p1')!.closest('tr')!;
-  assert.equal(row.querySelector('.penalty')!.textContent, '−1.5');
-  assert.equal(row.querySelector('.score-value')?.getAttribute('aria-label'), '48.50 %');
+  assert.equal(row.querySelector('.penalty')!.textContent, '−1.50');
+  assert.match(row.querySelector('#standing-p1')!.textContent!, /判罰 −1\.50 百分點/);
+  assert.equal(row.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '48.50 %');
   e.penalties.p1 = 0;
   assert.equal(standings(e).querySelector('.penalty'), null);
 });

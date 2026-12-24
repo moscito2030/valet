@@ -31,20 +31,48 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.standings-layout {
+  container-type: inline-size;
+}
+.league-panel {
+  width: fit-content;
+  max-width: 100%;
+}
 .league-panel .panel-heading {
   flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .league-panel .search {
-  width: 226px;
+  width: 148px;
   min-width: 0;
   flex-shrink: 1;
+}
+/* Let the ranking table determine the card width, even with a long review notice. */
+.league-panel :is(.table-footer, .win-awards) {
+  contain: inline-size;
+}
+.league-panel .table-footer {
+  flex-wrap: wrap;
+}
+.league-panel .double-winner-tables {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container (min-width: 1100px) {
+  .league-panel .double-winner-tables {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .league-panel :is(th, td),
 .round-panel :is(th, td) {
   white-space: nowrap;
 }
 .league-panel .ranking-table :is(th, td):nth-child(2) {
-  width: 100%;
+  text-align: left;
+}
+.league-panel .ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
+  text-align: right;
+}
+.league-panel .player-detail-popover {
   text-align: left;
 }
 .league-panel .participant-link,
@@ -59,6 +87,14 @@
   line-height: 1.45;
   max-height: 1.45em;
   overflow: hidden;
+}
+.league-panel .participant-link .tournament-person {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  width: 100%;
+}
+.round-panel .participant-link .tournament-person {
   width: 0;
   min-width: 100%;
 }
@@ -124,11 +160,35 @@
 .knockout-match-summary th:first-child {
   width: 5rem;
 }
-.league-panel .table-scroll,
 .round-panel {
   container-type: inline-size;
 }
+@container (width > 640px) {
+  .league-panel .team-ranking-table :is(th, td),
+  .league-panel .pair-ranking-table:not(:has(.penalty-col)) :is(th, td) {
+    padding-inline: 16px;
+  }
+}
 @container (max-width: 640px) {
+  .league-panel {
+    min-width: min(100%, 380px);
+  }
+  .league-panel .pair-ranking-table :is(th, td):nth-child(2) {
+    width: 100%;
+  }
+  /* Reserve ten characters plus cell padding. Leave both numeric columns flexible. */
+  .league-panel .team-ranking-table td:nth-child(2) {
+    width: calc(10em + 8px);
+  }
+  .league-panel .team-ranking-table :is(th, td):is(:first-child, :last-child) {
+    width: 1px;
+  }
+  .league-panel .participant-link .tournament-person {
+    grid-template-columns: minmax(0, max-content);
+  }
+  .league-panel .team-ranking-table .tournament-name {
+    max-width: 10em;
+  }
   .tournament-person small,
   .ranking-table .participant-link small,
   .round-pairs-table .participant-link small {
@@ -315,6 +375,9 @@
   }
 }
 @media print {
+  .league-panel .team-ranking-table .tournament-name {
+    max-width: none;
+  }
   :is(.league-panel, .round-panel) .participant-link .tournament-person {
     width: auto;
     max-height: none;
