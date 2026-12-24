@@ -57,7 +57,10 @@ export function applyScheduleCommand(
         if (unsettledRoundsBefore(e, command.round).length)
           throw new DomainError('尚有前圈未結算，請先處理未完成桌次並結算；不能直接開始下一圈。');
       }
-      if (command.round < current &&
+      // A substitution can reopen an earlier slot while keeping every other table locked.
+      const replay = e.knockout && e.roundPhase === 'break' && command.phase === 'playing' &&
+        unsettledRoundsBefore(e, current)[0] === command.round;
+      if (command.round < current && !replay &&
         (command.round !== previousScheduledRound(e, current) || roundHasActivity(e, current) ||
           (command.round > 0 && command.phase !== 'break')))
         throw new DomainError('本圈已有登分或處理紀錄，不能退圈；請暫停收分或由裁判更正。');
@@ -65,7 +68,7 @@ export function applyScheduleCommand(
         throw new DomainError('本圈已結算，請開始下一圈；更正成績不需要重新開圈。');
     }
     if (!knockoutRoundReady(e, command.round))
-      throw new DomainError('請先公布這一圈所有淘汰賽對局');
+      throw new DomainError('這一圈仍有對戰雙方未確定，請先確認前一輪勝負');
     if (
       e.swiss &&
       command.round > 0 &&
@@ -78,7 +81,7 @@ export function applyScheduleCommand(
       throw new DomainError('請先安排這一圈的賽程');
     detail = `${e.currentRound ?? 0} → ${command.round}；${command.phase === 'break' ? '圈間休息' : '進行中'}`;
     if (command.publishGroups?.length) {
-      if (command.round !== (e.currentRound ?? 0) + 1 || command.phase !== 'playing')
+      if (command.round !== nextScheduledRound(e, e.currentRound ?? 0) || command.phase !== 'playing')
         throw new DomainError('請在開始下一圈時確認公開牌型。');
       const eligible = readyBoardGroups(e);
       const groups = [...new Set(command.publishGroups)].map(number => eligible.find(g => g[0].number === number));

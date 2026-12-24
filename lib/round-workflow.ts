@@ -1,7 +1,7 @@
 import { knockoutExemptAssignments } from './knockout-status';
 import type { BridgeEvent } from './model';
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey } from './club-confirmation';
-import { knockoutLegs, knockoutRoundReady } from './knockout';
+import { segments, knockoutRoundReady } from './knockout';
 import { swissRoundComplete } from './swiss';
 
 type RoundEvent = Pick<
@@ -10,12 +10,14 @@ type RoundEvent = Pick<
 >;
 
 function scheduledRounds(event: RoundEvent) {
-  return new Set([...event.assignments.map((a) => a.round),
-    ...(event.knockout?.nodes.filter((n) => !event.knockout!.published[n.id]).flatMap((n) => knockoutLegs(event, n).map((l) => l.round)) ?? [])]);
+  return new Set(segments(event.knockout!).filter(s =>
+    !['walkover', 'forfeit', 'withdrawal'].includes(s.match.decision?.method ?? '')
+  ).map(s => s.slot));
 }
 export function nextScheduledRound(event: RoundEvent, current: number) {
   if (!event.knockout) return current + 1;
-  return Math.min(event.rounds + 1, ...[...scheduledRounds(event)].filter((round) => round > current));
+  return Math.min(event.rounds + 1, ...[...scheduledRounds(event)].filter((round) =>
+    round > current && !event.club?.finalized.includes(round)));
 }
 export function previousScheduledRound(event: RoundEvent, current: number) {
   if (!event.knockout) return current - 1;
@@ -25,7 +27,7 @@ export function previousScheduledRound(event: RoundEvent, current: number) {
 export function roundStartProblem(event: RoundEvent, round: number): string | null {
   if (round < 1 || round > event.rounds) return '沒有下一圈。';
   if (!event.assignments.some((a) => a.round === round)) return '請先安排這一圈的賽程。';
-  if (!knockoutRoundReady(event, round)) return '請先公布這一圈所有淘汰賽對局。';
+  if (!knockoutRoundReady(event, round)) return '這一圈仍有對戰雙方未確定，請先確認前一輪勝負。';
   if (event.swiss && !swissRoundComplete(event, round)) return '請先完整公布這一圈對戰與輪空。';
   return null;
 }

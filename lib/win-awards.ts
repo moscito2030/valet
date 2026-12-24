@@ -1,3 +1,4 @@
+import { matchOf } from './knockout-status';
 import type { BridgeEvent, Projection } from './model';
 import { resultKey } from './model';
 export type WinAwardEntry = {
@@ -47,10 +48,11 @@ export function winAwardStats(event: Input): WinAwardRow[] {
   const outcome = (margin: number): WinAwardEntry['outcome'] =>
     Math.abs(margin) < 1e-8 ? 'draw' : margin > 0 ? 'win' : 'loss';
   if (event.knockout) {
-    for (const n of event.knockout.nodes) {
-      const p = event.knockout.published[n.id], d = event.knockout.decisions[n.id];
-      if (!p?.b) continue;
-      for (const id of [p.a, p.b]) add(id, { key: n.id, round: n.startRound, outcome: !d ? 'pending' : d.winner === id ? 'win' : 'loss', score: null });
+    for (const m of event.knockout.rounds.flatMap(r => r.matches)) {
+      const row = event.assignments.find(a => matchOf(a) === m.id);
+      if (!row) continue;
+      for (const id of [row.ns,row.ew]) add(id, {key:m.id,round:row.round,
+        outcome: !m.decision ? 'pending' : m.decision.winner === id ? 'win' : 'loss',score:null});
     }
   } else if (event.kind === 'teams') {
     for (const match of event.projection.matches) {

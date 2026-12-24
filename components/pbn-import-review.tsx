@@ -13,8 +13,8 @@ type Preview = ReturnType<typeof planPbnImport> & {
   confirmOverwrite: boolean;
 };
 
-export function usePbnImport(event: Settings) {
-  const scope = `${event.id}:${event.revision}:${event.kind}:${event.maxBoardNumber}:${event.gameMode}`;
+export function usePbnImport(event: Settings,dealSetId?:string) {
+  const scope = `${event.id}:${event.revision}:${event.kind}:${event.maxBoardNumber}:${event.gameMode}:${dealSetId}`;
   const [result, setResult] = useState<Preview | null>(null);
   const [error, setError] = useState('');
   const preview = result?.scope === scope ? result : null;
@@ -27,7 +27,7 @@ export function usePbnImport(event: Settings) {
   function validate(pbn: string) {
     reset();
     try {
-      setResult({ ...planPbnImport(pbn, event), pbn, scope, confirmNonstandard: false, confirmOverwrite: false });
+      setResult({ ...planPbnImport(pbn, event, dealSetId), pbn, scope, confirmNonstandard: false, confirmOverwrite: false });
     } catch (error) {
       setError((error as Error).message);
     }
@@ -41,7 +41,7 @@ export function usePbnImport(event: Settings) {
     (!preview.replaced.length || preview.confirmOverwrite) &&
     (!preview.mismatches.length || preview.confirmNonstandard)
     ? {
-        action: 'pbn', pbn: preview.pbn,
+        action: 'pbn', pbn: preview.pbn, ...(dealSetId && {dealSetId}),
         ...(preview.confirmNonstandard ? { confirmNonstandard: true } : {}),
         ...(preview.confirmOverwrite ? { confirmOverwrite: true } : {}),
       }
@@ -56,11 +56,10 @@ export function PbnImportReview({ review, disabled }: {
   const { preview, error } = review;
   if (error) return <p className="alert error" role="alert">{error}</p>;
   if (!preview) return null;
-  const { added, replaced, unchanged, released, conflicts, mismatches, nonstandardFields } = preview;
+  const { added, replaced, unchanged, conflicts, mismatches, nonstandardFields } = preview;
   const canConfirm = conflicts.length === 0 && preview.changes.size > 0;
   const summary = [
     added.length && `本次新增 ${boardRange(added)}`,
-    released.size && `移自預留牌號 ${boardRange([...released])}`,
     unchanged.length && `相同保留 ${boardRange(unchanged)}`,
     replaced.length && `待替換 ${boardRange(replaced)}`,
   ].filter(Boolean).join(' · ');

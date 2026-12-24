@@ -6,6 +6,7 @@ export type Sql = ((
   strings: TemplateStringsArray,
   ...values: unknown[]
 ) => Promise<Record<string, unknown>[]>) & {
+  readOnly?: boolean;
   // Non-interactive: every statement is fixed before Postgres returns a row.
   // This is the shape of `@neondatabase/serverless` `neon().transaction([...])`.
   transaction?(queries: import('./batch').SqlBatch[]): Promise<Record<string, unknown>[][]>;

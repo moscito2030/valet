@@ -255,7 +255,7 @@ export function teamMatchScores(e: ProjectionInput) {
     for (const board of open.boards) {
       const x = e.results[resultKey(open.id, board)],
         y = e.results[resultKey(closed.id, board)];
-      if (!teamBoardReceived(x, y, !!pending)) continue;
+      if (!teamBoardReceived(x, y, !!pending || isImpKnockout(e))) continue;
       if (x?.status === 'cancelled' || y?.status === 'cancelled') {
         cancelled++;
         match.completed++;
@@ -477,13 +477,13 @@ export function project(e: ProjectionInput): Projection {
     }
   }
   if (isImpKnockout(e)) {
-    projection.standings = standing.map((row) => {
-      const placement = (e.knockout?.nodes ?? []).flatMap((n) => {
-        const d = e.knockout!.decisions[n.id];
-        return d ? [{ id: d.winner, place: n.winnerPlace }, { id: d.loser, place: n.loserPlace }] : [];
-      }).find((p) => p.id === row.id && p.place);
-      return { ...row, score: null, secondary: 0, rank: placement?.place ?? 0 };
-    });
+    const places = new Map<string,number>();
+    for (const m of e.knockout?.rounds.at(-1)?.matches ?? []) {
+      if (!m.place || !m.decision) continue;
+      if (m.decision.winner) places.set(m.decision.winner,m.place);
+      if (m.decision.loser) places.set(m.decision.loser,m.place+1);
+    }
+    projection.standings = standing.map(row => ({...row,score:null,secondary:0,rank:places.get(row.id) ?? 0}));
     return projection;
   }
   for (const row of standing) {

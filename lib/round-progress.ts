@@ -1,4 +1,5 @@
-import { knockoutExemptAssignments } from './knockout-status';
+import { publicBracket } from './read-models/public-bracket';
+import { knockoutExemptAssignments, matchOf } from './knockout-status';
 import type { Assignment, BridgeEvent, PublicEvent, Result } from './model';
 import { teamBoardReceived } from './result-status';
 import { resultKey } from './model';
@@ -23,7 +24,7 @@ type RoundCompletionEvent = Pick<BridgeEvent, 'rounds' | 'assignments' | 'result
   Partial<Pick<BridgeEvent, 'swiss' | 'participants' | 'knockout'>>;
 
 export function allRoundsComplete(event: RoundCompletionEvent, entered = enteredBoardCounts(event)) {
-  if (event.knockout && event.knockout.nodes.some((n) => !event.knockout!.decisions[n.id]))
+  if (event.knockout && event.knockout.rounds.some(r => r.matches.some(m => !m.decision)))
     return false;
   const exempt = knockoutExemptAssignments(event);
   return (
@@ -100,6 +101,10 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
   exempt = knockoutExemptAssignments(event),
   pending = new Set(Object.keys(event.provisionalVp ?? {})),
 ) {
+  if (event.knockout) {
+    const {visible} = publicBracket(event.knockout);
+    event = {...event,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
+  }
   const enteredBoards = enteredBoardCounts(event);
   const receivedByParticipant: Record<string, number> = {};
   const closedRooms = new Map(event.assignments.filter(a => a.room === 'closed').map(a => [a.matchId, a]));
@@ -110,7 +115,7 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
       if (a.room !== 'open' || !closed) continue;
       played = a.boards.filter(board => {
         const x = event.results[resultKey(a.id, board)], y = event.results[resultKey(closed.id, board)];
-        return teamBoardReceived(x, y, pending.has(a.matchId));
+        return teamBoardReceived(x, y, !!event.knockout || pending.has(a.matchId));
       }).length;
     }
     if (played) for (const id of [a.ns, a.ew])

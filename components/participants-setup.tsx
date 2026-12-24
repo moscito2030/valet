@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
+import { MAX_KNOCKOUT_TEAMS } from '@/lib/knockout-schema';
 export function ParticipantsSetup({
   event,
   busy,
@@ -28,6 +29,7 @@ export function ParticipantsSetup({
   );
   const [count, setCount] = useState(''),
     [error, setError] = useState('');
+  const maximum = event.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : event.kind === 'teams' ? 32 : 80;
   const locked =
     event.status !== 'live' ||
     !!event.assignments.length ||
@@ -92,7 +94,7 @@ export function ParticipantsSetup({
           <input
             type="number"
             min={event.kind === 'teams' ? 2 : grouped ? 6 : 4}
-            max={event.kind === 'teams' ? 32 : 80}
+            max={maximum}
             value={count}
             onChange={(e) => setCount(e.target.value)}
           />
@@ -106,7 +108,7 @@ export function ParticipantsSetup({
             if (
               !Number.isInteger(n) ||
               n < (event.kind === 'teams' ? 2 : grouped ? 6 : 4) ||
-              n > (event.kind === 'teams' ? 32 : 80) ||
+              n > maximum ||
               (grouped && n % 2)
             ) {
               setError('請填有效人數；Double Winner 須為偶數且至少六對');

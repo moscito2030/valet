@@ -340,7 +340,7 @@ export function exportPbn(e: Pick<BridgeEvent, 'boards'>) {
     .filter((b) => b.deal.N.length === 13)
     .map(
       (b) =>
-        `[Board "${b.number}"]${b.group ? `\n[BridgeboardGroup "${b.group}"]` : ''}\n[Dealer "${b.dealer}"]\n[Vulnerable "${b.vulnerability}"]\n[Deal "N:${seats
+        `[Board "${b.displayNumber ?? b.number}"]${b.group ? `\n[BridgeboardGroup "${b.group}"]` : ''}\n[Dealer "${b.dealer}"]\n[Vulnerable "${b.vulnerability}"]\n[Deal "N:${seats
           .map((s) =>
             ['S', 'H', 'D', 'C']
               .map((suit) =>

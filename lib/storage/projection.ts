@@ -37,7 +37,7 @@ export async function cachedProjection(sql: Sql, event: BridgeEvent): Promise<Pr
       AND projection->>'fullVersion' = ${fullVersion}`;
   if (cached) return cached.projection as Projection;
   const projection = project(event);
-  await cacheProjection(sql, event.id, 'full', event.revision, projection);
+  if (!sql.readOnly) await cacheProjection(sql, event.id, 'full', event.revision, projection);
   return projection;
 }
 

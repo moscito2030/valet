@@ -1,12 +1,11 @@
-import type { BridgeEvent, Projection } from './model';
-import { hasBamTotals, knockoutLegs, knockoutMatchId, knockoutScore } from './knockout';
+import type { PublicEvent } from './model';
+import { knockoutScore, matchName, segments, sourceTeam } from './knockout';
 import { csvCell } from './csv-cell';
-import type { KnockoutSource } from './knockout-schema';
 
 type ReportEvent = Pick<
-  BridgeEvent,
-  'name' | 'stageName' | 'participants' | 'knockout' | 'teamMethod' | 'assignments'
-> & { projection: Projection };
+  PublicEvent,
+  'name' | 'stageName' | 'participants' | 'knockout' | 'projection' | 'boards'
+>;
 export const knockoutDecisionLabel = (method?: string) =>
   ({
     score: '累積成績',
@@ -14,123 +13,87 @@ export const knockoutDecisionLabel = (method?: string) =>
     forfeit: '本場棄權',
     withdrawal: '退賽',
     bye: '輪空',
+    walkover: '免賽',
   })[method ?? ''] ?? '裁判確認';
 
 export function knockoutReportRows(event: ReportEvent) {
-  const header = [
-    '賽段',
-    '對局ID',
-    '對局',
-    'A來源',
-    'B來源',
-    '桌號',
-    '紀錄',
-    '圈次',
-    '牌號',
-    'A隊',
-    'B隊',
-    '單位',
-    '已比對',
-    '原訂牌數',
-    '本節A',
-    '本節B',
-    '累積A',
-    '累積B',
-    '調整A',
-    '調整B',
-    '勝隊',
-    '敗隊',
-    '決勝方式',
-    '決勝理由',
-    '勝方名次',
-    '敗方名次',
-    '調整理由',
+  const rows: unknown[][] = [
+    [
+      '賽段',
+      '輪',
+      '對局ID',
+      '對局',
+      'A隊',
+      'B隊',
+      '紀錄',
+      '收分圈',
+      '牌號',
+      '已比較',
+      '副數',
+      'IMP A',
+      'IMP B',
+      '帶分 A',
+      '帶分 B',
+      '調整 A',
+      '調整 B',
+      '勝隊',
+      '敗隊',
+      '決勝方式',
+      '勝方名次',
+      '敗方名次',
+    ],
   ];
-  const rows: unknown[][] = [header];
   const ko = event.knockout;
   if (!ko) return rows;
-  const name = (id?: string | null) =>
-    id ? (event.participants.find((p) => p.id === id)?.name ?? id) : '';
-  for (const node of ko.nodes) {
-    const p = ko.published[node.id],
-      d = ko.decisions[node.id],
-      adjustment = ko.adjustments?.[node.id];
-    const unit = event.teamMethod === 'bam' ? 'BAM' : 'IMP';
-    const source = (s: KnockoutSource) => (s.kind === 'bye' ? 'bye' : `${s.kind}:${s.id}`);
-    const base = [
-      event.stageName ?? event.name,
-      node.id,
-      node.name,
-      source(node.a),
-      source(node.b),
-      node.table,
-    ];
-    let hasTotal = event.teamMethod !== 'bam';
-    let a = 0,
-      b = 0;
-    for (const leg of knockoutLegs(event, node)) {
-      const m = event.projection.matches.find((m) => m.id === knockoutMatchId(node.id, leg.round));
-      const assignment = event.assignments.find((x) => x.matchId === m?.id);
-      const x = event.teamMethod === 'bam' ? (m?.bamA ?? 0) : (m?.marginA ?? 0);
-      const y = event.teamMethod === 'bam' ? (m?.bamB ?? 0) : (m?.marginB ?? 0);
-      const hasLeg = m && (event.teamMethod !== 'bam' || hasBamTotals(m));
-      if (hasLeg) hasTotal = true;
-      a += x;
-      b += y;
+  const plan = segments(ko);
+  const numbers = new Map(event.boards.map((b) => [b.number, b.displayNumber]));
+  const name = (id?: string | null) => event.participants.find((p) => p.id === id)?.name ?? '';
+  for (const [index, round] of ko.rounds.entries())
+    for (const match of round.matches) {
+      const base = [
+        event.stageName ?? event.name,
+        index + 1,
+        match.id,
+        matchName(round, match),
+        name(sourceTeam(ko, match.a)),
+        name(sourceTeam(ko, match.b)),
+      ];
+      for (const segment of plan.filter((s) => s.match === match)) {
+        const score = event.projection.matches.find((m) => m.id === segment.id);
+        rows.push([
+          ...base,
+          segment.overtime ? '加賽節' : '正規節',
+          segment.slot,
+          segment.boards.map((n) => numbers.get(n)).join(';'),
+          score?.completed ?? 0,
+          segment.boards.length,
+          score?.completed ? score.marginA : '',
+          score?.completed ? score.marginB : '',
+          ...Array(9).fill(''),
+        ]);
+      }
+      const score = knockoutScore(match, event.projection);
+      const { decision, carryover, adjustment, place } = match;
       rows.push([
         ...base,
-        leg.extra ? '加賽節' : '正規節',
-        leg.round,
-        assignment?.boards.join(';') ?? '',
-        name(p?.a),
-        name(p?.b),
-        unit,
-        m?.completed ?? 0,
-        m?.total ??
-          (leg.extra
-            ? (ko.extraLegs?.[node.id]?.find((l) => l.round === leg.round)?.boards.length ?? 0)
-            : node.boardsPerRound),
-        hasLeg ? x : '',
-        hasLeg ? y : '',
-        hasTotal ? a : '',
-        hasTotal ? b : '',
+        '對局合計',
         '',
         '',
         '',
         '',
-        d ? knockoutDecisionLabel(d.method) : p ? '待確認' : '待公布',
-        d?.reason ?? '',
-        '',
-        '',
-        '',
+        score.hasScore ? score.a : '',
+        score.hasScore ? score.b : '',
+        carryover?.a ?? '',
+        carryover?.b ?? '',
+        adjustment?.a ?? '',
+        adjustment?.b ?? '',
+        name(decision?.winner),
+        name(decision?.loser),
+        decision ? knockoutDecisionLabel(decision.method) : '',
+        decision?.winner && place ? place : '',
+        decision?.loser && place ? place + 1 : '',
       ]);
     }
-    const total = knockoutScore(event, node, event.projection);
-    rows.push([
-      ...base,
-      '對局合計',
-      '',
-      '',
-      name(p?.a),
-      name(p?.b),
-      unit,
-      '',
-      '',
-      total.hasScore ? total.rawA : '',
-      total.hasScore ? total.rawB : '',
-      total.hasScore ? total.a : '',
-      total.hasScore ? total.b : '',
-      adjustment?.a ?? 0,
-      adjustment?.b ?? 0,
-      name(d?.winner),
-      name(d?.loser),
-      d ? knockoutDecisionLabel(d.method) : total.complete ? '待確認' : '未完成',
-      d?.reason ?? '',
-      d?.winner ? (node.winnerPlace ?? '') : '',
-      d?.loser ? (node.loserPlace ?? '') : '',
-      adjustment?.reason ?? '',
-    ]);
-  }
   return rows;
 }
 

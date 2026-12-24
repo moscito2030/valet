@@ -42,6 +42,8 @@ function publishReviewGroups(
   const selected = new Set(publishGroups);
   if (selected.size !== groups.length || groups.some((group) => !selected.has(group[0].number)))
     throw new DomainError('可公開牌組已變更，請重新載入後核對。', 409, 'review-publication-changed');
+  if (event.knockout) for (const round of event.knockout.rounds)
+    for (const match of round.matches) if (match.decision) match.decision.published = true;
   const boards = groups.flat();
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   for (const board of boards) {

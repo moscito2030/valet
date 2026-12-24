@@ -38,7 +38,7 @@ export async function reviewUrl(board: Board, destination: URL, event?: ReviewCo
   })));
   const data = {
     version: 1,
-    title: `第 ${board.number} 副檢討`,
+    title: `${board.displayNumber ? board.group + " " : ""}第 ${board.displayNumber ?? board.number} 副檢討`,
     boards: [{ id, originKey, number: board.number, dealer: board.dealer,
       vulnerability: board.vulnerability, deal: board.deal }],
     results: identifiedResults, selectedBoardId: id,

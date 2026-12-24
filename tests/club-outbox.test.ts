@@ -217,3 +217,24 @@ test('S12/S14 corrupt, incompatible and inaccessible storage falls back without 
   assert.equal(readOutbox(key), null);
   assert.equal(writeOutbox(key, box), false);
 });
+
+test('KO replacement keeps the offline original for local review only and protects untouched settled scores', t => {
+  storage(t);
+  const { view, key, score, a } = fixture();
+  const old = score();
+  const queued = queueScore(emptyOutbox(), view, old, null, now);
+  const replacement = {
+    ...view, knockout: {round: 1, matchId: 'r1m1', segmentId: 'r1m1-s1', overtime: false},
+    assignment: {...a, boards: [10, 2, 3], lockedBoards: [2, 3]},
+    boards: view.boards.map(b => b.number === 1 ? {...b, number: 10, displayNumber: 1} : b),
+  };
+  const {box} = reconcileOutbox(queued, replacement, now + 1);
+  assert.deepEqual(box.entries, []);
+  assert.deepEqual(box.replays, []);
+  assert.deepEqual(box.discarded, [view.roundLabel]);
+  assert.ok(writeOutbox(key, box));
+  assert.deepEqual(readOutbox(key)!.replacedScores, [{createdAt: now, round: 1, result: old.result}]);
+  assert.equal(queueScore(box, replacement, score(2), {...score(2).result, nsScore: 90, updatedAt: ''}, now), box);
+  assert.equal(queueScore(box, replacement, score(10), null, now).entries.length, 1);
+  assert.deepEqual(reconcileOutbox(box, replacement, now + twoDays + 1).box.replacedScores, []);
+});

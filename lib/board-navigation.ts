@@ -1,5 +1,7 @@
 import type { BridgeEvent } from './model';
-export function displayedBoardNumber(number: number, event?: Pick<BridgeEvent, 'kind' | 'maxBoardNumber'>) {
+export function displayedBoardNumber(number: number, event?: Pick<BridgeEvent, 'kind' | 'maxBoardNumber'> & { boards?: {number:number; displayNumber?:number}[] }) {
+  const display = event?.boards?.find(b => b.number === number)?.displayNumber;
+  if (display !== undefined) return display;
   const maximum = event?.maxBoardNumber ?? (event?.kind === 'pairs' ? 0 : 32);
   return maximum === 0 ? number : (number - 1) % maximum + 1;
 }

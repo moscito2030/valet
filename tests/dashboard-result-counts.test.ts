@@ -31,19 +31,19 @@ test('empty schedule has no expected or valid results', () => {
 test('a knockout forfeit exempts only the slots without results', () => {
   let event = createEvent({
     name: '純 IMP', kind: 'teams', teamFormat: 'knockout', teamMethod: 'imp',
-    names: ['A', 'B'], date: '2026-11-30', venue: '', rounds: 1, boardsPerRound: 2,
+    names: ['A', 'B'], date: '2026-11-30', venue: '',
   });
-  const mutate = (command: { action: 'knockout-publish' } | { action: 'knockout-forfeit'; nodeId: string; loser: string; withdraw: boolean }) =>
+  const mutate = (command: { action: 'knockout-config'; seeds:string[]; rounds:{segments:number[]}[] } | { action: 'knockout-forfeit'; matchId: string; loser: string; withdraw: boolean }) =>
     applyMutation({ event, projection: project(event), requests: [] }, {
       ...command, revision: event.revision, requestId: randomUUID(), reason: '裁判測試',
     }).event;
-  event = mutate({ action: 'knockout-publish' });
+  event = mutate({ action: 'knockout-config',seeds:['t1','t2'],rounds:[{segments:[2]}] });
   const { id, boards: [board] } = event.assignments[0];
   event.results[resultKey(id, board)] = {
     assignmentId: id, board, level: 1, strain: 'NT', declarer: 'N',
     doubled: 1, tricks: 7, lead: '', nsScore: 90, updatedAt: '',
   };
-  event = mutate({ action: 'knockout-forfeit', nodeId: 's1m1', loser: 't1', withdraw: false });
+  event = mutate({ action: 'knockout-forfeit', matchId: 'r1m1', loser: 't1', withdraw: false });
   const counts = dashboardResultCounts(event);
   assert.deepEqual(counts, { validResults: 1, cancelledResults: 0, expectedResults: 1 });
   assert.equal(counts.expectedResults, project(event).expected);

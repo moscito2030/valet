@@ -65,13 +65,8 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   await page.getByRole('button', { name: '儲存參賽名單', exact: true }).click();
   await expect.poll(async () => (await get(page.request, id)).participants.length).toBe(2);
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
-  await page.getByLabel('預設每圈牌數', { exact: true }).fill('2');
-  await page.getByRole('button', { name: '產生種子對戰表草稿', exact: true }).click();
-  await page.getByRole('button', { name: '儲存完整對戰表', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: '公布已確定雙方的對局', exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: '公布已確定雙方的對局', exact: true }).click();
+  await page.getByLabel('第 1 輪副數').fill('2');
+  await page.getByRole('button', { name: '依名單種子序建立對戰表' }).click();
   await expect.poll(async () => (await get(page.request, id)).assignments.length).toBe(2);
   let event = await get(page.request, id);
   const passRows = event.assignments.flatMap((a) =>
@@ -88,16 +83,14 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   );
   await mutate(page.request, id, { action: 'results', results: passRows });
   await openKo(page, id);
-  const overtime = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '平手加賽', exact: true }) });
-  await overtime.getByLabel('原因', { exact: true }).fill('平手追加一牌');
-  await overtime.getByRole('button', { name: '追加加賽', exact: true }).click();
+  await page.getByRole('button', { name: '追加加賽' }).click();
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.extraLegs?.s1m1?.length)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].overtime.length)
     .toBe(1);
   event = await get(page.request, id);
-  const extra = event.knockout!.extraLegs!.s1m1[0];
+  const extra = event.assignments.find(
+    (a) => a.matchId === event.knockout!.rounds[0].overtime[0].dealSet,
+  )!;
   const rows = event.assignments
     .filter((a) => a.round === extra.round)
     .flatMap((a) =>
@@ -113,22 +106,25 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
       })),
     );
   await mutate(page.request, id, { action: 'results', results: rows });
+  await mutate(page.request, id, {
+    action: 'knockout-adjust',
+    matchId: 'r1m1',
+    a: -20,
+    b: 0,
+    reason: '遲到扣二十 IMP',
+  });
   await openKo(page, id);
-  const adjustment = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '對局 IMP 調整' }) });
-  await adjustment.getByLabel('Alpha 調整 IMP').fill('-20');
-  await adjustment.getByLabel('原因', { exact: true }).fill('遲到扣二十 IMP');
-  await adjustment.getByRole('button', { name: '儲存 IMP 調整' }).click();
-  await expect
-    .poll(async () => (await get(page.request, id)).knockout?.adjustments?.s1m1?.a)
-    .toBe(-20);
   await page.getByRole('button', { name: '確認勝負', exact: true }).click();
+  await page.getByRole('button', { name: '暫不公開', exact: true }).click();
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.decisions.s1m1?.winner)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.winner)
     .toBe('t2');
+  const hidden = await page.request.get(`/api/events/${id}`);
+  expect((await hidden.json()).knockout.rounds[0].matches[0].decision).toBeUndefined();
+  await mutate(page.request, id, { action: 'knockout-release', matchId: 'r1m1', published: true });
+  await page.reload();
   await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
-  await expect(page.locator('.knockout-grid')).toContainText('勝方：Beta');
+  await expect(page.locator('.knockout-grid')).toContainText('勝方 Beta');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: '列印淘汰賽成績' }).click();
@@ -143,7 +139,7 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   await download.saveAs(target);
   const csv = await readFile(target, 'utf8');
   expect(csv).toContain('加賽節');
-  expect(csv).toContain('遲到扣二十 IMP');
+  expect(csv).not.toContain('遲到扣二十 IMP');
   expect(csv).toContain('Beta');
   expect(csv).not.toMatch(/\bVP\b/);
   await page
@@ -162,12 +158,12 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   ).toBeTruthy();
   await page.getByLabel('選擇成績圈次').selectOption(String(extra.round));
   await page.locator('.match-context-trigger').click();
-  await expect(page.locator('#player-preround-summary')).toContainText('遲到扣二十 IMP');
+  await expect(page.locator('#player-preround-summary')).toContainText('調整 -20 / 0');
   await page.screenshot({ path: info.outputPath('pure-imp-player.png'), fullPage: true });
   expect(errors).toEqual([]);
 });
 
-test('unfinished match can forfeit through UI without fabricated scores and staff cannot decide', async ({
+test('unfinished match can forfeit through the API without fabricated scores and staff cannot decide', async ({
   page,
 }) => {
   const id = await addStage(page.request, origin, {
@@ -177,19 +173,20 @@ test('unfinished match can forfeit through UI without fabricated scores and staf
     names: ['甲', '乙'],
     date: '2026-10-28',
     venue: '',
-    rounds: 2,
-    boardsPerRound: 2,
   });
-  await mutate(page.request, id, { action: 'knockout-publish' });
-  await openKo(page, id);
-  const forfeit = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '棄權/退賽決勝' }) });
-  await forfeit.getByLabel('棄權隊伍').selectOption('t1');
-  await forfeit.getByLabel('原因', { exact: true }).fill('傷病無法繼續');
-  await forfeit.getByRole('button', { name: '確認棄權決勝' }).click();
+  await mutate(page.request, id, {
+    action: 'knockout-config',
+    seeds: ['t1', 't2'],
+    rounds: [{ segments: [2, 2] }],
+  });
+  await mutate(page.request, id, {
+    action: 'knockout-forfeit',
+    matchId: 'r1m1',
+    loser: 't1',
+    withdraw: false,
+  });
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.decisions.s1m1?.method)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.method)
     .toBe('forfeit');
   expect((await get(page.request, id)).results).toEqual({});
   const finished = await mutate(page.request, id, { action: 'settings', status: 'finished' });
@@ -202,7 +199,7 @@ test('unfinished match can forfeit through UI without fabricated scores and staf
     headers: { origin },
     data: {
       action: 'knockout-reopen',
-      nodeId: 's1m1',
+      matchId: 'r1m1',
       revision: finished.revision,
       requestId: randomUUID(),
       reason: '賽務不可決勝',

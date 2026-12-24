@@ -1,0 +1,68 @@
+import { randomUUID } from 'node:crypto';
+import { applyMutation, createEvent, makeBoard } from '../../lib/events';
+import { mutationSchema, type BridgeEvent, type ResultInput } from '../../lib/model';
+import { storedWithProjection } from '../../lib/scoring';
+import { exportPbn } from '../../lib/imports';
+import { knockoutAssignments } from '../../lib/knockout-status';
+
+export const command = (event: BridgeEvent, payload: object) =>
+  mutationSchema.parse({
+    revision: event.revision,
+    requestId: randomUUID(),
+    reason: '裁判私人原因',
+    ...payload,
+  });
+export function apply(event: BridgeEvent, payload: object) {
+  return applyMutation(storedWithProjection(event, []), command(event, payload)).event;
+}
+export function pending(count = 4) {
+  return createEvent({
+    name: '淘汰賽演練',
+    kind: 'teams',
+    teamFormat: 'knockout',
+    venue: '',
+    date: '2026-12-24',
+    names: Array.from({ length: count }, (_, i) => 'Team ' + (i + 1)),
+  });
+}
+export function fixture(
+  count = 4,
+  sizes: number[][] = Array.from({ length: Math.ceil(Math.log2(count)) }, () => [1]),
+  thirdPlace = false,
+) {
+  const e = pending(count);
+  return apply(e, {
+    action: 'knockout-config',
+    seeds: e.participants.map((p) => p.id),
+    rounds: sizes.map((segments) => ({ segments })),
+    thirdPlace,
+  });
+}
+export function pbn(...deals: number[][]) {
+  return exportPbn({
+    boards: deals.map(([number, seed]) => ({ ...makeBoard(number), deal: makeBoard(seed).deal })),
+  });
+}
+export function result(assignmentId: string, board: number, win = false): ResultInput {
+  return {
+    assignmentId,
+    board,
+    level: win ? 4 : 0,
+    strain: win ? 'S' : 'NT',
+    doubled: 1,
+    declarer: 'N',
+    tricks: win ? 10 : 0,
+    lead: '',
+  };
+}
+export function play(event: BridgeEvent, matchId: string, tie = false) {
+  const results = knockoutAssignments(event, matchId).flatMap((a) =>
+    a.boards
+      .filter((n) => !event.results[a.id + ':' + n])
+      .map((n) => result(a.id, n, !tie && a.room === 'open')),
+  );
+  return apply(event, { action: 'results', results });
+}
+export function decide(event: BridgeEvent, matchId: string) {
+  return apply(event, { action: 'knockout-decide', matchId });
+}

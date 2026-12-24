@@ -239,15 +239,13 @@ test('normalized rows round-trip mitchell, howell, teams, knockout, and stages',
       names: ['東', '南', '西', '北'],
       date: '2026-10-23',
       venue: '四廳',
-      rounds: 1,
-      boardsPerRound: 2,
     }),
   );
   let knockoutStored = stored(knockout);
   knockoutStored = applyMutation(
     knockoutStored,
     mutationSchema.parse({
-      action: 'knockout-publish',
+      action: 'knockout-config', seeds:['t1','t2','t3','t4'], rounds:[{segments:[2]},{segments:[1,2]}],
       reason: '契約驗證',
       revision: knockoutStored.event.revision,
       requestId: randomUUID(),

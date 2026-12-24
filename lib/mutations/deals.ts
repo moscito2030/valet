@@ -1,6 +1,7 @@
 import { boardGroups, boardRange } from '../board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
+import { dealKey } from '../deal-identity';
 import { planPbnImport } from '../pbn-import';
 import type { Mutation } from '../model';
 import type { MutationContext } from './context';
@@ -37,12 +38,17 @@ export function applyDealsCommand(
   } else if (command.action === 'pbn') {
     let preview;
     try {
-      preview = planPbnImport(command.pbn, e);
+      preview = planPbnImport(command.pbn, e, command.dealSetId);
     } catch (error) {
       throw new DomainError((error as Error).message);
     }
-    const { added, replaced, unchanged, changes, released, conflicts, mismatches, nonstandardFields } = preview;
+    const { added, replaced, unchanged, changes, conflicts, mismatches, nonstandardFields } = preview;
     if (conflicts.length) throw new DomainError(conflicts.join('；'));
+    if (e.knockout) {
+      const retired = new Set(e.audit.flatMap(a => a.replacements?.map(r => dealKey(r.before.deal)) ?? []));
+      if ([...changes.values()].some(b => retired.has(dealKey(b.deal))))
+        throw new DomainError('已因洩題換下的牌型不可再次匯入');
+    }
     if (replaced.length && command.confirmOverwrite !== true)
       throw new DomainError(`請先確認替換已匯入的牌號：${boardRange(replaced)}`);
     if (mismatches.length) {
@@ -52,13 +58,10 @@ export function applyDealsCommand(
       detail = `特殊賽制：裁判已確認採用 PBN 的非標準${nonstandardFields}。${list}`;
     }
     // Merge into the existing slots, never reorder by file or regroup a subset.
-    e.boards = e.boards.map(board => released.has(board.number)
-      ? { ...board, deal: { N: [], E: [], S: [], W: [] } }
-      : changes.get(board.number) ?? board);
+    e.boards = e.boards.map(board => changes.get(board.number) ?? board);
     if (e.knockout || added.length !== e.boards.length) {
       detail = [
-        e.knockout && changes.size && `匯入未打牌號：${boardRange([...changes.keys()])}；保留已收分牌局`,
-        released.size && `移自預留牌號：${boardRange([...released])}`,
+        e.knockout && changes.size && `牌組 ${command.dealSetId} 匯入未打牌號：${boardRange([...changes.keys()])}；保留已收分牌局`,
         !e.knockout && added.length && `新增牌號：${boardRange(added)}`,
         replaced.length && `裁判已確認替換牌號：${boardRange(replaced)}`,
         unchanged.length && `保留相同牌號：${boardRange(unchanged)}`,

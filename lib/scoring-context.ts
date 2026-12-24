@@ -13,7 +13,7 @@ export function scoringRulesKey(event: ScoringRules) {
   const rules = event.kind === 'pairs'
     ? [event.pairMethod ?? 'mp', event.trim ?? 'none', !!event.neuberg, event.adjustedSession !== false]
     : [event.teamMethod ?? 'imp', event.teamMethod === 'bam' && (event.bam ?? defaultBam),
-        event.teamFormat === 'knockout' || !!event.knockout, event.byeVp ?? 12];
+        event.teamFormat === 'knockout', event.byeVp ?? 12];
   return canonical([event.kind, event.gameMode ?? 'bridge', ...rules]);
 }
 
@@ -28,5 +28,5 @@ export function participantIdentityKey(participant: Participant | undefined) {
 // Publication flags do not change a score. The number printed on the board
 // can change independently of the internal number used as the result key.
 export function scoringBoardKey(event: Pick<BridgeEvent, 'kind' | 'maxBoardNumber'>, board: Board) {
-  return canonical([displayedBoardNumber(board.number, event), board.dealer, board.vulnerability, board.deal, board.group]);
+  return canonical([board.displayNumber ?? displayedBoardNumber(board.number, event), board.dealer, board.vulnerability, board.deal, board.group]);
 }

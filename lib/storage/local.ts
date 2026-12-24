@@ -25,7 +25,7 @@ import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
-import { knockoutAssignments } from '../knockout';
+import { knockoutAssignments } from '../knockout-status';
 import type { Assignment, BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, type ResultWrites, type LocalWriteVersions } from './cell-write';
 import { normalizeResults } from '../result-status';
@@ -94,10 +94,8 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
     const row = change.after ?? change.before;
     if (row) tables[row.assignmentId] = revision;
   }
-  if ('nodeId' in command) {
-    const node = after.knockout?.nodes.find(n => n.id === command.nodeId);
-    if (node) for (const a of knockoutAssignments(after, node)) tables[a.id] = revision;
-  }
+  if ('matchId' in command && command.matchId)
+    for (const a of knockoutAssignments(after, command.matchId)) tables[a.id] = revision;
   const boards = new Map(before.boards.map(b => [b.number, scoringBoardKey(before, b)]));
   const changedBoards = new Set(after.boards.filter(b => boards.get(b.number) !== scoringBoardKey(after, b)).map(b => b.number));
 

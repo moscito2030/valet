@@ -1,49 +1,60 @@
-import type { PublicEvent } from '@/lib/model';
-import { knockoutLegs, knockoutMatchId, knockoutScore } from '@/lib/knockout';
+import { resultKey, type PublicEvent } from '@/lib/model';
+import { knockoutScore, matches } from '@/lib/knockout';
+import { knockoutAssignments, matchOf } from '@/lib/knockout-status';
 import { knockoutDecisionLabel } from '@/lib/knockout-report';
 import { ScoreValue } from './score-value';
 
 export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
   const ko = event.knockout;
-  const node = ko?.nodes.find((n) =>
-    knockoutLegs(event, n).some((l) => knockoutMatchId(n.id, l.round) === matchId),
-  );
-  if (!ko || !node) return null;
-  const score = knockoutScore(event, node, event.projection),
-    decision = ko.decisions[node.id],
-    p = ko.published[node.id];
-  const name = (id?: string | null) =>
-    event.participants.find((x) => x.id === id)?.name ?? id ?? '';
-  const adjustment = ko.adjustments?.[node.id];
+  const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
+  if (!match) return null;
+  const score = knockoutScore(match, event.projection);
+  const { decision, carryover, adjustment, place } = match;
+  const name = (id: string) => event.participants.find((p) => p.id === id)?.name;
+  const tables = knockoutAssignments(event, match.id);
+  const received =
+    tables.length > 0 &&
+    tables.every(
+      (a) =>
+        event.enteredBoards?.[a.id] === a.boards.length ||
+        a.boards.every((n) => event.results[resultKey(a.id, n)]),
+    );
   return (
     <div className="knockout-match-summary">
-      <strong>
-        {node.name} · 累積{event.teamMethod === 'bam' ? ' BAM' : ' IMP 淨差'}
-      </strong>
-      <p>
-        {name(p?.a)}{' '}
-        <ScoreValue value={score.hasScore ? score.a : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} /> :{' '}
-        {name(p?.b)}{' '}
-        <ScoreValue value={score.hasScore ? score.b : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} />
-      </p>
+      <strong>累積 IMP 淨差</strong>
+      {score.hasScore && (
+        <p>
+          <ScoreValue value={score.a} unit="IMP" /> / <ScoreValue value={score.b} unit="IMP" />
+        </p>
+      )}
+      {carryover && (
+        <p>
+          帶分 {carryover.a} / {carryover.b}
+        </p>
+      )}
       {adjustment && (
         <p>
-          調整 {adjustment.a} / {adjustment.b}：{adjustment.reason}
+          調整 {adjustment.a} / {adjustment.b}
         </p>
       )}
       {decision ? (
-        <p>
-          {knockoutDecisionLabel(decision.method)}
-          {decision.winner && ` · 勝方 ${name(decision.winner)}`}：{decision.reason}
-        </p>
+        <>
+          <p>{knockoutDecisionLabel(decision.method)}</p>
+          {decision.winner && (
+            <strong>
+              勝方 {name(decision.winner)}
+              {place && ` · 第 ${place} 名`}
+            </strong>
+          )}
+          {decision.loser && place && (
+            <p>
+              {name(decision.loser)} · 第 {place + 1} 名
+            </p>
+          )}
+        </>
       ) : (
-        <p>{score.complete ? '待裁判確認勝負' : '累積成績未收齊'}</p>
+        <p>{received ? '已收齊' : tables.length ? '收分中' : '待晉級'}</p>
       )}
-      {ko.extraLegs?.[node.id]?.map((leg) => (
-        <p key={leg.round}>
-          加賽：第 {leg.round} 圈，{leg.boards.length} 牌
-        </p>
-      ))}
     </div>
   );
 }

@@ -20,13 +20,11 @@ test('creation exposes pure IMP and KO round, player and bracket output never di
     names: ['Alpha', 'Beta'],
     date: '2026-10-28',
     venue: '',
-    rounds: 1,
-    boardsPerRound: 2,
   });
   const event = applyMutation(
     { event: raw, projection: project(raw), requests: [] },
     mutationSchema.parse({
-      action: 'knockout-publish',
+      action: 'knockout-config', seeds:['t1','t2'], rounds:[{segments:[2]}],
       revision: 1,
       requestId: randomUUID(),
       reason: '公布對戰',

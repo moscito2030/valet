@@ -11,7 +11,7 @@ import { createCompetition } from '../lib/competition-record';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { exportMovement, exportPbn } from '../lib/imports';
-import { knockoutAssignments, seedKnockout } from '../lib/knockout';
+import { knockoutAssignments } from '../lib/knockout-status';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { storedWithProjection } from '../lib/scoring';
@@ -228,17 +228,18 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('knockout match decisions invalidate only the affected match', async () => {
-      const { event } = await insertTestStage(repo, teams());
+      const { event } = await insertTestStage(repo,createEvent({
+        name:'淘汰賽版本', kind:'teams',teamFormat:'knockout',names:['甲','乙','丙','丁'],date:'2026-12-01',venue:''}));
       const { id } = event;
       const configured = await repo.mutateEvent(id, command(event.revision, {
-        action: 'knockout-config', nodes: seedKnockout(event.participants.map(p => p.id), 1, 1, true),
+        action: 'knockout-config', seeds:event.participants.map(p => p.id),rounds:[{segments:[1]},{segments:[1]}],thirdPlace:true,
       }));
-      const { event: published } = await repo.mutateEvent(id, command(configured.event.revision, { action: 'knockout-publish' }));
-      const node = published.knockout!.nodes.find(n => published.knockout!.published[n.id]?.b)!;
-      const affected = knockoutAssignments(published, node);
+      const published = configured.event;
+      const node = published.knockout!.rounds[0].matches[0];
+      const affected = knockoutAssignments(published, node.id);
       const other = published.assignments.find(a => !affected.includes(a))!;
       assert.equal(affected.length, 2);
-      await repo.mutateEvent(id, command(published.revision, { action: 'knockout-adjust', nodeId: node.id, a: 3, b: 0 }));
+      await repo.mutateEvent(id, command(published.revision, { action: 'knockout-adjust', matchId: node.id, a: 3, b: 0 }));
       for (const table of affected)
         await assert.rejects(repo.mutateEvent(id, adjustment(table, published.revision)), conflict);
       await repo.mutateEvent(id, adjustment(other, published.revision));
@@ -423,7 +424,7 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(withdrawn.event.penalties![event.participants[0].id], 0);
     });
 
-    if (!db) await t.test('regrouping pairs and replacing league scoring with knockout play invalidate old penalty forms', async () => {
+    if (!db) await t.test('regrouping pairs invalidates old penalty forms and KO cannot erase a league schedule', async () => {
       const pairs = fixture(3);
       pairs.assignments = [];
       await insertTestStage(repo, pairs);
@@ -433,12 +434,10 @@ for (const kind of ['local', 'normalized'] as const) {
       await assert.rejects(repo.mutateEvent(pairs.id, penalty(pairs)), conflict);
 
       const { event } = await insertTestStage(repo, teams());
-      const configured = await repo.mutateEvent(event.id, command(event.revision, {
-        action: 'knockout-config', nodes: seedKnockout(event.participants.map(p => p.id), 1, 1, true),
-      }));
-      for (const amount of [0, 3])
-        await assert.rejects(repo.mutateEvent(event.id, penalty(event, amount)), conflict);
-      assert.deepEqual((await snapshot(repo, event.id)).event.penalties, configured.event.penalties);
+      await assert.rejects(repo.mutateEvent(event.id, command(event.revision, {
+        action:'knockout-config',seeds:event.participants.map(p => p.id),rounds:[{segments:[1]}],
+      })),/純 IMP/);
+      assert.deepEqual((await snapshot(repo,event.id)).event.assignments,event.assignments);
     });
 
     if (!db) await t.test('lineup import protects the listed tables while unrelated tables stay independent', async () => {
@@ -597,12 +596,14 @@ for (const kind of ['local', 'normalized'] as const) {
         { action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'manual' },
         { action: 'swiss-config', mode: 'current', rounds: 1, boardsPerRound: 1, byeVp: 12 },
         { action: 'swiss-publish', round: 1, partial: false },
-        { action: 'knockout-config', nodes: [{ id: 'm', name: '決賽', table: 1,
-          a: { kind: 'team', id: 't1' }, b: { kind: 'team', id: 't2' }, startRound: 1, rounds: 1, boardsPerRound: 1 }] },
-        { action: 'knockout-publish' }, { action: 'knockout-decide', nodeId: 'm' },
-        { action: 'knockout-reopen', nodeId: 'm' }, { action: 'knockout-overtime', nodeId: 'm', boards: 1 },
-        { action: 'knockout-adjust', nodeId: 'm', a: 0, b: 1 },
-        { action: 'knockout-forfeit', nodeId: 'm', loser: 't1', withdraw: true },
+        { action:'knockout-config', seeds:['t1','t2'],rounds:[{segments:[1]}] },
+        { action:'knockout-release',matchId:'m',published:true },
+        { action:'knockout-carryover',matchId:'m',a:0,b:.1 },
+        { action:'knockout-replace',round:1,sets:[{dealSetId:'r1',pbn:'test'}] },
+        { action: 'knockout-decide', matchId: 'm' },
+        { action: 'knockout-reopen', matchId: 'm' }, { action: 'knockout-overtime', matchId: 'm', boards: 1 },
+        { action: 'knockout-adjust', matchId: 'm', a: 0, b: 1 },
+        { action: 'knockout-forfeit', matchId: 'm', loser: 't1', withdraw: true },
       ];
       for (const action of actions) {
         const response = await send('patch', id, command(revision, action));

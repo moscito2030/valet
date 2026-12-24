@@ -326,7 +326,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           ...(event.canDirect
             ? [
                 ['import', '賽程與牌局管理'],
-                ...(event.kind === 'teams' ? [['knockout', '淘汰賽']] : []),
+                ...(event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : []),
                 ['club', '圈次與裝置收分'],
               ]
             : []),

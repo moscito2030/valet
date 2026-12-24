@@ -1,4 +1,5 @@
 import { boardsStillInPlay, type TeamPlayEvent } from './board-in-play';
+import { boardGroups } from './board-groups';
 import { teamBoardPublication } from './board-publication';
 import { seats, type Board, type BridgeEvent } from './model';
 
@@ -24,10 +25,11 @@ export function selectDealSheetBoards(event: DealSheetEvent) {
       unpublished: publication ? !publication.isPublic(board, 'hands')
         : board.published !== true || !!waiting?.has(board.number),
     }));
-  const pages = Array.from({ length: Math.ceil(boards.length / DEALS_PER_PAGE) }, (_, index) => {
+  const groups = event.knockout ? boardGroups(boards, 1) : [boards];
+  const pages = groups.flatMap(group => Array.from({ length: Math.ceil(group.length / DEALS_PER_PAGE) }, (_, index) => {
     const start = index * DEALS_PER_PAGE;
-    return boards.slice(start, start + DEALS_PER_PAGE);
-  });
+    return group.slice(start, start + DEALS_PER_PAGE);
+  }));
   const hasUnpublished = boards.some(board => board.unpublished);
   return { pages, hasUnpublished };
 }

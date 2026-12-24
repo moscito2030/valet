@@ -1,6 +1,7 @@
+import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
-import { isImpKnockout, knockoutExemptAssignments } from '../knockout-status';
+import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
 import { normalizeResults } from '../result-status';
@@ -70,8 +71,8 @@ export function publicTeamTotals(
   };
 }
 
-function timedTeamSnapshot(event: BridgeEvent) {
-  const publication = teamBoardPublication(event);
+function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
+  const publication = teamBoardPublication(original);
   const { requiresFlag, isPublic } = publication;
   const assignments = new Map(event.assignments.map(a => [a.id, a]));
   const results = Object.entries(normalizeResults(event.results)).filter(
@@ -102,6 +103,11 @@ function timedTeamSnapshot(event: BridgeEvent) {
 }
 
 export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
+  const original = event;
+  if (event.knockout) {
+    const {knockout,visible} = publicBracket(event.knockout);
+    event = {...event,knockout,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
+  }
   const { club, competition } = event;
   let publicCompetition = competition;
   if (competition) {
@@ -154,25 +160,11 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
           })),
         }
       : undefined,
-    knockout: event.knockout
-      ? {
-          nodes: event.knockout.nodes,
-          adjustments: event.knockout.adjustments,
-          extraLegs: event.knockout.extraLegs,
-          withdrawn: event.knockout.withdrawn,
-          published: event.knockout.published,
-          decisions: Object.fromEntries(
-            Object.entries(event.knockout.decisions).map(([id, d]) => [
-              id,
-              { winner: d.winner, loser: d.loser, reason: d.reason, method: d.method },
-            ]),
-          ),
-        }
-      : undefined,
+    knockout: event.knockout,
     currentRound: event.currentRound,
     roundPhase: event.roundPhase,
     roundTimes: event.roundTimes,
-    status: isInReview(event) ? 'review' as const : event.status,
+    status: isInReview(original) ? 'review' as const : event.status,
     pairMethod: event.pairMethod,
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,
@@ -204,7 +196,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     revision: event.revision,
     updatedAt: event.updatedAt,
   };
-  if (event.kind === 'teams') return { ...data, ...timedTeamSnapshot(event) };
+  if (event.kind === 'teams') return { ...data, ...timedTeamSnapshot(event,original) };
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
   const safe = { ...data, results };

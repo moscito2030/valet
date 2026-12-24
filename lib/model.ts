@@ -1,4 +1,4 @@
-import { knockoutNodeSchema, type Knockout } from './knockout-schema';
+import { knockoutCommands, MAX_KNOCKOUT_TEAMS, type Bracket } from './knockout-schema';
 import { MAX_PLAYER_BOARDS, playerBoardError } from './schedule-limits';
 import { z } from 'zod';
 import { recordedHcpSchema } from './recorded-hcp';
@@ -34,6 +34,8 @@ export type CompetitionInfo = {
 };
 export type Board = {
   number: number;
+  /** Stable internal number above. Only knockout deals have a local display number. */
+  displayNumber?: number;
   group?: string;
   /** Explicit PBN group tag. Legacy defaults had no source marker. */
   explicitGroup?: true;
@@ -53,6 +55,8 @@ export type Assignment = {
   ew: string;
   boards: number[];
   matchId: string;
+  /** Results that remain settled when substituting other boards at this table. */
+  lockedBoards?: number[];
   playerNames?: Partial<Record<Seat, string>>;
 };
 export const resultSchema = z
@@ -90,6 +94,7 @@ export type Audit = {
   reason: string;
   revision: number;
   detail?: string;
+  replacements?: { matchIds: string[]; before: Board; after: number }[];
   changes?: { key: string; before: Result | null; after: Result | null }[];
 };
 export type SwissPublication = {
@@ -158,7 +163,7 @@ export type BridgeEvent = {
   teamMovement?: 'interleaved';
   byeVp?: number;
   swiss?: SwissConfig;
-  knockout?: Knockout;
+  knockout?: Bracket;
   currentRound?: number;
   roundPhase?: 'playing' | 'break';
   roundTimes?: Record<number, { startAt: string; endAt: string }>;
@@ -204,7 +209,7 @@ export const createSchema = z
     endDate: dateSchema.optional(),
     venue: z.string().trim().max(80),
     venueOverride: z.string().trim().max(80).optional(),
-    names: z.array(z.string().trim().min(1).max(60)).max(80),
+    names: z.array(z.string().trim().min(1).max(60)).max(MAX_KNOCKOUT_TEAMS),
     rounds: z.number().int().min(1).max(MAX_PLAYER_BOARDS).optional(),
     boardsPerRound: z.number().int().min(1).max(16).optional(),
   })
@@ -230,7 +235,11 @@ export const createSchema = z
       ctx.addIssue({ code: 'custom', message: 'Double Winner 需 NS/EW 各 3–40 組完整搭檔' });
     if (v.endDate && v.endDate < v.date)
       ctx.addIssue({ code: 'custom', path: ['endDate'], message: '結束日期不可早於開始日期' });
-    if (v.kind === 'teams' && (v.names.length > 32 || v.movementPlan))
+    if (v.teamFormat === 'knockout' && (v.rounds || v.boardsPerRound))
+      ctx.addIssue({ code: 'custom', message: '請在淘汰賽對戰表設定各輪分節' });
+    if (v.kind === 'pairs' && v.names.length > 80)
+      ctx.addIssue({ code: 'custom', message: '雙人賽最多 80 對' });
+    if (v.kind === 'teams' && ((v.teamFormat !== 'knockout' && v.names.length > 32) || v.movementPlan))
       ctx.addIssue({ code: 'custom', message: '隊制賽最多 32 隊，不適用雙冠軍編排' });
     const boardError = playerBoardError(v.rounds ?? 0, v.boardsPerRound ?? 0);
     if (boardError) ctx.addIssue({ code: 'custom', message: boardError });
@@ -250,7 +259,7 @@ export const createSchema = z
     if (v.kind === 'pairs' && v.names.length > 0 && v.names.length < 4)
       ctx.addIssue({ code: 'custom', message: '雙人賽至少四對' });
   });
-const publishGroupsSchema = z.array(z.number().int().positive()).max(MAX_PLAYER_BOARDS);
+const publishGroupsSchema = z.array(z.number().int().positive()).max(MAX_PLAYER_BOARDS * MAX_KNOCKOUT_TEAMS);
 const reviewPublicationSchema = z.union([
   z.literal('prompt'),
   z.object({ publishGroups: publishGroupsSchema }).strict(),
@@ -270,46 +279,8 @@ export const mutationSchema = z.discriminatedUnion('action', [
     board: z.number().int().min(1),
     award: z.object({ ns: z.enum(adjustedGrades), ew: z.enum(adjustedGrades) }).strict().nullable(),
   }).strict(),
-  z.object({ action: z.literal('knockout-adjust'), revision: z.number().int().min(1), requestId: z.string().uuid(), reason: z.string().trim().min(2).max(200), nodeId: z.string().min(1).max(40), a: z.number().min(-10000).max(10000).multipleOf(0.01), b: z.number().min(-10000).max(10000).multipleOf(0.01) }).strict(),
-  z.object({ action: z.literal('knockout-overtime'), revision: z.number().int().min(1), requestId: z.string().uuid(), reason: z.string().trim().min(2).max(200), nodeId: z.string().min(1).max(40), boards: z.number().int().min(1).max(16) }).strict(),
-  z.object({ action: z.literal('knockout-forfeit'), revision: z.number().int().min(1), requestId: z.string().uuid(), reason: z.string().trim().min(2).max(200), nodeId: z.string().min(1).max(40), loser: z.string().min(1).max(80), withdraw: z.boolean() }).strict(),
- z.object({action:z.literal('participants-setup'),revision:z.number().int().min(1),requestId:z.string().uuid(),reason:z.string().trim().min(2).max(200),names:z.array(z.string().trim().min(1).max(60)).max(80),rankingMode:z.enum(['single','double']).optional()}).strict(),
-  z
-    .object({
-      action: z.literal('knockout-config'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-      nodes: z.array(knockoutNodeSchema).min(1).max(127),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('knockout-publish'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('knockout-decide'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-      nodeId: z.string().min(1).max(40),
-      winner: z.string().min(1).max(80).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('knockout-reopen'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-      nodeId: z.string().min(1).max(40),
-    })
-    .strict(),
+  ...knockoutCommands,
+ z.object({action:z.literal('participants-setup'),revision:z.number().int().min(1),requestId:z.string().uuid(),reason:z.string().trim().min(2).max(200),names:z.array(z.string().trim().min(1).max(60)).max(MAX_KNOCKOUT_TEAMS),rankingMode:z.enum(['single','double']).optional()}).strict(),
   z
     .object({
       action: z.literal('pair-name'),
@@ -705,6 +676,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .max(200)
         .optional()
         .transform((value) => value || '匯入牌型'),
+      dealSetId: z.string().min(1).max(80).optional(),
       pbn: z.string().min(1).max(200000),
       confirmNonstandard: z.boolean().optional(),
       confirmOverwrite: z.boolean().optional(),

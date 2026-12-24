@@ -1,5 +1,5 @@
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
-import { knockoutLegs, knockoutMatchId } from '../knockout';
+import { matchOf } from '../knockout-status';
 import { resultUpdatedAt, staleClubResult } from '../club-submit';
 import { clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
@@ -109,17 +109,13 @@ export async function pollTablet(
   const head = await tabletHead(sql, id, hash, director);
   if (v === head.v) return { unchanged: true };
   const [[stage], people] = await Promise.all([
-    sql`SELECT settings, (SELECT min(round) FROM bridge_assignments WHERE event_id = s.id
-      AND round > s.current_round) AS next_scheduled FROM bridge_stages s WHERE id = ${id}`,
+    sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
     sql`SELECT document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
   ]);
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
   const round = settings.currentRound ?? 0;
-  const nextRound = Math.min(
-    nextScheduledRound({ ...settings, assignments: [] }, round),
-    settings.knockout && stage.next_scheduled !== null ? Number(stage.next_scheduled) : Infinity,
-  );
+  const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
   const rows =
     await sql`SELECT document, confirmation, input_pair, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
@@ -251,16 +247,8 @@ export async function submitTablet(
     base ??= current;
     const context: MutationContext = { event, at: new Date().toISOString(), changes: [] };
     applyCollectionCommand(context, command, assignment);
-    if (
-      command.result &&
-      event.knockout?.nodes.some(
-        (node) =>
-          event.knockout!.decisions[node.id]?.basis !== undefined &&
-          knockoutLegs(event, node).some(
-            (leg) => assignment?.matchId === knockoutMatchId(node.id, leg.round),
-          ),
-      )
-    )
+    if (command.result && assignment && event.knockout?.rounds.some(r =>
+      r.matches.some(m => m.id === matchOf(assignment) && m.decision)))
       throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');
     const cap = captureSql();
     queueDataVersion(cap.sql, id);

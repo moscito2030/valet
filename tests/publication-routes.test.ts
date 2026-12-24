@@ -227,3 +227,154 @@ test('removing a hidden cancellation retracts other round-timed boards from the 
   assert.deepEqual(after.visible, []);
   assert.notEqual(after.tag, before.tag);
 });
+
+test('KO HTTP separates receipt, director confirmation, winner release and board switches on both read paths', async (t) => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const routes = loadRoutes(t, db.sql);
+  const { session, repo } = routes;
+  const { event } = await insertTestStage(
+    repo,
+    createEvent({
+      name: '淘汰賽公開邊界',
+      kind: 'teams',
+      teamFormat: 'knockout',
+      date: '2026-12-24',
+      venue: '',
+      names: ['紅隊', '綠隊', '黃隊', '藍隊'],
+    }),
+  );
+  const { id } = event;
+  const ctx = { params: Promise.resolve({ id }) };
+  const origin = 'https://valet.test';
+  const url = origin + '/api/events/' + id;
+  const get = new Request(url);
+  let revision = event.revision;
+  async function patch(body: object, status = 200) {
+    session.director = status !== 403;
+    session.staff = true;
+    const res = await routes.event.PATCH(
+      new Request(url, {
+        method: 'PATCH',
+        headers: { host: 'valet.test', origin, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          requestId: randomUUID(),
+          revision,
+          reason: '未公開裁判註記',
+          ...body,
+        }),
+      }),
+      ctx,
+    );
+    session.director = session.staff = false;
+    const data = await res.json();
+    assert.equal(res.status, status, data.error);
+    if (status === 200) revision = data.revision;
+    return data;
+  }
+  async function check(released: boolean) {
+    for (const normalized of [true, false]) {
+      session.normalized = normalized;
+      const progress = await (await routes.progress.GET(get, ctx)).json();
+      const tag = progress.snapshotTag.slice(1, -1);
+      assert.equal(progress.receivedByParticipant.t1, released ? 11 : 10);
+      assert.equal(Object.keys(progress.enteredBoards).length, released ? 6 : 4);
+      if (!released) assert.doesNotMatch(JSON.stringify(progress), /r2m1/);
+      for (const response of [
+        await routes.event.GET(get, ctx),
+        await routes.standings.GET(get, { params: Promise.resolve({ id, tag }) }),
+      ]) {
+        assert.equal(response.status, 200);
+        const view: PublicEvent = await response.json();
+        assert.equal(view.assignments.length, released ? 6 : 4);
+        assert.equal(view.projection.matches.length, released ? 3 : 2);
+        assert.ok(view.projection.standings.every((s) => s.rank === 0));
+        assert.deepEqual(view.results, {});
+        assert.doesNotMatch(JSON.stringify(view), /未公開裁判註記|nsScore|手牌|"deal":/);
+        assert.equal(
+          view.knockout!.rounds[0].matches[0].decision?.winner,
+          released ? 't1' : undefined,
+        );
+        if (!released) assert.doesNotMatch(JSON.stringify(view), /"decision":|r2m1-s1[oc]/);
+      }
+    }
+    session.normalized = true;
+  }
+  const seeds = event.participants.map((p) => p.id);
+  const config = {
+    action: 'knockout-config',
+    seeds,
+    rounds: [{ segments: [10] }, { segments: [16] }],
+  };
+  await patch(config, 403);
+  const configured: PublicEvent = await patch(config);
+  const pass = (assignmentId: string, board: number) => ({
+    assignmentId,
+    board,
+    level: 0,
+    strain: 'NT',
+    doubled: 1,
+    declarer: 'N',
+    tricks: 0,
+    lead: '',
+  });
+  await patch({
+    action: 'results',
+    results: configured.assignments.flatMap((a) => a.boards.map((n) => pass(a.id, n))),
+  });
+  const matchId = 'r1m1';
+  const swap = {
+    action: 'knockout-replace',
+    round: 1,
+    matchId,
+    sets: [{ dealSetId: 'r1', pbn: exportPbn({ boards: [makeBoard(1)] }) }],
+  };
+  await patch(swap, 403);
+  await patch({ action: 'knockout-decide', matchId, winner: 't1' });
+  const advanced: PublicEvent = await patch({
+    action: 'knockout-decide',
+    matchId: 'r1m2',
+    winner: 't2',
+  });
+  const finals = advanced.assignments.filter((a) => a.round === 2);
+  assert.equal(finals[0].ns, 't1');
+  assert.equal(finals[0].ew, 't2');
+  await patch({ action: 'results', results: finals.map((a) => pass(a.id, a.boards[0])) });
+  await patch({ action: 'knockout-reopen', matchId }, 409);
+  await check(false);
+  session.director = true;
+  const admin = await (await routes.admin.GET(get, ctx)).json();
+  session.director = false;
+  assert.equal(admin.knockout.rounds[0].matches[0].decision.winner, 't1');
+  await patch({ action: 'knockout-release', matchId, published: true }, 403);
+  for (const matchId of ['r1m1', 'r1m2'])
+    await patch({ action: 'knockout-release', matchId, published: true });
+  await check(true);
+  for (const matchId of ['r1m1', 'r1m2'])
+    await patch({ action: 'knockout-release', matchId, published: false });
+  await check(false);
+  // A stale projection can contain director-only information. Never return or persist it on read.
+  await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...admin, publicVersion: 'v3' })}::jsonb
+    WHERE event_id = ${id} AND audience = 'public'`;
+  await check(false);
+  const [cached] =
+    await db.sql`SELECT projection->>'publicVersion' AS version FROM bridge_projection_cache
+    WHERE event_id = ${id} AND audience = 'public'`;
+  assert.equal(cached.version, 'v3');
+  // The rehearsal's "skip publishing" choice is part of the decision request.
+  await patch({
+    action: 'results',
+    results: finals.flatMap((a) => a.boards.slice(1).map((n) => pass(a.id, n))),
+  });
+  const final = { action: 'knockout-decide', matchId: 'r2m1', winner: 't1' };
+  await patch({ ...final, reviewPublication: 'prompt' }, 409);
+  const reviewed = await patch({ ...final, reviewPublication: { publishGroups: [] } });
+  assert.equal(reviewed.status, 'review');
+  assert.equal(reviewed.knockout.rounds[1].matches[0].decision.winner, 't1');
+  await check(false);
+  await patch({ action: 'review-publication', publishGroups: [1, 11] });
+  const announced: PublicEvent = await (await routes.event.GET(get, ctx)).json();
+  assert.equal(announced.knockout!.rounds[1].matches[0].decision?.winner, 't1');
+  assert.equal(announced.projection.standings.find((s) => s.id === 't1')?.rank, 1);
+  assert.doesNotMatch(JSON.stringify(announced), /未公開裁判註記/);
+});

@@ -20,7 +20,9 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'knockout-overtime':
     case 'knockout-forfeit':
     case 'knockout-config':
-    case 'knockout-publish':
+    case 'knockout-release':
+    case 'knockout-carryover':
+    case 'knockout-replace':
     case 'knockout-decide':
     case 'knockout-reopen':
       return applyKnockoutCommand(context, command);

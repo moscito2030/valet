@@ -28,7 +28,7 @@ export function applySettingsCommand(
     if (
       command.status === 'finished' &&
       e.knockout &&
-      e.knockout.nodes.some((n) => !e.knockout!.decisions[n.id])
+      e.knockout.rounds.some(r => r.matches.some(m => !m.decision))
     )
       throw new DomainError('淘汰賽尚有未決對局，不能結束賽事');
     if (
@@ -70,7 +70,7 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (command.maxBoardNumber !== undefined) e.maxBoardNumber = command.maxBoardNumber;
+    if (!e.knockout && command.maxBoardNumber !== undefined) e.maxBoardNumber = command.maxBoardNumber;
     if (
       (e.parentEventId || e.hasStages) &&
       command.name !== undefined
@@ -100,7 +100,7 @@ export function applySettingsCommand(
       if (
         Object.keys(e.results).length ||
         e.swiss?.publications.length ||
-        (e.knockout && Object.keys(e.knockout.published).length) ||
+        e.knockout ||
         e.status === 'finished'
       )
         throw new DomainError('已有成績或已公布 Swiss 對戰，不能變更計分規則');

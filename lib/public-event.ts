@@ -8,7 +8,7 @@ export function publicBoards(
 ) {
   return event.boards.map((b) => {
     const published = publication ? publication.isPublic(b, 'hands') : b.published === true;
-    const summary = { number: b.number, group: b.group, dealer: b.dealer, vulnerability: b.vulnerability, published };
+    const summary = { number: b.number, ...(b.displayNumber && {displayNumber:b.displayNumber}), group: b.group, dealer: b.dealer, vulnerability: b.vulnerability, published };
     return published ? { ...summary, deal: b.deal } : summary;
   });
 }

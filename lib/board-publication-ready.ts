@@ -25,7 +25,7 @@ type PublicationEvent = Pick<
 /** Suggestions require a complete schedule; absence of future pairings is not completion. */
 export function readyBoardGroups(event: PublicationEvent) {
   if (
-    Array.from({ length: event.rounds }, (_, i) => i + 1).some((round) =>
+    !event.knockout && Array.from({ length: event.rounds }, (_, i) => i + 1).some((round) =>
       roundStartProblem(event, round),
     )
   )

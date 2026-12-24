@@ -49,7 +49,10 @@ export function ImportPanel({
   text,
 }: Props) {
   const [preview, setPreview] = useState('');
-  const pbn = usePbnImport(event);
+  const [target,setTarget] = useState('');
+  const sets = Object.keys(event.knockout?.dealSets ?? {});
+  const dealSetId = sets.includes(target) ? target : sets[0];
+  const pbn = usePbnImport(event,dealSetId);
   const pendingFile = useRef<File | null>(null);
 
   function changeText(value: string) {
@@ -182,11 +185,17 @@ export function ImportPanel({
           save={save}
         />
       )}
-      {boardNumberSettings}
+      {event.teamFormat !== 'knockout' && boardNumberSettings}
+      {event.knockout && <label className="field">目標牌組
+        <select value={dealSetId} onChange={e => {setTarget(e.target.value);changeText('');}}>
+          {sets.map(id => <option key={id}>{id}</option>)}
+        </select>
+      </label>}
       <RandomDealsPanel
-        key={`deals-${event.id}-${event.revision}`}
+        key={`deals-${event.id}-${event.revision}-${dealSetId}`}
+        dealSetId={dealSetId}
         event={event}
-        locked={Object.keys(event.results).length > 0}
+        locked={dealSetId ? Object.values(event.results).some(r => event.knockout?.dealSets[dealSetId].includes(r.board)) : Object.keys(event.results).length > 0}
         busy={busy}
         save={save}
       />
@@ -204,14 +213,14 @@ export function ImportPanel({
             <option value="results">成績 CSV</option>
             <option value="pbn">牌型 PBN</option>
             <option value="round-times">各圈時間區間 CSV</option>
-            {!event.swiss && <option value="movement">賽程編排 CSV</option>}
+            {!event.swiss && event.teamFormat !== 'knockout' && <option value="movement">賽程編排 CSV</option>}
             {event.kind === 'teams' && <option value="rosters">隊伍賽員名單 CSV</option>}
             {event.kind === 'teams' && <option value="lineups">入座名單 CSV</option>}
           </select>
         </label>
         {importType === 'pbn' && (
           <p className="footnote">
-            可逐圈或整場匯入，Board 請填流水牌號。
+            {dealSetId ? 'Board 請填所選牌組的顯示牌號。' : '可逐圈或整場匯入，Board 請填流水牌號。'}
             {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
             <br />
             <strong>已匯入 {boardRange(importedNumbers(event.boards)) || '無'}</strong>

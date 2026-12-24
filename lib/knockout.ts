@@ -1,274 +1,258 @@
-import type { BridgeEvent, Projection } from './model';
-import { resultKey } from './model';
-import type { Knockout, KnockoutNode, KnockoutSource } from './knockout-schema';
 import { DomainError } from './domain-error';
-import { teamMatchScores } from './scoring';
-export function hasBamTotals(match: Projection['matches'][number] | undefined) {
-  return match?.bamA != null && match.bamB != null;
-}
-export const knockoutMatchId = (id: string, round: number) => `ko-${id}-r${round}`;
-// Concurrent matches share a start number. Reserve enough for the longest
-// scheduled match even if only a shorter one has been published so far.
-export function knockoutRoundCapacity(nodes: KnockoutNode[], round: number) {
-  return Math.max(0, ...nodes
-    .filter(node => node.startRound <= round && round < node.startRound + node.rounds)
-    .map(node => node.boardsPerRound));
+import { standardBoardMetadata } from './domain/board-factory';
+import type { Bracket, KnockoutCommand, Match, Round, Source } from './knockout-schema';
+import type { Assignment, BridgeEvent, Projection } from './model';
+import { MAX_PLAYER_BOARDS } from './schedule-limits';
+import { matchOf } from './knockout-status';
+
+export function matches(bracket: Bracket) {
+  return bracket.rounds.flatMap((r) => r.matches);
 }
 
-export function knockoutLegs(event: Pick<BridgeEvent, 'knockout'>, node: KnockoutNode) {
-  return [
-    ...Array.from({ length: node.rounds }, (_, i) => ({ round: node.startRound + i, extra: false })),
-    ...(event.knockout?.extraLegs?.[node.id] ?? []).map((leg) => ({ round: leg.round, extra: true })),
-  ];
-}
-export function knockoutAssignments(event: Pick<BridgeEvent, 'assignments'> & Partial<Pick<BridgeEvent, 'knockout'>>, node: KnockoutNode) {
-  const ids = new Set(
-    knockoutLegs(event, node).map((leg) => knockoutMatchId(node.id, leg.round)),
-  );
-  return event.assignments.filter((a) => ids.has(a.matchId)).sort(
-    (a, b) => a.round - b.round || Number(a.table) - Number(b.table) || a.room.localeCompare(b.room),
-  );
-}
-export function knockoutSource(source: KnockoutSource, ko: Knockout): string | null | undefined {
+export function sourceTeam(bracket: Bracket, source: Source) {
   if (source.kind === 'bye') return null;
   if (source.kind === 'team') return source.id;
-  const d = ko.decisions[source.id];
-  const id = d ? (source.kind === 'winner' ? d.winner : (d.loser ?? null)) : undefined;
-  return id && ko.withdrawn?.[id] ? null : d && !id ? null : id;
-}
-export function validateKnockout(
-  nodes: KnockoutNode[],
-  event: Pick<BridgeEvent, 'kind' | 'participants'>,
-) {
-  if (event.kind !== 'teams') throw new DomainError('淘汰賽僅適用隊制賽');
-  const teams = new Set(event.participants.map((p) => p.id)),
-    seen = new Map<string, KnockoutNode>(),
-    used = new Set<string>(),
-    places = new Set<number>(),
-    path = new Map<string, number>(),
-    possible = new Map<string, Set<string>>();
-  for (const node of nodes) {
-    if (seen.has(node.id)) throw new DomainError('對局識別碼不可重複');
-    if (node.startRound + node.rounds - 1 > 1024) throw new DomainError('淘汰賽圈次超過上限');
-    let prior = 0;
-    const all = new Set<string>();
-    for (const source of [node.a, node.b]) {
-      if (source.kind === 'bye') continue;
-      const key = source.kind + ':' + source.id;
-      if (used.has(key)) throw new DomainError('同一隊伍或勝/敗方出口不能重複使用');
-      used.add(key);
-      if (source.kind === 'team') {
-        if (!teams.has(source.id)) throw new DomainError('對戰表包含未知隊伍');
-        all.add(source.id);
-      } else {
-        const previous = seen.get(source.id);
-        if (!previous) throw new DomainError('勝/敗方來源必須是前面已設定的對局，不能循環引用');
-        if (previous.startRound + previous.rounds > node.startRound)
-          throw new DomainError('後續對局必須在來源對局全部圈次結束後開始');
-        if (source.kind === 'loser' && (previous.a.kind === 'bye' || previous.b.kind === 'bye'))
-          throw new DomainError('輪空晉級沒有敗方，不能接至順位賽');
-        if (
-          (source.kind === 'winner' && previous.winnerPlace) ||
-          (source.kind === 'loser' && previous.loserPlace)
-        )
-          throw new DomainError('已指定最終名次的出口不能再安排後續對局');
-        prior = Math.max(prior, path.get(source.id) ?? 0);
-        for (const id of possible.get(source.id) ?? []) all.add(id);
-      }
-    }
-    if (node.a.kind === 'bye' && node.b.kind === 'bye') throw new DomainError('對局不能兩邊都輪空');
-    const count = prior + node.rounds * node.boardsPerRound;
-    if (count > 1024) throw new DomainError('任一隊伍的可能路徑超過 1024 牌（輪空也計入）');
-    for (const place of [node.winnerPlace, node.loserPlace])
-      if (place !== undefined) {
-        if (place > teams.size || places.has(place))
-          throw new DomainError('最終名次不可超出隊數或重複');
-        places.add(place);
-      }
-    if (node.loserPlace && (node.a.kind === 'bye' || node.b.kind === 'bye'))
-      throw new DomainError('輪空對局不能指定敗方名次');
-    // Independent branches can run concurrently; branches sharing any possible entrant cannot.
-    for (const old of seen.values())
-      if (
-        node.startRound < old.startRound + old.rounds &&
-        old.startRound < node.startRound + node.rounds
-      ) {
-        if (node.table === old.table) throw new DomainError('同圈同桌不能安排兩個對局');
-        // Winner/loser branches from the same source are mutually exclusive; concrete teams are checked at publication.
-        const direct = [node.a, node.b].filter((s) => s.kind === 'team').map((s) => s.id);
-        if (direct.some((id) => (possible.get(old.id) ?? new Set()).has(id)))
-          throw new DomainError('同一隊伍不能同圈出賽兩次');
-      }
-    seen.set(node.id, node);
-    path.set(node.id, count);
-    possible.set(node.id, all);
-  }
-  if ([...teams].some((id) => !used.has('team:' + id)))
-    throw new DomainError('每支隊伍都必須安排在對戰表中');
-  return Math.max(0, ...path.values());
-}
-export function knockoutBasis(
-  event: Pick<BridgeEvent, 'assignments' | 'results'> & Partial<Pick<BridgeEvent, 'knockout'>>,
-  node: KnockoutNode,
-) {
-  const scores = knockoutAssignments(event, node).map((a) => [
-      a.id,
-      a.ns,
-      a.ew,
-      a.boards.map((b) => [b, event.results[resultKey(a.id, b)] ?? null]),
-    ]);
-  const adjustment = event.knockout?.adjustments?.[node.id];
-  // Preserve legacy decision bases until a match actually receives an adjustment.
-  return JSON.stringify(adjustment ? { scores, adjustment } : scores);
-}
-export function assertKnockoutDecisions(event: BridgeEvent) {
-  if (!event.knockout) return;
-  for (const node of event.knockout.nodes) {
-    const d = event.knockout.decisions[node.id];
-    if (d?.basis !== undefined && d.basis !== knockoutBasis(event, node))
-      throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');
-  }
-}
-export function knockoutScore(
-  event: Pick<BridgeEvent, 'teamMethod' | 'knockout'>,
-  node: KnockoutNode,
-  projection: Pick<Projection, 'matches'>,
-) {
-  const matches = knockoutLegs(event, node).map((leg) =>
-    projection.matches.find((m) => m.id === knockoutMatchId(node.id, leg.round)),
-  );
-  const complete = matches.every((m) => m && m.completed === m.total);
-  const rawA = matches.reduce(
-    (s, m) => s + (event.teamMethod === 'bam' ? (m?.bamA ?? 0) : (m?.marginA ?? 0)),
-    0,
-  );
-  const rawB = matches.reduce(
-    (s, m) => s + (event.teamMethod === 'bam' ? (m?.bamB ?? 0) : (m?.marginB ?? 0)),
-    0,
-  );
-  const adjustment = event.knockout?.adjustments?.[node.id];
-  // IMP values are net margins, not points won. A 1 IMP penalty changes the
-  // offender's net by -1 and the opponent's net by +1, not half an IMP.
-  const delta = (adjustment?.a ?? 0) - (adjustment?.b ?? 0);
-  const a = Number((rawA + delta).toFixed(2)), b = Number((rawB - delta).toFixed(2));
-  const hasScore = event.teamMethod !== 'bam' || matches.some(hasBamTotals);
-  return { a, b, rawA, rawB, complete, hasScore, tied: Math.abs(a - b) < 1e-8 };
-}
-export function knockoutRoundReady(event: Pick<BridgeEvent, 'knockout'>, round: number) {
-  return (
-    !event.knockout ||
-    event.knockout.nodes
-      .filter((n) => knockoutLegs(event, n).some((leg) => leg.round === round))
-      .every((n) => !!event.knockout!.published[n.id])
-  );
-}
-export function seedKnockout(
-  ids: string[],
-  rounds = 1,
-  boardsPerRound = 8,
-  bronze = false,
-): KnockoutNode[] {
-  let size = 2;
-  while (size < ids.length) size *= 2;
-  let seeds = [1, 2];
-  while (seeds.length < size) {
-    const n = seeds.length * 2;
-    seeds = seeds.flatMap((s) => [s, n + 1 - s]);
-  }
-  const nodes: KnockoutNode[] = [];
-  let sources: KnockoutSource[] = seeds.map((s) =>
-      ids[s - 1] ? { kind: 'team', id: ids[s - 1] } : { kind: 'bye' },
-    ),
-    stage = 0;
-  while (sources.length > 1) {
-    const next: KnockoutSource[] = [];
-    const count = sources.length / 2;
-    for (let i = 0; i < count; i++) {
-      const id = `s${stage + 1}m${i + 1}`;
-      nodes.push({
-        id,
-        name: count === 1 ? '冠軍賽' : `${count * 2} 強賽 ${i + 1}`,
-        a: sources[i * 2],
-        b: sources[i * 2 + 1],
-        startRound: stage * rounds + 1,
-        rounds,
-        boardsPerRound,
-        table: i + 1,
-        ...(count === 1 ? { winnerPlace: 1, loserPlace: 2 } : {}),
-      });
-      next.push({ kind: 'winner', id });
-    }
-    sources = next;
-    stage++;
-  }
-  if (bronze && ids.length >= 4) {
-    const semifinal = nodes.filter((n) => n.startRound === (stage - 2) * rounds + 1);
-    if (semifinal.length === 2)
-      nodes.push({
-        id: 'bronze',
-        name: '銅牌戰',
-        a: { kind: 'loser', id: semifinal[0].id },
-        b: { kind: 'loser', id: semifinal[1].id },
-        startRound: (stage - 1) * rounds + 1,
-        rounds,
-        boardsPerRound,
-        table: 2,
-        winnerPlace: 3,
-        loserPlace: 4,
-      });
-  }
-  return nodes;
-}
-export function currentKnockoutScore(event: BridgeEvent, node: KnockoutNode) {
-  return knockoutScore(event, node, teamMatchScores(event));
+  const decision = matches(bracket).find((m) => m.id === source.id)?.decision;
+  if (!decision) return undefined;
+  if (source.kind === 'winner') return decision.winner;
+  return decision.method === 'withdrawal' ? null : (decision.loser ?? null);
 }
 
-/** Unused outcomes can feed any subsequent placement match, at any depth. */
-export function availableKnockoutOutputs(nodes: KnockoutNode[]): KnockoutSource[] {
-  const used = new Set(
-    nodes
-      .flatMap((n) => [n.a, n.b])
-      .filter((s) => s.kind === 'winner' || s.kind === 'loser')
-      .map((s) => s.kind + ':' + s.id),
+export function matchName(round: Round, m: Match) {
+  return m.place === 3 ? '季軍賽' : m.place === 1 ? '決賽' : `${round.size} 強賽 ${m.table}`;
+}
+
+export function allocateSet(event: BridgeEvent, id: string, segments: number[], start = 1) {
+  const boards: number[] = [];
+  let number = event.boards.at(-1)?.number ?? 0;
+  for (const [index, count] of segments.entries()) {
+    for (let i = 0; i < count; i++) {
+      const displayNumber = start++;
+      event.boards.push({
+        number: ++number,
+        displayNumber,
+        group: `${id}-s${index + 1}`,
+        ...standardBoardMetadata(displayNumber),
+        ...(event.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
+        deal: { N: [], E: [], S: [], W: [] },
+      });
+      boards.push(number);
+    }
+  }
+  return boards;
+}
+
+// Matching feeds are generated, never accepted as a client-supplied graph.
+export function configureBracket(
+  event: BridgeEvent,
+  config: Extract<KnockoutCommand, { action: 'knockout-config' }>,
+) {
+  const { seeds, rounds, thirdPlace } = config;
+  const ids = new Set(seeds);
+  if (
+    seeds.length !== event.participants.length ||
+    ids.size !== seeds.length ||
+    event.participants.some((p) => !ids.has(p.id))
+  )
+    throw new DomainError('種子序必須包含每支參賽隊伍一次');
+  const depth = Math.ceil(Math.log2(seeds.length));
+  if (rounds.flatMap((r) => r.segments).reduce((sum, n) => sum + n, 0) > MAX_PLAYER_BOARDS)
+    throw new DomainError('任一隊伍的可能路徑不得超過 1024 副');
+  if (rounds.length > depth || (thirdPlace && (rounds.length !== depth || seeds.length < 4)))
+    throw new DomainError('淘汰輪數超過隊數所需，或季軍賽缺少兩場準決賽');
+  if (
+    event.knockout ||
+    event.assignments.length ||
+    event.boards.length ||
+    event.swiss ||
+    Object.keys(event.results).length ||
+    Object.values(event.penalties ?? {}).some(Boolean)
+  )
+    throw new DomainError('請使用尚未編排且沒有牌局、成績或判罰的淘汰賽賽段');
+  let order = [1, 2];
+  while (order.length < seeds.length)
+    order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);
+  let sources: Source[] = order.map((seed) =>
+    seeds[seed - 1] ? { kind: 'team', seed, id: seeds[seed - 1] } : { kind: 'bye' },
   );
-  return (['loser', 'winner'] as const).flatMap((kind) =>
-    nodes
-      .filter(
-        (n) =>
-          !used.has(kind + ':' + n.id) &&
-          !(kind === 'loser'
-            ? n.loserPlace || n.a.kind === 'bye' || n.b.kind === 'bye'
-            : n.winnerPlace),
+  const bracket: Bracket = { rounds: [], dealSets: {} };
+  for (const [index, { segments, independent }] of rounds.entries()) {
+    const size = sources.length;
+    const round: Round = { size, segments, matches: [], overtime: [] };
+    const feeds = Array.from({ length: size / 2 }, (_, i) => sources.slice(i * 2, i * 2 + 2));
+    if (size === 2 && thirdPlace)
+      feeds.push(
+        sources.map((s) => {
+          if (s.kind !== 'winner') throw new DomainError('缺少準決賽');
+          return { kind: 'loser', id: s.id };
+        }),
+      );
+    if (
+      Array.isArray(independent) &&
+      (new Set(independent).size !== independent.length ||
+        independent.some(
+          (table) => !feeds[table - 1] || feeds[table - 1].some((s) => s.kind === 'bye'),
+        ))
+    )
+      throw new DomainError('獨立牌組只適用本輪不重複且有對手的桌號');
+    for (const [i, [a, b]] of feeds.entries()) {
+      const table = i + 1;
+      const roundId = 'r' + (index + 1);
+      const id = roundId + 'm' + table;
+      const separate =
+        independent === true || (Array.isArray(independent) && independent.includes(table));
+      const bye = a.kind === 'bye' || b.kind === 'bye';
+      const dealSet = bye ? null : separate ? id : roundId;
+      if (dealSet) bracket.dealSets[dealSet] ??= allocateSet(event, dealSet, segments);
+      round.matches.push({
+        id,
+        a,
+        b,
+        table,
+        dealSet,
+        ...(size === 2 ? { place: i === 0 ? 1 : 3 } : {}),
+      });
+    }
+    bracket.rounds.push(round);
+    sources = round.matches.map((m) => ({ kind: 'winner', id: m.id }));
+  }
+  event.knockout = bracket;
+  event.byeVp = 0;
+  event.maxBoardNumber = 0;
+  event.currentRound = 0;
+  event.roundPhase = 'break';
+  event.movementImported = true;
+  event.boardsPerRound = Math.max(...rounds.flatMap((r) => r.segments));
+  syncSchedule(event);
+}
+
+export type Segment = {
+  match: Match;
+  id: string;
+  slot: number;
+  boards: number[];
+  overtime: boolean;
+};
+
+// Collection slots are a projection. A slot can move without changing a segment or board ID.
+export function segments(bracket: Bracket) {
+  const plan: Segment[] = [];
+  let slot = 0;
+  for (const round of bracket.rounds) {
+    let offset = 0;
+    for (const [index, count] of round.segments.entries()) {
+      slot++;
+      for (const match of round.matches) {
+        if (!match.dealSet) continue;
+        plan.push({
+          match,
+          id: match.id + '-s' + (index + 1),
+          slot,
+          overtime: false,
+          boards: bracket.dealSets[match.dealSet].slice(offset, offset + count),
+        });
+      }
+      offset += count;
+    }
+    for (const { matchId, dealSet } of round.overtime) {
+      const match = round.matches.find((m) => m.id === matchId)!;
+      plan.push({
+        match,
+        id: dealSet,
+        slot: ++slot,
+        overtime: true,
+        boards: bracket.dealSets[dealSet],
+      });
+    }
+  }
+  return plan;
+}
+
+export function knockoutRoundReady(event: Pick<BridgeEvent, 'knockout'>, slot: number) {
+  const ko = event.knockout;
+  return (
+    !ko ||
+    segments(ko)
+      .filter((s) => s.slot === slot)
+      .every(
+        ({ match }) =>
+          sourceTeam(ko, match.a) !== undefined && sourceTeam(ko, match.b) !== undefined,
       )
-      .map((n) => ({ kind, id: n.id })),
   );
 }
-export function newKnockoutPlacement(
-  nodes: KnockoutNode[],
-  rounds: number,
-  boardsPerRound: number,
-): KnockoutNode {
-  const sources = availableKnockoutOutputs(nodes);
-  if (sources.length < 2) throw new DomainError('至少需要兩個未接續、未指定最終名次的勝方或敗方');
-  const [a, b] = sources;
-  const startRound = Math.max(
-    ...[a, b].map((s) => {
-      const n = nodes.find((n) => s.kind !== 'bye' && n.id === s.id)!;
-      return n.startRound + n.rounds;
-    }),
+
+export function syncSchedule(event: BridgeEvent) {
+  const ko = event.knockout!;
+  const path = new Map<string, number>();
+  for (const round of ko.rounds) {
+    for (const m of round.matches) {
+      const a = sourceTeam(ko, m.a),
+        b = sourceTeam(ko, m.b);
+      if (a !== undefined && b !== undefined && (!a || !b)) {
+        const bye = m.a.kind === 'bye' || m.b.kind === 'bye';
+        m.decision = { winner: a ?? b, method: bye ? 'bye' : 'walkover', published: true };
+      }
+      const prior = Math.max(
+        ...[m.a, m.b].map((s) => (s.kind === 'winner' || s.kind === 'loser' ? path.get(s.id)! : 0)),
+      );
+      const count =
+        prior +
+        round.segments.reduce((a, b) => a + b, 0) +
+        round.overtime
+          .filter((t) => t.matchId === m.id)
+          .reduce((sum, t) => sum + ko.dealSets[t.dealSet].length, 0);
+      if (count > MAX_PLAYER_BOARDS) throw new DomainError('任一隊伍的可能路徑不得超過 1024 副');
+      path.set(m.id, count);
+    }
+  }
+  const plan = segments(ko);
+  event.rounds = plan.at(-1)!.slot;
+  if (event.rounds > MAX_PLAYER_BOARDS) throw new DomainError('收分圈次超過 1024 上限');
+  const previous = new Map(event.assignments.map((a) => [a.id, a]));
+  event.assignments = plan.flatMap(({ match, id, slot, boards }) => {
+    const a = sourceTeam(ko, match.a),
+      b = sourceTeam(ko, match.b);
+    if (!a || !b) return [];
+    return (['open', 'closed'] as const).map((room): Assignment => {
+      const key = id + (room === 'open' ? 'o' : 'c');
+      const ns = room === 'open' ? a : b,
+        ew = room === 'open' ? b : a;
+      const old = previous.get(key);
+      const sameTeams = old?.ns === ns && old.ew === ew;
+      const locked = sameTeams && old.lockedBoards?.filter((n) => boards.includes(n));
+      return {
+        id: key,
+        matchId: id,
+        room,
+        ns,
+        ew,
+        table: match.table,
+        round: slot,
+        boards,
+        ...(sameTeams && old.playerNames ? { playerNames: old.playerNames } : {}),
+        ...(locked && locked.length ? { lockedBoards: locked } : {}),
+      };
+    });
+  });
+}
+
+export function knockoutScore(match: Match, projection: Pick<Projection, 'matches'>) {
+  const scores = projection.matches.filter((s) => matchOf(s.id) === match.id);
+  const rawA = scores.reduce((sum, s) => sum + s.marginA, 0);
+  const rawB = scores.reduce((sum, s) => sum + s.marginB, 0);
+  const delta = [match.carryover, match.adjustment].reduce(
+    (sum, x) => sum + (x ? x.a - x.b : 0),
+    0,
   );
-  let id = 'placement' + (nodes.length + 1);
-  while (nodes.some((n) => n.id === id)) id += 'x';
-  let table = 1;
-  while (
-    nodes.some(
-      (n) =>
-        n.table === table &&
-        n.startRound < startRound + rounds &&
-        startRound < n.startRound + n.rounds,
-    )
-  )
-    table++;
-  if (table > 32) throw new DomainError('此時段沒有可用桌號，請先調整對局時段');
-  return { id, name: '排名賽', a, b, startRound, rounds, boardsPerRound, table };
+  const a = Number((rawA + delta).toFixed(2)),
+    b = Number((rawB - delta).toFixed(2));
+  return {
+    rawA,
+    rawB,
+    a,
+    b,
+    tied: a === b,
+    hasScore: scores.some((s) => s.completed > 0),
+    complete: scores.length > 0 && scores.every((s) => s.completed === s.total),
+  };
 }

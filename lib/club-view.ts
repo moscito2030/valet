@@ -1,6 +1,7 @@
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
+import { segments } from './knockout';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
@@ -58,6 +59,8 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const assignment = tableMode
     ? device ? device.assignment : deviceAssignment(event, pair, round)
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
+  const segment = event.knockout && assignment
+    ? segments(event.knockout).find(s => s.id === assignment.matchId) : undefined;
   const roles = assignment ? clubRoles(event, assignment) : null;
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
   const showGuide =
@@ -123,7 +126,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
       ? device?.label ?? (tableDevices(event).find((d) => d.key === pair)?.label ?? '桌次收分')
       : null,
     tableGuide:
-      !tableMode || !showGuide
+      !tableMode || !showGuide || !!event.knockout
         ? null
         : complete
           ? { kind: 'complete' as const }
@@ -146,6 +149,12 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
     round,
+    ...(segment && { knockout: {
+      round: event.knockout!.rounds.findIndex(r => r.matches.includes(segment.match)) + 1,
+      matchId: segment.match.id,
+      segmentId: segment.id,
+      overtime: segment.overtime,
+    } }),
     roundLabel: device?.roundLabel ?? roundLabel(event, round),
     phase: event.roundPhase,
     status: event.status,
@@ -172,8 +181,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     boards: assignment
       ? event.boards
           .filter((b) => assignment.boards.includes(b.number))
+          .sort((a,b) => event.knockout ? assignment.boards.indexOf(a.number) - assignment.boards.indexOf(b.number) : 0)
           .map((b) => ({
             number: b.number,
+            ...(b.displayNumber && {displayNumber:b.displayNumber}),
             dealer: b.dealer,
             vulnerability: b.vulnerability,
             ...(event.gameMode === 'minibridge' ? { hcp: dealHcp(b.deal) } : {}),

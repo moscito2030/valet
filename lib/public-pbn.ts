@@ -16,7 +16,8 @@ function publishedPbnBoards(boards: PublicEvent['boards']) {
   return boards
     .filter(board => board.published === true)
     .filter(hasCompleteDeal)
-    .map(({ number, dealer, vulnerability, deal }) => ({ number, dealer, vulnerability, deal }));
+    .map(({ number, displayNumber, group, dealer, vulnerability, deal }) => ({ number, dealer, vulnerability, deal,
+      ...(displayNumber && {displayNumber,group}) }));
 }
 
 export function exportPublicPbn(event: BridgeEvent, cachedBoards?: PublicEvent['boards']) {

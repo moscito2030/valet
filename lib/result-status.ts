@@ -26,8 +26,8 @@ export function dashboardResultCounts(event: ResultCountEvent) {
   };
 }
 
-export function teamBoardReceived(open: Pick<Result, 'status'> | undefined, closed: Pick<Result, 'status'> | undefined, pending: boolean) {
-  return !!(open && closed) || (!pending && (isCancelled(open) || isCancelled(closed)));
+export function teamBoardReceived(open: Pick<Result, 'status'> | undefined, closed: Pick<Result, 'status'> | undefined, requireBoth: boolean) {
+  return !!(open && closed) || (!requireBoth && (isCancelled(open) || isCancelled(closed)));
 }
 
 export function normalizeResults(results: Record<string, Result>) {

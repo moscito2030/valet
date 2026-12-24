@@ -1,302 +1,281 @@
-import { availableKnockoutOutputs, newKnockoutPlacement } from '../lib/knockout';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation } from '../lib/events';
-import { mutationSchema, resultKey, type BridgeEvent } from '../lib/model';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { KnockoutView } from '../components/knockout-view';
+import { matches, knockoutScore, segments, sourceTeam } from '../lib/knockout';
+import { knockoutAssignments } from '../lib/knockout-status';
+import { winAwardStats } from '../lib/win-awards';
 import { project } from '../lib/scoring';
-import {
-  seedKnockout,
-  validateKnockout,
-  currentKnockoutScore,
-  assertKnockoutDecisions,
-} from '../lib/knockout';
-import { teamByes } from '../lib/team-movement';
-import { audienceEvent } from '../lib/read-models/public-event';
+import { exportKnockoutCsv, knockoutPrintHtml } from '../lib/knockout-report';
+import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { canMutate } from '../lib/mutation-permissions';
-function fixture(count = 4, bam = false) {
-  return createEvent({
-    name: 'KO',
-    kind: 'teams',
-    teamMethod: bam ? 'bam' : 'imp',
-    names: Array.from({ length: count }, (_, i) => 'Team ' + i),
-    date: '2026-10-19',
-    venue: '',
-    rounds: 1,
-    boardsPerRound: 1,
-  });
-}
-function apply(e: BridgeEvent, input: object) {
-  return applyMutation(
-    { event: e, projection: project(e), requests: [] },
-    mutationSchema.parse({
-      revision: e.revision,
-      requestId: randomUUID(),
-      reason: '測試淘汰賽',
-      ...input,
-    }),
-  ).event;
-}
-function setup(count = 4, legs = 1, bam = false) {
-  let e = fixture(count, bam);
-  e = apply(e, {
+import { isAgentAction } from '../lib/agent/commands';
+import { apply, command, decide, fixture, pending, play, result } from './helpers/knockout';
+
+test('seed permutations, automatic byes and ordered single elimination through 256 teams', () => {
+  for (const count of [2, 3, 4, 5, 6, 7, 8, 9, 15, 17, 31, 33, 65, 100, 129, 256]) {
+    const e = fixture(count);
+    const ko = e.knockout!;
+    const size = 2 ** Math.ceil(Math.log2(count));
+    assert.deepEqual(
+      ko.rounds.map((r) => r.size),
+      Array.from({ length: Math.log2(size) }, (_, i) => size / 2 ** i),
+    );
+    assert.equal(matches(ko).length, size - 1);
+    const byes = matches(ko).filter((m) => m.decision?.method === 'bye');
+    assert.deepEqual(
+      byes.map((m) => m.decision!.winner).sort(),
+      e.participants
+        .slice(0, size - count)
+        .map((p) => p.id)
+        .sort(),
+    );
+    assert.equal(segments(ko).length, count - 1);
+    assert.equal(e.assignments.filter((a) => a.round === 1).length, 2 * (count - size / 2));
+    assert.equal(project(e).byes?.length, 0);
+    assert.ok(e.boards.every((b) => !b.deal.N.length));
+  }
+  const e = apply(pending(), {
     action: 'knockout-config',
-    nodes: seedKnockout(
-      e.participants.map((p) => p.id),
-      legs,
-      1,
-      true,
-    ),
+    seeds: ['t4', 't2', 't1', 't3'],
+    rounds: [{ segments: [10] }],
   });
-  return apply(e, { action: 'knockout-publish' });
-}
-function fill(e: BridgeEvent) {
-  for (const a of e.assignments)
-    for (const board of a.boards)
-      e.results[resultKey(a.id, board)] = {
-        assignmentId: a.id,
-        board,
-        level: 1,
-        strain: 'NT',
-        doubled: 1,
-        declarer: 'N',
-        tricks: 7,
-        lead: '',
-        nsScore: a.room === 'open' ? 420 : 0,
-        updatedAt: '',
-      };
-}
-test('seeded semifinals feed winners to final and losers to bronze; final places remain explicit', () => {
-  let e = setup();
-  fill(e);
-  for (const id of ['s1m1', 's1m2']) e = apply(e, { action: 'knockout-decide', nodeId: id });
-  e = apply(e, { action: 'knockout-publish' });
-  assert.equal(e.assignments.length, 8);
-  assert.equal(e.knockout!.published.s2m1.a, e.knockout!.decisions.s1m1.winner);
-  assert.equal(e.knockout!.published.bronze.a, e.knockout!.decisions.s1m1.loser);
-  assert.equal(e.knockout!.nodes.find((n) => n.id === 'bronze')!.winnerPlace, 3);
-  assert.equal('basis' in audienceEvent(e).knockout!.decisions.s1m1, false);
-  assert.throws(
-    () => apply(e, { action: 'knockout-config', nodes: e.knockout!.nodes }),
-    /不能重建/,
-  );
-});
-test('five teams seed byes advance without scores or invented bye VP', () => {
-  const e = setup(5);
-  assert.equal(Object.values(e.knockout!.decisions).length, 3);
-  assert.deepEqual(teamByes(e), []);
-  assert.ok(project(e).standings.every((s) => s.score === null));
-  assert.ok(e.knockout!.published.s2m2);
-});
-test('multi-leg IMP aggregates raw margins; BAM aggregates board VP', () => {
-  for (const bam of [false, true]) {
-    let e = setup(4, 2, bam);
-    fill(e);
-    const n = e.knockout!.nodes[0],
-      s = currentKnockoutScore(e, n);
-    assert.equal(s.complete, true);
-    assert.equal(s.a, bam ? 4 : 18);
-    e = apply(e, { action: 'knockout-decide', nodeId: n.id });
-    assert.equal(e.knockout!.decisions[n.id].winner, e.knockout!.published[n.id].a);
-  }
-});
-test('unfinished matches cannot advance; ties require explicit director choice', () => {
-  let e = setup();
-  assert.throws(() => apply(e, { action: 'knockout-decide', nodeId: 's1m1' }), /尚未收齊/);
-  fill(e);
-  for (const r of Object.values(e.results)) r.nsScore = 0;
-  assert.throws(() => apply(e, { action: 'knockout-decide', nodeId: 's1m1' }), /平手/);
-  const winner = e.knockout!.published.s1m1.b!;
-  e = apply(e, { action: 'knockout-decide', nodeId: 's1m1', winner });
-  assert.equal(e.knockout!.decisions.s1m1.winner, winner);
-});
-test('confirmed scores are immutable until reopened; started downstream matches block reopen', () => {
-  let e = setup();
-  fill(e);
-  for (const id of ['s1m1', 's1m2']) e = apply(e, { action: 'knockout-decide', nodeId: id });
-  const changed = structuredClone(e);
-  Object.values(changed.results)[0].nsScore = 100;
-  assert.throws(() => assertKnockoutDecisions(changed), /撤回/);
-  e = apply(e, { action: 'knockout-publish' });
-  const reopened = apply(e, { action: 'knockout-reopen', nodeId: 's1m1' });
-  assert.equal(reopened.knockout!.published.s2m1, undefined);
-  assert.equal(reopened.assignments.length, 4);
-  fill(e);
-  assert.throws(() => apply(e, { action: 'knockout-reopen', nodeId: 's1m1' }), /後續對局已有成績/);
-});
-test('bracket rejects duplicate feeds, cycles, overlapping tables and excessive player boards', () => {
-  const e = fixture();
-  const base = seedKnockout(
-    e.participants.map((p) => p.id),
-    1,
-    8,
-    true,
-  );
-  validateKnockout(base, e);
-  for (const edit of [
-    (n: typeof base) => {
-      n[1].a = n[0].a;
-    },
-    (n: typeof base) => {
-      n[0].a = { kind: 'winner', id: n[2].id };
-    },
-    (n: typeof base) => {
-      n[1].table = n[0].table;
-    },
-    (n: typeof base) => {
-      n[2].startRound = 1;
-    },
-  ]) {
-    const nodes = structuredClone(base);
-    edit(nodes);
-    assert.throws(() => validateKnockout(nodes, e));
-  }
-  assert.throws(
-    () =>
-      validateKnockout(
-        seedKnockout(
-          e.participants.map((p) => p.id),
-          33,
-          16,
-        ),
-        e,
-      ),
-    /1024/,
-  );
-  validateKnockout(
-    seedKnockout(
-      e.participants.map((p) => p.id),
-      32,
-      16,
-    ),
-    e,
-  );
-});
-test('club unpublished scores cannot decide a match or leak into spectator scores', () => {
-  let e = setup();
-  fill(e);
-  e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-  assert.throws(() => apply(e, { action: 'knockout-decide', nodeId: 's1m1' }), /結算/);
-  assert.equal(
-    currentKnockoutScore({ ...e, results: audienceEvent(e).results }, e.knockout!.nodes[0])
-      .complete,
-    false,
-  );
-  e.club.finalized = [1];
-  e = apply(e, { action: 'knockout-decide', nodeId: 's1m1' });
-  assert.ok(e.knockout!.decisions.s1m1);
-});
-test('only directors manage knockout decisions', () => {
-  const c = mutationSchema.parse({
-    action: 'knockout-publish',
-    revision: 1,
-    requestId: randomUUID(),
-    reason: '公布對戰',
-  });
-  assert.equal(canMutate('admin', c), false);
-  assert.equal(canMutate('director', c), true);
-});
-
-test('score mutation cannot silently change confirmed knockout advancement', () => {
-  let e = setup();
-  fill(e);
-  e = apply(e, { action: 'knockout-decide', nodeId: 's1m1' });
-  const a = e.assignments.find((a) => a.matchId === 'ko-s1m1-r1')!;
-  assert.throws(
-    () => apply(e, { action: 'clear-result', assignmentId: a.id, board: a.boards[0] }),
-    /撤回/,
-  );
-  e = apply(e, { action: 'knockout-reopen', nodeId: 's1m1' });
-  e = apply(e, { action: 'clear-result', assignmentId: a.id, board: a.boards[0] });
-  assert.equal(e.results[resultKey(a.id, a.boards[0])], undefined);
-});
-
-test('two teams can be created, play a multi-round final, and finish with places one and two', () => {
-  for (const bam of [false, true]) {
-    let e = setup(2, 2, bam);
-    assert.equal(e.knockout!.nodes.length, 1);
-    assert.equal(e.assignments.length, 4);
-    fill(e);
-    e = apply(e, { action: 'knockout-decide', nodeId: 's1m1' });
-    assert.equal(e.knockout!.nodes[0].winnerPlace, 1);
-    assert.equal(e.knockout!.nodes[0].loserPlace, 2);
-    e = apply(e, { action: 'settings', status: 'finished' });
-    assert.equal(e.status, 'finished');
-  }
-  assert.throws(() => fixture(1));
-  const e = fixture(2);
-  assert.throws(() =>
-    createEvent({ name: 'pairs', kind: 'pairs', date: e.date, venue: '', names: ['A', 'B'] }),
-  );
-});
-
-test('quarterfinal losers can play multi-level fifth through eighth placement matches', () => {
-  let e = fixture(8);
-  const nodes = seedKnockout(
-    e.participants.map((p) => p.id),
-    1,
-    1,
-    true,
-  );
-  const first = newKnockoutPlacement(nodes, 1, 1);
-  first.name = '5–8 名賽 A';
-  nodes.push(first);
-  const second = newKnockoutPlacement(nodes, 1, 1);
-  second.name = '5–8 名賽 B';
-  nodes.push(second);
   assert.deepEqual(
-    [first.a, first.b, second.a, second.b].map((s) => (s.kind === 'bye' ? 'bye' : s.id)),
-    ['s1m1', 's1m2', 's1m3', 's1m4'],
+    e.assignments.filter((a) => a.room === 'open').map((a) => [a.ns, a.ew]),
+    [
+      ['t4', 't3'],
+      ['t2', 't1'],
+    ],
   );
-  const seventh = newKnockoutPlacement(nodes, 1, 1);
-  seventh.name = '7／8 名賽';
-  seventh.winnerPlace = 7;
-  seventh.loserPlace = 8;
-  nodes.push(seventh);
-  const fifth = newKnockoutPlacement(nodes, 1, 1);
-  fifth.name = '5／6 名賽';
-  fifth.winnerPlace = 5;
-  fifth.loserPlace = 6;
-  nodes.push(fifth);
-  assert.equal(fifth.a.kind, 'winner');
-  assert.equal(seventh.a.kind, 'loser');
-  validateKnockout(nodes, e);
-  assert.equal(availableKnockoutOutputs(nodes).length, 0);
-  e = apply(e, { action: 'knockout-config', nodes });
-  e = apply(e, { action: 'knockout-publish' });
-  for (let stage = 0; stage < 3; stage++) {
-    fill(e);
-    for (const n of e.knockout!.nodes)
-      if (e.knockout!.published[n.id]?.b && !e.knockout!.decisions[n.id])
-        e = apply(e, { action: 'knockout-decide', nodeId: n.id });
-    if (stage < 2) e = apply(e, { action: 'knockout-publish' });
+  assert.equal(e.knockout!.rounds.length, 1, 'qualifier stops without a forced championship');
+  assert.ok(matches(e.knockout!).every((m) => !m.place));
+});
+
+test('complete seeded field preserves roster identities, unequal segments, bronze and final ranks', () => {
+  let e = fixture(7, [[2, 1], [1], [2, 3]], true);
+  e.participants[0].players = '測試甲、測試乙';
+  const roster = structuredClone(e.participants);
+  for (const round of e.knockout!.rounds) {
+    for (const m of round.matches) {
+      if (m.decision?.method === 'bye') continue;
+      const rows = knockoutAssignments(e, m.id);
+      assert.equal(rows.length, round.segments.length * 2);
+      assert.deepEqual(
+        rows.filter((a) => a.room === 'open').map((a) => a.boards.length),
+        round.segments,
+      );
+      e = decide(play(e, m.id), m.id);
+    }
   }
-  const placements = e.knockout!.nodes.flatMap((n) => {
-    const d = e.knockout!.decisions[n.id];
-    return [
-      ...(n.winnerPlace ? [[n.winnerPlace, d.winner]] : []),
-      ...(n.loserPlace ? [[n.loserPlace, d.loser]] : []),
-    ];
-  });
-  assert.equal(new Set(placements.map((p) => p[0])).size, 8);
-  assert.equal(new Set(placements.map((p) => p[1])).size, 8);
-  const quarterLosers = new Set(
-    ['s1m1', 's1m2', 's1m3', 's1m4'].map((id) => e.knockout!.decisions[id].loser),
+  const ko = e.knockout!;
+  const [semiA, semiB] = ko.rounds[1].matches;
+  const [final, third] = ko.rounds[2].matches;
+  assert.equal(sourceTeam(ko, final.a), semiA.decision!.winner);
+  assert.equal(sourceTeam(ko, third.b), semiB.decision!.loser);
+  assert.deepEqual(e.participants, roster);
+  assert.equal(e.status, 'review');
+  assert.deepEqual(
+    project(e)
+      .standings.map((p) => p.rank)
+      .filter(Boolean)
+      .sort(),
+    [1, 2, 3, 4],
   );
-  assert.ok(
-    placements.filter((p) => Number(p[0]) >= 5).every((p) => quarterLosers.has(String(p[1]))),
+  assert.deepEqual(
+    e.boards.map((b) => b.displayNumber),
+    [1, 2, 3, 1, 1, 2, 3, 4, 5],
   );
+  assert.deepEqual([...new Set(e.assignments.map((a) => a.round))], [1, 2, 3, 4, 5]);
   assert.equal(apply(e, { action: 'settings', status: 'finished' }).status, 'finished');
 });
 
-test('placement drafts exclude bye losers, consumed outcomes and already assigned final places', () => {
-  const nodes = seedKnockout(['a', 'b', 'c', 'd', 'e'], 1, 1, true);
-  const outputs = availableKnockoutOutputs(nodes);
-  for (const s of outputs)
-    if (s.kind === 'loser') {
-      const n = nodes.find((n) => n.id === s.id)!;
-      assert.notEqual(n.a.kind, 'bye');
-      assert.notEqual(n.b.kind, 'bye');
+test('invalid seeding, stages, segment limits, old commands and paths are rejected before persistence', () => {
+  const e = pending();
+  const config = {
+    action: 'knockout-config',
+    seeds: ['t1', 't2', 't3', 't4'],
+    rounds: [{ segments: [1] }],
+  };
+  for (const patch of [
+    { seeds: ['t1', 't1', 't3', 't4'] },
+    { seeds: ['t2', 't3', 't4'] },
+    { seeds: ['t1', 't2', 't3', 'bad'] },
+    { thirdPlace: true },
+    { rounds: [] },
+    { rounds: Array(3).fill({ segments: [1] }) },
+    { rounds: [{ segments: [17] }] },
+    { rounds: [{ segments: [2], independent: [3] }] },
+    { rounds: [{ segments: Array(65).fill(16) }] },
+    { nodes: [] },
+    { action: 'knockout-publish' },
+  ])
+    assert.throws(() => apply(e, { ...config, ...patch }));
+  assert.throws(() => apply({ ...e, teamFormat: 'league' }, config), /純 IMP/);
+  assert.throws(() => apply(fixture(), config), /尚未編排/);
+  assert.equal(e.boards.length, 0);
+});
+
+test('carryover, separate adjustment, raw IMP, tie choices and confirmed score locks', () => {
+  const matchId = 'r1m1';
+  let e = fixture(2);
+  assert.throws(() => decide(e, matchId), /尚未收齊/);
+  assert.throws(() => apply(e, { action: 'knockout-carryover', matchId, a: 0.01, b: 0 }));
+  e = play(e, matchId);
+  const totals = () => knockoutScore(e.knockout!.rounds[0].matches[0], project(e));
+  assert.equal(totals().rawA, 9);
+  e = apply(e, { action: 'knockout-carryover', matchId, a: 0.1, b: 9.5 });
+  assert.equal(totals().a, -0.4);
+  assert.throws(() => apply(e, { action: 'knockout-decide', matchId, winner: 't1' }), /不符/);
+  e = apply(e, { action: 'knockout-adjust', matchId, a: 0.4, b: 0 });
+  assert.ok(totals().tied);
+  assert.throws(() => decide(e, matchId), /平手/);
+  e = apply(e, { action: 'knockout-decide', matchId, winner: 't2' });
+  assert.equal(e.knockout!.rounds[0].matches[0].decision!.winner, 't2');
+  const assignmentId = e.assignments[0].id;
+  for (const edit of [
+    { action: 'results', results: [result(assignmentId, 1)] },
+    { action: 'clear-result', assignmentId, board: 1 },
+    { action: 'knockout-adjust', matchId, a: 1, b: 0 },
+    { action: 'knockout-carryover', matchId, a: 1, b: 0 },
+  ])
+    assert.throws(() => apply(e, edit), /已確認/);
+  e = apply(e, { action: 'knockout-reopen', matchId });
+  assert.equal(e.status, 'live');
+  e = apply(e, { action: 'knockout-carryover', matchId, a: 0.5, b: 0 });
+  assert.equal(totals().a, 9.9);
+  assert.equal(totals().b, -9.9);
+  e = decide(e, matchId);
+  assert.equal(project(e).standings[0].rank, 1);
+});
+
+test('withdraw clears only unplayed dependent feeds, both bronze and final, and blocks at start even with no results', () => {
+  let e = fixture(4, [[1], [1]], true);
+  for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
+  const reopen = { action: 'knockout-reopen', matchId: 'r1m1' };
+  const other = e.knockout!.rounds[0].matches[1];
+  const original = structuredClone(e);
+  e = apply(e, reopen);
+  assert.equal(e.assignments.length, 4);
+  assert.deepEqual(e.knockout!.rounds[0].matches[1], other);
+  const final = e.knockout!.rounds[1].matches[0];
+  assert.equal(sourceTeam(e.knockout!, final.a), undefined);
+  assert.equal(sourceTeam(e.knockout!, final.b), other.decision!.winner);
+  e = decide(e, 'r1m1');
+  assert.deepEqual(e.assignments, original.assignments);
+  assert.throws(() => apply(play(e, final.id), reopen), /已開打/);
+  const started = apply(e, { action: 'round-control', round: 2, phase: 'playing' });
+  assert.throws(() => apply(started, reopen), { code: 'knockout-started' });
+  assert.throws(
+    () => apply(apply(started, { action: 'round-control', round: 2, phase: 'break' }), reopen),
+    /已開打/,
+  );
+});
+
+test('a withdrawal skips only the bronze feed, a forfeit preserves eligibility, neither invents scores', () => {
+  let e = fixture(4, [[1], [1]], true);
+  const concede = { action: 'knockout-forfeit', matchId: 'r1m1', loser: 't1' };
+  e = apply(e, { ...concede, withdraw: true });
+  e = decide(play(e, 'r1m2'), 'r1m2');
+  assert.equal(e.knockout!.rounds[1].matches[1].decision?.method, 'walkover');
+  assert.equal(knockoutAssignments(e, 'r2m2').length, 0);
+  assert.equal(Object.keys(e.results).length, 2);
+  e = apply(e, { action: 'knockout-reopen', matchId: 'r1m1' });
+  e = apply(e, { ...concede, withdraw: false });
+  assert.equal(knockoutAssignments(e, 'r2m2')[0].ns, 't1');
+  assert.equal(project(e).expected, 6);
+});
+
+test('an unreleased decision is absent from standings, downstream assignments, progress, awards, HTML and reports', () => {
+  let e = fixture(4, [[1], [1]], true);
+  e.participants[0].name = '<b>Alpha</b>';
+  for (const matchId of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
+    e = play(e, matchId);
+    e = apply(e, { action: 'knockout-carryover', matchId, a: 0.5, b: 0 });
+    e = decide(e, matchId);
+  }
+  const view = audienceEvent(e);
+  assert.equal(view.assignments.length, 4);
+  assert.equal(view.projection.matches.length, 2);
+  assert.ok(view.projection.standings.every((s) => !s.rank && s.total === 1));
+  assert.deepEqual(Object.values(view.receivedByParticipant!), [1, 1, 1, 1]);
+  assert.ok(winAwardStats(view).every((row) => row.win === 0 && row.loss === 0));
+  assert.doesNotMatch(JSON.stringify(view), /"decision"|私人原因|"carryover"|r2m1-s1o/);
+  const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
+  assert.doesNotMatch(html, /勝方|未收齊|私人原因/);
+  assert.ok(html.indexOf('4 強賽') < html.indexOf('決賽'));
+  assert.doesNotMatch(exportKnockoutCsv(view), /私人原因|累積成績/);
+  const release = (matchId: string, published = true) =>
+    (e = apply(e, { action: 'knockout-release', matchId, published }));
+  release('r2m1');
+  release('r1m1');
+  assert.equal(publicSnapshot(e).assignments.length, 4);
+  release('r1m2');
+  const visible = audienceEvent(e);
+  assert.equal(visible.assignments.length, 8);
+  assert.equal(visible.projection.standings[0].rank, 1);
+  assert.match(renderToStaticMarkup(createElement(KnockoutView, { event: visible })), /勝方/);
+  assert.match(exportKnockoutCsv(visible), /0.5/);
+  assert.doesNotMatch(knockoutPrintHtml(visible), /<b>Alpha|私人原因/);
+  release('r1m1', false);
+  assert.ok(publicSnapshot(e).projection.standings.every((s) => !s.rank));
+});
+
+test('strict director-only actions never enter the agent allowlist', () => {
+  const e = fixture(2);
+  const matchId = 'r1m1';
+  for (const payload of [
+    { action: 'knockout-config', seeds: ['t1', 't2'], rounds: [{ segments: [1] }] },
+    { action: 'knockout-carryover', matchId, a: 0.1, b: 0.5 },
+    { action: 'knockout-adjust', matchId, a: -2, b: 0 },
+    { action: 'knockout-overtime', matchId, boards: 1, start: 1 },
+    { action: 'knockout-decide', matchId },
+    { action: 'knockout-replace', round: 1, sets: [{ dealSetId: 'r1', pbn: 'test' }] },
+    { action: 'knockout-release', matchId, published: true },
+    { action: 'knockout-reopen', matchId },
+    { action: 'knockout-forfeit', matchId, loser: 't1', withdraw: false },
+  ]) {
+    const mutation = command(e, payload);
+    assert.ok(canMutate('director', mutation));
+    assert.equal(canMutate('admin', mutation), false);
+    assert.equal(canMutate(null, mutation), false);
+    assert.equal(isAgentAction(mutation.action), false);
+    assert.throws(() => command(e, { ...payload, reason: ' ' }));
+    assert.throws(() => command(e, { ...payload, unknown: true }));
+  }
+});
+
+test('receipt counts include both rooms, independently of cancellation and private score visibility', () => {
+  let e = fixture(4, [[10]]);
+  const a = e.assignments[0];
+  e = apply(e, { action: 'ruling', assignmentId: a.id, board: 1, cancelled: true });
+  assert.equal(project(e).matches[0].completed, 0);
+  assert.deepEqual(audienceEvent(e).receivedByParticipant, {});
+  e = play(play(e, 'r1m1'), 'r1m2');
+  const view = audienceEvent(e);
+  assert.equal(view.collectionProgress!.received, 40);
+  assert.equal(view.collectionProgress!.expected, 40);
+  assert.deepEqual(view.results, {});
+  const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
+  assert.equal(html.match(/已收齊/g)?.length, 2);
+  assert.doesNotMatch(html, /未收齊|勝方/);
+});
+
+test('overtime enforces the player path limit before committing a new set', () => {
+  const e = fixture(2, [Array(64).fill(16)]);
+  for (const table of e.assignments) {
+    for (const board of table.boards) {
+      e.results[table.id + ':' + board] = {
+        ...result(table.id, board),
+        nsScore: 0,
+        updatedAt: e.updatedAt,
+      };
     }
-  assert.throws(() => newKnockoutPlacement(seedKnockout(['a', 'b']), 1, 1), /至少需要兩個/);
+  }
+  assert.throws(
+    () => apply(e, { action: 'knockout-overtime', matchId: 'r1m1', boards: 1 }),
+    /1024/,
+  );
+  assert.equal(e.boards.length, 1024);
+  assert.deepEqual(Object.keys(e.knockout!.dealSets), ['r1']);
 });
