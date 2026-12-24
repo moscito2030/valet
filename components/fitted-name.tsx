@@ -1,11 +1,11 @@
 'use client';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-const narrowest = 0.75;
+const narrowest = 0.85;
 const holdMs = 2500;
 const pixelsPerSecond = 60;
 
-/** Keeps the font size: narrows a long name first, then scrolls it if it still does not fit. */
+/** Keeps the font size: narrows a slightly long name, and scrolls a longer one at its natural width. */
 export function FittedName({ children }: { children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   const text = useRef<HTMLSpanElement>(null);
@@ -21,16 +21,17 @@ export function FittedName({ children }: { children: ReactNode }) {
       if (!available || key === measured) return;
       measured = key;
       run?.cancel();
-      const scale = Math.max(narrowest, Math.min(1, available / natural));
-      const scrolls = natural * scale > available + 0.5;
+      const ratio = available / natural;
+      const scrolls = ratio < narrowest;
+      const scale = scrolls ? 1 : Math.min(1, ratio);
       // Without motion, a name that cannot fit falls back to an ellipsis.
-      outer.toggleAttribute('data-fitted', scale < 1 && !(scrolls && still.matches));
+      outer.toggleAttribute('data-fitted', ratio < 1 && !(scrolls && still.matches));
       inner.style.setProperty('--name-scale', String(scale));
       if (!scrolls || still.matches) return;
-      const width = natural * scale, travel = width / pixelsPerSecond * 1000;
-      const at = (x: number) => `translateX(${x}px) scaleX(${scale})`;
+      const travel = natural / pixelsPerSecond * 1000;
+      const at = (x: number) => `translateX(${x}px)`;
       run = inner.animate(
-        [{ transform: at(0) }, { transform: at(0), offset: holdMs / (holdMs + travel) }, { transform: at(-width) }],
+        [{ transform: at(0) }, { transform: at(0), offset: holdMs / (holdMs + travel) }, { transform: at(-natural) }],
         { duration: holdMs + travel, iterations: Infinity },
       );
     };
