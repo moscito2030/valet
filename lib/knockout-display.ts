@@ -20,7 +20,7 @@ export function matchTitle(round: RoundLabel, match: Match) {
   return match.place === 1 ? roundTitle(round) : `${roundTitle(round)} · 第 ${match.table} 場`;
 }
 export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
-export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
+export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '殿軍'][place];
 export const teamName = (e: Pick<PublicEvent, 'participants'>, id?: string | null) =>
   e.participants.find((p) => p.id === id)?.name ?? (id === null ? '輪空' : '待晉級');
 export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m: Match) {

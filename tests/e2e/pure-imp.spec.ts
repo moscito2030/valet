@@ -2,6 +2,7 @@ import { addStage } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
+import { result } from '../helpers/knockout';
 
 const origin = 'http://127.0.0.1:3117';
 async function get(request: APIRequestContext, id: string): Promise<BridgeEvent> {
@@ -302,6 +303,74 @@ async function expectFits(page: Page) {
   );
   expect(wide).toEqual([]);
 }
+
+test('finished knockout standings fit long names and match the two final cards', async ({
+  page,
+}) => {
+  const names = ['城市橋牌研習社'.repeat(8), '飛魚', '夏日', '春風'];
+  const id = await addStage(page.request, origin, {
+    name: '山海盃決賽',
+    kind: 'teams',
+    teamFormat: 'knockout',
+    names,
+    date: '2026-10-28',
+    venue: '',
+  });
+  const update = (command: object) => mutate(page.request, id, command);
+  await update({
+    action: 'knockout-config',
+    seeds: ['t1', 't2', 't3', 't4'],
+    rounds: [{ segments: [1] }, { segments: [12] }],
+    thirdPlace: true,
+  });
+  for (const round of [1, 2]) {
+    const event = await update({ action: 'round-control', round, phase: 'playing' });
+    const tables = event.assignments.filter((a) => a.round === round);
+    await update({
+      action: 'results',
+      results: tables.flatMap((a) => a.boards.map((n) => result(a.id, n, a.room === 'open'))),
+    });
+    await update({
+      action: 'board-publication',
+      board: tables[0].boards[0],
+      item: 'vp',
+      published: true,
+    });
+    if (round === 2) {
+      await update({ action: 'knockout-carryover', matchId: 'r2m1', a: 0.5, b: 0 });
+      await update({ action: 'knockout-adjust', matchId: 'r2m1', a: -0.25, b: -0.15 });
+    }
+    for (const { id: matchId } of event.knockout!.rounds[round - 1].matches) {
+      await update({ action: 'knockout-decide', matchId });
+      await update({ action: 'knockout-release', matchId, published: true });
+    }
+  }
+  await update({ action: 'settings', status: 'finished' });
+  await page.goto(`/?event=${id}&view=standings`);
+  const table = page.getByRole('table', { name: '已公布名次' });
+  await expect(table.locator('.rank')).toHaveText(['冠軍', '亞軍', '季軍', '殿軍']);
+  await expect(table.locator('small')).toHaveText(['T1', 'T2', 'T4', 'T3']);
+  await expect(table.locator('.penalty')).toHaveText(['+0.25', '-0.15', '', '']);
+  const cards = page.locator('.knockout-card[data-place] .match-team');
+  await expect(cards.locator('small')).toHaveText([
+    'T1 / 調整 +0.25 IMP',
+    'T2 / 調整 -0.15 IMP',
+    'T4',
+    'T3',
+  ]);
+  await expect(table.locator('.big-score')).toHaveText(await cards.locator('b').allTextContents());
+  await expect(table.locator('.big-score').first()).toHaveText(/^\d{3}\.25$/);
+  const name = table.locator('.tournament-name').first();
+  await expect(name).toHaveAttribute('title', names[0]);
+  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(name).toHaveCSS('white-space', 'nowrap');
+  expect(await name.evaluate((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+  await expectFits(page);
+  await name.click();
+  await expect(page.getByLabel('選擇成績圈次')).toHaveValue('2');
+});
 
 for (const size of [4, 8, 32]) {
   test(`${size} teams use only the bracket, preserve old slot links and fit the available width`, async ({

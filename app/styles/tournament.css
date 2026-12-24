@@ -82,7 +82,7 @@
 .team-ranking-table .score-col {
   width: 19%;
 }
-.team-ranking-table th:last-child {
+.team-ranking-table th:last-child:not(.score-col) {
   width: 10%;
 }
 .team-ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
@@ -285,6 +285,14 @@
 }
 .tree-podium li {
   padding: 12px;
+}
+.knockout-standings .team-ranking-table :is(.score-col, .big-score) {
+  padding-right: max(var(--bracket-end, 44px), 9cqw - 2rem);
+}
+@media (max-width: 560px) {
+  .knockout-standings > .panel-heading {
+    display: none;
+  }
 }
 .single .match-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));

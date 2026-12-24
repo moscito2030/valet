@@ -111,7 +111,7 @@ test('public bracket withholds private scores, winners and advancing lineups', (
   }
   assert.deepEqual(
     [...standings(e).querySelectorAll('.tree-podium li span')].map((n) => n.textContent),
-    ['冠軍', '亞軍', '季軍', '第四名'],
+    ['冠軍', '亞軍', '季軍', '殿軍'],
   );
   assert.equal(standings(e).querySelectorAll('.knockout-stage:last-child .won').length, 2);
   e = apply(e, { action: 'knockout-release', matchId: 'r1m1', published: false });
@@ -124,6 +124,38 @@ test('public bracket withholds private scores, winners and advancing lineups', (
 
 const texts = (root: ParentNode, selector: string) =>
   [...root.querySelectorAll(selector)].map((el) => el.textContent);
+
+test('finished places follow each final card, including a reversed winner and net adjustments', () => {
+  let e = fixture(4, [[1], [1, 1]], true);
+  e.participants[0].name = longName;
+  for (const b of e.boards) b.publishedVp = true;
+  for (const matchId of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
+    if (matchId === 'r2m1') {
+      e = apply(e, { action: 'knockout-carryover', matchId, a: 0.5, b: 0.1 });
+      e = apply(e, { action: 'knockout-adjust', matchId, a: -30.25, b: 0 });
+    }
+    e = apply(decide(play(e, matchId), matchId), {
+      action: 'knockout-release',
+      matchId,
+      published: true,
+    });
+  }
+  const view = standings(apply(e, { action: 'settings', status: 'finished' }), 1);
+  const table = view.querySelector('table[aria-label="已公布名次"]')!;
+  assert.equal(view.querySelector('.tree-podium, .search, .follow-button'), null);
+  assert.deepEqual(texts(table, 'th'), ['頭銜', '隊伍', '調整', '總分']);
+  assert.deepEqual(texts(table, '.rank'), ['冠軍', '亞軍', '季軍', '殿軍']);
+  assert.deepEqual(texts(table, 'small'), ['T2', 'T1', 'T4', 'T3']);
+  assert.equal(table.querySelector(`[title="${longName}"]`)?.textContent, longName);
+  assert.deepEqual(texts(table, '.penalty'), ['+0.10', '-29.75', '', '']);
+  const [a, b] = texts(view, '[data-place="1"] .match-team b');
+  assert.deepEqual(texts(table, '.big-score'), [
+    b,
+    a,
+    ...texts(view, '[data-place="3"] .match-team b'),
+  ]);
+  assert.deepEqual(texts(table, '.big-score .compact-imp-fraction'), ['10', '75', '00', '00']);
+});
 
 function midway() {
   let e = fixture(2, [[8, 8]]);
@@ -245,7 +277,7 @@ test('a finished stage retains carryover but hides the withheld winner and previ
   assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已結束']);
   assert.deepEqual(texts(card, '.match-team b'), ['19.00', '36.00']);
   assert.deepEqual(texts(card, '.match-team-link small'), ['T1 / 調整 +1.00 IMP', 'T2']);
-  assert.equal(card.querySelector('.winner-tick,.tree-podium'), null);
+  assert.equal(card.querySelector('.winner-tick, [aria-label="已公布名次"]'), null);
 });
 
 test('overtime carries prior IMP forward and only counts its own compared boards', () => {
@@ -329,6 +361,9 @@ test('an A versus A− award keeps the published decision and both official marg
   const view = audienceEvent(e);
   const totals = bracketTotals(view.knockout!.rounds[0].matches[0], view.projection, 1);
   assert.deepEqual(texts(standings(e), '.won .tree-name'), ['Team 1']);
+  const finished = standings(apply(e, { action: 'settings', status: 'finished' }));
+  assert.deepEqual(texts(finished, '.ranking-table .rank'), ['冠軍', '亞軍']);
+  assert.deepEqual(texts(finished, '.ranking-table .big-score'), ['—', '—']);
   const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
   assert.match(detail.textContent!, /IMP 淨差/);
   assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
@@ -1260,7 +1295,7 @@ test('B5 review previews every winner, advancement and place including the pendi
       ['冠軍', 1],
       ['亞軍', 2],
       ['季軍', 4],
-      ['第四名', 3],
+      ['殿軍', 3],
     ])
       assert.ok(dialog.includes(place + ' · Team ' + id), dialog);
   });

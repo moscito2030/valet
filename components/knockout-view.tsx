@@ -193,6 +193,96 @@ function DirectorBracketCard({
   );
 }
 
+function KnockoutStandings({
+  event,
+  slots,
+  director,
+  onTeam,
+}: {
+  event: PublicEvent;
+  slots: Slot[];
+  director: boolean;
+  onTeam?: OpenTeam;
+}) {
+  const ko = event.knockout!;
+  const podium = matches(ko).flatMap((match) => {
+    const { place, decision } = match;
+    if (!place || !decision) return [];
+    const slot =
+      slots.findLast((s) => s.items.some((i) => i.match === match))?.slot ?? event.rounds;
+    const score = bracketTotals(match, event.projection, slot);
+    const teamA = sourceTeam(ko, match.a);
+    return [decision.winner, decision.loser].flatMap((id, i) =>
+      id ? [{ id, place: place + i, slot, score: score[id === teamA ? 'a' : 'b'] }] : [],
+    );
+  });
+  if (!podium.length) return null;
+  if (director || event.status !== 'finished')
+    return (
+      <ol className="tree-podium" aria-label={director ? '裁判名次' : '已公布名次'}>
+        {podium.map(({ id, place }) => (
+          <li className="match-card" key={place}>
+            <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
+            <strong className="tournament-name" title={teamName(event, id)}>
+              {teamName(event, id)}
+            </strong>
+          </li>
+        ))}
+      </ol>
+    );
+
+  return (
+    <div className="league-panel knockout-standings">
+      <div className="panel-heading">
+        <div>
+          <h3>
+            總排名<span className="badge">最終成績</span>
+          </h3>
+          <p>總分為冠軍賽或季軍賽的 IMP，含調整。</p>
+        </div>
+      </div>
+      <table className="ranking-table team-ranking-table" aria-label="已公布名次">
+        <thead>
+          <tr>
+            <th className="rank-col">頭銜</th>
+            <th>隊伍</th>
+            <th className="penalty-col">調整</th>
+            <th className="score-col">總分</th>
+          </tr>
+        </thead>
+        <tbody>
+          {podium.map(({ id, place, slot, score: { adjustment, total } }) => {
+            const name = teamName(event, id);
+            return (
+              <tr key={place}>
+                <td>
+                  <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
+                </td>
+                <td>
+                  <button className="participant-link" onClick={() => onTeam?.(id, slot)}>
+                    <span>
+                      <span className="tournament-name" title={name}>
+                        {name}
+                      </span>
+                      <small>{participantNumber(id, event.kind)}</small>
+                    </span>
+                  </button>
+                </td>
+                <td className="mono penalty">
+                  {adjustment ? <ScoreValue value={adjustment} signed /> : null}
+                </td>
+                <td className="big-score">
+                  <ScoreValue value={total} />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 // Measure the actual panel, which may also be inside the director's dialog.
 function useSingleRound(columns: number, director: boolean) {
   const panel = useRef<HTMLElement>(null);
@@ -243,12 +333,6 @@ export function KnockoutView({
   if (director)
     for (const match of ko.rounds[0].matches)
       for (const s of [match.a, match.b]) if (s.kind === 'team') seeds.set(s.id, s.seed);
-  const podium = matches(ko).flatMap((m) => {
-    if (!m.place || !m.decision) return [];
-    return [m.decision.winner, m.decision.loser].flatMap((id, i) =>
-      id ? [{ id, place: m.place! + i }] : [],
-    );
-  });
   // A round selector moves between elimination rounds. A shared round URL
   // can still select an exact section, including a single match's overtime.
   function currentSlot(round: Round, match?: Match, target = live) {
@@ -263,18 +347,7 @@ export function KnockoutView({
       ref={panel}
     >
       <h2 className="sr-only">{director ? '對戰表' : '對戰表，累積 IMP'}</h2>
-      {!!podium.length && (
-        <ol className="tree-podium" aria-label={director ? '裁判名次' : '已公布名次'}>
-          {podium.map(({ id, place }) => (
-            <li className="match-card" key={place}>
-              <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
-              <strong className="tournament-name" title={teamName(event, id)}>
-                {teamName(event, id)}
-              </strong>
-            </li>
-          ))}
-        </ol>
-      )}
+      <KnockoutStandings event={event} slots={slots} director={director} onTeam={onTeam} />
       {single && (
         <RoundPicker
           unit="輪"
