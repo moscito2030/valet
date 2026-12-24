@@ -62,7 +62,7 @@ type Editor = {
   resolving?: string;
   round: number;
   roundLabel: string;
-  localRevision?: number;
+  baseVersion: number;
   base: Result | null;
   failure?: { result: ResultInput | null; retry?: ScoreSubmission; stageRevision?: boolean };
   verifyRetry?: boolean;
@@ -80,7 +80,7 @@ function openEditor(view: Scorecard, row: Scorecard['boards'][number]): Editor {
   const form = row.result ? { ...clubScoreForm(row.result), miniBridge }
     : emptyScoreForm(view.assignment!.id, row.number, miniBridge);
   return { form, assignment: view.assignment!, round: view.round, roundLabel: view.roundLabel,
-    localRevision: view.localRevision, base: row.result };
+    baseVersion: row.scoreVersion, base: row.result };
 }
 
 function updatedScore(view: Scorecard, ...boards: number[]) {
@@ -284,7 +284,7 @@ export default function ClubPage() {
     const latest = row?.result;
     const sameTable = editor.round === data.round && form.assignmentId === data.assignment?.id &&
       sameSeats(data.assignment, editor.assignment);
-    const checkScore = editor.verifyRetry || (latest && base
+    const checkScore = editor.verifyRetry || row?.scoreVersion !== editor.baseVersion || (latest && base
       ? latest.updatedAt !== base.updatedAt || latest.nsScore !== base.nsScore || !sameScore(latest, base)
       : !!latest !== !!base);
     const blocked = !!latest && (!isPlayed(latest) || !!latest.split);
@@ -309,7 +309,6 @@ export default function ClubPage() {
       setEditor(blocked ? null : { ...openEditor(data, row), resolving: editor.resolving });
       setNotice(updatedScore(data, form.board));
     } else if (failure?.stageRevision) {
-      // The local stage changed outside this board. Require a fresh edit as before.
       setEditor(null);
     }
   }, [data, editor, busy, locked, entries]);
@@ -377,7 +376,7 @@ export default function ClubPage() {
         reviewVersion: data.reviewVersion, localRevision: dialogRevision.current });
     } else if (result && editor) {
       void send(editor.failure?.retry ?? { confirm: false, requestId: crypto.randomUUID(), round: editor.round, result,
-        localRevision: editor.localRevision, baseUpdatedAt: editor.base?.updatedAt ?? '' });
+        baseVersion: editor.baseVersion });
     }
   }
   async function send(submission: Submission) {
@@ -459,7 +458,7 @@ export default function ClubPage() {
       }
       if (!response.ok) {
         const message = serverMessage(body?.error);
-        if (submission.localRevision !== undefined && response.status === 409 && body?.code === 'stage-revision') {
+        if (response.status === 409 && body?.code === 'stage-revision') {
           setConfirmationRetry(null);
           if (confirm) await reloadWriteConflict(read, setConfirmationError);
           else {

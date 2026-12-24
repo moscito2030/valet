@@ -603,7 +603,7 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     confirm: false as const,
     requestId: randomUUID(),
     round: 1,
-    baseUpdatedAt: '',
+    baseVersion: 0,
     result: result(a.id, 1, true),
   };
   const queued = queueScore(emptyOutbox(), before, item, null);

@@ -17,7 +17,7 @@ export type AgentWrite = {
 export interface EventRepository {
   listEvents(): Promise<StoredEvent[]>;
   listEventIndex(): Promise<EventIndex[]>;
-  getEvent(id: string): Promise<StoredEvent & { stageRevision?: number }>;
+  getEvent(id: string): Promise<StoredEvent & { stageRevision?: number; scoreVersions?: Record<string, number> }>;
   deleteEvent(id: string, revision: number): Promise<void>;
   deleteCompetition(input: CompetitionDeletion): Promise<void>;
   mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent & { stageRevision?: number }>;

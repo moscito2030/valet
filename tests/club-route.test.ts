@@ -134,7 +134,7 @@ for (const mode of ['pair', 'table'] as const)
       const body = JSON.stringify({
         requestId: randomUUID(), round: view.round, confirm, localRevision: view.localRevision,
         ...(confirm ? { reviewVersion: view.reviewVersion } : {
-          baseUpdatedAt: view.boards[0].result?.updatedAt ?? '',
+          baseVersion: view.boards[0].scoreVersion,
           result: { assignmentId: a.id, board: a.boards[0], level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
         }),
       });
@@ -143,7 +143,7 @@ for (const mode of ['pair', 'table'] as const)
         attempts.length = 0;
         const result = await POST(new Request(url, { method: 'POST', headers, body }), context);
         assert.equal(result.status, status);
-        assert.deepEqual(attempts, [view.localRevision]);
+        assert.deepEqual(attempts, [confirm ? view.localRevision : view.boards[0].scoreVersion]);
         if (status === 409) {
           assert.equal((await result.json()).code, 'stage-revision');
           const after = await repo.getEvent(id);
@@ -230,7 +230,7 @@ test('PGlite confirmation survives a failed settlement and can be recovered by t
         const token = tokens[tableDeviceKey(event, a)];
         for (const board of a.boards) {
           const response = await send(token, {
-            round: 1, requestId: randomUUID(), confirm: false,
+            round: 1, requestId: randomUUID(), confirm: false, baseVersion: 0,
             result: { assignmentId: a.id, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
           });
           assert.equal(response.status, 200);

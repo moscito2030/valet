@@ -1,5 +1,4 @@
 import { localClubStatus } from './club-status';
-import { clubAssignmentFinalized, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -26,12 +25,14 @@ import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
-import type { Assignment, BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
-import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, type ResultWrites, type LocalWriteVersions } from './cell-write';
+import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type StoredEvent } from '../model';
+import {
+  affectedTables, applyVersionedMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions,
+  scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
+} from './cell-write';
 import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
-import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '../scoring-context';
 import { hydrateEvent } from './hydrate-event';
 import type { EventRepository } from './repository';
 
@@ -51,20 +52,15 @@ function localStageRevision(event: BridgeEvent) {
   return createHash('sha256').update(stageContents(event)).digest().readUIntBE(0, 6);
 }
 
-function collectionKey(event: BridgeEvent, table: Assignment) {
-  const { club } = event;
-  if (!club?.enabled) return '';
-  return canonical([
-    club.mode ?? 'pair', clubRoles(event, table), club.inputOverrides?.[table.id],
-    clubAssignmentFinalized(event, table), club.confirmations[clubConfirmationKey(event, table)],
-    event.currentRound === table.round && event.roundPhase !== 'break',
-  ]);
-}
-
-function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalWriteVersions, command: InteractiveMutation): LocalWriteVersions {
+function trackVersions(
+  before: BridgeEvent, after: BridgeEvent, versions: LocalWriteVersions,
+  command: InteractiveMutation, changes: ReturnType<typeof scoreChanges>,
+): LocalWriteVersions {
   const { revision } = after;
   const tables = { ...versions.tables };
   const penalties = { ...versions.penalties };
+  for (const id of changes.tables.keys()) tables[id] = revision;
+  for (const id of changes.identities) penalties[id] = revision;
   if (command.action === 'penalty') penalties[command.participantId] = revision;
   if (independentWrite(before, command)) {
     for (const id of affectedTables(before, command)) tables[id] = revision;
@@ -73,19 +69,6 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
     if (command.action === 'penalty' || command.action === 'table-lineup' || stageContents(before) === stageContents(after))
       return { revision, stage: versions.stage, tables, penalties };
   }
-
-  // A rule or identity change affects both deductions and table edits.
-  const reset = scoringRulesKey(before) !== scoringRulesKey(after) ||
-    before.stageArchived !== after.stageArchived || (before.status !== after.status && after.status === 'finished');
-  const changedParticipants = new Set<string>();
-  const participants = new Map(before.participants.map(p => [p.id, p]));
-  for (const p of after.participants) {
-    if (reset || participantIdentityKey(participants.get(p.id)) !== participantIdentityKey(p))
-      changedParticipants.add(p.id);
-    participants.delete(p.id);
-  }
-  for (const id of participants.keys()) changedParticipants.add(id);
-  for (const id of changedParticipants) penalties[id] = revision;
 
   // An explicit import is a write even if it repeats the same values.
   if (command.action === 'lineups-import')
@@ -96,9 +79,6 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
   }
   if ('matchId' in command && command.matchId)
     for (const a of knockoutAssignments(after, command.matchId)) tables[a.id] = revision;
-  const boards = new Map(before.boards.map(b => [b.number, scoringBoardKey(before, b)]));
-  const changedBoards = new Set(after.boards.filter(b => boards.get(b.number) !== scoringBoardKey(after, b)).map(b => b.number));
-
   // Reassignments affect both the old and the new occupants. Keep receipts
   // for removed IDs, without invalidating other tables those teams play at.
   function reseated(a: Assignment) {
@@ -112,11 +92,6 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
     if (!old || canonical(old) !== canonical(a)) {
       if (old) reseated(old);
       reseated(a);
-    } else if (reset || changedParticipants.has(a.ns) || changedParticipants.has(a.ew) ||
-      before.teamMovement !== after.teamMovement || a.boards.some(board => changedBoards.has(board)) ||
-      collectionKey(before, old) !== collectionKey(after, a) ||
-      canonical(before.provisionalVp?.[a.matchId]) !== canonical(after.provisionalVp?.[a.matchId])) {
-      tables[a.id] = revision;
     }
   }
   for (const old of previous.values()) reseated(old);
@@ -171,10 +146,14 @@ export function createLocalRepository(directory: string): EventRepository & {
   async function listEventIndex(): Promise<EventIndex[]> {
     return (await listEvents()).map(eventIndex);
   }
-  async function getEvent(id: string): Promise<StoredEvent> {
-    const stored = present(await getRawEvent(id));
+  async function getEvent(id: string): ReturnType<EventRepository['getEvent']> {
+    const raw = await getRawEvent(id);
+    const stored = present(raw);
     const root = await getCompetition(stageCompetitionId(stored.event));
-    return Object.assign(hydrateEvent(stored, root.competition), { stageRevision: localStageRevision(stored.event) });
+    return Object.assign(hydrateEvent(stored, root.competition), {
+      stageRevision: localStageRevision(stored.event),
+      scoreVersions: seedResultWrites(raw.event, raw.resultWrites),
+    });
   }
   async function deleteEvent(id: string, revision: number) {
     return localLock(async () => {
@@ -219,22 +198,26 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });
       const versions = localWriteVersions(current.event, current.writeVersions);
-      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions);
+      const scores = seedResultWrites(current.event, current.resultWrites);
+      const next = applyVersionedMutation(before, command, false, { ...versions, scores });
+      const changes = scoreChanges(before.event, next.event);
+      for (const [id, boards] of changes.tables)
+        for (const board of boards) scores[resultKey(id, board)] = next.event.revision;
       const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
       const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
-            ...next.stored,
+            ...next,
             event: {
-              ...next.stored.event,
+              ...next.event,
               boards: current.event.boards,
               ...('publishBoards' in current.event ? { publishBoards: current.event.publishBoards } : {}),
             },
           }
-        : next.stored;
-      const writeVersions = trackVersions(before.event, next.stored.event, versions, command);
-      data[index] = { ...saved, resultWrites: next.writes, writeVersions } as LocalEvent;
+        : next;
+      const writeVersions = trackVersions(before.event, next.event, versions, command, changes);
+      data[index] = { ...saved, resultWrites: scores, writeVersions } as LocalEvent;
       await localSave(data);
-      return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
+      return Object.assign(present(next), { stageRevision: localStageRevision(next.event) });
     });
   }
   async function appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure) {

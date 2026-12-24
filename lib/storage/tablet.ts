@@ -1,6 +1,6 @@
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
-import { resultUpdatedAt, staleClubResult } from '../club-submit';
+import { checkScoreVersion, type ResultWrites } from './cell-write';
 import { clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
 import {
@@ -117,7 +117,8 @@ export async function pollTablet(
   const round = settings.currentRound ?? 0;
   const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
   const rows =
-    await sql`SELECT document, confirmation, input_pair, device_key FROM bridge_assignments
+    await sql`SELECT document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+      confirmation, input_pair, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
   const mine = (r: number) => {
     const seats = rows.filter((row) => {
@@ -166,7 +167,7 @@ export async function pollTablet(
         table: String(row.table_label),
         boards: row.boards as number[],
       })),
-    }),
+    }, (current?.score_versions as ResultWrites) ?? {}),
     v: head.v,
   };
 }
@@ -212,14 +213,13 @@ export async function submitTablet(
   id: string,
   command: ClubPlay,
   director: boolean,
-  baseUpdatedAt?: string,
 ) {
-  let base = baseUpdatedAt;
   for (let attempt = 0; attempt < 6; attempt++) {
     const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined);
     const [[stage], rows, requests] = await Promise.all([
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
-      sql`SELECT document, confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
+      sql`SELECT document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+        confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
     if (requests.length && !command.confirm) return;
@@ -241,10 +241,9 @@ export async function submitTablet(
       return;
     }
     if (requests.length) return;
-    const current = resultUpdatedAt(event, command.result);
-    if (staleClubResult(current, base))
-      throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
-    base ??= current;
+    // The guarded assignment UPDATE below binds this check to the same row
+    // version. A concurrent change retries with the original card revision.
+    checkScoreVersion((rows[0]?.score_versions as ResultWrites) ?? {}, command, assignment);
     const context: MutationContext = { event, at: new Date().toISOString(), changes: [] };
     applyCollectionCommand(context, command, assignment);
     if (command.result && assignment && event.knockout?.rounds.some(r =>
@@ -259,11 +258,15 @@ export async function submitTablet(
         AND version = ${head.version} AND (SELECT revision FROM bridge_stages WHERE id = ${id}) = ${head.revision}
         RETURNING 1) SELECT 1 / (SELECT count(*)::int FROM upd)`;
     else {
-      cap.sql`WITH upd AS (UPDATE bridge_assignments SET accepted = false, version = current_setting('valet.data_version')::bigint
+      const result = context.changes[0].after!;
+      const key = resultKey(result.assignmentId, result.board);
+      cap.sql`WITH upd AS (UPDATE bridge_assignments SET accepted = false,
+        document = jsonb_set(document, '{scoreVersions}', coalesce(document->'scoreVersions', '{}'::jsonb) ||
+          jsonb_build_object(${key}::text, current_setting('valet.data_version')::bigint)),
+        version = current_setting('valet.data_version')::bigint
         WHERE event_id = ${id} AND assignment_id = ${head.assignmentId} AND version = ${head.version}
         AND (SELECT revision FROM bridge_stages WHERE id = ${id}) = ${head.revision}
         RETURNING 1) SELECT 1 / (SELECT count(*)::int FROM upd)`;
-      const result = context.changes[0].after!;
       cap.sql`INSERT INTO bridge_results(event_id, assignment_id, board, revision, written_at_event_revision, document)
         VALUES (${id}, ${result.assignmentId}, ${result.board}, 1, currval('bridge_data_version'), ${JSON.stringify(result)}::jsonb)
         ON CONFLICT(event_id, assignment_id, board) DO UPDATE SET revision = bridge_results.revision + 1,

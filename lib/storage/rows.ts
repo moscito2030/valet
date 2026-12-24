@@ -22,7 +22,7 @@ import {
   type StoredEvent,
 } from '../model';
 import { storedWithProjection } from '../scoring';
-import { affectedTables, canonical, independentWrite, type ResultWrites } from './cell-write';
+import { affectedTables, canonical, independentWrite, scoreChanges, type ResultWrites } from './cell-write';
 import { captureSql, commitSql, queueDataVersion } from './batch';
 import type { Sql } from './neon';
 
@@ -32,6 +32,7 @@ export type LoadedStage = {
   stored: StoredEvent;
   stageVersion: number;
   publicVersion: number | null;
+  scoreVersions: ResultWrites;
   assignmentVersions: Record<string, number>;
   penaltyVersions: Record<string, number>;
 };
@@ -147,6 +148,7 @@ export function queueStage(
         AND version > ${before!.revision}))::int`;
     }
   }
+  const changedScores = before && scoreChanges(before, event).tables;
   const exempt = knockoutExemptAssignments(event);
   const oldExempt = before && knockoutExemptAssignments(before);
   // A round switch or a deletion changes progress even when the surviving schedules are identical.
@@ -164,7 +166,8 @@ export function queueStage(
       !!event.provisionalVp?.[row.matchId] === !!before.provisionalVp?.[row.matchId] &&
       (!confirmation || clubRoles(event, row).inputPair === clubRoles(before, old).inputPair) &&
       canonical(confirmation) === canonical(before.club?.confirmations[clubConfirmationKey(before, old)]);
-    if (unchanged && !changedTables.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
+    const changed = changedScores?.get(row.id);
+    if (unchanged && !changed && !changedTables.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
     if (prior && prior.assignmentVersions[row.id] !== undefined) {
       const version = prior.assignmentVersions[row.id];
       if (!stageChanged) rejectStale(version, clientRevision);
@@ -173,13 +176,22 @@ export function queueStage(
     }
     if (confirmation) review ??= { club: event.club, results: normalizeResults(event.results) };
     const accepted = !!confirmation && clubAccepted(review!, row);
+    // Keep cell revisions in the assignment JSON even when a result is deleted.
+    // A guarded update of this row serializes all changes to its cells.
+    const scoreVersions: ResultWrites = {};
+    for (const number of row.boards) {
+      const key = resultKey(row.id, number);
+      const version = changed?.includes(number) ? before!.revision + 1 : prior?.scoreVersions[key];
+      if (version !== undefined) scoreVersions[key] = version;
+    }
+    const document = Object.keys(scoreVersions).length ? { ...row, scoreVersions } : row;
     if (unchanged) {
-      sql`UPDATE bridge_assignments SET accepted = ${accepted}, version = current_setting('valet.data_version')::bigint
+      sql`UPDATE bridge_assignments SET document = ${JSON.stringify(document)}::jsonb, accepted = ${accepted}, version = current_setting('valet.data_version')::bigint
         WHERE event_id = ${event.id} AND assignment_id = ${row.id}`;
       continue;
     }
     sql`INSERT INTO bridge_assignments(event_id, assignment_id, ordinal, document, round, table_label, room, ns, ew, device_key, input_pair, exempt, provisional, version, confirmation, accepted)
-      VALUES (${event.id}, ${row.id}, ${ordinal}, ${JSON.stringify(row)}::jsonb, ${row.round}, ${String(row.table)},
+      VALUES (${event.id}, ${row.id}, ${ordinal}, ${JSON.stringify(document)}::jsonb, ${row.round}, ${String(row.table)},
         ${row.room}, ${row.ns}, ${row.ew}, ${device}, ${override ?? null}, ${exempt.has(row.id)}, ${!!event.provisionalVp?.[row.matchId]}, current_setting('valet.data_version')::bigint, ${confirmation ? JSON.stringify(confirmation) : null}::jsonb, ${accepted})
       ON CONFLICT(event_id, assignment_id) DO UPDATE SET ordinal = excluded.ordinal, document = excluded.document,
         round = excluded.round, table_label = excluded.table_label, room = excluded.room, ns = excluded.ns, ew = excluded.ew,
@@ -314,7 +326,8 @@ export async function loadStages(sql: Sql, competitionId?: string): Promise<Load
 
 function queueChildren(sql: Sql, ids: string, history: boolean) {
     sql`SELECT event_id, ordinal, document FROM bridge_participants WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
-    sql`SELECT event_id, ordinal, document, confirmation, input_pair, assignment_id, version FROM bridge_assignments WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
+    sql`SELECT event_id, ordinal, document - 'scoreVersions' AS document, document -> 'scoreVersions' AS score_versions,
+      confirmation, input_pair, assignment_id, version FROM bridge_assignments WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, ordinal, document_json FROM bridge_boards WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, document FROM bridge_results WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, assignment_id, board`;
     sql`SELECT event_id, participant_id, amount, version FROM bridge_penalties WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, participant_id`;
@@ -336,7 +349,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
     return map;
   };
   const participantRows = group(participants as { event_id: unknown }[]);
-  const assignmentRows = group(assignments as { event_id: unknown }[]);
+  const assignmentRows = group(assignments as { event_id: unknown; score_versions: ResultWrites | null }[]);
   const boardRows = group(boards as { event_id: unknown }[]);
   const resultRows = group(results as { event_id: unknown }[]);
   const penaltyRows = group(penalties as { event_id: unknown }[]);
@@ -384,6 +397,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
       };
     }
     return {
+      scoreVersions: Object.assign({}, ...(assignmentRows.get(id) ?? []).map(row => row.score_versions)),
       stageVersion: Number(stage.revision), publicVersion: stage.public_version == null ? null : Number(stage.public_version), assignmentVersions, penaltyVersions,
       stored: storedWithProjection(event, (requestRows.get(id) ?? []).map(row => String((row as unknown as { request_id: string }).request_id))),
     };

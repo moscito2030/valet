@@ -528,9 +528,11 @@ test('normalized tablet settlement allows explicit review publication while stor
     for (const assignment of event.assignments.filter((a) => a.round === round)) {
       const tokenHash = event.club.tokens[tableDeviceKey(event, assignment)];
       const play = { action: 'club-play' as const, revision: 0, reason: '平板收分', round, tokenHash };
-      for (const board of assignment.boards)
+      const initial = await pollTablet(sql, id, tokenHash, null, false);
+      assert.ok('boards' in initial);
+      for (const { number: board, scoreVersion } of initial.boards)
         await submitTablet(sql, id, {
-          ...play, requestId: randomUUID(), confirm: false,
+          ...play, revision: scoreVersion, requestId: randomUUID(), confirm: false,
           result: { assignmentId: assignment.id, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
         }, false);
       const card = await pollTablet(sql, id, tokenHash, null, false);

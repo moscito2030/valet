@@ -337,6 +337,11 @@ test('local and PGlite replay, stale tablets, decisions, review and finalization
     const tablet = async (payload: object) => {
       const mutation = command(e, payload);
       if (mutation.action !== 'club-play') throw new Error('Invalid test card');
+      if (mutation.result) {
+        const { assignmentId, board } = mutation.result;
+        const { scoreVersions } = await repo.getEvent(id);
+        mutation.revision = scoreVersions?.[resultKey(assignmentId, board)] ?? 0;
+      }
       if (sql) await submitTablet(sql, id, mutation, false);
       else await repo.mutateEvent(id, mutation);
       e = (await repo.getEvent(id)).event;

@@ -517,11 +517,11 @@ for (const kind of ['local', 'normalized'] as const) {
         [rule('ew'), rule('ns')],
         [{ action: 'club-config', enabled: false }, { action: 'club-config', enabled: true }],
       ]) {
-        const pending = play(current.revision);
+        const pending = play((await repo.getEvent(id)).scoreVersions?.[resultKey(a.id, 1)] ?? 0);
         for (const change of steps) current = (await repo.mutateEvent(id, command(current.revision, change))).event;
         await assert.rejects(repo.mutateEvent(id, pending), conflict);
       }
-      await repo.mutateEvent(id, play(current.revision));
+      await repo.mutateEvent(id, play((await repo.getEvent(id)).scoreVersions![resultKey(a.id, 1)]));
     });
 
     if (!db) await t.test('automatically starting a round with device collection off keeps concurrent director edits independent', async () => {
@@ -567,7 +567,7 @@ for (const kind of ['local', 'normalized'] as const) {
         await assert.rejects(repo.mutateEvent(id, play(first, true)), conflict);
         await assert.rejects(repo.mutateEvent(id, play(first, false)), conflict);
         await repo.mutateEvent(id, play(other, true));
-        await repo.mutateEvent(id, play(pending, false));
+        await repo.mutateEvent(id, play(pending, false, 0));
         await repo.mutateEvent(id, play(first, true, renamed.event.revision));
       });
     }
@@ -658,7 +658,7 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(assignments.length, 20);
       const submit = (a: Assignment) => {
         const play: Extract<Mutation, { action: 'club-play' }> = {
-          action: 'club-play', revision, requestId: randomUUID(), reason: '平板送分',
+          action: 'club-play', revision: 0, requestId: randomUUID(), reason: '平板送分',
           tokenHash: event.club!.tokens[a.ns], confirm: false, round: 1, result: score(a),
         };
         return db ? submitTablet(db.sql, id, play, false) : repo.mutateEvent(id, play);
@@ -701,7 +701,7 @@ for (const kind of ['local', 'normalized'] as const) {
         repo.mutateEvent(id, command(revision, { action: 'results', results: [score(director, 10)] })),
         ...tablets.map(a => {
           const play: Extract<Mutation, { action: 'club-play' }> = {
-            action: 'club-play', revision, requestId: randomUUID(), reason: '平板送分',
+            action: 'club-play', revision: 0, requestId: randomUUID(), reason: '平板送分',
             tokenHash: event.club!.tokens[a.ns], confirm: false, round: 1, result: score(a),
           };
           return db ? submitTablet(db.sql, id, play, false) : repo.mutateEvent(id, play);

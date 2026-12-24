@@ -9,7 +9,7 @@ import { checkOrigin, errorResponse, readJson } from '@/lib/http';
 import { DomainError } from '@/lib/domain-error';
 import { resultSchema } from '@/lib/model';
 import { clubView } from '@/lib/club-view';
-import { isStageRevisionConflict, recordClubConfirmationFailure, resultUpdatedAt, staleClubResult } from '@/lib/club-submit';
+import { recordClubConfirmationFailure } from '@/lib/club-submit';
 export const dynamic = 'force-dynamic';
 const bodySchema = z.object({
   requestId: z.string().uuid(),
@@ -17,7 +17,7 @@ const bodySchema = z.object({
   confirm: z.boolean(),
   localRevision: z.number().int().positive().optional(),
   reviewVersion: z.string().max(32000).optional(),
-  baseUpdatedAt: z.string().max(40).optional(),
+  baseVersion: z.number().int().nonnegative().optional(),
   result: resultSchema.optional(),
 }).strict();
 function hash(request: Request) {
@@ -32,10 +32,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const sql = normalizedSql();
     if (sql) return NextResponse.json(await pollTablet(sql, id, tokenHash, new URL(request.url).searchParams.get('v'), await isDirector()),
       { headers: { 'Cache-Control': 'no-store' } });
-    const { event } = await getEvent(id);
+    const { event, scoreVersions } = await getEvent(id);
     const pair = Object.entries(event.club?.tokens ?? {}).find(([, h]) => h === tokenHash)?.[0];
     if (!event.club?.enabled || !pair) throw new DomainError('連結已失效或收分模式未開啟', 403);
-    return NextResponse.json({ ...clubView(event, pair), localRevision: event.revision }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ...clubView(event, pair, undefined, scoreVersions), localRevision: event.revision }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) { return errorResponse(e); }
 }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -45,34 +45,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     checkOrigin(request);
     if (!tokenHash) throw new DomainError('請使用裁判提供的專屬連結', 401);
     readingBody = readJson(request);
-    const { localRevision, baseUpdatedAt, ...play } = bodySchema.parse(await readingBody);
+    const { localRevision, baseVersion, ...play } = bodySchema.parse(await readingBody);
     const id = (await params).id;
     const sql = normalizedSql();
-    const command = { ...play, action: 'club-play' as const, tokenHash,
+    const local = sql ? undefined : await getEvent(id);
+    const revision = play.confirm ? localRevision ?? local?.event.revision ?? 0 : baseVersion;
+    if (revision === undefined)
+      throw new DomainError('請重新載入收分卡後再提交', 409, 'stage-revision');
+    const command = { ...play, action: 'club-play' as const, tokenHash, revision,
       reason: play.confirm ? '搭檔確認本圈' : '搭檔輸入/更正' };
-    if (sql) {
-      await submitTablet(sql, id, { ...command, revision: 0 }, await isDirector(), baseUpdatedAt);
-      return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
-    }
-    // The local lock checks only this table's dependencies against the version
-    // captured on the card. Only older clients without it use the legacy retry.
-    let seen: string | undefined;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const { event } = await getEvent(id);
-      const current = resultUpdatedAt(event, play.result);
-      const base = baseUpdatedAt ?? seen;
-      if (staleClubResult(current, base))
-        throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409, localRevision === undefined ? undefined : 'stage-revision');
-      if (play.result) seen ??= current;
-      try {
-        await mutateEvent(id, { ...command, revision: localRevision ?? event.revision });
-        return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
-      } catch (e) {
-        if (localRevision !== undefined || !isStageRevisionConflict(e) || attempt === 4) throw e;
-        await new Promise((resolve) => setTimeout(resolve, 15 + Math.floor(Math.random() * 35)));
-      }
-    }
-    throw new DomainError('請重試', 409);
+    if (sql) await submitTablet(sql, id, command, await isDirector());
+    else await mutateEvent(id, command);
+    return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     if (tokenHash && readingBody) {
       const body = await readingBody.catch(() => null);

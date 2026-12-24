@@ -164,7 +164,7 @@ export function createNormalizedRepository(query: Sql) {
     return { requests: [], competition: { id, name: String(root.name), venue: String(root.venue ?? ''),
       hasStages: true, revision: Number(root.revision), updatedAt: new Date(String(root.updated_at)).toISOString(), audit: [] } };
   }
-  async function getEvent(id: string, history = true, rankings = true): Promise<StoredEvent & { stageRevision?: number }> {
+  async function getEvent(id: string, history = true, rankings = true): ReturnType<EventRepository['getEvent']> {
     const stage = await loadStage(sql(), id, history);
     if (!stage) throw new DomainError('找不到賽事', 404);
     const competitionId = stageCompetitionId(stage.stored.event);
@@ -179,7 +179,7 @@ export function createNormalizedRepository(query: Sql) {
     const event = { ...stored.event, results: normalizeResults(stored.event.results) };
     const projection = rankings ? await cachedProjection(query, event) : null;
     const record = projection ? { event, requests: stored.requests, projection } : storedWithProjection(event, stored.requests);
-    return Object.assign(inheritCompetition(record, root.competition, organizer.name), { stageRevision: stage.stageVersion });
+    return Object.assign(inheritCompetition(record, root.competition, organizer.name), { stageRevision: stage.stageVersion, scoreVersions: stage.scoreVersions });
   }
   async function deleteEvent(id: string, revision: number) {
     const stage = await loadStage(sql(), id);
@@ -236,7 +236,7 @@ export function createNormalizedRepository(query: Sql) {
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
       const next = applyVersionedMutation(stored, command, true, {
-        stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions,
+        stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions, scores: loaded.scoreVersions,
       });
       try {
         const raw = loaded.stored.event;

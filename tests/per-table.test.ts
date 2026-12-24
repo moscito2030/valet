@@ -85,10 +85,12 @@ test('per-table storage', async t => {
     assert.equal(Object.keys((await repo.getEvent(id)).event.results).length, 2);
   });
   await t.test('a score writes one cell, assignment version, audit and request', async () => {
+    const card = await poll();
+    assert.ok('boards' in card);
+    const command = { ...play(a), revision: card.boards[0].scoreVersion };
     batches.length = 0;
-    const command = play(a);
     await submitTablet(sql, id, command, false);
-    await submitTablet(sql, id, command, false, '');
+    await submitTablet(sql, id, command, false);
     assert.equal(batches.length, 1);
     assert.deepEqual(batches[0].slice(1).map(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.[1]),
       ['bridge_assignments','bridge_results','bridge_requests','bridge_audit']);
@@ -134,7 +136,9 @@ test('per-table storage', async t => {
     const before = (await repo.getEvent(id)).event;
     const command = mutationSchema.parse({ action: 'results', requestId: randomUUID(), revision: before.revision,
       results: [{ ...play(b).result, tricks: 8 }] });
-    await Promise.all([repo.mutateEvent(id, command), submitTablet(sql, id, play(a), false)]);
+    const card = await poll();
+    assert.ok('boards' in card);
+    await Promise.all([repo.mutateEvent(id, command), submitTablet(sql, id, { ...play(a), revision: card.boards[0].scoreVersion }, false)]);
     assert.equal((await repo.getEvent(id)).event.results[`${b.id}:${b.boards[0]}`].tricks, 8);
   });
   await t.test('simultaneous last confirmations settle exactly once', async () => {
@@ -368,7 +372,9 @@ test('per-table storage', async t => {
     const initialStatus = await (await readClubStatus(sql, e.id, before.headers.get('etag'))).json();
     assert.ok(initialStatus.stageRevision > inserted.event.revision);
     assert.deepEqual(initialStatus.leadMismatches, []);
-    const command = play(assignment);
+    const card = await pollTablet(sql, e.id, assignment.ns, null, false);
+    assert.ok('boards' in card);
+    const command = { ...play(assignment), revision: card.boards[0].scoreVersion };
     const lead = board.deal.N[0];
     await submitTablet(sql, e.id, { ...command, result: { ...command.result!, lead } }, false);
 
@@ -414,7 +420,7 @@ test('per-table storage', async t => {
       assert.ok(view.boards.length > 0);
       for (const board of view.boards) assert.ok(!('deal' in board));
     }
-    await submitTablet(sql, e.id, { ...play(assignment), result: { ...command.result!, lead: board.deal.E[0] } }, false);
+    await submitTablet(sql, e.id, { ...play(assignment), revision: tablet.boards[0].scoreVersion, result: { ...command.result!, lead: board.deal.E[0] } }, false);
     const corrected = await readClubStatus(sql, e.id, tag, assignment.id);
     const receipt = await corrected.json();
     assert.equal(receipt.stageRevision, status.stageRevision);
