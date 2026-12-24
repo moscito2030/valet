@@ -1,6 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Trophy } from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import type { Match, Round } from '@/lib/knockout-schema';
@@ -45,7 +45,14 @@ function BracketCard({
   onSelect,
   onTeam,
 }: CardProps & { onTeam?: OpenTeam }) {
-  const { decision } = match;
+  const { decision, place } = match;
+  const teams = {
+    a: sourceTeam(event.knockout!, match.a),
+    b: sourceTeam(event.knockout!, match.b),
+  };
+  // Only publicBracket's released decision can change the display order.
+  const order: ('a' | 'b')[] =
+    place && decision?.winner && decision.winner === teams.b ? ['b', 'a'] : ['a', 'b'];
   const bye = decision?.method === 'bye' || decision?.method === 'walkover';
   const ended = !!decision || event.status === 'finished';
   const score = bracketTotals(match, event.projection, slot.slot);
@@ -68,14 +75,13 @@ function BracketCard({
       participantNumber(decision.loser, event.kind) +
         (decision.method === 'forfeit' ? ' 棄權' : ' 退賽'),
   ].filter(Boolean);
-  const title =
-    match.place === 1 ? '冠軍賽' : match.place === 3 ? '季軍賽' : `第 ${match.table} 桌`;
+  const title = place === 1 ? '冠軍賽' : place === 3 ? '季軍賽' : `第 ${match.table} 桌`;
   return (
     <MatchCard
       className="knockout-card"
-      data-place={match.place}
+      data-place={place}
       data-state={bye ? progress : undefined}
-      title={title}
+      title={place ? <h5>{title}</h5> : title}
       progress={progress}
       bottom={
         !bye && (
@@ -86,10 +92,12 @@ function BracketCard({
         )
       }
     >
-      {(['a', 'b'] as const).map((key) => {
-        const id = sourceTeam(event.knockout!, match[key]);
+      {order.map((key) => {
+        const id = teams[key];
         if (bye && !id) return null;
         const { before, adjustment, total } = score[key];
+        const won = !!id && decision?.winner === id;
+        const rank = place && won ? place : place === 1 && id && decision?.loser === id ? 2 : null;
         return (
           <MatchTeam
             key={key}
@@ -97,7 +105,19 @@ function BracketCard({
             name={teamName(event, id)}
             nameClass="tree-name tournament-name"
             onSelect={id && onTeam && !bye ? () => onTeam(id, slot.slot) : undefined}
-            won={!!id && !bye && decision?.winner === id}
+            won={won && !bye}
+            award={
+              rank && (
+                <span
+                  className={`rank-${rank}`}
+                  role="img"
+                  aria-label={placeLabel(rank)}
+                  title={placeLabel(rank)}
+                >
+                  <Trophy size={18} aria-hidden />
+                </span>
+              )
+            }
             score={!bye && <ScoreValue value={total} />}
           >
             {id && (
@@ -193,93 +213,25 @@ function DirectorBracketCard({
   );
 }
 
-function KnockoutStandings({
-  event,
-  slots,
-  director,
-  onTeam,
-}: {
-  event: PublicEvent;
-  slots: Slot[];
-  director: boolean;
-  onTeam?: OpenTeam;
-}) {
-  const ko = event.knockout!;
-  const podium = matches(ko).flatMap((match) => {
-    const { place, decision } = match;
+function DirectorPlaces({ event }: { event: PublicEvent }) {
+  const podium = matches(event.knockout!).flatMap(({ place, decision }) => {
     if (!place || !decision) return [];
-    const slot =
-      slots.findLast((s) => s.items.some((i) => i.match === match))?.slot ?? event.rounds;
-    const score = bracketTotals(match, event.projection, slot);
-    const teamA = sourceTeam(ko, match.a);
     return [decision.winner, decision.loser].flatMap((id, i) =>
-      id ? [{ id, place: place + i, slot, score: score[id === teamA ? 'a' : 'b'] }] : [],
+      id ? [{ id, place: place + i }] : [],
     );
   });
   if (!podium.length) return null;
-  if (director || event.status !== 'finished')
-    return (
-      <ol className="tree-podium" aria-label={director ? '裁判名次' : '已公布名次'}>
-        {podium.map(({ id, place }) => (
-          <li className="match-card" key={place}>
-            <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
-            <strong className="tournament-name" title={teamName(event, id)}>
-              {teamName(event, id)}
-            </strong>
-          </li>
-        ))}
-      </ol>
-    );
-
   return (
-    <div className="league-panel knockout-standings">
-      <div className="panel-heading">
-        <div>
-          <h3>
-            總排名<span className="badge">最終成績</span>
-          </h3>
-          <p>總分為冠軍賽或季軍賽的 IMP，含調整。</p>
-        </div>
-      </div>
-      <table className="ranking-table team-ranking-table" aria-label="已公布名次">
-        <thead>
-          <tr>
-            <th className="rank-col">頭銜</th>
-            <th>隊伍</th>
-            <th className="penalty-col">調整</th>
-            <th className="score-col">總分</th>
-          </tr>
-        </thead>
-        <tbody>
-          {podium.map(({ id, place, slot, score: { adjustment, total } }) => {
-            const name = teamName(event, id);
-            return (
-              <tr key={place}>
-                <td>
-                  <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
-                </td>
-                <td>
-                  <button className="participant-link" onClick={() => onTeam?.(id, slot)}>
-                    <span>
-                      <span className="tournament-name" title={name}>
-                        {name}
-                      </span>
-                      <small>{participantNumber(id, event.kind)}</small>
-                    </span>
-                  </button>
-                </td>
-                <td className="mono penalty">
-                  {adjustment ? <ScoreValue value={adjustment} signed /> : null}
-                </td>
-                <td className="big-score">
-                  <ScoreValue value={total} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <ol className="tree-podium" aria-label="裁判名次">
+      {podium.map(({ id, place }) => (
+        <li className="match-card" key={place}>
+          <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
+          <strong className="tournament-name" title={teamName(event, id)}>
+            {teamName(event, id)}
+          </strong>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -347,7 +299,7 @@ export function KnockoutView({
       ref={panel}
     >
       <h2 className="sr-only">{director ? '對戰表' : '對戰表，累積 IMP'}</h2>
-      <KnockoutStandings event={event} slots={slots} director={director} onTeam={onTeam} />
+      {director && <DirectorPlaces event={event} />}
       {single && (
         <RoundPicker
           unit="輪"

@@ -82,7 +82,7 @@
 .team-ranking-table .score-col {
   width: 19%;
 }
-.team-ranking-table th:last-child:not(.score-col) {
+.team-ranking-table th:last-child {
   width: 10%;
 }
 .team-ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
@@ -286,17 +286,6 @@
 .tree-podium li {
   padding: 12px;
 }
-.knockout-standings .team-ranking-table :is(.score-col, .big-score) {
-  padding-right: max(var(--bracket-end, 44px), 9cqw - 2rem);
-}
-@media (max-width: 560px) {
-  .knockout-standings > .panel-heading {
-    display: none;
-  }
-  .knockout-standings .rank {
-    min-width: max-content;
-  }
-}
 .single .match-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   padding-top: 0;
@@ -331,7 +320,7 @@
   .public-bracket {
     --bracket-end: 56px;
   }
-  .public-bracket :is(.tree, .tree-podium, .match-grid) {
+  .public-bracket :is(.tree, .match-grid) {
     padding-inline-end: var(--bracket-end);
   }
 }
@@ -340,11 +329,37 @@
     --bracket-end: 72px;
   }
 }
-.public-bracket .tree-podium strong,
 .public-bracket .knockout-match-summary thead th[title] {
   white-space: normal;
   overflow-wrap: anywhere;
   text-wrap: balance;
+}
+.knockout-card[data-place] .match-meta {
+  align-items: center;
+}
+.knockout-card h5 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1;
+}
+/* Share the wider score column so both trophies stay aligned across digit counts. */
+.knockout-card[data-place]:has(.won) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+.knockout-card[data-place] > * {
+  grid-column: 1 / -1;
+}
+.knockout-card[data-place]:has(.won) .match-team {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+.knockout-card [role="img"] {
+  display: flex;
+}
+.knockout-card .score-value {
+  margin-left: auto;
 }
 .knockout-card .match-team-link small {
   color: var(--muted);

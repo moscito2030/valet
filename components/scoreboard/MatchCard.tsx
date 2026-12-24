@@ -13,7 +13,7 @@ export function MatchCard({
   className,
   ...attributes
 }: {
-  title: string;
+  title: ReactNode;
   progress: string;
   children: ReactNode;
   bottom?: ReactNode;
@@ -39,6 +39,7 @@ export function MatchTeam({
   score,
   children,
   won,
+  award,
   nameClass,
 }: {
   away: boolean;
@@ -47,6 +48,7 @@ export function MatchTeam({
   score: ReactNode;
   children?: ReactNode;
   won?: boolean;
+  award?: ReactNode;
   nameClass?: string;
 }) {
   const label = (
@@ -67,7 +69,7 @@ export function MatchTeam({
         <div className="match-team-link">{label}</div>
       )}
       <b>
-        {won && <Check className="winner-tick" size={14} aria-label={'勝方 ' + name} />}
+        {award ?? (won && <Check className="winner-tick" size={14} aria-label={'勝方 ' + name} />)}
         {score}
       </b>
     </div>
