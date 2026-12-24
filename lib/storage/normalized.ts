@@ -392,8 +392,8 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
   if (!row.projection) throw new DomainError('找不到賽事', 404);
-  const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
-  const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
+  const { publicVersion: storedVersion, manualScores, ...stored } = row.projection as PublicEvent & { publicVersion?: string; manualScores?: boolean };
+  const { publication: tag, live } = publicationState({ ...row, format: storedVersion, manualScores });
   let snapshot: PublicEvent = stored;
   if (live || storedVersion !== publicVersion) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate

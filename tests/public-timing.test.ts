@@ -786,3 +786,85 @@ test('C2 only an active imported VP award offers removal', async () => {
   for (const row of event.assignments) enter(event, row, 2);
   assert.equal(canRemove(), false);
 });
+
+async function correctTablet(sql: Sql, event: BridgeEvent) {
+  const row = event.assignments[0];
+  const card = await pollTablet(sql, event.id, row.id, null, false);
+  assert.ok('boards' in card);
+  const correction = play(row);
+  correction.result!.tricks = 10;
+  correction.revision = card.boards[0].scoreVersion;
+  await submitTablet(sql, event.id, correction, false);
+}
+
+test('F1 manual contracts and VP follow tablet corrections', async t => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  for (const item of ['contract', 'vp'] as const) await t.test(item, async () => {
+    const event = fixture('teams', 2), { id } = event;
+    event.publicTiming = { ...manual, hands: item === 'vp' ? 'round' : 'manual' };
+    for (const row of event.assignments.filter(a => a.round === 1))
+      for (const board of row.boards) enter(event, row, board);
+    const initial = await insertTestStage(repo, event);
+    await repo.mutateEvent(id, mutationSchema.parse({ action: 'board-publication', board: 1,
+      item, published: true, revision: initial.event.revision, requestId: randomUUID(), reason: '提前公開' }));
+    const before = await readScoreboard(sql, id, null, false);
+    const old = await before.json();
+    await correctTablet(sql, event);
+    const response = await readScoreboard(sql, id, before.headers.get('etag'), false);
+    assert.equal(response.status, 200);
+    const { snapshotTag } = await (await readProgress(sql, id, null, false)).json();
+    assert.equal(response.headers.get('etag'), snapshotTag);
+    const current = await response.json();
+    const expected = publicSnapshot((await repo.getEvent(id)).event);
+    const key = resultKey(event.assignments[0].id, 1);
+    if (item === 'contract') {
+      assert.equal(old.results[key].tricks, 7);
+      assert.equal(current.results[key].tricks, 10);
+      assert.equal(visible(current, 'vp'), false);
+    } else {
+      assert.deepEqual(current.results, {});
+      assert.notEqual(current.projection.matches[0].vpA, old.projection.matches[0].vpA);
+      assert.equal(current.projection.matches[0].vpA, expected.projection.matches[0].vpA);
+    }
+    const fixed = await readScoreboard(sql, id, null, false, snapshotTag.slice(1, -1));
+    assert.equal(fixed.headers.get('cache-control'), immutable);
+    assert.deepEqual(await fixed.json(), current);
+  });
+});
+
+test('F2 penalty snapshot includes a tablet correction committed after its read', async t => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const event = fixture('teams', 2), { id } = event;
+  event.publicTiming = { ...manual, contract: 'board', vp: 'board' };
+  for (const row of event.assignments.filter(a => a.round === 1)) enter(event, row, 1);
+  const initial = await insertTestStage(repo, event);
+  const delayed: Sql = (strings, ...values) => sql(strings, ...values);
+  let corrected = false;
+  delayed.transaction = async queries => {
+    if (!corrected && queries[0].text.includes('pg_advisory_xact_lock')) {
+      corrected = true;
+      await correctTablet(sql, event);
+    }
+    return sql.transaction!(queries);
+  };
+  const participantId = event.assignments[0].ns;
+  const saved = await createNormalizedRepository(delayed).mutateEvent(id, mutationSchema.parse({
+    action: 'penalty', participantId, amount: 3, requestId: randomUUID(),
+    revision: initial.event.revision, reason: '判罰測試',
+  }));
+  const current = (await repo.getEvent(id)).event;
+  const response = await readScoreboard(sql, id, null, false);
+  const snapshot = await response.json();
+  const key = resultKey(event.assignments[0].id, 1);
+  assert.equal(saved.event.results[key].tricks, 10);
+  assert.equal(current.results[key].tricks, 10);
+  assert.equal(snapshot.revision, current.revision);
+  assert.equal(snapshot.results[key].tricks, 10);
+  assert.equal(snapshot.penalties[participantId], 3);
+  assert.equal(snapshot.projection.matches[0].vpA, publicSnapshot(current).projection.matches[0].vpA);
+  assert.equal(response.headers.get('etag'), (await (await readProgress(sql, id, null, false)).json()).snapshotTag);
+});

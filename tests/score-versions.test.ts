@@ -10,6 +10,7 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { exportMovement, exportPbn } from '../lib/imports';
 import { mutationSchema, resultKey, type Assignment } from '../lib/model';
+import { publicSnapshot } from '../lib/read-models/public-event';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNormalizedRepository } from '../lib/storage/normalized';
 import { tableDeviceKey } from '../lib/table-device';
@@ -72,6 +73,25 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     const results = async () => (await repo.getEvent(id)).event.results;
     return { a, mutate, read, post, prepare, results, event };
   }
+
+  await t.test('F1/F2 manual release keeps a tablet score through a concurrent penalty', async () => {
+    const { a, event, mutate, read, post, prepare } = await fixture();
+    const released = await mutate({ action: 'board-publication', board: 1, item: 'contract', published: true });
+    const first = prepare(await read());
+    assert.equal(await post({ ...first, result: { ...first.result, tricks: 9 } }), 200);
+    const key = resultKey(a.id, 1);
+    const before = (await repo.getEvent(event.id)).event;
+    assert.equal(publicSnapshot(before).results[key].tricks, 9);
+    const correction = prepare(await read());
+    const [status] = await Promise.all([
+      post(correction),
+      mutate({ action: 'penalty', participantId: a.ns, amount: 3 }, released.revision),
+    ]);
+    assert.equal(status, 200);
+    const current = (await repo.getEvent(event.id)).event;
+    assert.equal(publicSnapshot(current).results[key].tricks, 10);
+    assert.equal(current.penalties?.[a.ns], 3);
+  });
 
   await t.test('F4 rename blocks stale clear', async () => {
     const { a, mutate, results } = await fixture('pairs');

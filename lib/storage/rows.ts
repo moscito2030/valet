@@ -95,16 +95,6 @@ export function queueStage(
     if (before && stageCompetitionId(before) !== stageCompetitionId(event))
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
-  if (prior && command && !stageChanged) {
-    // Recheck under the event lock, including writes without changed score cells.
-    // The agent API additionally promises exact revision matching even for a single score.
-    sql`SELECT 1 / count(*)::int, max(version) AS previous_version FROM (
-      SELECT greatest(revision,
-        (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
-        (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS version
-      FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}
-    ) head WHERE NOT ${agent}::boolean OR version = ${command.revision}`;
-  }
   for (const row of before?.participants ?? [])
     if (!event.participants.some(p => p.id === row.id))
       sql`DELETE FROM bridge_participants WHERE event_id = ${event.id} AND participant_id = ${row.id}`;
@@ -135,6 +125,22 @@ export function queueStage(
     for (const numbers of duplicateDeals(event.boards)) {
       if (numbers.some(n => affectedBoards.has(n))) for (const n of numbers) affectedBoards.add(n);
     }
+  }
+  const publicChanged = stageChanged || canonical(before?.penalties) !== canonical(event.penalties) ||
+    canonical(before?.assignments) !== canonical(event.assignments) ||
+    visibleScoresChanged();
+  if (prior && command && !stageChanged) {
+    // Recheck under the event lock, including writes without changed score cells.
+    // A snapshot covers every table and penalty. Retry from fresh data if
+    // another write committed before the lock, retaining the command's own
+    // conflict scope. Agent writes always require the exact client revision.
+    const expected = agent ? command.revision : publicChanged ? prior.stored.event.revision : null;
+    sql`SELECT 1 / count(*)::int, max(version) AS previous_version FROM (
+      SELECT greatest(revision,
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
+        (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) AS version
+      FROM bridge_stages WHERE id = ${event.id} AND revision = ${prior.stageVersion}
+    ) head WHERE ${expected}::bigint IS NULL OR version = ${expected}`;
   }
   // A fresh request still records a write when the chosen value is unchanged.
   if (!stageChanged && command)
@@ -269,9 +275,6 @@ export function queueStage(
       canonical(audienceScoring(materializeBoardPublication(before)).provisionalVp) !==
       canonical(audienceScoring(materializeBoardPublication(event)).provisionalVp);
   }
-  const publicChanged = stageChanged || canonical(before?.penalties) !== canonical(event.penalties) ||
-    canonical(before?.assignments) !== canonical(event.assignments) ||
-    visibleScoresChanged();
   if (publicChanged) queuePublicSnapshot(sql, event, prior?.publicVersion ?? null);
   if (command)
     sql`SELECT set_config('valet.data_version', greatest(revision,
