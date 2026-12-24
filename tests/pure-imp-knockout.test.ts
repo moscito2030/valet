@@ -11,6 +11,7 @@ import { createTestDb } from './helpers/sql';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
+import { emptyOutbox, queueScore, reconcileOutbox } from '../lib/club-outbox';
 import { clubReviewVersion } from '../lib/club-confirmation';
 import { boardGroups } from '../lib/board-groups';
 import { boardsStillInPlay } from '../lib/board-in-play';
@@ -591,4 +592,65 @@ test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', 
   const rebuilt = await (await readScoreboard(db.sql, e.id, null, false)).json();
   assert.equal(rebuilt.boards[1].deal, undefined);
   await assert.rejects(submit({ ...edit, pbn: pbn([2, 35]), confirmShared: true }), /已收分/);
+});
+
+test('clearing a locked shared deal reopens just that score and invalidates public hands on replay', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-replay-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const db = await createTestDb();
+  t.after(db.close);
+  for (const sql of [undefined, db.sql]) await t.test(sql ? 'PGlite' : 'local', async () => {
+    const repo = sql ? createNormalizedRepository(sql) : createLocalRepository(dir);
+    let e = enable(apply(fixture(4, [[2], [1]]), {
+      action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31]),
+    }));
+    e = apply(e, csv(e, 1));
+    e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true });
+    e = apply(apply(e, replace(34)), { action: 'round-control', round: 1, phase: 'playing' });
+    const { event } = await insertTestStage(repo, e);
+    const { id } = event;
+    const table = event.assignments[0];
+    async function card() {
+      if (sql) {
+        const view = await pollTablet(sql, id, tokenHash, null, false);
+        assert.ok('boards' in view);
+        return view;
+      }
+      const saved = await repo.getEvent(id);
+      return clubView(saved.event, tableDeviceKey(event, table), undefined, saved.scoreVersions, saved.tableIdentities);
+    }
+    const play = { action: 'club-play', round: 1, tokenHash, confirm: false, result: result(table.id, 2) };
+    async function send(revision: number) {
+      const mutation = command(event, { ...play, revision });
+      assert.ok(mutation.action === 'club-play');
+      if (sql) await submitTablet(sql, id, mutation, false);
+      else await repo.mutateEvent(id, mutation);
+    }
+    const locked = await card();
+    assert.deepEqual(locked.assignment!.lockedBoards, [2]);
+    const old = locked.boards.find(b => b.number === 2)!.scoreVersion;
+    await repo.mutateEvent(id, command(event, { action: 'clear-result', assignmentId: table.id, board: 2 }), true);
+    const view = await card();
+    const baseVersion = view.boards.find(b => b.number === 2)!.scoreVersion;
+    assert.ok(baseVersion > old);
+    await assert.rejects(send(old), { status: 409, code: 'stage-revision' });
+    const before = sql && await readScoreboard(sql, id, null, false);
+    const hidden = before ? await before.json() : publicSnapshot((await repo.getEvent(id)).event);
+    assert.equal(hidden.boards[1].published, false);
+    assert.ok(!view.assignment!.lockedBoards?.includes(2));
+    const box = queueScore(emptyOutbox(), view, {
+      requestId: crypto.randomUUID(), round: 1, confirm: false, result: play.result, baseVersion,
+    }, null);
+    assert.equal(reconcileOutbox(box, view).box.entries[0]?.state, 'pending');
+    await send(baseVersion);
+    const after = sql && await readScoreboard(sql, id, before!.headers.get('etag'), false);
+    if (after) assert.equal(after.status, 200);
+    const visible = after ? await after.json() : publicSnapshot((await repo.getEvent(id)).event);
+    assert.equal(visible.boards[1].deal.N.length, 13);
+    assert.equal(visible.boards[3].published, false);
+    const restored = await card();
+    assert.deepEqual(restored.assignment!.lockedBoards, [2]);
+    assert.ok(reconcileOutbox(box, restored).delivered);
+    await assert.rejects(send(restored.boards.find(b => b.number === 2)!.scoreVersion), /已結算/);
+  });
 });

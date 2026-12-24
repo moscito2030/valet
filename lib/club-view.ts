@@ -175,7 +175,12 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,
-    assignment,
+    // Keep the stored lock for the next result, but let the tablet and its
+    // outbox re-enter a board the director cleared.
+    assignment: assignment?.lockedBoards ? {
+      ...assignment,
+      lockedBoards: assignment.lockedBoards.filter(n => event.results[resultKey(assignment.id, n)]),
+    } : assignment,
     names: assignment
       ? {
           ns: event.participants.find((p) => p.id === assignment.ns)?.name,

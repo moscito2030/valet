@@ -8,10 +8,15 @@ import { project } from '../scoring';
 import type { Sql } from './neon';
 
 export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: number | null) {
-  const snapshot = publicSnapshot(materializeBoardPublication(event));
+  const stage = materializeBoardPublication(event);
+  const snapshot = publicSnapshot(stage);
   // A tablet can change a manually released board even before the first
   // visible contract or complete match exists. Keep this flag cache-only.
-  const manualScores = event.kind === 'teams' && event.boards.some(board =>
+  const manualScores = event.kind === 'teams' && stage.boards.some((board, index) =>
+    // A cleared lock temporarily hides a manually published shared hand.
+    // The next tablet result can release it without settling the round.
+    (event.knockout && board.published && !snapshot.boards[index].published &&
+      (event.publicTiming?.hands ?? 'manual') === 'manual') ||
     (board.publishedContract && (event.publicTiming?.contract ?? 'manual') === 'manual') ||
     (board.publishedVp && (event.publicTiming?.vp ?? 'manual') === 'manual'));
   sql`WITH published AS (UPDATE bridge_stages SET public_version = current_setting('valet.data_version')::bigint,
