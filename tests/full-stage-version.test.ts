@@ -8,7 +8,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { clubReviewVersion, clubRoles } from '../lib/club-confirmation';
 import { createCompetition } from '../lib/competition-record';
-import { makeBoard } from '../lib/domain/board-factory';
+import { makeBoard, standardBoardMetadata } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { exportMovement, exportPbn } from '../lib/imports';
 import { knockoutAssignments } from '../lib/knockout-status';
@@ -213,18 +213,54 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(Object.keys(saved.event.results).length, 2);
     });
 
-    if (!db) await t.test('a display numbering change protects exactly the tables with relabeled boards', async () => {
+    await t.test('a display numbering change protects exactly the tables with relabeled boards', async () => {
       const { event } = await insertTestStage(repo, teams());
       const { id, revision, assignments } = event;
       const later = assignments.find(a => a.round === 2)!;
       const changed = await repo.mutateEvent(id, command(revision, {
         action: 'settings', status: 'live', maxBoardNumber: 2,
       }));
-      assert.deepEqual(changed.event.boards, event.boards);
+      assert.deepEqual(changed.event.boards, event.boards.map(b => ({
+        ...b, ...standardBoardMetadata((b.number - 1) % 2 + 1),
+      })));
+      assert.deepEqual((await repo.getEvent(id)).event.boards, changed.event.boards);
       await assert.rejects(repo.mutateEvent(id, adjustment(later, revision)), conflict);
       await assert.rejects(repo.mutateEvent(id, command(revision, { action: 'results', results: [score(later)] })), conflict);
       await repo.mutateEvent(id, adjustment(assignments[0], revision));
       await repo.mutateEvent(id, adjustment(later, changed.event.revision));
+    });
+
+    await t.test('B2 combined settings persist the new box metadata', async () => {
+      const { event } = await insertTestStage(repo, fixture());
+      await repo.mutateEvent(event.id, command(event.revision, {
+        action: 'settings', status: 'live', maxBoardNumber: 1, adjustedSession: false,
+      }));
+      const { event: saved } = await repo.getEvent(event.id);
+      assert.equal(saved.adjustedSession, false);
+      assert.deepEqual(saved.boards[1], { ...event.boards[1], ...standardBoardMetadata(1) });
+    });
+
+    await t.test('B1 revocation and restore keep both rooms and the original IMP margin across reloads', async () => {
+      const stage = createEvent({ name: '還原測試', kind: 'teams', date: '2026-12-01', venue: '',
+        names: ['甲隊', '乙隊'], rounds: 1, boardsPerRound: 1 });
+      const { event } = await insertTestStage(repo, stage);
+      const [a, b] = event.assignments;
+      const target = { assignmentId: a.id, board: 1 };
+      const apply = async (payload: object) => {
+        const current = await repo.getEvent(event.id);
+        await repo.mutateEvent(event.id, command(current.event.revision, payload));
+      };
+      await apply({ action: 'results', results: [
+        { ...score(a, 10), level: 4, strain: 'S' }, { ...score(b, 0), level: 0 },
+      ] });
+      await apply({ action: 'ruling', ...target, cancelled: true });
+      await apply({ action: 'adjusted-score', ...target, award: { ns: 'A+', ew: 'A−' } });
+      await apply({ action: 'adjusted-score', assignmentId: b.id, board: 1, award: null });
+      await apply({ action: 'ruling', ...target, cancelled: false });
+      const saved = await repo.getEvent(event.id);
+      assert.equal(saved.event.results[resultKey(a.id, 1)].nsScore, 420);
+      assert.equal(saved.event.results[resultKey(b.id, 1)].nsScore, 0);
+      assert.equal(saved.projection.matches[0].marginA, 9);
     });
 
     if (!db) await t.test('knockout match decisions invalidate only the affected match', async () => {

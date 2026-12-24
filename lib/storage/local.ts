@@ -204,13 +204,17 @@ export function createLocalRepository(directory: string): EventRepository & {
       for (const [id, boards] of changes.tables)
         for (const board of boards) scores[resultKey(id, board)] = next.event.revision;
       const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
-      const saved = isAdjustedScoreWrite(command) && !publishes
+      // A session setting and a new box limit can arrive in the same command.
+      const raw = current.event;
+      const keepLegacyBoards = 'publishBoards' in raw && isAdjustedScoreWrite(command) &&
+        !publishes && canonical(before.event.boards) === canonical(next.event.boards);
+      const saved = keepLegacyBoards
         ? {
             ...next,
             event: {
               ...next.event,
-              boards: current.event.boards,
-              ...('publishBoards' in current.event ? { publishBoards: current.event.publishBoards } : {}),
+              boards: raw.boards,
+              publishBoards: raw.publishBoards,
             },
           }
         : next;

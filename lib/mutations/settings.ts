@@ -1,3 +1,4 @@
+import { numberBoardSlots } from '../domain/board-slots';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { hasDirectionalAwards } from '../awards';
 import { DomainError } from '../domain-error';
@@ -70,7 +71,10 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (!e.knockout && command.maxBoardNumber !== undefined) e.maxBoardNumber = command.maxBoardNumber;
+    if (!e.knockout && command.maxBoardNumber !== undefined) {
+      e.boards = numberBoardSlots(e, command.maxBoardNumber);
+      e.maxBoardNumber = command.maxBoardNumber;
+    }
     if (
       (e.parentEventId || e.hasStages) &&
       command.name !== undefined

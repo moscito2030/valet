@@ -1,11 +1,30 @@
-import { clubConfirmationKey } from '../club-confirmation';
+import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { parseResultsCsv } from '../imports';
-import { Mutation, Result, ResultInput, resultKey } from '../model';
-import { clubAssignmentFinalized } from '../club-confirmation';
+import { Assignment, BridgeEvent, Mutation, Result, ResultInput, resultKey } from '../model';
+import { isCancelled, isPlayed } from '../result-status';
 import { isImpKnockout } from '../knockout-status';
 import type { MutationContext } from './context';
 import { scoredInput } from './scored-input';
+
+function otherRoom(event: BridgeEvent, selected: Assignment, board: number) {
+  if (event.kind !== 'teams') return;
+  const other = event.assignments.find(a =>
+    a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
+  if (!other) throw new DomainError('找不到本副的另一室桌次');
+  return other;
+}
+
+function beforeCancellation(event: BridgeEvent, key: string) {
+  // Revoking an award can also leave a cancelled result. Only a transition
+  // from played or missing records the state at an actual cancellation.
+  for (let i = event.audit.length - 1; i >= 0; i--) {
+    const change = event.audit[i].changes?.findLast(c => c.key === key &&
+      isCancelled(c.after ?? undefined) && (c.before === null || isPlayed(c.before)));
+    if (change) return change.before;
+  }
+  return null;
+}
 
 export function applyScoresCommand(
   context: MutationContext,
@@ -24,9 +43,7 @@ export function applyScoresCommand(
     const selected = e.assignments.find((a) => a.id === assignmentId && a.boards.includes(board));
     if (!selected || !e.boards.some((b) => b.number === board))
       throw new DomainError('桌次與牌號不符合賽程');
-    const other = e.kind === 'teams' ? e.assignments.find((a) =>
-      a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board)) : undefined;
-    if (e.kind === 'teams' && !other) throw new DomainError('找不到本副的另一室桌次');
+    const other = otherRoom(e, selected, board);
     for (const a of other ? [selected, other] : [selected]) {
       if (clubAssignmentFinalized(e, a)) throw new DomainError('本圈已結算，不開放更改調整分');
       const key = resultKey(a.id, board);
@@ -135,12 +152,16 @@ export function applyScoresCommand(
     const key = resultKey(a.id, b.number);
     if (e.results[key]?.status === 'adjusted') throw new DomainError('請先由裁判撤銷調整分', 403);
     if (e.results[key]?.split) throw new DomainError('請先撤銷不平衡合約，再取消此副');
+    if (!command.cancelled) {
+      const other = otherRoom(e, a, b.number);
+      if (other && e.results[resultKey(other.id, b.number)]?.status === 'adjusted')
+        throw new DomainError('兩室調整分狀態不一致，請先由裁判核對。', 403);
+    }
     if (!command.cancelled && !command.result) {
       const before = e.results[key];
       if (before?.status !== 'cancelled') throw new DomainError('此副尚未取消');
-      const cancellation = [...e.audit].reverse().flatMap(a => [...(a.changes ?? [])].reverse()).find(c => c.key === key && c.after?.status === 'cancelled' && c.before?.status !== 'cancelled');
-      const original = cancellation?.before;
-      const after = original && original.status !== 'average' ? { ...original, updatedAt: at } : null;
+      const original = beforeCancellation(e, key);
+      const after = original ? { ...original, updatedAt: at } : null;
       changes.push({ key, before, after });
       if (after) e.results[key] = after;
       else delete e.results[key];

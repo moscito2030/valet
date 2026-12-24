@@ -1,8 +1,8 @@
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
-import { makeBoard } from '../domain/board-factory';
+import { scheduleBoards } from '../domain/board-slots';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { type BridgeEvent, type Mutation, resultKey } from '../model';
+import { type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
@@ -10,23 +10,8 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange, legacyDefaultBoards } from '../board-groups';
+import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
-
-function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
-  const defaults = legacyDefaultBoards(event.boards, previousSize);
-  const slots = new Map(event.boards.map(board => [board.number, board]));
-  return Array.from({ length: count }, (_, i) => {
-    const board = slots.get(i + 1) ?? {
-      ...makeBoard(i + 1),
-      deal: { N: [], E: [], S: [], W: [] },
-      published: false,
-    };
-    if (event.gameMode === 'minibridge') board.vulnerability = 'None';
-    if (defaults.has(board.number)) delete board.group;
-    return board;
-  });
-}
 
 export function applyScheduleCommand(
   context: MutationContext,
