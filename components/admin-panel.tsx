@@ -220,6 +220,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
     participantIdentityKey(event?.participants.find(p => p.id === selected?.ns)),
     participantIdentityKey(event?.participants.find(p => p.id === selected?.ew)),
     event && deal && scoringBoardKey(event, deal),
+    // Staff cannot compare the contents of two unreleased hands.
+    !event?.canDirect && stageRevision,
   ]);
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
   const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&

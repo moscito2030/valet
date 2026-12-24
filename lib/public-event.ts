@@ -21,3 +21,12 @@ export function presentBoards(event: BridgeEvent) {
     return { ...rest, published: false };
   });
 }
+
+// Staff need the board metadata for scoring, but only the hands available
+// to spectators. Keep the empty-slot shape expected by the score editor.
+export function staffBoards(event: BridgeEvent): BridgeEvent['boards'] {
+  const visible = presentBoards(event);
+  return event.boards.map((board, i) => visible[i].published ? board : {
+    ...board, deal: { N: [], E: [], S: [], W: [] },
+  });
+}

@@ -31,8 +31,8 @@ export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: numb
 
 const fullVersion = 'v3';
 
-export function adminTag(version: unknown, competition: unknown) {
-  return `"v5.${version}.${competition ?? version}"`;
+export function adminTag(version: unknown, competition: unknown, director: boolean) {
+  return `"v5.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {
@@ -63,5 +63,5 @@ export async function adminVersion(sql: Sql, id: string, director: boolean) {
       FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
       LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
-  return adminTag(row.version, row.revision);
+  return adminTag(row.version, row.revision, director);
 }

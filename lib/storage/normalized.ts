@@ -2,6 +2,7 @@ import { assertCanFinish } from '../event-finalization';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
+import { staffBoards } from '../public-event';
 import { missingStorage } from './switch';
 import type { z } from 'zod';
 import { deletionTargets, type CompetitionDeletion } from '../competition-deletion';
@@ -442,10 +443,11 @@ export async function readMutationCompetition(sql: Sql, id: string, director: bo
 export function adminResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, validator: string | null) {
   const { audit, ...event } = stored.event;
   if ((event.stageArchived || event.competition?.archived) && !director) throw new DomainError('找不到賽事', 404);
-  const ETag = adminTag(event.revision, event.competition?.revision);
+  const ETag = adminTag(event.revision, event.competition?.revision, director);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
-  return Response.json({ ...event, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
+  const boards = director ? event.boards : staffBoards(stored.event);
+  return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
 }
 
 export function mutationResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, competition?: CompetitionInfo) {

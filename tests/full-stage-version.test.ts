@@ -1,3 +1,4 @@
+import { apply, fixture as knockout, pbn } from './helpers/knockout';
 import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
@@ -96,7 +97,10 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null, director
     '../lib/event-access': { getAccessibleEvent: repo.getEvent },
   };
   const paths = {
+    admin: '../app/api/admin/events/[id]/route',
+    public: '../app/api/events/[id]/route',
     patch: '../app/api/events/[id]/route',
+    card: '../app/api/club/[id]/route',
     tablet: '../app/api/club/[id]/route',
     club: '../app/api/admin/club/[id]/route',
     archive: '../app/api/competitions/[id]/route',
@@ -118,11 +122,13 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null, director
     });
   }
   return async (route: keyof typeof paths, id: string, body: object, token?: string) => {
-    const method = route.startsWith('delete') ? 'DELETE'
+    const method = route === 'admin' || route === 'public' || route === 'card' ? 'GET' : route.startsWith('delete') ? 'DELETE'
       : route === 'patch' || route === 'archive' ? 'PATCH' : 'POST';
     const origin = 'https://valet.test';
     const req = new Request(origin + '/api/' + route, {
-      method, headers: { Host: 'valet.test', Origin: origin, ...(token && { Authorization: 'Bearer ' + token }) }, body: JSON.stringify(body),
+      method, headers: { Host: 'valet.test', Origin: origin, ...(token && (method === 'GET' && route !== 'card'
+        ? { 'If-None-Match': token } : { Authorization: 'Bearer ' + token })) },
+      body: method === 'GET' ? undefined : JSON.stringify(body),
     });
     return require(paths[route])[method](req, { params: Promise.resolve({ id }) }) as Promise<Response>;
   };
@@ -166,6 +172,54 @@ for (const kind of ['local', 'normalized'] as const) {
     if (db) t.after(db.close);
     const repo = local ?? createNeonRepository(db!.sql);
     const send = routes(t, repo, db?.sql ?? null);
+
+    await t.test('a manually released knockout contract follows tablet correction from 7 to 10 tricks', async () => {
+      const token = 'a'.repeat(64);
+      let e = knockout(4, [[2], [1]]);
+      const table = e.assignments[0];
+      e = apply(e, { action: 'club-config', mode: 'table', enabled: true,
+        deviceKey: tableDeviceKey(e, table), tokenHash: createHash('sha256').update(token).digest('hex') });
+      e = apply(e, { action: 'round-control', round: 1, phase: 'playing' });
+      e = apply(e, { action: 'results', results: [score(table)] });
+      e = apply(e, { action: 'board-publication', board: 1, item: 'contract', published: true });
+      const { event: { id } } = await insertTestStage(repo, e);
+      const key = resultKey(table.id, 1);
+      const initial = await send('public', id, {});
+      assert.equal((await initial.json()).results[key].tricks, 7);
+      const card = await send('card', id, {}, token);
+      assert.equal(card.status, 200);
+      const { boards } = await card.json();
+      const saved = await send('tablet', id, {
+        confirm: false, requestId: randomUUID(), round: 1, result: score(table, 10), baseVersion: boards[0].scoreVersion,
+      }, token);
+      assert.equal(saved.status, 200);
+      const updated = await send('public', id, {}, initial.headers.get('etag')!);
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).results[key].tricks, 10);
+    });
+
+    await t.test('staff GET and score PATCH cannot read a preloaded knockout final', async t => {
+      let e = apply(knockout(4), { action: 'pbn', dealSetId: 'r2', pbn: pbn([1, 73]) });
+      e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 71]) });
+      e = apply(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
+      const { event } = await insertTestStage(repo, e);
+      const { id } = event;
+      const director = await send('admin', id, {});
+      const hands = (body: BridgeEvent) => body.boards.map(board =>
+        board.deal ? Object.values(board.deal).flat().length : 0);
+      assert.deepEqual(hands(await director.json()), [52, 52]);
+      assert.deepEqual(hands(await (await send('public', id, {})).json()), [52, 0]);
+      const staff = routes(t, repo, db?.sql ?? null, false);
+      const read = await staff('admin', id, {}, director.headers.get('etag')!);
+      const written = await staff('patch', id, command(event.revision, {
+        action: 'results', results: [score(event.assignments[0])],
+      }));
+      assert.equal(read.status, 200);
+      assert.equal(written.status, 200);
+      assert.deepEqual([hands(await read.json()), hands(await written.json())], [[52, 0], [52, 0]]);
+      assert.notEqual(read.headers.get('etag'), director.headers.get('etag'));
+      assert.deepEqual(hands((await repo.getEvent(id)).event), [52, 52]);
+    });
 
     for (const change of ['lineup', 'other room lineup', 'RENAME', 'SWAP', 'PBN', 'REPLACE']) {
       await t.test('F4 correction poll after ' + change, async t => {

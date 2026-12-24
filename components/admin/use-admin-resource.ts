@@ -2,6 +2,7 @@ import { isAccessDenied } from '@/lib/access-response';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { BridgeEvent, PublicEvent } from '@/lib/model';
 import { audienceEvent } from '@/lib/read-models/public-event';
+import { staffBoards } from '@/lib/public-event';
 import { api, latestSnapshot, type AdminEvent } from '../scoreboard-shared';
 import { reloadWriteConflict, type ConflictState } from './write-conflict';
 
@@ -41,7 +42,10 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     if (before?.canDirect && !canDirect) onAccessLost?.('staff');
     if (before && !canDirect && archived(incoming)) return { next: before, covered: false };
     const merged = latestSnapshot(before && !canDirect && archived(before) ? null : before, incoming);
-    const next = merged.canDirect === canDirect ? merged : { ...merged, canDirect };
+    // A late director response may carry newer scores after a role change.
+    const next = merged.canDirect === canDirect ? merged : {
+      ...merged, canDirect, boards: canDirect ? merged.boards : staffBoards({ ...merged, audit: [] }),
+    };
     latest.current = next;
     setSnapshot(next);
     // Only a sanitized public projection leaves the admin resource. Never use
