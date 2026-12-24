@@ -282,13 +282,13 @@ test('pairs switch rounds from the grid and keep refresh information free of rev
   });
   await mutate(page.request, id, { action: 'round-control', round: 2, phase: 'playing' });
   await page.goto(`/?event=${id}&view=rounds`);
-  const trigger = page.locator('.round-panel .round-picker h2 [aria-controls]');
+  const trigger = page.locator('.round-panel .round-picker-trigger');
   await expect(trigger).toHaveText('第 2 圈');
   await expect(page.locator('.round-panel select, .round-strip')).toHaveCount(0);
   await expect(page.locator('.round-pairs-table th')).toHaveText([
     '桌號',
-    '南北',
-    '東西',
+    '南北 NS',
+    '東西 EW',
     '牌號',
     '完成',
   ]);
@@ -439,17 +439,36 @@ for (const kind of ['teams', 'pairs'] as const) {
       ).toBe(1);
     };
     await checkRows();
-    await page.getByLabel('搜尋參賽者').fill(participantId.toUpperCase());
+    const search = table.getByRole('button', { name: team ? '搜尋隊伍' : '搜尋搭檔' });
+    const columns = () => table.locator('th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
+    const widths = await columns();
+    const size = await search.boundingBox();
+    expect(Math.min(size!.width, size!.height)).toBeGreaterThanOrEqual(44);
+    await search.click();
+    expect(await columns()).toEqual(widths);
+    const input = table.getByLabel('搜尋參賽者');
+    await expect(input).toBeFocused();
+    await input.fill(participantId.toUpperCase());
     await expect(table.locator('tbody tr')).toHaveCount(1);
+    await page.getByRole('button', { name: '清除搜尋' }).click();
+    await expect(table.locator('tbody tr')).toHaveCount(4);
+    await expect(input).toBeFocused();
+    await input.fill(participantId.toUpperCase());
+    await input.press('Escape');
+    await expect(search).toBeFocused();
+    await expect(table.locator('tbody tr')).toHaveCount(4);
     await page
       .getByRole('button', { name: '圈次與對戰', exact: true })
       .filter({ visible: true })
       .click();
-    if (team)
-      await expect(
-        page.locator('.match-team-link strong').filter({ hasText: names[0] }),
-      ).toHaveAttribute('title', names[0]);
-    else await checkRows();
+    if (team) {
+      const link = page.locator('.match-team-link').filter({ hasText: names[0] });
+      await expect(link.locator('strong')).toHaveText(names[0]);
+      await expect(link.locator('small')).toBeVisible();
+      await expect(link.locator('small')).toHaveCSS('display', 'block');
+    } else {
+      await expect(page.locator('.round-pair-summary').first()).toBeVisible();
+    }
     await expectFits(page);
   });
 }

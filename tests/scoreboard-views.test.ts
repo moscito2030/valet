@@ -763,6 +763,30 @@ function audienceRefreshFixture() {
   return { event, info, progress, standings };
 }
 
+for (const [status, label] of [['review', '成績覆核中'], ['finished', '最終排名']] as const) {
+  test(`the standings status stays visible when progress is collapsed (${status})`, async t => {
+    const { event, progress, standings } = audienceRefreshFixture();
+    event.status = status;
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url === '/api/session') return Response.json({ admin: false, director: false });
+      if (url === '/api/events') return Response.json({ events: [{ id: event.id, status }] });
+      if (url.includes('/progress?')) return progress(8, 1);
+      assert.ok(url.endsWith(publicTag(8, 1)));
+      return standings(8, 1);
+    });
+    await withRenderedView(async ({ render, button }) => {
+      history.replaceState(null, '', '?event=' + event.id);
+      await render(createElement(Scoreboard));
+      const toggle = button('比賽進度')!;
+      assert.equal(document.querySelector('[popovertarget="current-round-information"] .stat-detail')?.textContent, label);
+      assert.equal(document.querySelector('.league-panel .panel-heading'), null);
+      await act(async () => toggle.click());
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(toggle.textContent, '比賽進度 · ' + label);
+    });
+  });
+}
+
 for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
   test(`a progress disable stops polling even while standings are pending and after ${result}`, async t => {
     const { event, info, progress, standings } = audienceRefreshFixture();

@@ -7,7 +7,6 @@ type Props = {
   labels: string[];
   round: number;
   onSelect: (round: number) => void;
-  asHeading?: boolean;
   unit?: '圈' | '輪' | '節';
   live?: number;
   disabled?: boolean;
@@ -20,7 +19,6 @@ export function RoundPicker({
   labels,
   round,
   onSelect,
-  asHeading = false,
   unit = '圈',
   live,
   disabled,
@@ -89,19 +87,6 @@ export function RoundPicker({
       onSelect(clamp(round + step));
     }
   }
-  const trigger = (
-    <button
-      className={`button ${open ? 'primary' : 'subtle'} round-picker-trigger`}
-      type="button"
-      title={title(labels[round - 1])}
-      disabled={disabled}
-      popoverTarget={id}
-      aria-controls={id}
-      aria-expanded={open}
-    >
-      <span>{title(labels[round - 1])}</span>
-    </button>
-  );
   return (
     <div
       className="round-picker"
@@ -119,7 +104,17 @@ export function RoundPicker({
       >
         <ChevronLeft size={18} aria-hidden />
       </button>
-      {asHeading ? <h2>{trigger}</h2> : trigger}
+      <button
+        className="icon-button round-picker-trigger"
+        type="button"
+        title={title(labels[round - 1])}
+        disabled={disabled}
+        popoverTarget={id}
+        aria-controls={id}
+        aria-expanded={open}
+      >
+        <span>{title(labels[round - 1])}</span>
+      </button>
       <button
         type="button"
         className="button subtle"

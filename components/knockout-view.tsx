@@ -206,7 +206,6 @@ export function KnockoutView({
       )}
       {single && (
         <RoundPicker
-          asHeading
           unit="輪"
           labels={ko.rounds.map(roundTitle)}
           round={ko.rounds.indexOf(active) + 1}

@@ -1,6 +1,5 @@
-import { MatchStatus, EmptyCompetition } from '../competition-widgets';
+import { EmptyCompetition } from '../competition-widgets';
 import { tableProgress } from '@/lib/knockout-display';
-import { displayedBoardNumber } from '@/lib/board-navigation';
 import { boardRange } from '@/lib/board-groups';
 import type { PublicEvent } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
@@ -68,8 +67,8 @@ export function RoundsView({
 
   return (
     <section className="panel round-panel">
+      <h2 className="sr-only">圈次與對戰</h2>
       <RoundPicker
-        asHeading
         labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
         round={round}
         onSelect={setRound}
@@ -96,87 +95,64 @@ export function RoundsView({
       {event.kind === 'teams' ? (
         <div className="match-grid">
           {!selectedRoundMatches.length && <div className="empty compact">本圈賽程尚未公布</div>}
-          {selectedRoundMatches.map((m) => {
-            const rows = event.assignments.filter((a) => a.matchId === m.id);
-            const { received, expected, complete } = tableProgress(event, rows);
-            const state = complete
-              ? '已收齊'
-              : received || (round === event.currentRound && event.roundPhase === 'playing')
-                ? '進行中'
-                : '未開賽';
-            return (
-              <div className="match-card" key={m.id}>
-                <div className="match-meta">
-                  {event.teamMovement === 'interleaved'
-                    ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
-                    : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`}{' '}
-                  <span>
-                    牌號{' '}
-                    {boardRange(rows[0]?.boards.map((n) => displayedBoardNumber(n, event)) ?? [])}
-                  </span>
-                  <span>
-                    已收 {received} / {expected} 筆
-                  </span>
-                  <MatchStatus state={state} />
-                </div>
-                {[m.a, m.b].map((id, index) => {
-                  const standing = roundTeamStandings.find((s) => s.id === id);
-                  return (
-                    <div
-                      className={`match-team ${index === 0 ? 'team-home' : 'team-away'}`}
-                      key={id}
-                    >
-                      <button
-                        className="match-team-link"
-                        onClick={() => {
-                          setPerson(id);
-                          setPlayerRound(round);
-                          setTab('players');
-                        }}
-                      >
-                        <strong className="tournament-name" title={name(id)}>
-                          {name(id)}
-                        </strong>
-                        <small>
-                          {participantNumber(id, event.kind)}
-                          {` / ${number(standing?.score ?? null)} VP`}
-                          {standing && standing.score != null && ` / #${standing.rank}`}
-                        </small>
-                      </button>
-                      <b>
-                        {provisionalWithoutScores(m) || (!m.completed && event.teamMethod !== 'bam')
-                          ? '—'
-                          : event.teamMethod === 'bam'
-                            ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
-                            : m.split
-                              ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
-                              : index === 0
-                                ? m.impsA
-                                : m.impsB}
-                        {event.teamMethod !== 'bam' && !m.split && m.completed > 0 && (
-                          <small> IMP</small>
-                        )}
-                      </b>
-                    </div>
-                  );
-                })}
-
-                <div className="match-bottom">
-                  <MatchVpScale event={event} match={m} />
-                  <button
-                    className="match-results-link"
-                    onClick={() => {
-                      setPerson(m.a);
-                      setPlayerRound(round);
-                      setTab('players');
-                    }}
-                  >
-                    本場成績 <ArrowRight size={14} />
-                  </button>
-                </div>
+          {selectedRoundMatches.map((m) => (
+            <div className="match-card" key={m.id}>
+              <div className="match-meta">
+                {event.teamMovement === 'interleaved'
+                  ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
+                  : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`}{' '}
+                <span>
+                  {m.completed === m.total ? '已收齊' : `已比對 ${m.completed} / ${m.total} 副`}
+                </span>
               </div>
-            );
-          })}
+              {[m.a, m.b].map((id, index) => {
+                const standing = roundTeamStandings.find((s) => s.id === id);
+                return (
+                  <div className={`match-team ${index === 0 ? 'team-home' : 'team-away'}`} key={id}>
+                    <button
+                      className="match-team-link"
+                      onClick={() => {
+                        setPerson(id);
+                        setPlayerRound(round);
+                        setTab('players');
+                      }}
+                    >
+                      <strong>{name(id)}</strong>
+                      <small>
+                        {participantNumber(id, event.kind)}
+                        {` / ${number(standing?.score ?? null)} VP`}
+                        {standing && ` / #${standing.rank}`}
+                      </small>
+                    </button>
+                    <b>
+                      {provisionalWithoutScores(m)
+                        ? '—'
+                        : event.teamMethod === 'bam'
+                          ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
+                          : m.split
+                            ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
+                            : index === 0
+                              ? m.impsA
+                              : m.impsB}
+                    </b>
+                  </div>
+                );
+              })}
+              <div className="match-bottom">
+                <MatchVpScale event={event} match={m} />
+                <button
+                  className="match-results-link"
+                  onClick={() => {
+                    setPerson(m.a);
+                    setPlayerRound(round);
+                    setTab('players');
+                  }}
+                >
+                  本場成績 <ArrowRight size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       ) : (
         <div className="table-scroll">
@@ -184,8 +160,8 @@ export function RoundsView({
             <thead>
               <tr>
                 <th>桌號</th>
-                <th>南北</th>
-                <th>東西</th>
+                <th>南北 NS</th>
+                <th>東西 EW</th>
                 <th>牌號</th>
                 <th>完成</th>
               </tr>
@@ -212,10 +188,8 @@ export function RoundsView({
                               setTab('players');
                             }}
                           >
-                            <span className="tournament-person">
-                              <span className="tournament-name" title={name(id)}>
-                                {name(id)}
-                              </span>
+                            <span>
+                              {name(id)}
                               <small className="round-pair-summary">
                                 {participantNumber(id, event.kind)} /{' '}
                                 {score == null
@@ -231,7 +205,7 @@ export function RoundsView({
                     <td>
                       <button
                         className="text-button round-board-numbers"
-                        title={'查看牌局 · ' + boardRange(a.boards)}
+                        title="查看牌局"
                         onClick={() => {
                           setBoard(a.boards[0]);
                           setTab('boards');

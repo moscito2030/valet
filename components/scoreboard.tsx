@@ -318,7 +318,9 @@ export default function Scoreboard() {
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
-  const completionLabel = event?.status === 'finished' ? '賽段已結束' : '成績覆核中';
+  const completionLabel = event?.status === 'finished'
+    ? event.knockout ? '賽段已結束' : '最終排名'
+    : '成績覆核中';
   const slot = event?.knockout ? knockoutSlots(event.knockout).find(s => s.slot === progressRound) : undefined;
   const counts = dashboardResultCounts(event ?? { assignments: [], results: {} });
   const receipts = event?.knockout

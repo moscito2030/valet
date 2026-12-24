@@ -1,7 +1,6 @@
+import { useRef, useState } from 'react';
 import { isImpKnockout } from '@/lib/knockout-status';
-import { roundProgress } from '@/lib/round-progress';
 import { displayedTeamScore } from '@/lib/scoring';
-import { roundLabel } from '@/lib/team-movement';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
@@ -9,20 +8,9 @@ import { WinAwards } from './WinAwards';
 import { awardPlacesFor } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { Search, Star, Trophy } from 'lucide-react';
+import { Search, Star, Trophy, X } from 'lucide-react';
 import { number, Tab } from '../scoreboard-shared';
 import { standingsRefreshFooter } from './refresh-copy';
-
-function standingsTitle(event: PublicEvent) {
-  if (event.status === 'finished') return '最終排名';
-  if (event.status === 'review') return '成績覆核中';
-  const { round, received, expected } =
-    event.collectionProgress ?? roundProgress(event, event.enteredBoards);
-  if (!round) return '尚未開始';
-  const onBreak =
-    event.roundPhase === 'break' || (!event.clubEnabled && expected > 0 && received === expected);
-  return `第 ${roundLabel(event, round)} 圈${onBreak ? '已結束' : '進行中'}`;
-}
 
 type Props = {
   event: PublicEvent;
@@ -39,6 +27,92 @@ type Props = {
   autoRefresh?: boolean;
   autoRefreshDisabled?: boolean;
 };
+
+function RankingSearch({
+  team,
+  direction = '',
+  query,
+  setQuery,
+  active,
+  setActive,
+}: Pick<Props, 'query' | 'setQuery'> & {
+  team: boolean;
+  direction?: string;
+  active: string | null;
+  setActive: (key: string | null) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const label = team ? '隊伍' : '搭檔';
+  const key = direction || 'all';
+  const open = active !== null || !!query;
+
+  function close() {
+    setQuery('');
+    setActive(null);
+    requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }
+
+  return (
+    <th scope="col" aria-label={direction + label}>
+      <button
+        type="button"
+        className="icon-button ranking-search-trigger"
+        ref={trigger}
+        aria-label={'搜尋' + direction + label}
+        aria-expanded={open}
+        onClick={() => setActive(key)}
+      >
+        {direction + label}
+        <Search size={14} aria-hidden />
+      </button>
+      {open && (
+        <div
+          className="ranking-search"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing) close();
+          }}
+        >
+          {direction}
+          <div className="search">
+            <Search size={16} aria-hidden />
+            <input
+              ref={input}
+              autoFocus={active === key}
+              onFocus={() => setActive(key)}
+              aria-label={
+                direction +
+                (team
+                  ? '搜尋參賽者（隊名、隊號、隊員或隊長）'
+                  : '搜尋參賽者（姓名、搭檔或搭檔編號）')
+              }
+              placeholder={'搜尋' + label}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="清除搜尋"
+                onClick={() => {
+                  setQuery('');
+                  input.current?.focus();
+                }}
+              >
+                <X size={16} aria-hidden />
+              </button>
+            )}
+          </div>
+          <button className="icon-button" type="button" onClick={close} aria-label="關閉搜尋">
+            關閉
+          </button>
+        </div>
+      )}
+    </th>
+  );
+}
+
 export function StandingsView({
   event,
   follow,
@@ -54,6 +128,7 @@ export function StandingsView({
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
+  const [searchGroup, setSearchGroup] = useState<string | null>(null);
   if (isImpKnockout(event) && !event.knockout)
     return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)
@@ -120,43 +195,35 @@ export function StandingsView({
   }
   const tables = doubleWinner
     ? (['NS', 'EW'] as const).map((group) => ({
-        group,
+        direction: group === 'NS' ? '南北' : '東西',
         rows: visibleStandings.filter((s) => s.group === group),
       }))
-    : [{ group: undefined, rows: visibleStandings }];
+    : [{ direction: undefined, rows: visibleStandings }];
 
   const panel = (
-    <section className={doubleWinner ? 'double-winner-ranking league-panel' : 'panel league-panel'}>
+    <section className={doubleWinner ? 'league-panel' : 'panel league-panel'}>
       <h2 className="sr-only">總排名</h2>
-      <div className="panel-heading">
-        <h3>{standingsTitle(event)}</h3>
-        <label className="search">
-          <Search size={17} />
-          <input
-            aria-label={
-              team ? '搜尋參賽者（隊名、隊號、隊員或隊長）' : '搜尋參賽者（姓名、搭檔或搭檔編號）'
-            }
-            placeholder={team ? '搜尋隊伍' : '搜尋搭檔'}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-      </div>
       <div className={doubleWinner ? 'ranking-tables double-winner-tables' : 'ranking-tables'}>
-        {tables.map(({ group, rows }) => (
-          <div className={group ? 'panel table-scroll' : 'table-scroll'} key={group ?? 'all'}>
+        {tables.map(({ direction, rows }) => (
+          <div
+            className={direction ? 'panel table-scroll' : 'table-scroll'}
+            key={direction ?? 'all'}
+          >
             <table
+              aria-label={direction}
               className={`ranking-table${event.kind === 'teams' ? ' team-ranking-table' : ' pair-ranking-table'}`}
             >
-              {group && (
-                <caption className="ranking-group-title">
-                  {group === 'NS' ? '南北' : '東西'}
-                </caption>
-              )}
               <thead>
                 <tr>
                   <th className="rank-col">名次</th>
-                  <th>{team ? '隊名' : '搭檔'}</th>
+                  <RankingSearch
+                    team={team}
+                    direction={direction}
+                    query={query}
+                    setQuery={setQuery}
+                    active={searchGroup}
+                    setActive={setSearchGroup}
+                  />
                   {!team && <th className="pair-progress">完成/安排牌數</th>}
                   {hasPenalty && <th className="penalty-col">判罰</th>}
                   <th className="score-col">
