@@ -173,6 +173,7 @@
 .club-round-start .club-board-result > button { margin-left: auto; min-height: 44px; font-size: inherit; }
 .club-round-start .club-board-result > small ~ button { margin-left: 0; }
 @media (max-width: 420px) { .club-round-start .club-matchup strong { font-size: 28px; } }
+@media (max-width: 560px) { .club-matchup { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 389px) {
   .club-round-start:has(.club-segment) .club-board-result { gap: 6px; padding-inline: 6px; font-size: 1rem; }
   .club-round-start:has(.club-segment) .club-board-result > button { padding-inline: 8px; }
