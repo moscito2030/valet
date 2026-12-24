@@ -98,7 +98,7 @@ function BracketCard({
             nameClass="tree-name tournament-name"
             onSelect={id && onTeam && !bye ? () => onTeam(id, slot.slot) : undefined}
             won={!!id && !bye && decision?.winner === id}
-            score={!bye && <ScoreValue value={total} compact={false} decimals={score.decimals} />}
+            score={!bye && <ScoreValue value={total} />}
           >
             {id && (
               <>

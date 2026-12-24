@@ -4,6 +4,8 @@ import { matchOf } from '@/lib/knockout-status';
 import { teamName, matchProgress, knockoutSlots, type bracketTotals } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 
+type RowFormat = { signed?: boolean; decimals?: number; compact?: boolean };
+
 const knockoutDecisionLabel = (method?: string) =>
   ({
     director: '裁判決勝',
@@ -59,7 +61,7 @@ export function KnockoutMatchSummary({
     label: string,
     a: number | null,
     b: number | null,
-    { signed = !cumulative, decimals }: { signed?: boolean; decimals?: number } = {},
+    { signed = !cumulative, decimals, compact = !totals }: RowFormat = {},
   ) => (
     <tr key={label}>
       <th scope="row">{label}</th>
@@ -67,7 +69,7 @@ export function KnockoutMatchSummary({
         <td key={i}>
           <ScoreValue
             value={v}
-            compact={!totals}
+            compact={compact}
             signed={signed && (v ?? 0) > 0}
             decimals={decimals ?? (Number.isInteger(v) ? 0 : 2)}
           />
@@ -112,7 +114,7 @@ export function KnockoutMatchSummary({
             score.complete ? '合計' : '暫計',
             cumulative ? cumulative.a.total : score.hasScore ? score.a : null,
             cumulative ? cumulative.b.total : score.hasScore ? score.b : null,
-            { decimals: cumulative?.decimals },
+            { compact: true, decimals: totals ? 2 : undefined },
           )}
         </tfoot>
       </table>

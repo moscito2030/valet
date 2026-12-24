@@ -1853,15 +1853,6 @@ test('tied rank ranges use full standings despite search and plain ranks have no
   assert.doesNotMatch(render(''),/>04</);
 });
 
-function findAction(node: any, label: string): any {
-  if (!node || typeof node !== 'object') return undefined;
-  const text = (n: any): string => typeof n === 'string' ? n : Array.isArray(n) ? n.map(text).join('') : n?.props ? text(n.props.children) : '';
-  if (node.type === 'button' && text(node.props.children) === label) return node;
-  for (const child of [node.props?.children].flat(Infinity)) {
-    const found = findAction(child, label);
-    if (found) return found;
-  }
-}
 test('finish-review button submits a valid audited command without a score correction reason', async () => {
   const raw = fixture();
   for (const a of raw.assignments) for (const board of a.boards) {
@@ -1901,12 +1892,22 @@ test('finish-review button submits a valid audited command without a score corre
   assert.deepEqual(updated.event.results, raw.results);
   assert.equal(updated.event.audit.at(-1)?.reason, '完成覆核並結束賽段');
 });
-test('match action opens the home team and preserves the selected round', () => {
+test('league cards keep integer IMP and open the home team in the selected round', async () => {
   const raw = createEvent({name:'導覽測試',kind:'teams',date:'2026-10-20',venue:'',names:['甲','乙','丙','丁'],rounds:2,boardsPerRound:2});
   const event = audienceEvent(raw, project(raw));
   let person = '', selectedRound = 0, tab = '';
-  const view = RoundsView({event,round:2,setBoard:()=>{throw new Error('Must not open board view');},setPerson:(v)=>{person=String(v);},setPlayerRound:(v)=>{selectedRound=Number(v);},setRound:noop,setSelectedResult:noop,setTab:(v)=>{tab=String(v);}});
-  findAction(view, '本場成績 ').props.onClick();
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(RoundsView, {
+      event, round: 2, setRound: noop, setSelectedResult: noop,
+      setBoard: () => { throw new Error('Must not open board view'); },
+      setPerson: (v) => { person = String(v); },
+      setPlayerRound: (v) => { selectedRound = Number(v); },
+      setTab: (v) => { tab = String(v); },
+    }));
+    const card = document.querySelector('.match-card')!;
+    assert.deepEqual(Array.from(card.querySelectorAll('.match-team b'), b => b.textContent), ['0', '0']);
+    await act(async () => button('本場成績')!.click());
+  });
   assert.equal(person, event.projection.matches.find(m=>m.round===2)!.a);
   assert.equal(selectedRound,2);
   assert.equal(tab,'players');

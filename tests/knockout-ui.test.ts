@@ -155,6 +155,7 @@ test('midway public bracket and details include carryover and penalty before any
   const card = standings(e);
   assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已比對 4 / 8 副']);
   assert.deepEqual(texts(card, '.match-team b'), ['18.10', '35.85']);
+  assert.deepEqual(texts(card, '.match-team b .compact-imp-fraction'), ['10', '85']);
   assert.deepEqual(texts(card, '.match-team-link small'), [
     'T1 / 本節之前 6 IMP / 調整 +0.10 IMP',
     'T2 / 本節之前 30 IMP / 調整 -0.15 IMP',
@@ -177,6 +178,8 @@ test('midway public bracket and details include carryover and penalty before any
     '-0.15',
   ]);
   assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
+  assert.deepEqual(texts(detail, 'tfoot .compact-imp-fraction'), ['10', '85']);
+  assert.equal(detail.querySelector('tbody .compact-imp'), null);
   const team = dom(
     createElement(PlayersView, {
       ...props(e),
@@ -199,7 +202,8 @@ test('segment breaks, partial publication and a released final use one public sc
   for (const b of e.boards) b.publishedVp = b.number <= 8;
   const first = standings(e);
   assert.deepEqual(texts(first, '.match-meta'), ['冠軍賽 已收齊']);
-  assert.deepEqual(texts(first, '.match-team b'), ['6', '30']);
+  assert.deepEqual(texts(first, '.match-team b'), ['6.00', '30.00']);
+  assert.deepEqual(texts(first, '.match-team b .compact-imp-fraction'), ['00', '00']);
   assert.deepEqual(texts(first, '.match-team-link small'), ['T1', 'T2']);
   e.currentRound = 2;
   e.roundPhase = 'playing';
@@ -207,7 +211,7 @@ test('segment breaks, partial publication and a released final use one public sc
   e.boards[8].publishedVp = true;
   const partial = standings(e, 1); // A bookmarked first segment must not replace the live count.
   assert.deepEqual(texts(partial, '.match-meta'), ['冠軍賽 已比對 1 / 8 副']);
-  assert.deepEqual(texts(partial, '.match-team b'), ['6', '26']);
+  assert.deepEqual(texts(partial, '.match-team b'), ['6.00', '26.00']);
   assert.deepEqual(texts(partial, '.match-team-link small'), [
     'T1 / 本節之前 6 IMP',
     'T2 / 本節之前 20 IMP',
@@ -262,9 +266,16 @@ test('overtime carries prior IMP forward and only counts its own compared boards
   for (const board of e.boards) board.publishedVp = true;
   const tree = standings(e);
   assert.deepEqual(texts(tree, '.match-meta'), ['冠軍賽 已比對 1 / 2 副']);
-  assert.deepEqual(texts(tree, '.match-team b'), ['0', '12']);
+  assert.deepEqual(texts(tree, '.match-team b'), ['0.00', '12.00']);
   assert.deepEqual(texts(tree, 'small'), ['T1 / 本節之前 0 IMP', 'T2 / 本節之前 0 IMP']);
   assert.match(tree.querySelector('.match-bottom')!.textContent!, /加賽 1/);
+  const event = audienceEvent(e);
+  const totals = bracketTotals(event.knockout!.rounds[0].matches[0], event.projection, 2);
+  const detail = dom(createElement(KnockoutMatchSummary, { event, matchId, totals }));
+  assert.deepEqual(texts(detail, 'tbody td'), ['0', '0', '0', '12']);
+  assert.deepEqual(texts(detail, 'tfoot th'), ['暫計']);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['0.00', '12.00']);
+  assert.deepEqual(texts(detail, 'tfoot .compact-imp-fraction'), ['00', '00']);
 });
 
 test('only released forfeits and director decisions appear on the card', () => {
@@ -321,7 +332,7 @@ test('an A versus A− award keeps the published decision and both official marg
   assert.deepEqual(texts(standings(e), '.won .tree-name'), ['Team 1']);
   const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
   assert.match(detail.textContent!, /IMP 淨差/);
-  assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['0.00', '-3.00']);
 });
 
 test('open segment details keep carryover independent of score and winner publication', () =>
