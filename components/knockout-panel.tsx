@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { canonical } from '@/lib/canonical-json';
-import { tableIdentityKey } from '@/lib/scoring-context';
+import { scoringBoardKey, tableIdentityKey } from '@/lib/scoring-context';
 import { matchOf } from '@/lib/knockout-status';
 import { formatImp } from '@/lib/score-format';
 import { knockoutScore, sourceTeam } from '@/lib/knockout';
@@ -14,7 +14,7 @@ import {
   teamName,
   matchTeams,
 } from '@/lib/knockout-display';
-import type { AdminEvent } from './scoreboard-shared';
+import type { AdminSnapshot } from './admin/use-admin-resource';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
 import { MatchStatus } from './competition-widgets';
@@ -23,7 +23,7 @@ import { KnockoutSetup } from './admin/KnockoutSetup';
 import { KnockoutReplacement } from './admin/KnockoutReplacement';
 
 export type KnockoutProps = {
-  event: AdminEvent;
+  event: AdminSnapshot;
   busy: boolean;
   error?: string;
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
@@ -44,7 +44,7 @@ type Selection = { round: Round; match?: Match; action: Action };
 
 // Only replacement drafts can survive a new score snapshot. Recompute their
 // preview from the latest scores, but never retarget the pasted deals.
-function commandKey(event: AdminEvent, { round, match, action }: Selection) {
+function commandKey(event: AdminSnapshot, { round, match, action }: Selection) {
   if (action !== 'replace') return event.revision;
   const ko = event.knockout!;
   const targets = match ? [match] : round.matches;
@@ -56,7 +56,7 @@ function commandKey(event: AdminEvent, { round, match, action }: Selection) {
     event.id, event.status === 'finished', round.size, round.segments, overtime,
     targets.map(m => [m.id, m.dealSet, m.decision, sourceTeam(ko, m.a), sourceTeam(ko, m.b)]),
     event.assignments.filter(a => matches.has(matchOf(a))).map(a => tableIdentityKey(event, a)),
-    event.boards.filter(b => boards.has(b.number)).map(b => [b.number, b.displayNumber, b.deal]),
+    event.boards.filter(b => boards.has(b.number)).map(b => [b.number, scoringBoardKey(event, b)]),
   ]);
 }
 

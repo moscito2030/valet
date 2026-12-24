@@ -22,7 +22,7 @@ import { RoundsView } from '../components/scoreboard/RoundsView';
 import { PlayersView } from '../components/scoreboard/PlayersView';
 import { BoardsView } from '../components/scoreboard/BoardsView';
 import { AdminPanel } from '../components/admin-panel';
-import { exportResultsCsv } from '../lib/imports';
+import { exportPbn, exportResultsCsv } from '../lib/imports';
 import ClubPage from '../app/club/page';
 import { reviewPublicationRequestSchema, type BridgeEvent } from '../lib/model';
 
@@ -1091,6 +1091,47 @@ test('replacement draft follows the current draw through a score poll, then subm
     assert.equal(Object.keys(e.results).length, 1);
   });
 });
+
+for (const [scenario, changes, keep] of [
+  ['only the dealer changes', { dealer: 'W' }, false],
+  ['only the vulnerability changes', { vulnerability: 'NS' }, false],
+  ['the board is unchanged', {}, true],
+] as const) {
+  test(`replacement draft after PBN reimport when ${scenario}`, () =>
+    withRenderedView(async ({ render, button }) => {
+      const load = { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 50]) };
+      const initial = apply(fixture(2), load);
+      const writes: Record<string, unknown>[] = [];
+      const refresh = (e: BridgeEvent) => render(createElement(KnockoutPanel, {
+        event: { ...e, projection: project(e), canDirect: true },
+        busy: false,
+        save: async payload => { writes.push(payload); return true; },
+      }));
+      await refresh(initial);
+      await click('單場換牌');
+      const text = pbn([1, 51]);
+      await change('dialog textarea', text);
+      await change('dialog input[name=reason]', '需更換');
+      const submit = () => button('確認換牌並開放重打');
+      assert.equal(submit()?.disabled, false);
+
+      const board = { ...initial.boards[0], ...changes };
+      const updated = apply(initial, {
+        ...load, pbn: exportPbn({ boards: [board] }), confirmOverwrite: true, confirmNonstandard: true,
+      });
+      assert.ok(updated.revision > initial.revision);
+      assert.deepEqual(updated.boards[0], board);
+      await refresh(updated);
+      await act(async () => submit()?.click());
+      assert.equal(writes.length, keep ? 1 : 0);
+      if (keep) {
+        assert.deepEqual(writes[0].sets, [{ dealSetId: 'r1', pbn: text }]);
+        assert.equal(writes[0].reason, '需更換');
+      } else {
+        assert.ok(!document.querySelector('dialog'));
+      }
+    }));
+}
 
 test('whole-round replacement refreshes the affected count and cannot carry consent across a reload', async () => {
   let e = fixture(4, [[2], [1]]);
