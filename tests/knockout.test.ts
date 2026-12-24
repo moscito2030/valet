@@ -203,7 +203,7 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   assert.doesNotMatch(JSON.stringify(view), /"decision"|私人原因|"carryover"|r2m1-s1o/);
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
   assert.doesNotMatch(html, /勝方|未收齊|私人原因/);
-  assert.ok(html.indexOf('4 強賽') < html.indexOf('決賽'));
+  assert.ok(html.includes('四強') && html.indexOf('四強') < html.indexOf('決賽'));
   assert.doesNotMatch(exportKnockoutCsv(view), /私人原因|累積成績/);
   const release = (matchId: string, published = true) =>
     (e = apply(e, { action: 'knockout-release', matchId, published }));

@@ -1,7 +1,7 @@
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
-import { segments } from './knockout';
+import { knockoutSlots, matchTitle } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
@@ -59,8 +59,8 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const assignment = tableMode
     ? device ? device.assignment : deviceAssignment(event, pair, round)
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
-  const segment = event.knockout && assignment
-    ? segments(event.knockout).find(s => s.id === assignment.matchId) : undefined;
+  const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
+  const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const roles = assignment ? clubRoles(event, assignment) : null;
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
   const showGuide =
@@ -149,12 +149,15 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
     round,
-    ...(segment && { knockout: {
-      round: event.knockout!.rounds.findIndex(r => r.matches.includes(segment.match)) + 1,
-      matchId: segment.match.id,
-      segmentId: segment.id,
-      overtime: segment.overtime,
-    } }),
+    ...(slot && segment && {
+      segmentLabel: (segment.match.place === 3 ? matchTitle(segment.match) : slot.title) + ' · ' + slot.part,
+      knockout: {
+        round: event.knockout!.rounds.indexOf(slot.round) + 1,
+        matchId: segment.match.id,
+        segmentId: segment.id,
+        overtime: segment.overtime,
+      },
+    }),
     roundLabel: device?.roundLabel ?? roundLabel(event, round),
     phase: event.roundPhase,
     status: event.status,

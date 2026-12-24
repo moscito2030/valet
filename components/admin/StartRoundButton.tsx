@@ -5,6 +5,7 @@ import { Play } from 'lucide-react';
 import type { AdminEvent } from '../scoreboard-shared';
 import { BoardPublicationDialog } from './BoardPublicationDialog';
 import { readyBoardGroups } from '@/lib/board-publication-ready';
+import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 
 export function StartRoundButton({
@@ -22,7 +23,8 @@ export function StartRoundButton({
 }) {
   const [open, setOpen] = useState(false);
   const groups = readyBoardGroups(event);
-  const label = `開始第 ${roundLabel(event, round)} 圈`;
+  const slot = event.knockout ? knockoutSlots(event.knockout)[round - 1] : undefined;
+  const label = slot ? '開始' + slot.label : `開始第 ${roundLabel(event, round)} 圈`;
   async function start(publish: boolean) {
     const saved = await save({
       action: 'round-control',
@@ -46,14 +48,14 @@ export function StartRoundButton({
         {compact ? (
           <>
             <Play aria-hidden="true" />
-            <span>{round === 1 ? '開始' : '下一圈'}</span>
+            <span>{round === 1 ? '開始' : slot ? '下一節' : '下一圈'}</span>
           </>
         ) : (
           label
         )}
       </button>
       {open && (
-        <BoardPublicationDialog
+        <BoardPublicationDialog event={event}
           mode={event.kind === 'teams' ? 'next-team-round' : 'next-round'}
           groups={groups.map((group) => group.map((board) => board.number))}
           disabled={disabled}

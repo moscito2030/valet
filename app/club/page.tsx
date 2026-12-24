@@ -131,7 +131,7 @@ export default function ClubPage() {
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
-  const { entries, discarded, replays } = outbox.box;
+  const { entries, discarded, replays, replacedScores } = outbox.box;
   const pendingCount = entries.filter(e => e.state === 'pending').length;
   const [resending, setResending] = useState(false);
   const [refreshing, setRefreshing] = useState<number[]>([]);
@@ -185,7 +185,7 @@ export default function ClubPage() {
     if (corrected !== undefined && !view.locked && !view.finalized && view.status === 'live' &&
         (view.role === 'shared' || view.role === 'input')) {
       const row = view.boards.find(b => b.number === corrected);
-      if (row && (!row.result || (isPlayed(row.result) && !row.result.split))) {
+      if (row && !view.assignment?.lockedBoards?.includes(row.number) && (!row.result || (isPlayed(row.result) && !row.result.split))) {
         setEditor(current => current ?? openEditor(view, row));
       }
     }
@@ -296,6 +296,9 @@ export default function ClubPage() {
       setCorrectingAssignment(undefined);
       setError(null);
       setNotice(scoreSaved);
+    } else if (sameTable && data.knockout && (!row || data.assignment?.lockedBoards?.includes(form.board))) {
+      setEditor(null);
+      setNotice({ message: '牌組已更新，已關閉舊牌編輯。請核對替補牌後重新輸入。' });
     } else if (!sameTable || !row || locked || data.finalized || isCancelled(latest)) {
       setEditor(null);
       setNotice({ message: `第 ${editor.roundLabel} 圈已結算，這副未送出的成績已作廢` });
@@ -322,7 +325,7 @@ export default function ClubPage() {
   function edit(number: number, conflict?: OutboxEntry) {
     if (!data?.assignment || !editable || submitting.current || refreshBoards.includes(number)) return;
     const row = data.boards.find(b => b.number === number);
-    if (!row || (row.result && (!isPlayed(row.result) || row.result.split))) return;
+    if (!row || data.assignment.lockedBoards?.includes(number) || (row.result && (!isPlayed(row.result) || row.result.split))) return;
     const next = openEditor(data, row);
     if (conflict) {
       next.form = clubScoreForm(conflict.submission.result);
@@ -359,7 +362,9 @@ export default function ClubPage() {
     if (!data || submitting.current || (draft && refreshBoards.includes(draft.board))) return;
     if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
     const result = savable;
-    if (!confirm && !result) return;
+    if (!confirm && (!result || !board || data.assignment?.lockedBoards?.includes(result.board) ||
+      latestCard.current && (latestCard.current.assignment?.id !== result.assignmentId ||
+      !latestCard.current.assignment.boards.includes(result.board) || latestCard.current.assignment.lockedBoards?.includes(result.board)))) return;
     if (preview.current) {
       setDialogReviewVersion(null);
       setCorrectingAssignment(undefined);
@@ -528,7 +533,8 @@ export default function ClubPage() {
   }
   const active = !!data && data.status === 'live' && !locked && !retry && !data.finalized && data.phase !== 'break' && data.round > 0;
   const missing = data?.boards.filter(b => !b.result || entries.some(e => e.submission.result.board === b.number)).length ?? 0;
-  const canReview = !entries.length && !refreshBoards.length && !replayChanges.length;
+  const replaced = replacedScores?.filter(s => s.result.assignmentId === data?.assignment?.id && s.round === data.round) ?? [];
+  const canReview = !replaced.length && !entries.length && !refreshBoards.length && !replayChanges.length;
   const sharedReady = canReview && active && !!data?.assignment && data.role === 'shared' && missing === 0 && !draft;
   const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
   const reviewing = sharedReady && !correcting;
@@ -576,7 +582,7 @@ export default function ClubPage() {
   </p>;
   return <main className="club-page">
     <header className="club-page-heading">
-      <span className="eyebrow">{data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
+      <span className="eyebrow">{data?.mode === 'table' ? '桌次收分' : '俱樂部收分與移位卡'}</span>
       <h1>{data?.deviceLabel ?? (data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.pairName} /></a> : '裝置收分')}</h1>
       <div className="club-heading-meta">
       <p className="club-event-name">{data?.name}</p>
@@ -587,6 +593,27 @@ export default function ClubPage() {
       </nav>
       </div>
     </header>
+    {!!replaced.length && data?.assignment && (
+      <section className="alert club-substitution" role="alert">
+        <strong>已換牌 · 舊牌離線成績未補送</strong>
+        <ul>
+          {replaced.map((s) => (
+            <li key={s.result.board}>
+              {data.segmentLabel} · {s.displayNumber ? '牌號 ' + s.displayNumber : '原牌'} ·{' '}
+              {describeContract(s.result)}
+            </li>
+          ))}
+        </ul>
+        <p>請裁判核對舊紀錄，再輸入替補牌成績。</p>
+        <button
+          type="button"
+          className="button subtle"
+          onClick={() => outbox.dismissReplaced(data.assignment!.id)}
+        >
+          已核對，清除舊紀錄
+        </button>
+      </section>
+    )}
     {discarded.length > 0 && <div className="alert" role="status">
       <span>第 {discarded.join(', ')} 圈已結算、換圈或桌次安排已變更，待送成績未補送，請通知裁判核對。</span>
       <button type="button" className="button subtle" onClick={outbox.dismiss}>知道了</button>
@@ -641,7 +668,7 @@ export default function ClubPage() {
         </> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
       </section>}
       {data.guide && <section className="panel club-section" aria-label="下一圈 Guide card">
-        <span className="eyebrow">GUIDE CARD</span>
+        <span className="eyebrow">移位卡</span>
         {data.guide.kind === 'table' ? <>
           <h2>第 {data.guide.round} 圈 · 前往第 {data.guide.table} 桌</h2>
           <p><strong>你的方向：{data.guide.direction === 'NS' ? '南北 NS' : '東西 EW'}</strong></p>
@@ -655,26 +682,37 @@ export default function ClubPage() {
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
       <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
-        <h2>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</h2>
+        <h2>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.segmentLabel ?? (data.round ? `第 ${data.roundLabel} 圈` : '尚未開始')}</h2>
         {data.assignment ? <>
           <div className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
-                <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
+                <span className="club-seat-label">{side === 'ns' ? '南北' : '東西'}</span>
                 <strong><a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.names?.[side]} /></a></strong>
               </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}
           </div>
           {!tableRoundActive && entryHint}
+          {data.assignment.lockedBoards?.length ? (
+            <p className="club-locked-note">
+              已保留原成績，請重打牌號{' '}
+              {boardRange(
+                data.boards
+                  .filter((b) => !data.assignment!.lockedBoards!.includes(b.number))
+                  .map((b) => displayBoardNumber(b.number)),
+              )}
+            </p>
+          ) : null}
           <div className="club-board-list">{data.boards.map(b => {
             const entry = entries.find(e => e.submission.result.board === b.number);
             const pending = entry?.state === 'pending' ? entry.submission.result : null;
             const editing = draft?.board === b.number;
-            const disabled = !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
+            const protectedBoard = data.assignment?.lockedBoards?.includes(b.number);
+            const disabled = protectedBoard || !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
             return <div key={b.number} className="club-board-result">
               <strong>牌 {displayBoardNumber(b.number)}</strong>
-              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
+              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：南北 {describeContract(b.result.split.ns)} / 東西 {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
               {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
                 : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
               <HcpSummary hcp={(pending ?? b.result)?.hcp} />
@@ -688,23 +726,23 @@ export default function ClubPage() {
                 disabled={disabled || !!pending} title={editing ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined}
                 aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
                 onClick={() => editing ? setDraft(null) : edit(b.number)}>
-                {pending ? '更正' : editing ? '關閉' : b.result ? '更正' : '輸入'}
+                {protectedBoard ? '已鎖定' : pending ? '更正' : editing ? '關閉' : b.result ? '更正' : '輸入'}
               </button>}
             </div>;
           })}</div>
           {tableRoundActive && entryHint}
           <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
-        </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
+        </> : <p>{data.round ? data.mode === 'table' ? '本桌尚未排賽，換輪後自動載入。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
-      {draft && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+      {draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
         <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
+        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? '東西' : '南北'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">

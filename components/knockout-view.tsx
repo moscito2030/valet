@@ -1,64 +1,307 @@
 'use client';
+import { useRef, useState, type CSSProperties } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Download,
+  GitFork,
+  Medal,
+  Printer,
+  Trophy,
+} from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
 import { exportKnockoutCsv, knockoutPrintHtml } from '@/lib/knockout-report';
-import { sourceTeam, matchName } from '@/lib/knockout';
+import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
+import type { Match, Round } from '@/lib/knockout-schema';
+import {
+  matchProgress,
+  matchTitle,
+  placeLabel,
+  roundBoards,
+  roundTitle,
+  teamName,
+} from '@/lib/knockout-display';
+import { publicBracket } from '@/lib/read-models/public-bracket';
+import { Modal } from './event-dialogs';
+import { ScoreValue } from './score-value';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 
-export function KnockoutView({ event }: { event: PublicEvent }) {
-  const ko = event.knockout;
-  if (!ko) return null;
-  const name = (id?: string | null) =>
-    event.participants.find((p) => p.id === id)?.name ?? (id === null ? '輪空' : '待定');
+export function MatchStatus({ state }: { state: string }) {
   return (
-    <section className="panel">
-      <h2>淘汰賽對戰表</h2>
-      <div className="button-row">
+    <span className="match-status" data-state={state}>
+      {state}
+    </span>
+  );
+}
+
+export function EmptyCompetition({ title }: { title: string }) {
+  return (
+    <section className="panel competition-empty">
+      <GitFork size={30} aria-hidden />
+      <h3>{title}</h3>
+    </section>
+  );
+}
+
+function BracketCard({
+  event,
+  match,
+  seeds,
+  onSelect,
+  round,
+  extra,
+}: {
+  round: Round;
+  extra: number;
+  event: PublicEvent;
+  match: Match;
+  seeds: Map<string, number>;
+  onSelect: () => void;
+}) {
+  const { decision, carryover, adjustment } = match;
+  const { state, received, expected, complete } = matchProgress(event, match);
+  const score = knockoutScore(match, event.projection);
+  const bye = state === '輪空' || state === '免賽';
+  const numberOfSections = round.segments.length;
+  const title = match.place
+    ? matchTitle(match)
+    : roundTitle(round.size) + ' · ' + matchTitle(match);
+  const winner = decision?.winner;
+  const visible = score.hasScore && !bye;
+  return (
+    <article className="knockout-card" data-state={state} data-place={match.place}>
+      <header>
+        <strong>
+          {match.place === 1 ? (
+            <Trophy size={15} />
+          ) : match.place === 3 ? (
+            <Medal size={15} />
+          ) : null}
+          {title}
+        </strong>
+        <MatchStatus state={state} />
+      </header>
+      {[match.a, match.b].map((source, i) => {
+        const id = sourceTeam(event.knockout!, source);
+        const won = !!id && id === winner && !bye;
+        const name = teamName(event, id);
+        const imp = i === 0 ? score.a : score.b;
+        return (
+          <div key={i} className={'tree-team' + (won ? ' won' : '') + (!id ? ' awaiting' : '')}>
+            <span
+              className="tree-seed"
+              aria-label={id ? '第 ' + seeds.get(id) + ' 種子' : undefined}
+            >
+              {id ? seeds.get(id) : '–'}
+            </span>
+            <span className="tree-name" title={name}>
+              {name}
+            </span>
+            {won && (
+              <span className="winner-tick" aria-label={'勝方 ' + name}>
+                <Check size={14} strokeWidth={3} />
+              </span>
+            )}
+            <b>
+              <ScoreValue
+                value={visible ? imp : null}
+                decimals={Number.isInteger(imp) ? 0 : 2}
+                signed={imp > 0}
+              />
+            </b>
+          </div>
+        );
+      })}
+      {!bye && (
         <button
-          className="button subtle"
-          onClick={() => {
-            const url = URL.createObjectURL(
-              new Blob([exportKnockoutCsv(event)], { type: 'text/csv;charset=utf-8' }),
+          type="button"
+          className="tree-foot"
+          onClick={onSelect}
+          aria-label={title + '比數明細'}
+        >
+          <span>
+            {complete ? '已收齊' : expected ? `${received} / ${expected} 筆` : '待排桌'}
+            {numberOfSections > 1 && ` · ${numberOfSections} 節`}
+            {extra > 0 && ` · 加賽 ${extra}`}
+          </span>
+          {carryover && (
+            <span>
+              帶分 {carryover.a.toFixed(1)} / {carryover.b.toFixed(1)}
+            </span>
+          )}
+          {adjustment && (
+            <span>
+              調整 {adjustment.a} / {adjustment.b}
+            </span>
+          )}
+          <span className="tree-more">
+            {visible && !score.complete ? '暫計' : !visible && received > 0 ? '未公開' : ''} IMP{' '}
+            <ChevronRight size={14} />
+          </span>
+        </button>
+      )}
+    </article>
+  );
+}
+
+export function KnockoutView({
+  event: input,
+  director = false,
+}: {
+  event: PublicEvent;
+  director?: boolean;
+}) {
+  const [detail, setDetail] = useState('');
+  const viewport = useRef<HTMLDivElement>(null);
+  if (!input.knockout) return <EmptyCompetition title="待設定淘汰賽對戰表" />;
+  const ko = director ? input.knockout : publicBracket(input.knockout).knockout;
+  const event = { ...input, knockout: ko };
+  const all = matches(ko);
+  const selected = all.find((m) => m.id === detail);
+  const seeds = new Map<string, number>();
+  for (const match of ko.rounds[0].matches)
+    for (const s of [match.a, match.b]) if (s.kind === 'team') seeds.set(s.id, s.seed);
+  const podium = all.flatMap((m) => {
+    if (!m.place || !m.decision) return [];
+    return [m.decision.winner, m.decision.loser].flatMap((id, i) =>
+      id ? [{ id, place: m.place! + i }] : [],
+    );
+  });
+  const single = ko.rounds.length === 1;
+  return (
+    <section className="panel bracket-panel">
+      <div className="competition-heading">
+        <h3>淘汰賽對戰表</h3>
+        <div className="tree-actions">
+          <button
+            type="button"
+            className="button subtle"
+            aria-label="匯出淘汰賽成績 CSV"
+            onClick={() => {
+              const url = URL.createObjectURL(
+                new Blob([exportKnockoutCsv(event)], { type: 'text/csv;charset=utf-8' }),
+              );
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = event.id + '-knockout.csv';
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+          >
+            <Download size={15} />
+            CSV
+          </button>
+          <button
+            type="button"
+            className="button subtle"
+            aria-label="列印淘汰賽成績"
+            onClick={() => {
+              const page = window.open('', '_blank');
+              if (!page) return;
+              page.opener = null;
+              page.document.write(knockoutPrintHtml(event));
+              page.document.close();
+              page.focus();
+              page.print();
+            }}
+          >
+            <Printer size={15} />
+            列印
+          </button>
+        </div>
+      </div>
+      {!!podium.length && (
+        <ol className="tree-podium" aria-label={director ? '裁判名次' : '已公布名次'}>
+          {podium.map(({ id, place }) => (
+            <li key={place} data-rank={place}>
+              <span>
+                {place === 1 ? <Trophy size={18} /> : <Medal size={16} />}
+                {placeLabel(place)}
+              </span>
+              <strong>{teamName(event, id)}</strong>
+            </li>
+          ))}
+        </ol>
+      )}
+      {!single && (
+        <nav className="tree-jumps" aria-label="跳至淘汰輪">
+          {ko.rounds.map((r, i) => (
+            <button
+              key={r.size}
+              type="button"
+              onClick={() => {
+                const pane = viewport.current;
+                const column = pane?.querySelectorAll<HTMLElement>('.knockout-stage')[i];
+                if (pane && column) pane.scrollTo({ left: column.offsetLeft - 16 });
+              }}
+            >
+              {roundTitle(r.size)}
+              {i < ko.rounds.length - 1 && <ArrowRight size={13} />}
+            </button>
+          ))}
+        </nav>
+      )}
+      <div
+        className="bracket-scroll"
+        ref={viewport}
+        role="region"
+        aria-label="晉級路徑"
+        tabIndex={0}
+      >
+        <div
+          className={'knockout-grid' + (single ? ' single' : '')}
+          style={
+            {
+              '--columns': ko.rounds.length,
+              '--rows': ko.rounds[0].matches.length,
+            } as CSSProperties
+          }
+        >
+          {ko.rounds.map((r, i) => {
+            const card = (m: Match) => (
+              <BracketCard
+                event={event}
+                match={m}
+                seeds={seeds}
+                onSelect={() => setDetail(m.id)}
+                round={r}
+                extra={r.overtime.filter((o) => o.matchId === m.id).length}
+              />
             );
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${event.id}-knockout.csv`;
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          匯出淘汰賽成績 CSV
-        </button>
-        <button
-          className="button subtle"
-          onClick={() => {
-            const page = window.open('', '_blank');
-            if (!page) return;
-            page.opener = null;
-            page.document.write(knockoutPrintHtml(event));
-            page.document.close();
-            page.focus();
-            page.print();
-          }}
-        >
-          列印淘汰賽成績
-        </button>
+            const bronze = r.matches.find((m) => m.place === 3);
+            return (
+              <section
+                key={r.size}
+                className="knockout-stage"
+                style={{ '--span': 2 ** i } as CSSProperties}
+              >
+                <h4>
+                  <span>{roundTitle(r.size)}</span>
+                  <small>
+                    {r.segments.length > 1
+                      ? r.segments.join(' + ') + ' 牌'
+                      : roundBoards(r) + ' 牌'}
+                  </small>
+                </h4>
+                {r.matches
+                  .filter((m) => m.place !== 3)
+                  .map((m) => (
+                    <div key={m.id} className={'tree-node' + (bronze ? ' with-third' : '')}>
+                      {card(m)}
+                      {bronze && card(bronze)}
+                    </div>
+                  ))}
+              </section>
+            );
+          })}
+        </div>
       </div>
-      <div className="knockout-grid">
-        {ko.rounds.map((round, index) => (
-          <section key={index} className="knockout-stage">
-            <h3>第 {index + 1} 輪</h3>
-            {round.matches.map((m) => (
-              <article key={m.id} className="knockout-card">
-                <h4>{matchName(round, m)}</h4>
-                <p>
-                  {name(sourceTeam(ko, m.a))} / {name(sourceTeam(ko, m.b))}
-                </p>
-                <KnockoutMatchSummary event={event} matchId={m.id} />
-              </article>
-            ))}
-          </section>
-        ))}
-      </div>
+      {selected && (
+        <Modal title={matchTitle(selected) + ' · 比數明細'} onClose={() => setDetail('')}>
+          <KnockoutMatchSummary event={event} matchId={selected.id} />
+        </Modal>
+      )}
     </section>
   );
 }

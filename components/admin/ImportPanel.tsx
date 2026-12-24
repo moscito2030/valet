@@ -1,5 +1,6 @@
 import { ParticipantsSetup } from '../participants-setup';
 
+import { dealSetOptions, displayRange } from '@/lib/knockout-display';
 import { boardRange } from '@/lib/board-groups';
 import { importedNumbers } from '@/lib/pbn-import';
 import {
@@ -25,6 +26,8 @@ import { SwissPanel } from '../swiss-panel';
 import { DirectorDealSheetDownload } from './DirectorDealSheetDownload';
 
 type Props = {
+  target?: string;
+  setTarget?: (value: string) => void;
   busy: boolean;
   event: AdminEvent;
   importReason: string;
@@ -37,6 +40,7 @@ type Props = {
   text: string;
 };
 export function ImportPanel({
+  target = '', setTarget,
   busy,
   event,
   importReason,
@@ -49,9 +53,10 @@ export function ImportPanel({
   text,
 }: Props) {
   const [preview, setPreview] = useState('');
-  const [target,setTarget] = useState('');
-  const sets = Object.keys(event.knockout?.dealSets ?? {});
-  const dealSetId = sets.includes(target) ? target : sets[0];
+  const sets = event.knockout ? dealSetOptions(event.knockout) : [];
+  const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
+  const pbnOpen = !event.knockout || importType === 'pbn';
+  const [random, setRandom] = useState(false);
   const pbn = usePbnImport(event,dealSetId);
   const pendingFile = useRef<File | null>(null);
 
@@ -79,7 +84,7 @@ export function ImportPanel({
             .slice(0, 5)
             .map(
               (r) =>
-                `${r.assignmentId} · B${r.board} · ${r.status === 'cancelled' ? 'Cancelled（取消，不計分）' : `${displayContract(r)} ${r.declarer} ${resultText(r)}`}`,
+                `${r.assignmentId} · 牌號 ${event.boards.find(b => b.number === r.board)?.displayNumber ?? r.board} · ${r.status === 'cancelled' ? 'Cancelled（取消，不計分）' : `${displayContract(r)} ${r.declarer} ${resultText(r)}`}`,
             )
             .join('\n')}`,
         );
@@ -165,9 +170,9 @@ export function ImportPanel({
     </form>
   );
 
+  if (event.teamFormat === 'knockout' && !event.knockout) return event.canDirect ? <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} /> : null;
   return (
     <>
-      {event.teamFormat === 'knockout' && !event.knockout && <p>設定名單後，請至「淘汰賽」分頁設定對戰表。</p>}
       {event.canDirect && <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} />}
       {!event.knockout && event.teamFormat !== 'knockout' && (
         <SwissPanel
@@ -186,19 +191,50 @@ export function ImportPanel({
         />
       )}
       {event.teamFormat !== 'knockout' && boardNumberSettings}
-      {event.knockout && <label className="field">目標牌組
-        <select value={dealSetId} onChange={e => {setTarget(e.target.value);changeText('');}}>
-          {sets.map(id => <option key={id}>{id}</option>)}
-        </select>
-      </label>}
-      <RandomDealsPanel
-        key={`deals-${event.id}-${event.revision}-${dealSetId}`}
-        dealSetId={dealSetId}
-        event={event}
-        locked={dealSetId ? Object.values(event.results).some(r => event.knockout?.dealSets[dealSetId].includes(r.board)) : Object.keys(event.results).length > 0}
-        busy={busy}
-        save={save}
-      />
+      {pbnOpen && event.knockout && (
+        <label className="field">
+          目標牌組
+          <select
+            value={dealSetId}
+            onChange={(e) => {
+              setTarget?.(e.target.value);
+              changeText('');
+            }}
+          >
+            {sets.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label} · 牌號 {displayRange(event, s.boards)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {pbnOpen && event.knockout && (
+        <button
+          type="button"
+          className="button subtle"
+          aria-expanded={random}
+          onClick={() => setRandom(!random)}
+        >
+          {random ? '收合隨機發牌' : '隨機發牌'}
+        </button>
+      )}
+      {pbnOpen && (!event.knockout || random) && (
+        <RandomDealsPanel
+          key={`deals-${event.id}-${event.revision}-${dealSetId}`}
+          dealSetId={dealSetId}
+          event={event}
+          locked={
+            dealSetId
+              ? Object.values(event.results).some((r) =>
+                  event.knockout?.dealSets[dealSetId].includes(r.board),
+                )
+              : Object.keys(event.results).length > 0
+          }
+          busy={busy}
+          save={save}
+        />
+      )}
       <section className="import-export-section">
         <h4>匯入資料</h4>
         <label className="field">
@@ -223,7 +259,7 @@ export function ImportPanel({
             {dealSetId ? 'Board 請填所選牌組的顯示牌號。' : '可逐圈或整場匯入，Board 請填流水牌號。'}
             {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
             <br />
-            <strong>已匯入 {boardRange(importedNumbers(event.boards)) || '無'}</strong>
+            <strong>已匯入 {(dealSetId && event.knockout ? displayRange(event, importedNumbers(event.boards).filter(n => event.knockout!.dealSets[dealSetId].includes(n))) : boardRange(importedNumbers(event.boards))) || '無'}</strong>
           </p>
         )}
         <label className="field">
@@ -322,7 +358,7 @@ export function ImportPanel({
         {preview && <pre className="import-preview">{preview}</pre>}
         {importType !== 'pbn' && <p className="footnote">
           {importType === 'results'
-            ? '可下載成績 CSV 修改後匯入；保留 assignmentId 與 board。status 可填 played 或 cancelled；取消牌不計分，合約欄可全部留空。匯入 played 會恢復該筆取消成績，請先核對預覽。調整分請至裁判更正成績操作。'
+            ? event.knockout ? '沿用匯出檔的 assignmentId 與 board 內部編號。可只匯入缺漏桌次，全桌收齊後自動結算。' : '可下載成績 CSV 修改後匯入；保留 assignmentId 與 board。status 可填 played 或 cancelled；取消牌不計分，合約欄可全部留空。匯入 played 會恢復該筆取消成績，請先核對預覽。調整分請至裁判更正成績操作。'
             : importType === 'rosters'
               ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
               : importType === 'lineups'
@@ -387,10 +423,14 @@ export function ImportPanel({
           </button>
           <button
             className="button subtle"
-            onClick={() => download(`${event.id}.pbn`, exportPbn(event as BridgeEvent))}
+            onClick={() => {
+              const selected = event.knockout && pbnOpen && dealSetId ? event.knockout.dealSets[dealSetId] : undefined;
+              const boards = selected ? selected.map(id => event.boards.find(b => b.number === id)!) : event.boards;
+              download(event.id + (selected ? '-' + dealSetId : '') + '.pbn', exportPbn({ boards: boards as BridgeEvent['boards'] }));
+            }}
           >
             <ArrowDownToLine size={16} />
-            牌型 PBN
+            {event.knockout && pbnOpen ? '所選牌組 PBN' : '牌型 PBN'}
           </button>
           <DirectorDealSheetDownload key={event.id} event={event} />
           <button

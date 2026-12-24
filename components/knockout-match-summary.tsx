@@ -1,60 +1,72 @@
-import { resultKey, type PublicEvent } from '@/lib/model';
-import { knockoutScore, matches } from '@/lib/knockout';
-import { knockoutAssignments, matchOf } from '@/lib/knockout-status';
+import type { PublicEvent } from '@/lib/model';
+import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
+import { matchOf } from '@/lib/knockout-status';
 import { knockoutDecisionLabel } from '@/lib/knockout-report';
+import { teamName, matchProgress, knockoutSlots } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 
 export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
   const ko = event.knockout;
   const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
-  if (!match) return null;
+  if (!ko || !match) return null;
+  const { decision, carryover, adjustment } = match;
+  const slots = knockoutSlots(ko).flatMap((slot) =>
+    slot.items
+      .filter((s) => s.match === match)
+      .map((s) => ({
+        label: slot.part,
+        score: event.projection.matches.find((x) => x.id === s.id),
+      })),
+  );
   const score = knockoutScore(match, event.projection);
-  const { decision, carryover, adjustment, place } = match;
-  const name = (id: string) => event.participants.find((p) => p.id === id)?.name;
-  const tables = knockoutAssignments(event, match.id);
-  const received =
-    tables.length > 0 &&
-    tables.every(
-      (a) =>
-        event.enteredBoards?.[a.id] === a.boards.length ||
-        a.boards.every((n) => event.results[resultKey(a.id, n)]),
-    );
+  const { state } = matchProgress(event, match);
+  const name = (id: string | null | undefined) => teamName(event, id);
+  const row = (label: string, a: number | null, b: number | null) => (
+    <tr key={label}>
+      <th scope="row">{label}</th>
+      {[a, b].map((v, i) => (
+        <td key={i}>
+          <ScoreValue value={v} decimals={label === '帶分' ? 1 : Number.isInteger(v) ? 0 : 2} />
+        </td>
+      ))}
+    </tr>
+  );
   return (
     <div className="knockout-match-summary">
-      <strong>累積 IMP 淨差</strong>
-      {score.hasScore && (
-        <p>
-          <ScoreValue value={score.a} unit="IMP" /> / <ScoreValue value={score.b} unit="IMP" />
-        </p>
-      )}
-      {carryover && (
-        <p>
-          帶分 {carryover.a} / {carryover.b}
-        </p>
-      )}
-      {adjustment && (
-        <p>
-          調整 {adjustment.a} / {adjustment.b}
-        </p>
-      )}
-      {decision ? (
-        <>
-          <p>{knockoutDecisionLabel(decision.method)}</p>
-          {decision.winner && (
-            <strong>
-              勝方 {name(decision.winner)}
-              {place && ` · 第 ${place} 名`}
-            </strong>
+      <table>
+        <thead>
+          <tr>
+            <th>IMP 淨差</th>
+            <th>{name(sourceTeam(ko, match.a))}</th>
+            <th>{name(sourceTeam(ko, match.b))}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {slots.map(({ label, score }) =>
+            row(
+              label,
+              score?.completed ? score.marginA : null,
+              score?.completed ? score.marginB : null,
+            ),
           )}
-          {decision.loser && place && (
-            <p>
-              {name(decision.loser)} · 第 {place + 1} 名
-            </p>
+          {carryover && row('帶分', carryover.a, carryover.b)}
+          {adjustment && row('調整', adjustment.a, adjustment.b)}
+        </tbody>
+        <tfoot>
+          {row(
+            score.complete ? '合計' : '暫計',
+            score.hasScore ? score.a : null,
+            score.hasScore ? score.b : null,
           )}
-        </>
-      ) : (
-        <p>{received ? '已收齊' : tables.length ? '收分中' : '待晉級'}</p>
-      )}
+        </tfoot>
+      </table>
+      <p>
+        {decision?.winner
+          ? '勝方 ' +
+            name(decision.winner) +
+            (decision.method !== 'score' ? ' · ' + knockoutDecisionLabel(decision.method) : '')
+          : state}
+      </p>
     </div>
   );
 }

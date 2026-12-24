@@ -1,0 +1,145 @@
+import { segments, sourceTeam } from './knockout';
+import type { Bracket, Match, Round } from './knockout-schema';
+import { matchOf } from './knockout-status';
+import { resultKey, type Assignment, type PublicEvent } from './model';
+import { boardRange } from './board-groups';
+
+const titles: Record<number, string> = {
+  2: '決賽',
+  4: '四強',
+  8: '八強',
+  16: '十六強',
+  32: '三十二強',
+};
+export const roundTitle = (size: number) => titles[size] ?? size + ' 強';
+export const matchTitle = (m: Match) =>
+  m.place === 1 ? '決賽' : m.place === 3 ? '季軍賽' : `第 ${m.table} 場`;
+export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
+export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
+export const teamName = (e: Pick<PublicEvent, 'participants'>, id?: string | null) =>
+  e.participants.find((p) => p.id === id)?.name ?? (id === null ? '輪空' : '待晉級');
+export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m: Match) {
+  return [teamName(e, sourceTeam(ko, m.a)), teamName(e, sourceTeam(ko, m.b))].join(' / ');
+}
+
+// Follow the schedule, including extra sessions inserted before another round.
+export function knockoutSlots(ko: Bracket) {
+  const plan = segments(ko);
+  const slots = new Map<number, typeof plan>();
+  for (const s of plan) {
+    if (!slots.has(s.slot)) slots.set(s.slot, []);
+    slots.get(s.slot)!.push(s);
+  }
+  // Regular segments advance for the whole round. Extra segments count per match.
+  const counts = new Map<Round | Match, number>();
+  return [...slots].map(([slot, items]) => {
+    const s = items[0];
+    const round = ko.rounds.find((r) => r.matches.includes(s.match))!;
+    const title = roundTitle(round.size);
+    const owner = s.overtime ? s.match : round;
+    const order = (counts.get(owner) ?? 0) + 1;
+    counts.set(owner, order);
+    const part = s.overtime ? `加賽 ${order}` : `第 ${order} 節`;
+    const label = s.overtime
+      ? [title, s.match.place === 1 ? '' : matchTitle(s.match), part].filter(Boolean).join(' · ')
+      : round.segments.length === 1
+        ? title
+        : title + ' · ' + part;
+    return { slot, round, title, items, part, label, overtime: s.overtime };
+  });
+}
+
+export function dealSetOptions(ko: Bracket) {
+  return ko.rounds.flatMap((round) => {
+    const options = new Map<string, string>();
+    for (const match of round.matches) {
+      if (!match.dealSet) continue;
+      const shared = round.matches.filter((m) => m.dealSet === match.dealSet).length > 1;
+      const title = roundTitle(round.size);
+      options.set(
+        match.dealSet,
+        shared ? title + ' · 共用' : match.place === 1 ? title : title + ' · ' + matchTitle(match),
+      );
+    }
+    for (const ot of round.overtime) {
+      const m = round.matches.find((m) => m.id === ot.matchId)!;
+      const nth = round.overtime.filter((t) => t.matchId === m.id).indexOf(ot) + 1;
+      options.set(
+        ot.dealSet,
+        [roundTitle(round.size), m.place === 1 ? '' : matchTitle(m), '加賽 ' + nth]
+          .filter(Boolean)
+          .join(' · '),
+      );
+    }
+    return [...options].map(([id, label]) => ({ id, label, boards: ko.dealSets[id] }));
+  });
+}
+
+export function displayRange(event: Pick<PublicEvent, 'boards'>, ids: number[]) {
+  const numbers = new Map(event.boards.map((b) => [b.number, b.displayNumber ?? b.number]));
+  return boardRange(ids.map((n) => numbers.get(n) ?? n));
+}
+
+export function tableProgress(
+  event: Pick<PublicEvent, 'results' | 'enteredBoards'>,
+  tables: Pick<Assignment, 'id' | 'boards'>[],
+  exempt?: ReadonlySet<string>,
+) {
+  // A receipt counts even while its contract and score are private.
+  let expected = 0,
+    received = 0;
+  for (const t of tables) {
+    const count =
+      event.enteredBoards?.[t.id] ??
+      t.boards.filter((b) => event.results[resultKey(t.id, b)]).length;
+    received += count;
+    expected += exempt?.has(t.id) ? count : t.boards.length;
+  }
+  return { expected, received, complete: expected > 0 && received === expected };
+}
+
+export function matchProgress(
+  event: Pick<
+    PublicEvent,
+    'assignments' | 'results' | 'enteredBoards' | 'currentRound' | 'roundPhase' | 'status'
+  >,
+  m: Match,
+) {
+  const rows = event.assignments.filter((a) => matchOf(a) === m.id);
+  const p = tableProgress(event, rows);
+  const live = event.roundPhase === 'playing' && rows.some((a) => a.round === event.currentRound);
+  const state =
+    m.decision?.method === 'bye'
+      ? '輪空'
+      : m.decision?.method === 'walkover'
+        ? '免賽'
+        : m.decision
+          ? '已定案'
+          : !rows.length
+            ? '待晉級'
+            : p.complete || event.status !== 'live'
+              ? '待公布'
+              : live || p.received > 0
+                ? '進行中'
+                : '未開賽';
+  return { ...p, state };
+}
+export function knockoutBoardGroups(ko: Bracket) {
+  return knockoutSlots(ko).flatMap(({ slot, items, label }) => {
+    // A one-match substitution forks the set, but unaffected boards still have
+    // multiple owners. The traveller and publication controls list each ID once.
+    const owners = new Map<number, Match | null>();
+    for (const item of items) {
+      for (const id of item.boards) owners.set(id, owners.has(id) ? null : item.match);
+    }
+    const multiple = new Set(items.map((s) => s.match.dealSet)).size > 1;
+    const groups: { round: number; label: string; boards: number[] }[] = [];
+    for (const [id, owner] of owners) {
+      const title = multiple ? label + ' · ' + (owner ? matchTitle(owner) : '共用') : label;
+      const last = groups.at(-1);
+      if (last?.label === title) last.boards.push(id);
+      else groups.push({ round: slot, label: title, boards: [id] });
+    }
+    return groups;
+  });
+}

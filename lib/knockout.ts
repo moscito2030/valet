@@ -42,6 +42,13 @@ export function allocateSet(event: BridgeEvent, id: string, segments: number[], 
   return boards;
 }
 
+export function seedOrder(count: number) {
+  let order = [1, 2];
+  while (order.length < count)
+    order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);
+  return order;
+}
+
 // Matching feeds are generated, never accepted as a client-supplied graph.
 export function configureBracket(
   event: BridgeEvent,
@@ -69,9 +76,7 @@ export function configureBracket(
     Object.values(event.penalties ?? {}).some(Boolean)
   )
     throw new DomainError('請使用尚未編排且沒有牌局、成績或判罰的淘汰賽賽段');
-  let order = [1, 2];
-  while (order.length < seeds.length)
-    order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);
+  const order = seedOrder(seeds.length);
   let sources: Source[] = order.map((seed) =>
     seeds[seed - 1] ? { kind: 'team', seed, id: seeds[seed - 1] } : { kind: 'bye' },
   );

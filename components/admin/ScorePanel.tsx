@@ -16,6 +16,8 @@ import { clubAssignmentFinalized } from '@/lib/club-confirmation';
 import { dealHcp } from '@/lib/recorded-hcp';
 import { participantNumber } from '@/lib/participant-number';
 import { contractScore } from '@/lib/scoring';
+import { knockoutSlots } from '@/lib/knockout-display';
+import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import { Check } from 'lucide-react';
 import { DeclarerWarning, HcpFields } from '../hcp-fields';
@@ -78,6 +80,7 @@ export function ScorePanel({
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
   // Auxiliary editors initialize from this result, independent of other tables' writes.
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   const editorKey = canonical([correctionVersion, assignment, board, existing]);
   const otherRoom = event.kind === 'teams' && selected && event.assignments.find(a =>
     a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
@@ -130,7 +133,7 @@ export function ScorePanel({
                 .sort((a, b) => a - b)
                 .map((r) => (
                   <option value={r} key={r}>
-                    {roundLabel(event, r)}
+                    {slots[r - 1]?.label ?? roundLabel(event, r)}
                   </option>
                 ))}
             </select>
@@ -172,7 +175,7 @@ export function ScorePanel({
             return (
               <div className="seating-participant" key={side}>
                 <div className="seating-name" title={id ? name(id) : ''}>
-                  <b>{side}</b>
+                  <b>{side === 'NS' ? '南北' : '東西'}</b>
                   <span>{id ? name(id) : '—'}</span>
                 </div>
                 <small title={summary}>{summary}</small>
@@ -229,7 +232,7 @@ export function ScorePanel({
             牌號
             <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
               {selected?.boards.map((b) => (
-                <option key={b}>{b}</option>
+                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
               ))}
             </select>
           </label>
@@ -331,7 +334,7 @@ export function ScorePanel({
               className="button danger"
               disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
-                if (!window.confirm('清除此桌第 ' + board + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
+                if (!window.confirm('清除此桌第 ' + displayedBoardNumber(board, event) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
                 void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
               }}
             >清除此副成績，回到未收分</button>

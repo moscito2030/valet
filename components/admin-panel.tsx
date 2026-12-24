@@ -86,6 +86,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [section, setSection] = useState('publish');
+  const [tool, setTool] = useState<'import' | 'publication' | null>(null);
+  const [target, setTarget] = useState('');
   const [assignment, setAssignment] = useState(''),
     [board, setBoard] = useState(1),
     [round, setRound] = useState(1);
@@ -107,6 +109,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       .then((e) => {
         if (!alive) return;
         setReady(true);
+        if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
         if (e.assignments.length) {
           setRound(e.assignments[0].round);
           setAssignment(e.assignments[0].id);
@@ -152,14 +155,14 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
         noteRevision(next.revision);
-        if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
+        if (next.stageRevision === stageRevision && (section === 'club' || section === 'knockout' || correctionId)) {
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
         // While waiting for a full snapshot, follow even a return to the
         // original local tag (A → B → A). A delayed B must not unlock writes.
         setRequired(current => {
           if (current && current.revision >= next.revision) return current;
-          if (next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
+          if (section !== 'knockout' && next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
           return { stageRevision: next.stageRevision, revision: next.revision };
         });
         seenRevision = next.revision;
@@ -314,6 +317,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   if (!event) return <section className="panel empty">{error || '載入賽事資料中…'}</section>;
   // Retain pasted text, never consent to replace data. A conflict invalidates
   // the preview and destructive confirmations even if reloading fails.
+  const consoleOpen = section === 'knockout' && event.canDirect;
+  const clubOpen = section === 'club' || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
@@ -324,9 +329,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         {[
           ['publish', '比賽資訊'],
           ...(event.canDirect
-            ? [
+            ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
                 ['import', '賽程與牌局管理'],
-                ...(event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : []),
                 ['club', '圈次與裝置收分'],
               ]
             : []),
@@ -366,8 +370,49 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             </button>
           </div>
         )}
-        {section !== 'club' && stageRefresh}
-        {section === 'club' && event.canDirect && (
+        {!clubOpen && stageRefresh}
+        {consoleOpen && event.knockout && (
+          <div className="ko-tools">
+            {(
+              [
+                ['pbn', '備牌與 PBN'],
+                ['results', '成績 CSV'],
+                ['rosters', '賽員名單'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="button subtle"
+                aria-pressed={tool === 'import' && importType === key}
+                onClick={() => {
+                  if (importType !== key) {
+                    setText('');
+                    setImportType(key);
+                    setImportReason('');
+                  }
+                  setTool(tool === 'import' && importType === key ? null : 'import');
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="button subtle"
+              aria-pressed={tool === 'publication'}
+              onClick={() => setTool(tool === 'publication' ? null : 'publication')}
+            >
+              牌局公開
+            </button>
+            {tool && (
+              <button type="button" className="button subtle" onClick={() => setTool(null)}>
+                收合
+              </button>
+            )}
+          </div>
+        )}
+        {clubOpen && event.canDirect && (
           <>
             <ClubAdmin
               event={event}
@@ -391,7 +436,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             />
           </>
         )}
-        {!event.rounds && (
+        {!event.rounds && event.teamFormat !== 'knockout' && (
           <p className="footnote">
             待設定賽程：請至「賽程與牌局管理」選擇賽程編排，設定圈數與每圈牌數後再開始收分。
           </p>
@@ -421,9 +466,11 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             setRound={setRound}
           />
         )}
-        {section === 'import' && event.canDirect && (
+        {(section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
           <ImportPanel
-            key={formKey}
+            key={formKey + '-' + importType}
+            target={target}
+            setTarget={setTarget}
             busy={disabled}
             event={event}
             importReason={importReason}
@@ -436,7 +483,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             text={text}
           />
         )}
-        {(section === 'publish' || (section === 'import' && event.canDirect)) && (
+        {(section === 'publish' || (consoleOpen && tool === 'publication') || (section === 'import' && event.canDirect)) && (
           <PublicationPanel
             key={`${section}:${formKey}`}
             section={section === 'publish' ? 'information' : 'boards'}
@@ -445,7 +492,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             save={save}
           />
         )}
-        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={{ ...event, audit: [] }} busy={disabled} save={save} />}
+        {consoleOpen && <KnockoutPanel key={formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
         {section === 'penalty' && <PenaltyPanel key={formKey} busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>

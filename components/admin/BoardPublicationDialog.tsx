@@ -1,16 +1,19 @@
 'use client';
 
+import { knockoutBoardGroups, displayRange } from '@/lib/knockout-display';
+import type { AdminEvent } from '../scoreboard-shared';
 import { boardRange } from '@/lib/board-groups';
 import { Modal } from '../event-dialogs';
 
 export function BoardPublicationDialog({
-  groups,
+  event, groups,
   disabled,
   mode,
   onPublish,
   onSkip,
   onClose,
 }: {
+  event?: AdminEvent | null;
   groups: number[][];
   disabled: boolean;
   mode: 'next-round' | 'next-team-round' | 'enter-review' | 'review';
@@ -18,6 +21,7 @@ export function BoardPublicationDialog({
   onSkip: () => void;
   onClose: () => void;
 }) {
+  const schedule = event?.knockout ? knockoutBoardGroups(event.knockout) : [];
   const nextRound = mode === 'next-round' || mode === 'next-team-round';
   return (
     <Modal
@@ -27,15 +31,15 @@ export function BoardPublicationDialog({
       {nextRound && <p>以下牌群的預定對局已全部完成，是否同時公開？</p>}
       <ul className="club-force-list">
         {groups.map((group) => (
-          <li key={group[0]}>牌 {boardRange(group)}</li>
+          <li key={group[0]}>{event?.knockout ? (schedule.find(s => s.boards.includes(group[0]))?.label ?? '') + ' · 牌號 ' + displayRange(event, group) : '牌 ' + boardRange(group)}</li>
         ))}
       </ul>
       <p className="footnote">
         {mode === 'next-team-round'
-          ? '這次只公開牌型。合約與 VP 仍依各自的公開設定顯示。'
+          ? event?.knockout ? '這次只公開牌型，合約、IMP 與勝方各自公布。' : '這次只公開牌型。合約與 VP 仍依各自的公開設定顯示。'
           : nextRound
             ? '公開後可查看手牌、各桌成績，並計入排名。暫不公開則這些牌的成績先不發布。'
-            : '公開後可查看各桌成績與已匯入的牌型，並計入排名。'}
+            : event?.knockout ? '公開合約、IMP 與已匯入的牌型。勝方須另外公布。' : '公開後可查看各桌成績與已匯入的牌型，並計入排名。'}
         已下載的牌型無法收回。
       </p>
       <div className="button-row round-workflow-actions">

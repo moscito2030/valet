@@ -7,6 +7,8 @@ import { awardRangeDescription } from '@/lib/awards';
 import { AppVersion } from './app-version';
 
 import { dateRangeLabel } from '@/lib/date-range';
+import { knockoutExemptAssignments } from '@/lib/knockout-status';
+import { knockoutSlots, roundTitle, tableProgress } from '@/lib/knockout-display';
 import { dashboardResultCounts } from '@/lib/result-status';
 import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
 import { scoreboardRound } from '@/lib/scoreboard-round';
@@ -32,6 +34,7 @@ import { Breadcrumbs } from './breadcrumbs';
 import { Modal } from './event-dialogs';
 import { ManualLink } from './manual-link';
 import { api, EventSummary, methodNames, Tab } from './scoreboard-shared';
+import { EmptyCompetition } from './knockout-view';
 import { Stat } from './scoreboard-widgets';
 import { PlayersView } from './scoreboard/PlayersView';
 import { RoundsView } from './scoreboard/RoundsView';
@@ -110,13 +113,6 @@ export default function Scoreboard() {
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
   const [adminOpened, setAdminOpened] = useState(false);
-  const { privateDeal, setPrivateDeal, previewing, previewDeal } = usePrivatePreview(
-    id,
-    board,
-    director,
-    tab,
-    setError,
-  );
   const [refreshCooldown, setRefreshCooldown] = useState(false);
   const manualRefreshUntil = useRef(0);
   useEffect(() => {
@@ -140,6 +136,17 @@ export default function Scoreboard() {
     [loggingIn, setLoggingIn] = useState(false);
   const { event, resetEvent, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
+  const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
+  const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
+  const selectedBoard = event?.boards.find(b => b.number === board) ??
+    (event?.knockout ? event.boards.find(b => b.number === firstScheduledBoard) : event?.boards[0]);
+  const { privateDeal, setPrivateDeal, previewing, previewDeal } = usePrivatePreview(
+    id,
+    selectedBoard?.number ?? board,
+    director,
+    tab,
+    setError,
+  );
   const firstLoad = useRef(true);
   const requestedResults = useRef<URLSearchParams | null>(null);
   const listRequest = useRef(0);
@@ -296,14 +303,19 @@ export default function Scoreboard() {
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
-  const { validResults, cancelledResults, expectedResults } = dashboardResultCounts(event ?? { assignments: [], results: {} });
+  const slot = event?.knockout ? knockoutSlots(event.knockout).find(s => s.slot === progressRound) : undefined;
+  const counts = dashboardResultCounts(event ?? { assignments: [], results: {} });
+  const receipts = event?.knockout
+    ? tableProgress(event, event.assignments, knockoutExemptAssignments(event))
+    : null;
+  const expectedResults = receipts?.expected ?? counts.expectedResults;
+  const validResults = receipts?.received ?? counts.validResults;
   const roundOnBreak =
     event?.roundPhase === 'break' ||
     (!event?.clubEnabled &&
       !!currentProgress?.expected &&
       currentProgress.received === currentProgress.expected);
   const currentTiming = event?.roundTimes?.[progressRound];
-  const selectedBoard = event?.boards.find((b) => b.number === board) ?? event?.boards[0];
   const pairMethod = event?.pairMethod ?? 'mp';
   const navItems: [Tab, string, typeof Trophy][] = [
     ['standings', '總排名', Trophy],
@@ -511,14 +523,14 @@ export default function Scoreboard() {
                         (competitionComplete
                           ? ` · ${event.status === 'finished' ? '賽段已結束' : '成績覆核中'}`
                           : progressRound
-                            ? ` · 第 ${roundLabel(event, progressRound)} / ${roundLabel(event, event.rounds)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
+                            ? slot ? ' · ' + slot.label : ` · 第 ${roundLabel(event, progressRound)} / ${roundLabel(event, event.rounds)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
                             : event.rounds
                               ? ' · 尚未開始'
                               : ' · 待設定賽程')}
                     </span>
                     <ChevronDown size={15} className={dashboardCollapsed ? 'collapsed' : ''} />
                   </button>
-                  <div id="event-dashboard" className="stats-grid" hidden={dashboardCollapsed}>
+                  <div id="event-dashboard" className={event.kind === 'teams' ? 'stats-grid team-dashboard' : 'stats-grid'} hidden={dashboardCollapsed}>
                     <Stat
                       label={event.kind === 'teams' ? '參賽隊伍' : '參賽搭檔'}
                       value={event.participants.length}
@@ -528,9 +540,9 @@ export default function Scoreboard() {
                       onClick={(e) => positionDetail(e.currentTarget)}
                     />
                     <Stat
-                      label="目前圈數"
-                      value={roundLabel(event, progressRound)}
-                      suffix={` / ${roundLabel(event, event.rounds)} 圈`}
+                      label={event.knockout ? '目前輪次' : '目前圈數'}
+                      value={slot?.title ?? (event.knockout ? '—' : roundLabel(event, progressRound))}
+                      suffix={event.knockout ? (slot ? ' · ' + slot.part : '') : ` / ${roundLabel(event, event.rounds)} 圈`}
                       detail={
                         competitionComplete
                           ? (event.status === 'finished' ? '賽段已結束' : '成績覆核中')
@@ -545,16 +557,16 @@ export default function Scoreboard() {
                       onClick={(e) => positionDetail(e.currentTarget)}
                     />
                     <Stat
-                      label="比賽牌數"
-                      value={event.boards.length}
+                      label={slot ? '本節牌數' : '比賽牌數'}
+                      value={slot?.items[0].boards.length ?? event.boards.length}
                       suffix="副"
                       icon={<Spade />}
                       popoverTarget="movement-information"
                       onClick={(e) => positionDetail(e.currentTarget)}
-                      detail={`每圈 ${event.boardsPerRound} 牌`}
+                      detail={event.knockout ? undefined : `每圈 ${event.boardsPerRound} 牌`}
                     />
                     <Stat
-                      label={competitionComplete ? '有效成績 / 全部應打牌數' : '本圈已收成績'}
+                      label={competitionComplete ? event.knockout ? '已收 / 應收' : '有效成績 / 全部應打牌數' : event.knockout ? '本節已收成績' : '本圈已收成績'}
                       value={competitionComplete ? validResults : (currentProgress?.received ?? 0)}
                       suffix={` / ${competitionComplete ? expectedResults : (currentProgress?.expected ?? 0)} 筆`}
                       progress={
@@ -583,8 +595,7 @@ export default function Scoreboard() {
                       {event.movementDescription || '尚未提供詳細說明'}
                     </div>
                     <div>
-                      {event.rounds} 圈，每圈 {event.boardsPerRound} 牌；共 {event.boards.length}{' '}
-                      副牌。
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r.size)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌，共 ${event.boards.length} 副牌。`}
                     </div>
                     <div>實際對戰、牌組與輪空請見「圈次與對戰」。</div>
                   </div>
@@ -601,12 +612,12 @@ export default function Scoreboard() {
                         : competitionComplete
                           ? '成績覆核中'
                           : progressRound
-                            ? `第 ${roundLabel(event, progressRound)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
+                            ? slot?.label ?? `第 ${roundLabel(event, progressRound)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
                             : '比賽尚未開始'}
                     </strong>
                     {event.status === 'finished' ? (
                       <>
-                        <div>已完成 {roundLabel(event, event.rounds)} 圈 · 共 {event.boards.length} 副牌</div>
+                        <div>已完成 {event.knockout ? event.knockout.rounds.length + ' 輪' : roundLabel(event, event.rounds) + ' 圈'} · 共 {event.boards.length} 副牌</div>
                         <div className="muted">成績已定案，不再接受更正。</div>
                       </>
                     ) : (
@@ -637,7 +648,7 @@ export default function Scoreboard() {
                         <strong>全賽事收分統計</strong>
                         <div>全部應打牌數：{expectedResults} 筆</div>
                         <div>有效成績：{validResults} 筆</div>
-                        <div>已取消：{cancelledResults} 筆（已計入有效成績）</div>
+                        {!event.knockout && <div>已取消：{counts.cancelledResults} 筆（已計入有效成績）</div>}
                       </>
                     ) : !currentProgress?.round ? (
                       '尚未指定目前圈數'
@@ -717,10 +728,16 @@ export default function Scoreboard() {
                       setTab={setTab}
                     />
                   )}
+                  {tab === 'boards' && !selectedBoard && <EmptyCompetition title="牌局尚未編排" />}
+                  {tab === 'players' && !event.participants.length && (
+                    <EmptyCompetition
+                      title={event.kind === 'teams' ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'}
+                    />
+                  )}
                   {tab === 'boards' && selectedBoard && (
                     <BoardsView
                       awayPerspective={awayPerspective}
-                      board={board}
+                      board={selectedBoard.number}
                       director={director}
                       event={event}
                       previewDeal={previewDeal}
@@ -739,7 +756,7 @@ export default function Scoreboard() {
                       travellerSide={travellerSide}
                     />
                   )}
-                  {tab === 'players' && (
+                  {tab === 'players' && event.participants.length > 0 && (
                     <PlayersView
                       showContractButler={showContractButler}
                       setShowContractButler={setShowContractButler}

@@ -19,6 +19,7 @@ export type IndexEvent = Pick<
   | 'status'
   | 'demo'
   | 'rounds'
+  | 'currentRound'
   | 'parentEventId'
   | 'stageName'
   | 'stageOrder'
@@ -55,6 +56,7 @@ export function eventIndex(stored: { event: BridgeEvent; projection: EventIndex[
       status: e.status,
       demo: e.demo,
       rounds: e.rounds,
+      currentRound: e.currentRound,
       parentEventId: e.parentEventId,
       stageName: e.stageName,
       stageOrder: e.stageOrder,

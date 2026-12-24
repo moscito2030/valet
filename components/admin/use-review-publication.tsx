@@ -66,7 +66,7 @@ export function useReviewPublication(event: AdminEvent | null, blocked = false) 
   return {
     request,
     dialog: pending && pending.revision === revision && (
-      <BoardPublicationDialog
+      <BoardPublicationDialog event={event}
         mode="enter-review"
         groups={pending.groups}
         disabled={false}
@@ -114,7 +114,7 @@ export function useReviewPublicationDialog(
       setOpenKey(confirmation);
     } : undefined,
     dialog: key && openKey === confirmation && (
-      <BoardPublicationDialog
+      <BoardPublicationDialog event={event}
         mode="review"
         groups={groups}
         disabled={busy}

@@ -60,13 +60,12 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
     venue: '',
   });
   await openAdmin(page, id);
-  await page.getByRole('button', { name: '賽程與牌局管理', exact: true }).click();
   await page.getByLabel('隊伍名稱', { exact: false }).fill('Alpha\nBeta');
   await page.getByRole('button', { name: '儲存參賽名單', exact: true }).click();
   await expect.poll(async () => (await get(page.request, id)).participants.length).toBe(2);
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
-  await page.getByLabel('第 1 輪副數').fill('2');
-  await page.getByRole('button', { name: '依名單種子序建立對戰表' }).click();
+  await page.getByLabel('決賽副數或分節').fill('2');
+  await page.getByRole('button', { name: '建立 1 輪對戰表' }).click();
   await expect.poll(async () => (await get(page.request, id)).assignments.length).toBe(2);
   let event = await get(page.request, id);
   const passRows = event.assignments.flatMap((a) =>
@@ -83,7 +82,8 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   );
   await mutate(page.request, id, { action: 'results', results: passRows });
   await openKo(page, id);
-  await page.getByRole('button', { name: '追加加賽' }).click();
+  await page.getByRole('button', { name: '加賽', exact: true }).click();
+  await page.getByRole('button', { name: '確認加賽' }).click();
   await expect
     .poll(async () => (await get(page.request, id)).knockout?.rounds[0].overtime.length)
     .toBe(1);
@@ -114,7 +114,7 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
     reason: '遲到扣二十 IMP',
   });
   await openKo(page, id);
-  await page.getByRole('button', { name: '確認勝負', exact: true }).click();
+  await page.getByRole('button', { name: '確認勝方 · Beta', exact: true }).click();
   await page.getByRole('button', { name: '暫不公開', exact: true }).click();
   await expect
     .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.winner)
@@ -124,7 +124,7 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   await mutate(page.request, id, { action: 'knockout-release', matchId: 'r1m1', published: true });
   await page.reload();
   await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
-  await expect(page.locator('.knockout-grid')).toContainText('勝方 Beta');
+  await expect(page.locator('.knockout-grid .won .tree-name')).toHaveText('Beta');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
   const popupPromise = page.waitForEvent('popup');
   await page.getByRole('button', { name: '列印淘汰賽成績' }).click();
@@ -158,7 +158,9 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   ).toBeTruthy();
   await page.getByLabel('選擇成績圈次').selectOption(String(extra.round));
   await page.locator('.match-context-trigger').click();
-  await expect(page.locator('#player-preround-summary')).toContainText('調整 -20 / 0');
+  await expect(
+    page.locator('#player-preround-summary tr').filter({ hasText: '調整' }).locator('td'),
+  ).toHaveText(['-20', '0']);
   await page.screenshot({ path: info.outputPath('pure-imp-player.png'), fullPage: true });
   expect(errors).toEqual([]);
 });

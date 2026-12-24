@@ -56,7 +56,7 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
       continue;
     }
     if (scored.has(n)) {
-      locked.push(n);
+      locked.push(board.number);
       continue;
     }
     (existing.has(n) ? replaced : added).push(n);

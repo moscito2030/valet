@@ -21,6 +21,7 @@ const entrySchema = z.object({
   submission: submissionSchema,
   createdAt: z.number().int().nonnegative(),
   roundLabel,
+  displayNumber: z.number().int().positive().optional(),
   table: publicId,
   room: z.enum(['pairs', 'open', 'closed']),
   ns: publicId,
@@ -47,6 +48,7 @@ const outboxSchema = z.object({
   // score for local director review, outside both automatic replay paths.
   replacedScores: z.array(z.object({
     createdAt: entrySchema.shape.createdAt, round: submissionSchema.shape.round, result: resultSchema,
+    displayNumber: entrySchema.shape.displayNumber,
   })).optional(),
   replays: z.array(replaySchema).default([]),
 });
@@ -109,12 +111,13 @@ export function sameSeats(a: Assignment, b: Pick<Assignment, 'table' | 'room' | 
 export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSubmission, base: Result | null, now = Date.now()) {
   const a = view.assignment;
   if (!a || a.id !== submission.result.assignmentId || view.round !== submission.round ||
-      !a.boards.includes(submission.result.board) || (base && a.lockedBoards?.includes(submission.result.board))) return box;
+      !a.boards.includes(submission.result.board) || a.lockedBoards?.includes(submission.result.board)) return box;
   const old = box.entries.find(e => e.submission.result.board === submission.result.board);
   if (box.replays.some(r => r.board === submission.result.board && r.expected)) return box;
   if (old?.state === 'pending' || box.entries.some(e => e.submission.requestId === submission.requestId)) return box;
   const entry: OutboxEntry = {
     submission, createdAt: now, state: 'pending', roundLabel: view.roundLabel,
+    displayNumber: view.boards.find(b => b.number === submission.result.board)?.displayNumber,
     table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
     // Saving an unchanged result must not count as delivery on the next poll.
     unchangedNsScore: base && sameScore(base, submission.result) ? base.nsScore : undefined,
@@ -149,10 +152,10 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
     const row = view.boards.find(b => b.number === result.board);
     if (round !== view.round || !a || a.id !== result.assignmentId || !sameSeats(a, entry) ||
         !row || !a.boards.includes(result.board)) {
-      if (view.knockout && round === view.round && a?.id === result.assignmentId &&
-          sameSeats(a, entry) && !a.boards.includes(result.board) && now - entry.createdAt <= maxAge)
-        replacedScores.push({ createdAt: entry.createdAt, round, result });
-      discarded.add(entry.roundLabel);
+      const substituted = view.knockout && round === view.round && a?.id === result.assignmentId &&
+          sameSeats(a, entry) && !a.boards.includes(result.board) && now - entry.createdAt <= maxAge;
+      if (substituted) replacedScores.push({ createdAt: entry.createdAt, round, result, ...(entry.displayNumber && { displayNumber: entry.displayNumber }) });
+      if (!substituted || !entry.displayNumber) discarded.add(entry.roundLabel);
       continue;
     }
     const expired = now - entry.createdAt > maxAge;
@@ -172,7 +175,7 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
     // A pause can end without settlement. Keep the queue, but never send a
     // result for a locked table, a protected board, or the wrong input side.
     const blocked = view.locked || view.accepted || (view.role !== 'input' && view.role !== 'shared') ||
-      (latest && (a.lockedBoards?.includes(result.board) || !isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
+      a.lockedBoards?.includes(result.board) || (latest && (!isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
     entries.push(blocked && entry.state === 'pending' ? { ...entry, state: 'conflict' } : entry);
   }
   const replays: ClubOutbox['replays'] = [];

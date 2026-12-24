@@ -27,7 +27,16 @@ export function usePbnImport(event: Settings,dealSetId?:string) {
   function validate(pbn: string) {
     reset();
     try {
-      setResult({ ...planPbnImport(pbn, event, dealSetId), pbn, scope, confirmNonstandard: false, confirmOverwrite: false });
+      const plan = planPbnImport(pbn, event, dealSetId);
+      const display = (ids: number[]) => ids.map(n => event.boards.find(b => b.number === n)?.displayNumber ?? n);
+      setResult({
+        ...plan, pbn, scope,
+        added: display(plan.added),
+        replaced: display(plan.replaced),
+        unchanged: display(plan.unchanged),
+        confirmNonstandard: false,
+        confirmOverwrite: false,
+      });
     } catch (error) {
       setError((error as Error).message);
     }

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { act, createElement, StrictMode, type ReactElement } from 'react';
 import { JSDOM } from 'jsdom';
+import { withRenderedView } from './helpers/render-view';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { AdminPanel } from '../components/admin-panel';
@@ -34,37 +35,6 @@ import { interleavedAssignments } from '../lib/team-movement';
 const noop = () => {};
 
 // Hooks must execute inside React; restore globals so other tests stay isolated.
-async function withRenderedView(run: (view: {
-  render: (element: ReactElement) => Promise<void>;
-  button: (label: string) => HTMLButtonElement | undefined;
-}) => Promise<void>) {
-  const dom = new JSDOM('<!doctype html><div id="test-root"></div>', { url: 'http://localhost' });
-  Object.defineProperty(dom.window.HTMLDialogElement.prototype, 'showModal', {
-    value(this: HTMLDialogElement) { this.open = true; },
-  });
-  const globals = { window: dom.window, document: dom.window.document, location: dom.window.location,
-    history: dom.window.history, localStorage: dom.window.localStorage, FormData: dom.window.FormData,
-    IS_REACT_ACT_ENVIRONMENT: true };
-  const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  const container = dom.window.document.getElementById('test-root')!;
-  const { createRoot } = await import('react-dom/client');
-  const root = createRoot(container);
-  try {
-    await run({
-      render: async element => { await act(async () => { root.render(element); }); },
-      button: label => Array.from(container.querySelectorAll('button')).find(button => button.textContent?.includes(label)),
-    });
-  } finally {
-    await act(async () => { root.unmount(); });
-    dom.window.close();
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
-}
-
 function fixture() {
   const event = createEvent({
     name: '介面回歸測試',
@@ -1847,7 +1817,9 @@ test('publication panel keeps director-only identity and archive controls out of
 test('tied rank ranges use full standings despite search and plain ranks have no leading zero', () => {
   const raw=fixture();
   const event=audienceEvent(raw,project(raw));
-  event.projection.standings.forEach((s,i) => {s.rank=i === 0 ? 1 : i === 3 ? 4 : 2;});
+  // The ranking table suppresses ranks before a score is published.
+  event.projection.matches.forEach(m => { m.vpA = 10; m.vpB = 10; });
+  event.projection.standings.forEach((s, i) => { s.score = [15, 10, 10, 5][i]; s.rank = i === 0 ? 1 : i === 3 ? 4 : 2; });
   const render=(query:string) => renderToStaticMarkup(createElement(StandingsView,{event,query,id:event.id,follow:'',setPerson:noop,setQuery:noop,setTab:noop,toggleFollow:noop}));
   assert.equal((render('').match(/2-3/g) ?? []).length,2);
   assert.match(render(event.projection.standings[1].name),/2-3/);

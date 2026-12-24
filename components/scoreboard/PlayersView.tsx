@@ -2,6 +2,7 @@ import { isPlayed } from '@/lib/result-status';
 import { useState } from 'react';
 import { PairScoreValue } from '../score-value';
 import { TeamImpColumns } from '../team-imp-columns';
+import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { directionalDatum } from '@/lib/datum';
 import type { Assignment, PublicEvent } from '@/lib/model';
@@ -82,6 +83,9 @@ export function PlayersView({
   const playerMatch = event?.assignments.find(
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
   );
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+  const playerSlot = slots[playerRound - 1];
+  const knockoutBye = playerSlot && !playerSlot.overtime && playerSlot.round.matches.some(m => m.decision?.method === 'bye' && m.decision.winner === playerId);
   const previousStandings =
     event?.kind === 'teams' && playerRound > 1
       ? teamStandingsThroughRound(event, playerRound - 1)
@@ -92,6 +96,7 @@ export function PlayersView({
     .filter((a) => event?.kind !== 'teams' || a.round === playerRound)
     .flatMap((a) => a.boards.map((b) => ({ a, b })))
     .sort((left, right) => {
+      if (event.knockout) return left.a.boards.indexOf(left.b) - right.a.boards.indexOf(right.b);
       if (playerSort === 'board') return left.b - right.b || left.a.round - right.a.round;
       if (playerSort === 'opponent') {
         const opponent = (a: typeof left.a) => (a.ns === playerId ? a.ew : a.ns);
@@ -307,7 +312,7 @@ export function PlayersView({
               >
                 {Array.from({ length: event.rounds }, (_, i) => (
                   <option key={i + 1} value={i + 1}>
-                    第 {roundLabel(event, i + 1)} 圈
+                    {slots[i]?.label ?? `第 ${roundLabel(event, i + 1)} 圈`}
                   </option>
                 ))}
               </select>
@@ -362,7 +367,7 @@ export function PlayersView({
               <div>
                 {playerBye
                   ? `本圈輪空：${number(playerBye.awarded ? playerBye.vp : null)} VP（${playerBye.awarded ? '已計入排名' : '待本圈收分完成'}），不計 IMP 或實打牌數。`
-                  : '本圈無對戰安排'}
+                  : knockoutBye ? '本輪輪空' : event.knockout ? '本節尚無對戰' : '本圈無對戰安排'}
               </div>
             )}
           </div>
@@ -388,8 +393,8 @@ export function PlayersView({
             <thead>
               <tr>
                 <th>牌號</th>
-                <th>公開</th>
-                <th>關閉</th>
+                <th>開室合約</th>
+                <th>閉室合約</th>
                 <th>{event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
               </tr>
             </thead>
@@ -424,10 +429,10 @@ export function PlayersView({
                         <td key={index}>
                           <button
                             className="contract-link"
-                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '公開' : '關閉'}室成績`}
+                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '開' : '閉'}室成績`}
                             title="查看牌局" onClick={() => openBoard(assignment)}
                           >
-                            <Contract result={result} />
+                            {!result && assignment && event.enteredBoards?.[assignment.id] === assignment.boards.length ? <span className="muted">未公開</span> : <Contract result={result} />}
 
                             <small className="block mono team-raw-score">
                               {result?.status === 'average'
@@ -518,7 +523,7 @@ export function PlayersView({
                     popover="auto"
                     className="player-detail-popover"
                   >
-                    <strong>第 {roundLabel(event, playerRound)} 圈 · Butler IMP 合計</strong>
+                    <strong>{slots[playerRound - 1]?.label ?? `第 ${roundLabel(event, playerRound)} 圈`} · Butler IMP 合計</strong>
                     <div>
                       我方 · {name(playerId!)}：
                       <span className="butler-total">
@@ -670,8 +675,8 @@ export function PlayersView({
                     <td>
                       {event.kind === 'teams'
                         ? a.room === 'open'
-                          ? '公開'
-                          : '關閉'
+                          ? '開室'
+                          : '閉室'
                         : ns
                           ? 'NS'
                           : 'EW'}
