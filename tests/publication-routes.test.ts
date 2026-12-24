@@ -292,10 +292,14 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
         assert.ok(view.projection.standings.every((s) => s.rank === 0));
         assert.deepEqual(view.results, {});
         assert.doesNotMatch(JSON.stringify(view), /未公開裁判註記|nsScore|手牌|"deal":/);
-        assert.equal(
-          view.knockout!.rounds[0].matches[0].decision?.winner,
-          released ? 't1' : undefined,
+        const semifinal = view.knockout!.rounds[0].matches[0];
+        assert.deepEqual(semifinal.carryover, { a: 0.1, b: 0 });
+        assert.deepEqual(semifinal.adjustment, { a: 0, b: -0.15 });
+        assert.deepEqual(
+          view.knockout!.rounds[1].matches[0].carryover,
+          released ? { a: 1, b: 0 } : undefined,
         );
+        assert.equal(semifinal.decision?.winner, released ? 't1' : undefined);
         if (!released) assert.doesNotMatch(JSON.stringify(view), /"decision":|r2m1-s1[oc]/);
       }
     }
@@ -351,6 +355,8 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
     sets: [{ dealSetId: 'r1', pbn: exportPbn({ boards: [makeBoard(1)] }) }],
   };
   await patch(swap, 403);
+  await patch({ action: 'knockout-carryover', matchId, a: 0.1, b: 0 });
+  await patch({ action: 'knockout-adjust', matchId, a: 0, b: -0.15 });
   await patch({ action: 'knockout-decide', matchId, winner: 't1' });
   const advanced: PublicEvent = await patch({
     action: 'knockout-decide',
@@ -360,6 +366,7 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
   const finals = advanced.assignments.filter((a) => a.round === 2);
   assert.equal(finals[0].ns, 't1');
   assert.equal(finals[0].ew, 't2');
+  await patch({ action: 'knockout-carryover', matchId: 'r2m1', a: 1, b: 0 });
   await patch({ action: 'results', results: finals.map((a) => pass(a.id, a.boards[0])) });
   await patch({ action: 'knockout-reopen', matchId }, 409);
   await check(false);
@@ -375,13 +382,13 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
     await patch({ action: 'knockout-release', matchId, published: false });
   await check(false);
   // A stale projection can contain director-only information. Never return or persist it on read.
-  await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...admin, publicVersion: 'v3' })}::jsonb
+  await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...admin, publicVersion: 'v8' })}::jsonb
     WHERE event_id = ${id} AND audience = 'public'`;
   await check(false);
   const [cached] =
     await db.sql`SELECT projection->>'publicVersion' AS version FROM bridge_projection_cache
     WHERE event_id = ${id} AND audience = 'public'`;
-  assert.equal(cached.version, 'v3');
+  assert.equal(cached.version, 'v8');
   // The rehearsal's "skip publishing" choice is part of the decision request.
   await patch({
     action: 'results',

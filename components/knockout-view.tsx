@@ -37,7 +37,7 @@ type CardProps = {
   onSelect: () => void;
 };
 
-export function BracketCard({
+function BracketCard({
   event,
   match,
   round,

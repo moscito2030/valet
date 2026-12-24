@@ -185,12 +185,36 @@ test('a withdrawal skips only the bronze feed, a forfeit preserves eligibility, 
   assert.equal(project(e).expected, 6);
 });
 
+test('live public matches expose only numeric adjustments, without notes or unreleased decisions', () => {
+  const matchId = 'r1m1';
+  let e = apply(fixture(4), { action: 'round-control', round: 1, phase: 'playing' });
+  e = apply(e, { action: 'knockout-carryover', matchId, a: 0.1, b: 0 });
+  e = apply(e, { action: 'knockout-adjust', matchId, a: 0, b: -0.15, reason: '私人判罰理由' });
+  e = decide(play(e, matchId), matchId);
+  const match = e.knockout!.rounds[0].matches[0];
+  assert.ok(match.decision?.winner);
+  // Extra fields on a stored amount must never reach the audience.
+  Object.assign(match.carryover!, { note: '私人帶分備註' });
+  Object.assign(match.adjustment!, { reason: '私人調整原因' });
+  const view = audienceEvent(e);
+  const visible = view.knockout!.rounds[0].matches[0];
+  assert.deepEqual(visible.carryover, { a: 0.1, b: 0 });
+  assert.deepEqual(visible.adjustment, { a: 0, b: -0.15 });
+  assert.doesNotMatch(JSON.stringify(view), /私人|"audit"|"decision"|"winner":|"loser":/);
+  assert.ok(view.boards.every((b) => !('deal' in b)));
+  assert.deepEqual(view.results, {});
+  assert.ok(view.projection.matches.every((s) => !s.completed));
+  Object.assign(match.adjustment!, { b: '私人註記' });
+  assert.equal(publicSnapshot(e).knockout!.rounds[0].matches[0].adjustment, undefined);
+});
+
 test('an unreleased decision is absent from standings, downstream assignments, progress, awards and HTML', () => {
   let e = fixture(4, [[1], [1]], true);
   e.participants[0].name = '<b>Alpha</b>';
   for (const matchId of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
     e = play(e, matchId);
     e = apply(e, { action: 'knockout-carryover', matchId, a: 0.5, b: 0 });
+    e = apply(e, { action: 'knockout-adjust', matchId, a: 0, b: -0.15 });
     e = decide(e, matchId);
   }
   const view = audienceEvent(e);
@@ -199,7 +223,8 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   assert.ok(view.projection.standings.every((s) => !s.rank && s.total === 1));
   assert.deepEqual(Object.values(view.receivedByParticipant!), [1, 1, 1, 1]);
   assert.ok(winAwardStats(view).every((row) => row.win === 0 && row.loss === 0));
-  assert.doesNotMatch(JSON.stringify(view), /"decision"|私人原因|"carryover"|r2m1-s1o/);
+  assert.doesNotMatch(JSON.stringify(view), /"decision"|私人原因|r2m1-s1o/);
+  assert.doesNotMatch(JSON.stringify(view.knockout!.rounds[1]), /"carryover"|"adjustment"/);
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
   assert.doesNotMatch(html, /勝方|未收齊|私人原因/);
   assert.ok(html.includes('四強') && html.indexOf('四強') < html.indexOf('決賽'));
@@ -208,15 +233,18 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   release('r2m1');
   release('r1m1');
   assert.equal(publicSnapshot(e).assignments.length, 4);
+  assert.doesNotMatch(JSON.stringify(publicSnapshot(e).knockout!.rounds[1]), /"carryover"|"adjustment"/);
   release('r1m2');
   const visible = audienceEvent(e);
   assert.equal(visible.assignments.length, 8);
+  assert.ok(visible.knockout!.rounds[1].matches.every((m) => m.carryover && m.adjustment));
   assert.equal(visible.projection.standings[0].rank, 1);
   const visibleHtml = renderToStaticMarkup(createElement(KnockoutView, { event: visible }));
   assert.match(visibleHtml, /勝方/);
   assert.doesNotMatch(visibleHtml, /<b>Alpha|私人原因/);
   release('r1m1', false);
   assert.ok(publicSnapshot(e).projection.standings.every((s) => !s.rank));
+  assert.doesNotMatch(JSON.stringify(publicSnapshot(e).knockout!.rounds[1]), /"carryover"|"adjustment"/);
 });
 
 test('strict director-only actions never enter the agent allowlist', () => {

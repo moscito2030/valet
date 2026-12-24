@@ -14,9 +14,9 @@ import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
 import { knockoutScore } from '../lib/knockout';
-import { BracketCard, KnockoutView } from '../components/knockout-view';
+import { KnockoutView } from '../components/knockout-view';
 import { KnockoutMatchSummary } from '../components/knockout-match-summary';
-import { bracketTotals, knockoutSlots, knockoutBoardGroups } from '../lib/knockout-display';
+import { bracketTotals, knockoutBoardGroups } from '../lib/knockout-display';
 import { KnockoutPanel } from '../components/knockout-panel';
 import { StandingsView } from '../components/scoreboard/StandingsView';
 import { RoundsView } from '../components/scoreboard/RoundsView';
@@ -61,7 +61,14 @@ for (const n of [4, 6, 8, 12, 32]) {
     const tree = standings(e);
     assert.equal(tree.querySelectorAll('.knockout-stage').length, depth);
     assert.equal(tree.querySelectorAll('.knockout-card').length, 2 ** depth - 1 + Number(n === 8));
-    assert.equal(tree.querySelectorAll('.knockout-card[data-state="輪空"]').length, 2 ** depth - n);
+    const byes = tree.querySelectorAll('.knockout-card[data-state="輪空"]');
+    assert.equal(byes.length, 2 ** depth - n);
+    for (const bye of byes) {
+      const name = bye.querySelector('.tree-name')!;
+      const team = e.participants.find((p) => p.name === name.textContent)!;
+      assert.equal(bye.querySelector('.tree-name + small')?.textContent, team.id.toUpperCase());
+      assert.equal(bye.querySelector('.score-value, .match-results-link'), null);
+    }
     assert.equal(tree.querySelectorAll('[data-place="3"]').length, Number(n === 8));
     assert.equal(tree.querySelector('.tree-name')!.textContent, longName);
     assert.equal(tree.querySelector('.match-team-link small')!.textContent, 'T1');
@@ -132,28 +139,20 @@ function midway() {
   return e;
 }
 
-test('midway final shows each side’s IMP, with carryover and penalty only when supplied', () => {
+test('midway public bracket and details include carryover and penalty before any decision', () => {
   const matchId = 'r1m1';
   let e = apply(midway(), { action: 'knockout-carryover', matchId, a: 0.1, b: 0 });
   e = apply(e, { action: 'knockout-adjust', matchId, a: 0, b: -0.15 });
-  const view = audienceEvent(e);
+  const event = audienceEvent(e);
   assert.deepEqual(
-    view.projection.matches.map((s) => [s.impsA, s.impsB]),
+    event.projection.matches.map((s) => [s.impsA, s.impsB]),
     [
       [6, 30],
       [12, 6],
     ],
   );
-  // Live public snapshots still withhold adjustments until the winner is released.
-  assert.deepEqual(texts(standings(e), '.match-team b'), ['18', '36']);
-  assert.doesNotMatch(standings(e).textContent!, /調整|帶分|罰分/);
-
-  // Exercise the card and its detail with the example's adjustments supplied.
-  const event = { ...view, knockout: e.knockout! };
-  const round = event.knockout.rounds[0];
-  const match = round.matches[0];
-  const slot = knockoutSlots(event.knockout)[1];
-  const card = dom(createElement(BracketCard, { event, match, round, slot, onSelect: noop }));
+  const match = event.knockout!.rounds[0].matches[0];
+  const card = standings(e);
   assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已比對 4 / 8 副']);
   assert.deepEqual(texts(card, '.match-team b'), ['18.10', '35.85']);
   assert.deepEqual(texts(card, '.match-team-link small'), [
@@ -161,7 +160,7 @@ test('midway final shows each side’s IMP, with carryover and penalty only when
     'T2 / 本節之前 30 IMP / 調整 -0.15 IMP',
   ]);
   assert.equal(card.querySelector('.match-bottom')?.textContent?.trim(), '分節明細');
-  const totals = bracketTotals(match, event.projection, slot.slot);
+  const totals = bracketTotals(match, event.projection, e.currentRound!);
   const score = knockoutScore(match, event.projection);
   assert.equal(Number((totals.a.total! - totals.b.total!).toFixed(2)), score.a);
   assert.equal(score.a, -score.b);
@@ -178,6 +177,19 @@ test('midway final shows each side’s IMP, with carryover and penalty only when
     '-0.15',
   ]);
   assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
+  const team = dom(
+    createElement(PlayersView, {
+      ...props(e),
+      person: 't1',
+      playerRound: 2,
+      playerSort: 'board',
+      setPlayerSort: noop,
+      setTravellerSide: noop,
+    }),
+  );
+  const popup = team.querySelector('#player-preround-summary')!;
+  assert.deepEqual(texts(popup, 'tbody th'), ['第 1 節', '第 2 節']);
+  assert.deepEqual(texts(popup, 'tfoot td'), ['-18', '+18']);
 });
 
 test('segment breaks, partial publication and a released final use one public score window', () => {
@@ -217,7 +229,7 @@ test('segment breaks, partial publication and a released final use one public sc
   assert.match(director.textContent!, /牌號/);
 });
 
-test('a finished stage does not reveal the withheld winner, carryover or previous segment', () => {
+test('a finished stage retains carryover but hides the withheld winner and previous segment', () => {
   const matchId = 'r1m1';
   const e = apply(play(midway(), matchId, true), {
     action: 'knockout-carryover',
@@ -228,8 +240,8 @@ test('a finished stage does not reveal the withheld winner, carryover or previou
   const finished = apply(decide(e, matchId), { action: 'settings', status: 'finished' });
   const card = standings(finished);
   assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已結束']);
-  assert.deepEqual(texts(card, '.match-team b'), ['18', '36']);
-  assert.deepEqual(texts(card, '.match-team-link small'), ['T1', 'T2']);
+  assert.deepEqual(texts(card, '.match-team b'), ['19.00', '36.00']);
+  assert.deepEqual(texts(card, '.match-team-link small'), ['T1 / 調整 +1.00 IMP', 'T2']);
   assert.equal(card.querySelector('.winner-tick,.tree-podium'), null);
 });
 
@@ -312,7 +324,7 @@ test('an A versus A− award keeps the published decision and both official marg
   assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
 });
 
-test('open segment details follow publication of scores, carryover and the final decision', () =>
+test('open segment details keep carryover independent of score and winner publication', () =>
   withRenderedView(async ({ render }) => {
     const matchId = 'r1m1';
     let e = apply(play(fixture(2, [[1, 1]]), matchId), {
@@ -323,12 +335,14 @@ test('open segment details follow publication of scores, carryover and the final
     const detail = () => document.querySelector('.knockout-match-summary')!;
     await refresh();
     await click('分節明細');
-    assert.doesNotMatch(detail().textContent!, /帶分|勝方|\+/);
+    assert.match(detail().textContent!, /帶分/);
+    assert.doesNotMatch(detail().textContent!, /勝方/);
+    assert.deepEqual(texts(detail(), 'tfoot td'), ['—', '—']);
     for (const board of e.boards) board.publishedVp = true;
     await refresh();
     const labels = () => Array.from(detail().querySelectorAll('tbody th, tfoot th'), h => h.textContent);
-    assert.deepEqual(labels(), ['第 1 節', '第 2 節', '合計']);
-    assert.doesNotMatch(detail().textContent!, /帶分|勝方/);
+    assert.deepEqual(labels(), ['第 1 節', '第 2 節', '帶分', '合計']);
+    assert.doesNotMatch(detail().textContent!, /勝方/);
     e = apply(e, { action: 'knockout-release', matchId, published: true });
     await refresh();
     assert.deepEqual(labels(), ['第 1 節', '第 2 節', '帶分', '合計']);
@@ -337,7 +351,9 @@ test('open segment details follow publication of scores, carryover and the final
     assert.match(detail().textContent!, /勝方 Team 1/);
     e = apply(e, { action: 'knockout-release', matchId, published: false });
     await refresh();
-    assert.doesNotMatch(detail().textContent!, /帶分|勝方|22\.5/);
+    assert.deepEqual(labels(), ['第 1 節', '第 2 節', '帶分', '合計']);
+    assert.equal(texts(detail(), 'tfoot td')[0], '22.50');
+    assert.doesNotMatch(detail().textContent!, /勝方/);
   }));
 
 for (const kind of ['teams', 'pairs'] as const) {

@@ -348,7 +348,7 @@ export function PlayersView({
                   popover="auto"
                   className="player-detail-popover"
                 >
-                  {event.knockout ? <KnockoutMatchSummary event={event} matchId={playerMatchScore?.id} /> : <>
+                  {event.knockout ? <KnockoutMatchSummary event={event} matchId={playerMatchScore?.id} teamResults /> : <>
                   <strong>第 {roundLabel(event, playerRound)} 圈 · 累積 VP</strong>
                   <p>賽前 → {playerMatchScore?.provisional ? '暫定' : playerMatchScore?.vpA != null ? '賽後' : '目前已結算'}</p>
                   {[playerId!, playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns].map(

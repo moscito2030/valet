@@ -123,7 +123,10 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
     .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.winner)
     .toBe('t2');
   const hidden = await page.request.get(`/api/events/${id}`);
-  expect((await hidden.json()).knockout.rounds[0].matches[0].decision).toBeUndefined();
+  const publicMatch = (await hidden.json()).knockout.rounds[0].matches[0];
+  expect(publicMatch.decision).toBeUndefined();
+  expect(publicMatch.adjustment).toEqual({ a: -20, b: 0 });
+  expect(await hidden.text()).not.toContain('遲到扣二十 IMP');
   await mutate(page.request, id, { action: 'knockout-release', matchId: 'r1m1', published: true });
   await page.reload();
   await page.getByRole('button', { name: '對戰表', exact: true }).filter({ visible: true }).click();
