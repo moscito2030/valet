@@ -302,8 +302,6 @@
   padding: 10px;
 }
 
-/* Keep the shared card typography and leave the fixed appearance control
-   outside the score column on the public bracket. */
 .public-bracket .tree-node {
   padding-block: 12px;
 }
@@ -313,19 +311,6 @@
 @media (max-width: 600px) {
   .knockout-card :is(.match-meta, .match-team, .match-bottom) {
     padding-inline-end: 28px;
-  }
-}
-@media (600px < width <= 1860px) {
-  .public-bracket {
-    --bracket-end: 56px;
-  }
-  .public-bracket :is(.tree, .match-grid) {
-    padding-inline-end: var(--bracket-end);
-  }
-}
-@media (600px < width <= 1200px) {
-  .public-bracket {
-    --bracket-end: 72px;
   }
 }
 .public-bracket .knockout-match-summary thead th[title] {

@@ -244,8 +244,7 @@ function useSingleRound(columns: number, director: boolean) {
     if (!el || typeof ResizeObserver === 'undefined') return;
     // Include the panel padding and the same gutters used by the feeder lines.
     const measure = () => {
-      const end = parseFloat(getComputedStyle(el).getPropertyValue('--bracket-end')) || 22;
-      const minimum = columns * (director ? 244 : 264) + (columns - 1) * 24 + 22 + end;
+      const minimum = columns * (director ? 244 : 264) + (columns - 1) * 24 + 44;
       setSingle(el.clientWidth < Math.max(560, minimum));
     };
     measure();
