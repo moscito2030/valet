@@ -181,10 +181,12 @@ export function ClubAdmin({
     forceRound === null
       ? []
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
+  const unsettled = unsettledRoundsBefore(event, round);
+  const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
   const advance =
     forceRound === round &&
     !roundStartProblem(event, nextScheduledRound(event, round)) &&
-    !unsettledRoundsBefore(event, round).length;
+    !unsettled.length;
   const forceLabel = advance
     ? `結算並開始${slotLabel(nextScheduledRound(event, round))}`
     : forceRound === event.rounds
@@ -341,6 +343,19 @@ export function ClubAdmin({
             return (
               <div className="alert" key={r}>
                 <span>{slotLabel(r)}{r === round ? '全桌已確認，尚未結算。' : '尚未結算，成績尚未發布至排名。'}</span>
+                {event.canDirect && save && !ready && replay === r && !roundStartProblem(event, r) && (
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={busy}
+                    onClick={() => void save({
+                      action: 'round-control', round: r, phase: 'playing',
+                      reason: '回到' + slotLabel(r) + '重打',
+                    })}
+                  >
+                    回到本節重打
+                  </button>
+                )}
                 <button
                   type="button"
                   className="button subtle"
@@ -357,7 +372,7 @@ export function ClubAdmin({
                       : setForceRound(r)
                   }
                 >
-                  {r === round ? '補結算' : `${ready ? '補結算' : '處理未完成桌次'} · ${slotLabel(r)}`}
+                  {r === round ? '補結算' : `${ready ? '補結算' : event.knockout ? '核對並強制結算' : '處理未完成桌次'} · ${slotLabel(r)}`}
                 </button>
               </div>
             );

@@ -38,6 +38,26 @@ export function allocateSet(event: BridgeEvent, id: string, segments: number[], 
   return boards;
 }
 
+// A substitution forks a set, not every board in it. Keep the planned owners
+// (including matches still awaiting teams) even before tables are seated.
+export function knockoutDealOwners(ko: Bracket) {
+  type Owner = { match: Match; round: Round; setId: string };
+  const owners = new Map<number, Owner[]>();
+  function add(owner: Owner) {
+    for (const n of ko.dealSets[owner.setId]) {
+      if (!owners.has(n)) owners.set(n, []);
+      owners.get(n)!.push(owner);
+    }
+  }
+  for (const round of ko.rounds) {
+    for (const match of round.matches)
+      if (match.dealSet) add({ match, round, setId: match.dealSet });
+    for (const { matchId, dealSet } of round.overtime)
+      add({ match: round.matches.find((m) => m.id === matchId)!, round, setId: dealSet });
+  }
+  return owners;
+}
+
 export function seedOrder(count: number) {
   let order = [1, 2];
   while (order.length < count) order = order.flatMap((seed) => [seed, order.length * 2 + 1 - seed]);

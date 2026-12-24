@@ -35,7 +35,7 @@ export function errorResponse(error: unknown) {
       {
         error: error.message,
         ...(error.code ? { code: error.code } : {}),
-        ...(error instanceof ReviewPublicationRequired ? { reviewPublicationGroups: error.groups } : {}),
+        ...(error instanceof ReviewPublicationRequired ? { reviewPublicationGroups: error.groups, reviewKnockout: error.reviewKnockout } : {}),
       },
       {
         status: error.status,

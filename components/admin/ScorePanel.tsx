@@ -48,13 +48,11 @@ type Props = {
   input: ScoreFormState;
   reason: string;
   reloadCorrection: () => Promise<void>;
-  round: number;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   setAssignment: React.Dispatch<React.SetStateAction<string>>;
   setBoard: React.Dispatch<React.SetStateAction<number>>;
   setInput: (input: ScoreFormState) => void;
   setReason: (reason: string) => void;
-  setRound: React.Dispatch<React.SetStateAction<number>>;
 };
 export function ScorePanel({
   assignment,
@@ -71,20 +69,18 @@ export function ScorePanel({
   input,
   reason,
   reloadCorrection,
-  round,
   save,
   setAssignment,
   setBoard,
   setInput,
   setReason,
-  setRound,
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
+  const round = selected?.round ?? 1;
   const rounds = [...new Set(event.assignments.map((a) => a.round))].sort((a, b) => a - b);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   function selectRound(r: number) {
     const first = event.assignments.find((a) => a.round === r)!;
-    setRound(r);
     setAssignment(first.id);
     setBoard(first.boards[0]);
   }
@@ -102,7 +98,7 @@ export function ScorePanel({
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
   const fields = storedContract(form.choice, { passDefaults: form.passDefaults, miniBridge: mini });
   const scored = fields && assignment ? asResult(fields, form) : null;
-  const savable = assignment ? parsedResult(form) : null;
+  const savable = selected?.boards.includes(board) ? parsedResult(form) : null;
   const vulnerability = event.boards.find((b) => b.number === board)?.vulnerability ?? 'None';
 
   return (
@@ -119,9 +115,8 @@ export function ScorePanel({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          const result = parsedResult({ ...input, assignmentId: assignment, board, miniBridge: event.gameMode === 'minibridge' });
-          if (correctionPending || !result || adjusted || correctionConflict) return;
-          await saveResult({ action: 'results', results: [result] });
+          if (busy || correctionPending || !savable || adjusted || correctionConflict) return;
+          await saveResult({ action: 'results', results: [savable] });
         }}
       >
         <div className="form-grid">

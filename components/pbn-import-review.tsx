@@ -11,6 +11,7 @@ type Preview = ReturnType<typeof planPbnImport> & {
   scope: string;
   confirmNonstandard: boolean;
   confirmOverwrite: boolean;
+  confirmShared: boolean;
 };
 
 export function usePbnImport(event: Settings,dealSetId?:string) {
@@ -36,22 +37,25 @@ export function usePbnImport(event: Settings,dealSetId?:string) {
         unchanged: display(plan.unchanged),
         confirmNonstandard: false,
         confirmOverwrite: false,
+        confirmShared: false,
       });
     } catch (error) {
       setError((error as Error).message);
     }
   }
 
-  function confirm(field: 'confirmNonstandard' | 'confirmOverwrite', checked: boolean) {
+  function confirm(field: 'confirmNonstandard' | 'confirmOverwrite' | 'confirmShared', checked: boolean) {
     if (preview) setResult({ ...preview, [field]: checked });
   }
 
   const payload = preview && preview.changes.size && !preview.conflicts.length &&
+    (!preview.sharedChanges.length || preview.confirmShared) &&
     (!preview.replaced.length || preview.confirmOverwrite) &&
     (!preview.mismatches.length || preview.confirmNonstandard)
     ? {
         action: 'pbn', pbn: preview.pbn, ...(dealSetId && {dealSetId}),
         ...(preview.confirmNonstandard ? { confirmNonstandard: true } : {}),
+        ...(preview.confirmShared ? { confirmShared: true } : {}),
         ...(preview.confirmOverwrite ? { confirmOverwrite: true } : {}),
       }
     : null;
@@ -96,6 +100,21 @@ export function PbnImportReview({ review, disabled }: {
           />
           我確認替換已匯入的牌號 {boardRange(replaced)}
         </label>
+      )}
+      {canConfirm && preview.sharedChanges.length > 0 && (
+        <>
+          <strong>共用牌會同步變更</strong>
+          <ul>{preview.sharedChanges.map((line, i) => <li key={i}>{line}</li>)}</ul>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={preview.confirmShared}
+              onChange={(event) => review.confirm('confirmShared', event.target.checked)}
+            />
+            我確認同步變更以上場次的共用牌
+          </label>
+        </>
       )}
       {canConfirm && mismatches.length > 0 && (
         <label className="checkbox-label">

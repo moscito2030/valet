@@ -89,8 +89,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const [tool, setTool] = useState<'import' | 'publication' | null>(null);
   const [target, setTarget] = useState('');
   const [assignment, setAssignment] = useState(''),
-    [board, setBoard] = useState(1),
-    [round, setRound] = useState(1);
+    [board, setBoard] = useState(1);
   const [draft, setDraft] = useState(() => newCorrectionDraft('', emptyScoreForm('', 1), canonical(undefined), 0));
   const [correctionReset, setCorrectionReset] = useState<CorrectionReset | null>(null);
   const [importType, setImportType] = useState('results'),
@@ -111,7 +110,6 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         setReady(true);
         if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
         if (e.assignments.length) {
-          setRound(e.assignments[0].round);
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
         }
@@ -197,6 +195,15 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision]);
   const selectedKey = resultKey(assignment, board);
   const selected = event?.assignments.find(a => a.id === assignment);
+  // A refresh can move the same table to a later slot or replace its board.
+  // Reconcile before displaying the editor, including after a background reload.
+  if (event && !selected?.boards.includes(board)) {
+    const first = selected?.boards.length ? selected : event.assignments.find(a => a.boards.length);
+    if (first) {
+      setAssignment(first.id);
+      setBoard(first.boards[0]);
+    }
+  }
   const deal = event?.boards.find(b => b.number === board);
   const draftKey = canonical([
     eventId, selectedKey, selected, event && scoringRulesKey(event),
@@ -296,21 +303,11 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       // Some saves return only a revision. Wait until a snapshot includes the write.
       setCorrectionReset({ key: draftKey, revision: updated.revision, cause: 'saved' });
     }
-    function applySelection(updated: AdminEvent) {
-      if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
-        const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
-        if (first) {
-          setRound(first.round);
-          setAssignment(first.id);
-          setBoard(first.boards[0]);
-        }
-      }
-    }
     if ('id' in updated && updated.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
-      applySelection(acceptSnapshot(updated, request).next);
+      acceptSnapshot(updated, request);
       onSaved();
     } else {
-      onSaved(load().then(applySelection));
+      onSaved(load().then(() => {}));
     }
     return true;
   }
@@ -457,13 +454,11 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}
-            round={round}
             save={save}
             setAssignment={setAssignment}
             setBoard={setBoard}
             setInput={(input) => setDraft(current => ({ ...current, input }))}
             setReason={(reason) => setDraft(current => ({ ...current, reason }))}
-            setRound={setRound}
           />
         )}
         {(section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (

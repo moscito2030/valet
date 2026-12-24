@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { act, createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { withRenderedView } from './helpers/render-view';
-import { apply, fixture, play, decide, pbn, pending, result } from './helpers/knockout';
+import { command, apply, fixture, play, decide, pbn, pending, result } from './helpers/knockout';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { project } from '../lib/scoring';
-import { createEvent } from '../lib/events';
+import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
+import { applyMutation, createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
@@ -825,5 +826,218 @@ test('director edits and clears the same round name on bracket, rounds, board, t
       const device = tableDeviceKey(current, current.assignments[0]);
       assert.equal(clubView(current, device).segmentLabel, segment);
     }
+  });
+});
+
+async function withDirector(
+  t: TestContext,
+  e: BridgeEvent,
+  run: (read: () => BridgeEvent) => Promise<void>,
+) {
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('/api/admin/club/')) return new Response(null, { status: 304 });
+    if (init?.method === 'PATCH') {
+      assert.equal(url, '/api/events/' + e.id);
+      const { reviewPublication, ...body } = reviewPublicationRequestSchema.parse(
+        JSON.parse(String(init.body)),
+      );
+      try {
+        e = applyMutation(
+          { event: e, requests: [], projection: project(e) },
+          {
+            ...command(e, body),
+            reviewPublication,
+          },
+        ).event;
+      } catch (error) {
+        if (!(error instanceof ReviewPublicationRequired)) throw error;
+        return Response.json({ ...error, reviewPublicationGroups: error.groups }, { status: 409 });
+      }
+    } else assert.equal(url, '/api/admin/events/' + e.id);
+    return Response.json({ ...e, canDirect: true, projection: project(e) });
+  });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AdminPanel, { eventId: e.id, onSaved: noop }));
+    await run(() => e);
+  });
+}
+
+test('B1 correction follows its table when overtime moves the semifinal', async (t) => {
+  let e = fixture(8);
+  for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
+  await withDirector(t, play(e, 'r1m3', true), async (read) => {
+    const step = async (label: string) =>
+      act(async () => {
+        document.querySelector<HTMLButtonElement>(`.round-picker [aria-label="${label}"]`)!.click();
+      });
+    const title = () => document.querySelector('.round-picker-trigger')!.textContent;
+    const table = () => document.querySelector<HTMLSelectElement>('form select')!.value;
+    await click('裁判更正成績');
+    await step('下一節');
+    assert.equal(table(), 'r2m1-s1o');
+    await click('淘汰賽');
+    await click('加賽');
+    await change('[name="boards"]', '1');
+    await change('[name="start"]', '1');
+    await click('確認加賽');
+    await click('裁判更正成績');
+    const after = [title(), table()];
+    if (title() === '四強') await step('上一節');
+    assert.equal(title(), '八強 · 第 3 場 · 加賽 1');
+    assert.equal(table(), 'r1m3-o1o');
+    await click('Pass');
+    await click('提交成績');
+    assert.deepEqual(
+      Object.values(read().results)
+        .slice(-1)
+        .map((r) => r.assignmentId),
+      ['r1m3-o1o'],
+    );
+    assert.deepEqual(after, ['四強', 'r2m1-s1o']);
+    assert.equal(read().knockout!.rounds[1].matches[0].started, undefined);
+    assert.doesNotThrow(() => apply(read(), { action: 'knockout-reopen', matchId: 'r1m1' }));
+  });
+});
+
+function partiallyReplaced() {
+  const e = apply(fixture(4, [[2], [1]]), {
+    action: 'pbn',
+    dealSetId: 'r1',
+    pbn: pbn([1, 80], [2, 81]),
+  });
+  return apply(e, {
+    action: 'knockout-replace',
+    round: 1,
+    matchId: 'r1m1',
+    sets: [{ dealSetId: 'r1', pbn: pbn([1, 82]) }],
+  });
+}
+
+test('B2 manual hands separate private boards from shared boards still in play', async (t) => {
+  await withDirector(t, play(partiallyReplaced(), 'r1m2'), async (read) => {
+    await click('牌局公開');
+    const grid = () => document.querySelectorAll('.publication-grid')[2];
+    const cards = (n: number) => {
+      const board = audienceEvent(read()).boards.find((b) => b.number === n)!;
+      return 'deal' in board ? Object.values(board.deal).flat().length : 0;
+    };
+    const toggle = [...grid().querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('第 2 場'),
+    )!;
+    assert.equal(cards(2), 0);
+    await act(async () => toggle.click());
+    assert.equal(cards(1), 52);
+    assert.equal(cards(2), 0);
+    assert.match(toggle.textContent!, /第 2 場 · 1 ·/);
+    const shared = [...grid().querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('共用'),
+    )!;
+    assert.ok(shared.disabled);
+    const publish = { action: 'board-publication', board: 2, item: 'hands', published: true };
+    assert.throws(() => apply(read(), publish), /共用/);
+    assert.ok(apply(play(read(), 'r1m1'), publish).boards.find((b) => b.number === 2)!.published);
+  });
+});
+
+test('B3 scoped PBN warns and requires separate consent for the other match', async (t) => {
+  await withDirector(t, partiallyReplaced(), async (read) => {
+    const text = pbn([2, 88]);
+    const before = read().boards[1].deal;
+    await click('備牌與 PBN');
+    await change('select:has(option[value="r1m1"])', 'r1m1');
+    await change('textarea', text);
+    await click('驗證並預覽');
+    const preview = document.querySelector('.pbn-review')!;
+    assert.match(preview.textContent!, /待替換 2/);
+    const checks = preview.querySelectorAll('input');
+    await act(async () => checks[0].click());
+    const submit = [...document.querySelectorAll('button')].find(
+      (b) => b.textContent === '確認匯入',
+    )!;
+    if (!submit.disabled) await act(async () => submit.click());
+    assert.deepEqual(
+      read().boards[1].deal,
+      before,
+      'ordinary overwrite must not change the other match',
+    );
+    assert.match(preview.textContent!, /四強 · 第 2 場/);
+    assert.match(preview.textContent!, /共用/);
+    assert.ok(submit.disabled);
+    assert.throws(
+      () => apply(read(), { action: 'pbn', dealSetId: 'r1m1', pbn: text, confirmOverwrite: true }),
+      /共用/,
+    );
+    await act(async () => checks[1].click());
+    await click('確認匯入');
+    assert.notDeepEqual(read().boards[1].deal, before);
+    assert.deepEqual(read().knockout!.dealSets.r1, [1, 2]);
+    assert.deepEqual(read().knockout!.dealSets.r1m1, [4, 2]);
+  });
+});
+
+test('B4 director returns tablets to an earlier replacement without cancelling it', async (t) => {
+  let e = fixture(4, [[2, 2], [1]]);
+  e.club = { enabled: true, mode: 'table', confirmations: {}, finalized: [], tokens: {} };
+  for (const round of [1, 2]) {
+    e = apply(e, { action: 'round-control', round, phase: 'playing' });
+    const rows = e.assignments
+      .filter((a) => a.round === round)
+      .flatMap((a) => a.boards.map((n) => result(a.id, n, a.room === 'open')));
+    const scored = apply(e, { action: 'results', results: rows });
+    e = apply(e, { action: 'results-import', csv: exportResultsCsv(scored) });
+  }
+  assert.deepEqual(e.club!.finalized, [1, 2]);
+  e = apply(e, {
+    action: 'knockout-replace',
+    round: 1,
+    matchId: 'r1m1',
+    sets: [{ dealSetId: 'r1', pbn: pbn([1, 82]) }],
+  });
+  const key = tableDeviceKey(e, e.assignments[0]);
+  await withDirector(t, e, async (read) => {
+    assert.equal(read().currentRound, 2);
+    assert.ok(clubView(read(), key).locked);
+    await click('回到本節重打');
+    assert.equal(read().currentRound, 1);
+    assert.equal(read().roundPhase, 'playing');
+    const view = clubView(read(), key);
+    assert.equal(view.locked, false);
+    assert.deepEqual(view.assignment?.lockedBoards, [2]);
+    assert.deepEqual(view.assignment?.boards, [6, 2]);
+    assert.deepEqual(read().results, e.results);
+    assert.deepEqual(read().club!.finalized, [2]);
+    assert.ok(clubView(read(), tableDeviceKey(e, e.assignments[2])).locked);
+  });
+});
+
+test('B5 review previews every winner, advancement and place including the pending decision', async (t) => {
+  let e = fixture(4, [[1], [1]], true);
+  for (const id of ['r1m1', 'r1m2', 'r2m1']) e = decide(play(e, id), id);
+  await withDirector(t, play(e, 'r2m2'), async (read) => {
+    await click('確認勝方 · Team 4');
+    const dialog = document.querySelector('dialog')!.textContent!;
+    assert.ok(audienceEvent(read()).projection.standings.every((row) => row.rank === 0));
+    await click('公開並進入覆核');
+    const published = audienceEvent(read());
+    assert.equal(
+      published.knockout!.rounds.flatMap((r) => r.matches).filter((m) => m.decision?.published)
+        .length,
+      4,
+    );
+    assert.deepEqual(
+      published.projection.standings.map((row) => row.rank),
+      [1, 2, 4, 3],
+    );
+    assert.doesNotMatch(dialog, /勝方須另外公布/);
+    assert.match(dialog, /四強 · 第 1 場.*Team 1.*晉級.*決賽/);
+    assert.match(dialog, /四強 · 第 2 場.*Team 2.*晉級.*決賽/);
+    assert.match(dialog, /季軍賽.*Team 4/);
+    for (const [place, id] of [
+      ['冠軍', 1],
+      ['亞軍', 2],
+      ['季軍', 4],
+      ['第四名', 3],
+    ])
+      assert.ok(dialog.includes(place + ' · Team ' + id), dialog);
   });
 });

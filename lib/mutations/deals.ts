@@ -1,4 +1,5 @@
-import { boardGroups, boardRange } from '../board-groups';
+import { publicationGroups } from '../board-publication-ready';
+import { boardRange } from '../board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import { dealKey } from '../deal-identity';
@@ -23,13 +24,15 @@ export function applyDealsCommand(
     const flag = boardPublicationFlag[item];
     const b = e.boards.find((b) => b.number === command.board);
     if (!b) throw new DomainError('找不到牌號');
-    const group = boardGroups(e.boards, e.boardsPerRound).find((group) =>
+    const group = publicationGroups(e).find((group) =>
       group.some((board) => board.number === b.number),
     )!;
     const publication = e.kind === 'teams' ? teamBoardPublication(e) : undefined;
     const targets = publication ? publication.flagGroups(group, item).find(part => part.includes(b)) : group;
     if (!targets) throw new DomainError('此牌號依設定自動公開，請先切換為手動公開。');
     const ready = !publication || publication.eligible(b.number, item);
+    if (command.published && !ready && publication?.timing[item] === 'manual')
+      throw new DomainError('其他場次仍在使用共用牌，請等各桌完成後再公開牌型。');
     if (command.published && !ready) throw new DomainError('尚未符合自動公開條件，請先切換為手動公開。');
     const previous = !targets.some(board => board[flag]) ? '隱藏'
       : !ready ? '待公開' : targets.every(board => board[flag]) ? '公開' : '部分公開';
@@ -51,6 +54,8 @@ export function applyDealsCommand(
     }
     if (replaced.length && command.confirmOverwrite !== true)
       throw new DomainError(`請先確認替換已匯入的牌號：${boardRange(replaced)}`);
+    if (preview.sharedChanges.length && !command.confirmShared)
+      throw new DomainError('請另行確認共用牌會同步變更：' + preview.sharedChanges.join('、'));
     if (mismatches.length) {
       const list = mismatches.join('；');
       if (command.confirmNonstandard !== true)
@@ -64,6 +69,7 @@ export function applyDealsCommand(
         e.knockout && changes.size && `牌組 ${command.dealSetId} 匯入未打牌號：${boardRange([...changes.keys()])}；保留已收分牌局`,
         !e.knockout && added.length && `新增牌號：${boardRange(added)}`,
         replaced.length && `裁判已確認替換牌號：${boardRange(replaced)}`,
+        preview.sharedChanges.length && '確認同步變更共用牌：' + preview.sharedChanges.join('、'),
         unchanged.length && `保留相同牌號：${boardRange(unchanged)}`,
         detail,
       ].filter(Boolean).join('；');

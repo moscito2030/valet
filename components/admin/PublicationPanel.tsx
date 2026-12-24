@@ -3,7 +3,8 @@ import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import { knockoutBoardGroups } from '@/lib/knockout-display';
-import { boardGroups, boardRange } from '@/lib/board-groups';
+import { publicationGroups } from '@/lib/board-publication-ready';
+import { boardRange } from '@/lib/board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { Fragment, useState } from 'react';
 
@@ -62,8 +63,8 @@ export function PublicationPanel({
   save,
 }: Props) {
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
-  const schedule = event.knockout ? knockoutBoardGroups(event.knockout) : [];
-  const groups = boardGroups(event.boards, event.boardsPerRound);
+  const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
+  const groups = publicationGroups(event);
   const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
     item, label: event.knockout && item === 'vp' ? 'IMP' : label,
     groups: publication ? groups.flatMap(group => publication.flagGroups(group, item)) : groups,
@@ -192,7 +193,7 @@ export function PublicationPanel({
                   const selected = group.some(board => board[boardPublicationFlag[item]] === true);
                   const mixed = selected && group.some(board => board[boardPublicationFlag[item]] !== true);
                   const ready = !publication || publication.eligible(b.number, item);
-                  const state = !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
+                  const state = !ready && publication?.timing[item] === 'manual' ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
                   const prefix = schedule.find(g => g.boards.includes(b.number))?.label;
                   const label = (prefix ? prefix + ' · ' : '') + boardRange(group.map(board => board.displayNumber ?? board.number));
                   return (

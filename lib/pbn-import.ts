@@ -1,6 +1,8 @@
 import { boardRange, legacyDefaultBoards } from './board-groups';
 import { dealKey, duplicateDeals } from './deal-identity';
 import { previewPbnImport } from './imports';
+import { knockoutDealOwners } from './knockout';
+import { matchTitle } from './knockout-display';
 import { matchOf } from './knockout-status';
 import { seats, type Board, type BridgeEvent } from './model';
 
@@ -78,5 +80,19 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
   for (const numbers of duplicateDeals(merged)) {
     if (numbers.some(n => changes.has(n))) conflicts.push(`牌型重複：${numbers.join(', ')}`);
   }
-  return { ...preview, added, replaced, unchanged, changes, conflicts };
+  const shared = new Map<string, { title: string; numbers: number[] }>();
+  if (ko) {
+    const owners = knockoutDealOwners(ko);
+    for (const [n, board] of changes) {
+      const uses = owners.get(n) ?? [];
+      if (!uses.some(o => o.setId !== dealSetId)) continue;
+      for (const { match, round } of uses) {
+        if (!shared.has(match.id)) shared.set(match.id, { title: matchTitle(round, match), numbers: [] });
+        shared.get(match.id)!.numbers.push(board.displayNumber ?? n);
+      }
+    }
+  }
+  const sharedChanges = [...shared.values()].map(({ title, numbers }) =>
+    title + ' · 牌號 ' + boardRange(numbers));
+  return { ...preview, added, replaced, unchanged, changes, conflicts, sharedChanges };
 }

@@ -80,6 +80,7 @@ export async function responseError(response: Response) {
     status: response.status,
     code: body?.code,
     reviewPublicationGroups: body?.reviewPublicationGroups,
+    reviewKnockout: body?.reviewKnockout,
   });
 }
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {

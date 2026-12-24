@@ -388,7 +388,10 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
     results: finals.flatMap((a) => a.boards.slice(1).map((n) => pass(a.id, n))),
   });
   const final = { action: 'knockout-decide', matchId: 'r2m1', winner: 't1' };
-  await patch({ ...final, reviewPublication: 'prompt' }, 409);
+  const prompt = await patch({ ...final, reviewPublication: 'prompt' }, 409);
+  assert.equal(prompt.reviewKnockout.length, 3);
+  assert.ok(prompt.reviewKnockout.at(-1).includes('冠軍 · ' + configured.participants[0].name));
+  assert.doesNotMatch(JSON.stringify(prompt), /未公開裁判註記/);
   const reviewed = await patch({ ...final, reviewPublication: { publishGroups: [] } });
   assert.equal(reviewed.status, 'review');
   assert.equal(reviewed.knockout.rounds[1].matches[0].decision.winner, 't1');

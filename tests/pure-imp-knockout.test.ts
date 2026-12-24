@@ -17,7 +17,7 @@ import { boardPublicationItems, teamBoardPublication } from '../lib/board-public
 import { displayedBoardNumber } from '../lib/board-navigation';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
 import { exportPublicPbn } from '../lib/public-pbn';
-import { exportPbn, parsePbn } from '../lib/imports';
+import { exportPbn, exportResultsCsv, parsePbn } from '../lib/imports';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { knockoutScore } from '../lib/knockout';
 import { project } from '../lib/scoring';
@@ -453,4 +453,33 @@ test('retired hands cannot be re-imported and a substitute is a separate publica
   );
   e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true });
   assert.equal(teamBoardPublication(e).isPublic(e.boards.at(-1)!, 'hands'), false);
+});
+
+test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', async (t) => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  let { event: e } = await insertTestStage(repo, fixture(4, [[2], [1]]));
+  const submit = async (payload: object) => {
+    await repo.mutateEvent(e.id, command(e, payload));
+    e = (await repo.getEvent(e.id)).event;
+  };
+  await submit({ action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31]) });
+  await submit(replace(32));
+  const original = e.boards[1];
+  const edit = { action: 'pbn', dealSetId: 'r1m1', pbn: pbn([2, 33]), confirmOverwrite: true };
+  await assert.rejects(submit(edit), /共用/);
+  assert.deepEqual((await repo.getEvent(e.id)).event.boards[1], original);
+  await submit({ ...edit, confirmShared: true });
+  assert.notDeepEqual(e.boards[1].deal, original.deal);
+  assert.match(e.audit.at(-1)!.detail!, /第 2 場 · 牌號 2/);
+  const scores = play(e, 'r1m2');
+  await submit({ action: 'results-import', csv: exportResultsCsv(scores) });
+  const publish = { action: 'board-publication', board: 1, item: 'hands', published: true };
+  await submit(publish);
+  await assert.rejects(submit({ ...publish, board: 2 }), /共用/);
+  const view = await (await readScoreboard(db.sql, e.id, null, false)).json();
+  assert.equal(view.boards[0].deal.N.length, 13);
+  assert.equal(view.boards[1].deal, undefined);
+  await assert.rejects(submit({ ...edit, pbn: pbn([2, 35]), confirmShared: true }), /已收分/);
 });

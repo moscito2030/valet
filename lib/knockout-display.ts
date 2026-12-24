@@ -27,6 +27,36 @@ export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m:
   return [teamName(e, sourceTeam(ko, m.a)), teamName(e, sourceTeam(ko, m.b))].join(' / ');
 }
 
+// Preview the same decisions that publishing all review groups will release.
+// Include the losing feed when a bronze match is scheduled.
+export function reviewKnockoutOutcomes(event: Pick<PublicEvent, 'participants' | 'knockout'>) {
+  const ko = event.knockout;
+  if (!ko) return;
+  const destinations = new Map<string, string>();
+  for (const round of ko.rounds)
+    for (const m of round.matches)
+      for (const s of [m.a, m.b])
+        if (s.kind === 'winner' || s.kind === 'loser')
+          destinations.set(s.kind + ':' + s.id, matchTitle(round, m));
+
+  const lines: string[] = [];
+  for (const round of ko.rounds)
+    for (const m of round.matches) {
+      if (!m.decision) continue;
+      const { winner, loser, method } = m.decision;
+      const next = destinations.get('winner:' + m.id);
+      const placement = destinations.get('loser:' + m.id);
+      const parts = [matchTitle(round, m), winner ? '勝方 ' + teamName(event, winner) : '無勝方'];
+      if (winner && next) parts.push('晉級' + next);
+      if (loser && placement && method !== 'withdrawal')
+        parts.push(teamName(event, loser) + ' 進入' + placement);
+      if (m.place && winner) parts.push(placeLabel(m.place) + ' · ' + teamName(event, winner));
+      if (m.place && loser) parts.push(placeLabel(m.place + 1) + ' · ' + teamName(event, loser));
+      lines.push(parts.join(' · '));
+    }
+  return lines;
+}
+
 // Follow the schedule, including extra sessions inserted before another round.
 export function knockoutSlots(ko: Bracket, teamId?: string) {
   const plan = segments(ko);
@@ -135,22 +165,27 @@ export function matchProgress(
                 : '未開賽';
   return { ...p, state };
 }
-export function knockoutBoardGroups(ko: Bracket) {
+export function knockoutBoardGroups(ko: Bracket, showOwners = false) {
   return knockoutSlots(ko).flatMap(({ slot, items, label, round, suffix }) => {
     // A one-match substitution forks the set, but unaffected boards still have
     // multiple owners. The traveller and publication controls list each ID once.
-    const owners = new Map<number, Match | null>();
+    const owners = new Map<number, Match[]>();
     for (const item of items) {
-      for (const id of item.boards) owners.set(id, owners.has(id) ? null : item.match);
+      for (const id of item.boards) {
+        if (!owners.has(id)) owners.set(id, []);
+        owners.get(id)!.push(item.match);
+      }
     }
     const multiple = new Set(items.map((s) => s.match.dealSet)).size > 1;
     const groups: { round: number; label: string; boards: number[] }[] = [];
-    for (const [id, owner] of owners) {
+    for (const [id, users] of owners) {
       const title = !multiple
         ? label
-        : owner
-          ? matchTitle(round, owner) + (round.segments.length > 1 ? suffix : '')
-          : label + ' · 共用';
+        : users.length === 1
+          ? matchTitle(round, users[0]) + (round.segments.length > 1 ? suffix : '')
+          : showOwners
+            ? label + ' · 第 ' + users.map((m) => m.table).join('、') + ' 場共用'
+            : label + ' · 共用';
       const last = groups.at(-1);
       if (last?.label === title) last.boards.push(id);
       else groups.push({ round: slot, label: title, boards: [id] });
