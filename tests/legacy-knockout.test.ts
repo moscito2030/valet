@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { KnockoutPanel } from '../components/knockout-panel';
 import { KnockoutView } from '../components/knockout-view';
@@ -24,6 +24,8 @@ import type { LegacyKnockout } from '../lib/storage/legacy-knockout';
 import { apply, command, pending, result } from './helpers/knockout';
 import { insertTestStage } from './helpers/insert-stage';
 import { createTestDb } from './helpers/sql';
+import { withRenderedView } from './helpers/render-view';
+import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 
 // aaf4f1c stored a graph and separate published pairings, not a seeded plan.
 // Overtime appends board 3, leaving the old reservation 2 unused. The
@@ -553,4 +555,280 @@ test('B6 a saved legacy BAM draw shows board points in the bracket and export', 
   assert.equal(knockoutReportRows(view)[1][11], 2);
   assert.match(knockoutPrintHtml(view), /BAM/);
   assert.match(renderToStaticMarkup(createElement(KnockoutView, { event: view })), /BAM/);
+});
+
+async function legacyRepository(t: TestContext, event: BridgeEvent, knockout: object) {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-resume-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'events.json');
+  await writeFile(
+    file,
+    JSON.stringify([{ event: { ...event, knockout }, projection: project(event), requests: [] }]),
+  );
+  const repo = createLocalRepository(dir);
+  const read = async () => (await repo.getEvent(event.id)).event;
+  const raw = async () => JSON.parse(await readFile(file, 'utf8'))[0].event;
+  const submit = async (payload: object) =>
+    repo.mutateEvent(event.id, command(await read(), payload));
+  return { read, raw, submit };
+}
+
+test('C2 directors can confirm and publish old pairings from the legacy panel', async (t) => {
+  const { event, knockout } = legacySemifinals();
+  const { read, raw, submit } = await legacyRepository(t, event, knockout);
+  await withRenderedView(async ({ render, button }) => {
+    let saved: Promise<boolean> | undefined;
+    async function panel(canDirect: boolean) {
+      const e = await read();
+      await render(
+        createElement(KnockoutPanel, {
+          event: { ...e, projection: project(e), canDirect },
+          busy: false,
+          save: (payload) => (saved = submit(payload).then(() => true)),
+        }),
+      );
+    }
+    async function click(label: string) {
+      const control = button(label);
+      assert.ok(control && !control.disabled, label);
+      await act(async () => {
+        control.click();
+        await saved;
+      });
+      await panel(true);
+    }
+    await panel(false);
+    assert.equal(button('確認勝方'), undefined);
+    await panel(true);
+    assert.equal(button('整輪換牌'), undefined);
+    await click('確認勝方 · Team 1');
+    assert.match(document.querySelector('dialog')!.textContent!, /立即公開勝方/);
+    await click('確認勝方並公開');
+    assert.equal(button('公布已確定的對戰'), undefined);
+    await click('確認勝方 · Team 2');
+    await click('確認勝方並公開');
+    await click('公布已確定的對戰');
+    assert.equal(button('公布已確定的對戰'), undefined);
+    assert.equal(button('確認勝方'), undefined);
+  });
+  const persisted = await raw();
+  assert.deepEqual(persisted.knockout.nodes, knockout.nodes);
+  assert.deepEqual(persisted.knockout.published.third, { a: 't4', b: 't3' });
+  assert.deepEqual(persisted.assignments.slice(0, 4), event.assignments);
+  assert.deepEqual(persisted.results, event.results);
+  assert.deepEqual(persisted.boards, event.boards);
+  assert.equal(persisted.assignments.length, 8);
+});
+
+test('C2 legacy semifinals advance to the final and bronze without rewriting history', async (t) => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const { event, knockout } = legacySemifinals();
+  event.penalties = { t2: 1.25 };
+  event.audit.push({
+    action: '調整對局 IMP',
+    at: event.updatedAt,
+    revision: 1,
+    reason: '私人紀錄',
+  });
+  knockout.adjustments = { left: { a: -0.5, b: 0, reason: '私人調整' } };
+  const {
+    event: { id },
+  } = await insertTestStage(repo, event);
+  await sql`UPDATE bridge_stages SET settings=jsonb_set(settings,'{knockout}',${JSON.stringify(knockout)}::jsonb) WHERE id=${id}`;
+  const graph = async () =>
+    (await sql`SELECT settings->'knockout' AS ko FROM bridge_stages WHERE id=${id}`)[0]
+      .ko as LegacyKnockout;
+  const read = async () => (await repo.getEvent(id)).event;
+  const original = await read();
+  let e = original;
+  const submit = async (payload: object) => {
+    const response = await repo.mutateEvent(id, command(e, payload));
+    e = await read();
+    assert.deepEqual(e.knockout, response.event.knockout);
+  };
+  const first = { action: 'knockout-decide', matchId: 'left' };
+  const publish = { action: 'knockout-publish' };
+  await submit(first);
+  const afterFirst = await graph();
+  assert.equal(afterFirst.decisions.left.method, 'score');
+  assert.equal(afterFirst.decisions.left.winner, 't1');
+  assert.equal(afterFirst.decisions.left.reason, '裁判私人原因');
+  assert.equal(JSON.parse(afterFirst.decisions.left.basis!).adjustment.reason, '私人調整');
+  await assert.rejects(submit(first), /已確認/);
+  await assert.rejects(submit(publish), /沒有/);
+  await assert.rejects(submit({ action: 'settings', status: 'finished' }), /未決/);
+  await assert.rejects(
+    submit({ action: 'clear-result', assignmentId: event.assignments[0].id, board: 1 }),
+    /已確認/,
+  );
+  await submit({ ...first, matchId: 'right' });
+  await assert.rejects(repo.mutateEvent(id, command(original, publish)), /版本/);
+  await submit(publish);
+  const pairings = await graph();
+  assert.deepEqual(pairings.published, {
+    ...knockout.published,
+    final: { a: 't1', b: 't2' },
+    third: { a: 't4', b: 't3' },
+  });
+  assert.deepEqual(
+    e.assignments.slice(4).map((a) => [a.id, a.ns, a.ew, a.boards]),
+    [
+      ['ko-final-r2c', 't2', 't1', [2]],
+      ['ko-final-r2o', 't1', 't2', [2]],
+      ['ko-third-r2c', 't3', 't4', [2]],
+      ['ko-third-r2o', 't4', 't3', [2]],
+    ],
+  );
+  await assert.rejects(submit(publish), /沒有/);
+  await assert.rejects(submit({ ...first, matchId: 'final' }), /尚未收齊/);
+  await submit({ action: 'round-control', round: 2, phase: 'playing' });
+  await submit({
+    action: 'results',
+    results: e.assignments.slice(4).map((a) => result(a.id, 2, a.table === 1 && a.room === 'open')),
+  });
+  await submit({ ...first, matchId: 'final' });
+  const bronze = { ...first, matchId: 'third' };
+  await assert.rejects(submit(bronze), /平手/);
+  const decideBronze = command(e, { ...bronze, winner: 't3' });
+  const beforeReview = await graph();
+  await assert.rejects(
+    repo.mutateEvent(id, { ...decideBronze, reviewPublication: 'prompt' }),
+    (err) => err instanceof ReviewPublicationRequired && err.reviewKnockout?.length === 4,
+  );
+  assert.deepEqual(await graph(), beforeReview);
+  await repo.mutateEvent(id, { ...decideBronze, reviewPublication: { publishGroups: [] } });
+  e = await read();
+  assert.equal(e.status, 'review');
+  await submit({ action: 'settings', status: 'finished' });
+  assert.equal(e.status, 'finished');
+  const saved = await graph();
+  assert.deepEqual(saved.nodes, knockout.nodes);
+  assert.deepEqual(saved.adjustments, knockout.adjustments);
+  assert.deepEqual(saved.published, pairings.published);
+  assert.deepEqual(saved.decisions.left, afterFirst.decisions.left);
+  assert.equal(saved.decisions.third.method, 'director');
+  assert.deepEqual(e.assignments.slice(0, 4), original.assignments);
+  assert.deepEqual(e.boards, original.boards);
+  assert.deepEqual(e.participants, original.participants);
+  assert.deepEqual(e.penalties, original.penalties);
+  assert.deepEqual(e.audit.slice(0, original.audit.length), original.audit);
+  assert.equal(e.audit.length, original.audit.length + 8);
+  for (const [key, row] of Object.entries(original.results)) assert.deepEqual(e.results[key], row);
+  const view: PublicEvent = await (await readScoreboard(sql, id, null, false)).json();
+  assert.deepEqual(
+    view.projection.standings.map((p) => p.rank),
+    [1, 2, 3, 4],
+  );
+  assert.doesNotMatch(JSON.stringify(view), /私人|basis/);
+  assert.doesNotMatch(
+    JSON.stringify(await (await readAdmin(sql, id, null, true)).json()),
+    /私人|basis/,
+  );
+});
+
+test('C2 postponed final appends fresh boards without reusing a reservation or changing old decisions', async (t) => {
+  const { event, knockout: source } = legacyStage();
+  const graph = source as LegacyKnockout;
+  delete graph.published.s2m1;
+  delete graph.decisions.s2m1;
+  event.status = 'live';
+  event.currentRound = 2;
+  event.boards.pop();
+  event.assignments = event.assignments.filter((a) => a.round < 3);
+  event.results = Object.fromEntries(
+    Object.entries(event.results).filter(([, r]) => r.board !== 4),
+  );
+  // Older documents may still rely on event-level publication and raw result aliases.
+  Object.assign(event, { publishBoards: false });
+  delete event.boards[1].published;
+  event.results[resultKey(event.assignments[0].id, 1)].status = 'average';
+  const { read, raw, submit } = await legacyRepository(t, event, graph);
+  const before = await read();
+  assert.deepEqual(segments(before.knockout!).at(-1)?.boards, []);
+  await submit({ action: 'knockout-publish' });
+  const after = await read();
+  assert.deepEqual(after.assignments.slice(0, 6), event.assignments);
+  assert.deepEqual(
+    after.assignments.slice(6).map((a) => [a.id, a.boards]),
+    [
+      ['ko-s2m1-r3c', [4]],
+      ['ko-s2m1-r3o', [4]],
+    ],
+  );
+  assert.deepEqual(after.boards.slice(0, 3), before.boards);
+  assert.deepEqual(after.boards[3].deal, { N: [], E: [], S: [], W: [] });
+  assert.deepEqual(after.results, before.results);
+  assert.deepEqual(after.penalties, before.penalties);
+  assert.deepEqual(after.audit.slice(0, before.audit.length), before.audit);
+  const document = await raw();
+  assert.deepEqual(document.boards.slice(0, 3), event.boards);
+  assert.equal(document.publishBoards, false);
+  assert.deepEqual(document.results, event.results);
+  const persisted = document.knockout;
+  assert.deepEqual(persisted.decisions, graph.decisions);
+  assert.deepEqual(persisted.adjustments, graph.adjustments);
+  assert.deepEqual(persisted.extraLegs, graph.extraLegs);
+  assert.deepEqual(persisted.nodes, graph.nodes);
+});
+
+test('C2 publication handles byes and withdrawals without inventing results', async (t) => {
+  const { event, knockout } = legacySemifinals();
+  knockout.decisions = {
+    left: { winner: 't1', loser: 't4', method: 'withdrawal', reason: '私人退賽原因' },
+    right: { winner: 't2', loser: 't3', method: 'forfeit' },
+  };
+  knockout.withdrawn = { t4: { reason: '私人退賽原因' } };
+  const { read, raw, submit } = await legacyRepository(t, event, knockout);
+  await submit({ action: 'knockout-publish' });
+  const current = await read();
+  assert.equal(current.knockout!.rounds[1].matches[1].decision?.method, 'walkover');
+  assert.equal(current.assignments.length, 6);
+  assert.deepEqual(current.results, event.results);
+  assert.deepEqual((await raw()).knockout.published.third, { a: 't3', b: null });
+  assert.deepEqual((await raw()).knockout.withdrawn, knockout.withdrawn);
+
+  const seeded = legacySemifinals();
+  seeded.event.participants.pop();
+  seeded.event.assignments = [];
+  seeded.event.results = {};
+  seeded.event.currentRound = 0;
+  seeded.knockout.nodes.pop();
+  seeded.knockout.nodes[0].b = { kind: 'bye' };
+  seeded.knockout.published = {};
+  const first = await legacyRepository(t, seeded.event, seeded.knockout);
+  await first.submit({ action: 'knockout-publish' });
+  assert.deepEqual((await first.raw()).knockout.decisions.left, {
+    winner: 't1',
+    method: 'bye',
+    reason: '種子輪空晉級',
+  });
+  assert.equal((await first.read()).assignments.length, 2);
+});
+
+test('C2 rejects unconfirmed tablet rooms and rolls back conflicting legacy pairings', async (t) => {
+  const { event, knockout } = legacySemifinals();
+  event.club = { enabled: true, mode: 'table', confirmations: {}, tokens: {}, finalized: [] };
+  const tablet = await legacyRepository(t, event, knockout);
+  const decide = { action: 'knockout-decide', matchId: 'left' };
+  await assert.rejects(tablet.submit(decide), /結算/);
+  assert.deepEqual((await tablet.raw()).knockout, knockout);
+
+  event.club.finalized = [1];
+  const mismatched = structuredClone(event);
+  mismatched.assignments[0].ns = 't3';
+  const wrongSeat = await legacyRepository(t, mismatched, knockout);
+  await assert.rejects(wrongSeat.submit(decide), /原桌次/);
+  assert.deepEqual((await wrongSeat.raw()).knockout, knockout);
+
+  knockout.nodes[3].table = 1;
+  const { read, raw, submit } = await legacyRepository(t, event, knockout);
+  await assert.rejects(submit({ ...decide, winner: 't4' }), /不符/);
+  await submit(decide);
+  await submit({ ...decide, matchId: 'right' });
+  const before = await raw();
+  await assert.rejects(submit({ action: 'knockout-publish' }), /衝突/);
+  assert.deepEqual(await raw(), before);
+  assert.deepEqual((await read()).assignments, event.assignments);
 });

@@ -35,6 +35,8 @@ export const knockoutCommands = [
     round: z.number().int().positive(),
     name: roundName,
   }),
+  // Legacy graphs already contain the plan. No client-supplied nodes or seats.
+  z.strictObject({ ...base, action: z.literal('knockout-publish') }),
   z.strictObject({ ...match, action: z.literal('knockout-decide'), winner: id.optional() }),
   z.strictObject({ ...match, action: z.literal('knockout-reopen') }),
   z.strictObject({ ...match, action: z.literal('knockout-release'), published: z.boolean() }),

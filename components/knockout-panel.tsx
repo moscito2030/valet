@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { formatImp } from '@/lib/score-format';
-import { knockoutScore, sourceTeam } from '@/lib/knockout';
+import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
+import { clubAssignmentFinalized } from '@/lib/club-confirmation';
 import { MAX_ROUND_NAME, type Match, type Round } from '@/lib/knockout-schema';
 import {
   matchProgress,
@@ -16,7 +17,7 @@ import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
 import { MatchStatus } from './competition-widgets';
 import { KnockoutView } from './knockout-view';
-import { legacyBracket } from '@/lib/knockout-status';
+import { knockoutAssignments, legacyBracket } from '@/lib/knockout-status';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 import { KnockoutSetup } from './admin/KnockoutSetup';
 import { KnockoutReplacement } from './admin/KnockoutReplacement';
@@ -46,7 +47,13 @@ export function KnockoutPanel(props: KnockoutProps) {
   const ko = event.knockout;
   const [selected, setSelected] = useState<Selection>();
   if (!event.canDirect || event.participants.length < 2) return null;
-  if (legacyBracket(ko)) return <KnockoutView event={event} director />;
+  if (legacyBracket(ko))
+    return (
+      <>
+        <KnockoutView event={event} director />
+        {event.status !== 'finished' && !event.stageArchived && <LegacyControls {...props} />}
+      </>
+    );
   if (event.teamFormat !== 'knockout') return null;
   if (!ko) return <KnockoutSetup {...props} />;
   const { visible } = publicBracket(ko);
@@ -262,6 +269,114 @@ export function KnockoutPanel(props: KnockoutProps) {
   );
 }
 
+function LegacyControls(props: KnockoutProps) {
+  const { event, busy, save, error } = props;
+  const ko = event.knockout!;
+  const [selected, setSelected] = useState('');
+  const ready = matches(ko).filter(
+    (m) => !m.decision && [m.a, m.b].every((s) => sourceTeam(ko, s) !== undefined),
+  );
+  const pending = ready.filter((m) => m.legacy!.published && matchProgress(event, m).complete);
+  const canPublish = ready.some((m) => !m.legacy!.published);
+  if (!pending.length && !canPublish) return null;
+  return (
+    <div className="ko-console">
+      {pending.map((match) => {
+        const score = knockoutScore(match, event.projection);
+        const winner = score.tied
+          ? undefined
+          : sourceTeam(ko, score.a > score.b ? match.a : match.b);
+        const settled =
+          !event.club?.enabled ||
+          knockoutAssignments(event, match.id).every((a) => clubAssignmentFinalized(event, a));
+        const name = match.legacy!.name;
+        return (
+          <article className="panel setting-row ko-match" key={match.id}>
+            <strong className="tournament-name" title={matchTeams(event, ko, match)}>
+              {name} · {matchTeams(event, ko, match)}
+            </strong>
+            <div className="button-row ko-actions">
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy || !settled}
+                aria-haspopup="dialog"
+                onClick={() => setSelected(match.id)}
+              >
+                <span className="tournament-name">
+                  {!settled
+                    ? '待結算'
+                    : score.tied
+                      ? '平手裁決'
+                      : '確認勝方 · ' + teamName(event, winner)}
+                </span>
+              </button>
+            </div>
+            {selected === match.id && (
+              <Modal
+                title={score.tied ? '平手裁決' : name}
+                onClose={() => !busy && setSelected('')}
+              >
+                <p>確認後立即公開勝方。舊版對戰表無法在此撤銷確認。</p>
+                {score.tied ? (
+                  <MatchCommand
+                    {...props}
+                    match={match}
+                    action="decide"
+                    round={ko.rounds.find((r) => r.matches.includes(match))!}
+                  />
+                ) : (
+                  <div className="ko-command">
+                    <strong>勝方 · {teamName(event, winner)}</strong>
+                    <span>
+                      {matchTeams(event, ko, match)} ·{' '}
+                      {event.teamMethod === 'bam'
+                        ? `${score.a} / ${score.b} BAM`
+                        : `${formatImp(score.a)} / ${formatImp(score.b)} IMP`}
+                    </span>
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={busy || !settled}
+                      onClick={() =>
+                        void save({
+                          action: 'knockout-decide',
+                          matchId: match.id,
+                          winner,
+                          reason: name + ' 依累計成績確認並公開勝方',
+                        })
+                      }
+                    >
+                      確認勝方並公開
+                    </button>
+                  </div>
+                )}
+                {error && (
+                  <p className="alert error" role="alert">
+                    {error}
+                  </p>
+                )}
+              </Modal>
+            )}
+          </article>
+        );
+      })}
+      {canPublish && (
+        <button
+          type="button"
+          className="button primary"
+          disabled={busy}
+          onClick={() =>
+            void save({ action: 'knockout-publish', reason: '公布已確定雙方的淘汰賽對戰' })
+          }
+        >
+          公布已確定的對戰
+        </button>
+      )}
+    </div>
+  );
+}
+
 function MatchCommand({
   event,
   busy,
@@ -387,7 +502,7 @@ function MatchCommand({
             />
           </label>
           <button className="button primary" disabled={busy}>
-            {action === 'reopen' ? '撤銷勝負確認' : '確認' + commands[action]}
+            {match.legacy ? '確認勝方並公開' : action === 'reopen' ? '撤銷勝負確認' : '確認' + commands[action]}
           </button>
         </>
       )}

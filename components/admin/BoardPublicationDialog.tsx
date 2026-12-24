@@ -3,6 +3,7 @@
 import { knockoutBoardGroups, displayRange, reviewKnockoutOutcomes } from '@/lib/knockout-display';
 import type { AdminEvent } from '../scoreboard-shared';
 import { boardRange } from '@/lib/board-groups';
+import { legacyBracket } from '@/lib/knockout-status';
 import { Modal } from '../event-dialogs';
 
 export function BoardPublicationDialog({
@@ -25,6 +26,7 @@ export function BoardPublicationDialog({
   const schedule = event?.knockout ? knockoutBoardGroups(event.knockout, true) : [];
   const nextRound = mode === 'next-round' || mode === 'next-team-round';
   const review = !nextRound && event?.knockout;
+  const legacy = legacyBracket(event?.knockout);
   const decisions = mode === 'review' && event ? reviewKnockoutOutcomes(event) : outcomes;
   return (
     <Modal
@@ -39,7 +41,7 @@ export function BoardPublicationDialog({
       </ul>
       {review && (
         <>
-          <strong>一併公開全部勝方、晉級與名次</strong>
+          <strong>{legacy ? '勝方、晉級與名次隨勝負確認公開' : '一併公開全部勝方、晉級與名次'}</strong>
           {decisions?.length ? (
             <ul className="club-force-list">
               {decisions.map((line, i) => <li key={i}>{line}</li>)}
@@ -60,7 +62,7 @@ export function BoardPublicationDialog({
           {nextRound ? '公開並進入下一圈' : mode === 'enter-review' ? '公開並進入覆核' : '公開全部成績與牌型'}
         </button>
         <button type="button" className="button subtle" disabled={disabled} onClick={onSkip}>
-          {nextRound ? '暫不公開，進入下一圈' : '暫不公開'}
+          {nextRound ? '暫不公開，進入下一圈' : legacy ? '暫不公開牌組' : '暫不公開'}
         </button>
       </div>
     </Modal>

@@ -115,6 +115,7 @@ test('invalid seeding, stages, segment limits, old commands and paths are reject
     assert.throws(() => apply(e, { ...config, ...patch }));
   assert.throws(() => apply({ ...e, teamFormat: 'league' }, config), /純 IMP/);
   assert.throws(() => apply(fixture(), config), /尚未編排/);
+  assert.throws(() => apply(fixture(), { action: 'knockout-publish' }), /舊版對戰表/);
   assert.equal(e.boards.length, 0);
 });
 
@@ -229,6 +230,7 @@ test('strict director-only actions never enter the agent allowlist', () => {
   for (const payload of [
     { action: 'knockout-config', seeds: ['t1', 't2'], rounds: [{ segments: [1] }] },
     { action: 'knockout-round-name', round: 1, name: '總決賽' },
+    { action: 'knockout-publish' },
     { action: 'knockout-carryover', matchId, a: 0.1, b: 0.5 },
     { action: 'knockout-adjust', matchId, a: -2, b: 0 },
     { action: 'knockout-overtime', matchId, boards: 1, start: 1 },

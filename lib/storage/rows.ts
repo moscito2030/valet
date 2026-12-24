@@ -57,11 +57,11 @@ export async function saveStage(
 
 export function queueStage(
   sql: Sql, stored: StoredEvent, writes: ResultWrites, prior?: LoadedStage,
-  command?: InteractiveMutation, agent = false,
+  command?: InteractiveMutation, agent = false, legacyDraft?: LegacyKnockout,
 ) {
   const event = stored.event;
   const before = prior?.stored.event;
-  const settings = stageSettings(event, prior?.legacyKnockout);
+  const settings = stageSettings(event, legacyDraft ?? prior?.legacyKnockout);
   const clientRevision = command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id);

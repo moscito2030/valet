@@ -15,6 +15,7 @@ import { resultKey, type Assignment, type BridgeEvent } from '../model';
 import { clubRoundReady } from '../round-workflow';
 import { teamMatchScores } from '../scoring';
 import type { MutationContext } from './context';
+import { publishLegacyMatches, recordLegacyDecision } from './legacy-knockout';
 import { replaceDeals } from './replace-deals';
 
 // Reopening a room invalidates its approvals only. Preserve settlement of its peers.
@@ -101,11 +102,13 @@ export function checkKnockoutWrite(context: MutationContext, action: string) {
   const touched = new Set(rows.map(matchOf));
   for (const m of matches(event.knockout)) {
     if (touched.has(m.id)) {
-      if (m.decision) throw new DomainError('這場已確認勝負，請先撤銷確認再更正成績');
-      m.started = true;
+      if (m.decision) throw new DomainError(m.legacy
+        ? '舊版對戰表已確認勝負，無法更正這場成績'
+        : '這場已確認勝負，請先撤銷確認再更正成績');
+      if (!m.legacy) m.started = true;
     }
     if (
-      (action === 'round-control' || action === 'club-finalize') &&
+      !m.legacy && (action === 'round-control' || action === 'club-finalize') &&
       event.roundPhase === 'playing' &&
       event.assignments.some((a) => a.round === event.currentRound && matchOf(a) === m.id)
     )
@@ -116,9 +119,15 @@ export function checkKnockoutWrite(context: MutationContext, action: string) {
 
 export function applyKnockoutCommand(context: MutationContext, command: KnockoutCommand) {
   const e = context.event;
-  // The seeded scheduler would regenerate every assignment ID on a node graph.
-  if (legacyBracket(e.knockout)) throw new DomainError('舊版對戰表僅供查閱，無法套用新版編排。');
-  if (
+  const legacy = legacyBracket(e.knockout);
+  if (legacy) {
+    if (command.action !== 'knockout-decide' && command.action !== 'knockout-publish')
+      throw new DomainError('舊版對戰表無法套用新版編排。');
+    if (e.kind !== 'teams' || e.status === 'finished' || e.stageArchived || !context.legacyDraft)
+      throw new DomainError('舊版對戰表只支援未定案賽段確認勝方及公布對戰。');
+    if (command.action === 'knockout-publish')
+      return publishLegacyMatches(context, context.legacyDraft);
+  } else if (
     e.kind !== 'teams' ||
     e.teamFormat !== 'knockout' ||
     e.teamMethod === 'bam' ||
@@ -127,6 +136,7 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
       command.action !== 'knockout-round-name')
   )
     throw new DomainError('請使用尚未定案的純 IMP 淘汰賽賽段');
+  if (command.action === 'knockout-publish') throw new DomainError('只有舊版對戰表需要另行公布對戰');
   if (command.action === 'knockout-config') {
     configureBracket(e, command);
     context.detail = `種子序 ${command.seeds.join('、')}，共 ${command.rounds.length} 輪`;
@@ -164,7 +174,7 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
     context.detail += command.published ? ' 公開勝負' : ' 隱藏勝負';
     return;
   }
-  if (match.decision) throw new DomainError('這場已確認勝負，請先撤銷確認');
+  if (match.decision) throw new DomainError(legacy ? '這場已確認勝負' : '這場已確認勝負，請先撤銷確認');
   const a = sourceTeam(ko, match.a),
     b = sourceTeam(ko, match.b);
   if (!a || !b || !match.dealSet) throw new DomainError('對戰雙方尚未確定');
@@ -194,7 +204,7 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
     )
       throw new DomainError('本對局尚未收齊兩室各節成績');
     const score = knockoutScore(match, teamMatchScores(e));
-    acceptCompleteTables(context, rows);
+    if (!legacy) acceptCompleteTables(context, rows);
     if (command.action === 'knockout-overtime') {
       if (!score.tied) throw new DomainError('只有累積 IMP 平手時可追加加賽');
       const previous = round.overtime.filter((t) => t.matchId === match.id);
@@ -225,7 +235,10 @@ export function applyKnockoutCommand(context: MutationContext, command: Knockout
         loser: winner === a ? b : a,
         method: score.tied ? 'director' : 'score',
       };
-      context.detail += ` 勝方 ${winner}，${score.a} / ${score.b} IMP`;
+      context.detail += ` 勝方 ${winner}，${score.a} / ${score.b} ${e.teamMethod === 'bam' ? 'BAM' : 'IMP'}`;
+      // Legacy seats are appended only by an explicit publication. Never run
+      // the seeded scheduler over a saved node graph.
+      if (legacy) return recordLegacyDecision(e, context.legacyDraft!, match, rows, command.reason);
     }
   }
   syncSchedule(e);

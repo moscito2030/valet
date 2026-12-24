@@ -1,5 +1,5 @@
 import type { Bracket, Decision, Match, Round, Source } from '../knockout-schema';
-import type { Assignment, Participant } from '../model';
+import type { Assignment, InteractiveMutation, Participant } from '../model';
 
 type OldSource = Exclude<Source, { kind: 'team' }> | { kind: 'team'; id: string };
 type Node = {
@@ -36,18 +36,15 @@ export function isLegacyKnockout(value: unknown): value is LegacyKnockout {
   return !!value && typeof value === 'object' && 'nodes' in value && Array.isArray(value.nodes);
 }
 
+export function legacyKnockoutDraft(stored: unknown, command: InteractiveMutation) {
+  if (command.action !== 'knockout-decide' && command.action !== 'knockout-publish') return;
+  if (isLegacyKnockout(stored)) return structuredClone(stored);
+}
+
 type Seat = Pick<Assignment, 'matchId' | 'round' | 'boards'>;
 
-// Read the saved graph, never re-seed it. Concurrent nodes could differ in
-// length, have custom IDs, or start later after an extra session. The old
-// publisher reserved the longest match's capacity in each collection slot.
-export function readKnockout(
-  stored: Bracket | LegacyKnockout | undefined,
-  assignments: Seat[],
-  participants: Pick<Participant, 'id'>[] = [],
-): Bracket | undefined {
-  if (!isLegacyKnockout(stored)) return stored;
-  const ko: Bracket = { rounds: [], dealSets: {} };
+// The old publisher reserved the longest match's capacity in each collection slot.
+export function legacyReservations(stored: LegacyKnockout) {
   const capacity = new Map<number, number>();
   for (const node of stored.nodes) {
     for (let slot = node.startRound; slot < node.startRound + node.rounds; slot++)
@@ -59,6 +56,19 @@ export function readKnockout(
     starts.set(slot, offset);
     offset += capacity.get(slot)!;
   }
+  return { capacity, starts };
+}
+
+// Read the saved graph, never re-seed it. Concurrent nodes could differ in
+// length, have custom IDs, or start later after an extra session.
+export function readKnockout(
+  stored: Bracket | LegacyKnockout | undefined,
+  assignments: Seat[],
+  participants: Pick<Participant, 'id'>[] = [],
+): Bracket | undefined {
+  if (!isLegacyKnockout(stored)) return stored;
+  const ko: Bracket = { rounds: [], dealSets: {} };
+  const { starts } = legacyReservations(stored);
   const assigned = new Map(assignments.map((a) => [a.matchId, a.boards]));
   const first = new Map(assignments.map((a) => [a.round, a.boards[0]]));
   const postponed = Object.keys(stored.extraLegs ?? {}).length > 0;

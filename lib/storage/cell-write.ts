@@ -3,8 +3,26 @@ import { DomainError } from '../domain-error';
 import { resultKey, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
 import { applyMutation } from '../mutations/apply';
 import { deviceAssignment } from '../table-device';
+import type { LegacyKnockout } from './legacy-knockout';
 
 export { canonical } from '../canonical-json';
+
+// Reading older stages materializes per-board visibility and score aliases.
+// Keep the original representation for cells the command did not change.
+export function preserveStoredValues(raw: BridgeEvent, before: BridgeEvent, after: BridgeEvent) {
+  const persisted = { ...after, results: { ...after.results } };
+  if ('publishBoards' in raw) {
+    Object.assign(persisted, { publishBoards: raw.publishBoards });
+    const materialized = new Map(before.boards.map(board => [board.number, board]));
+    const original = new Map(raw.boards.map(board => [board.number, board]));
+    persisted.boards = persisted.boards.map(board =>
+      canonical(board) === canonical(materialized.get(board.number)) ? original.get(board.number)! : board);
+  }
+  for (const [key, old] of Object.entries(raw.results))
+    if (old.status === 'average' && canonical({ ...old, status: 'cancelled' }) === canonical(persisted.results[key]))
+      persisted.results[key] = old;
+  return persisted;
+}
 
 export function isAdjustedScoreWrite(command: Mutation) {
   return command.action === 'adjusted-score' ||
@@ -136,8 +154,10 @@ export function localWriteVersions(event: BridgeEvent, saved?: Partial<LocalWrit
 
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
+  legacyDraft?: LegacyKnockout,
 ) {
-  if (!independentWrite(stored.event, command)) return applyMutation(stored, command, durableRequests);
+  if (!independentWrite(stored.event, command))
+    return applyMutation(stored, command, durableRequests, command.revision, legacyDraft);
   const tables = affectedTables(stored.event, command);
   const clubControl = command.action === 'club-complete-table' || command.action === 'club-config';
   if (command.revision > stored.event.revision ||
@@ -154,6 +174,7 @@ export function commitDocumentMutation(
   writes?: ResultWrites,
   durableRequests = false,
   versions = localWriteVersions(stored.event),
+  legacyDraft?: LegacyKnockout,
 ): { stored: StoredEvent; writes: ResultWrites } {
   const known = seedResultWrites(stored.event, writes);
   if (stored.requests.includes(command.requestId)) return { stored, writes: known };
@@ -166,6 +187,6 @@ export function commitDocumentMutation(
     if (stale)
       throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   }
-  const next = applyVersionedMutation(stored, command, durableRequests, versions);
+  const next = applyVersionedMutation(stored, command, durableRequests, versions, legacyDraft);
   return { stored: next, writes: trackResultWrites(stored, next, known) };
 }

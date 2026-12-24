@@ -1,4 +1,4 @@
-import { isLegacyKnockout } from './legacy-knockout';
+import { isLegacyKnockout, legacyKnockoutDraft } from './legacy-knockout';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -25,7 +25,7 @@ import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
-import { applyVersionedMutation, canonical, seedResultWrites } from './cell-write';
+import { applyVersionedMutation, preserveStoredValues, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
 import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
@@ -236,23 +236,13 @@ export function createNormalizedRepository(query: Sql) {
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
+      const draft = legacyKnockoutDraft(loaded.legacyKnockout, command);
       const next = applyVersionedMutation(stored, command, true, {
         stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions,
-      });
+      }, draft);
       try {
-        const raw = loaded.stored.event;
-        const persisted = { ...next.event, results: { ...next.event.results } };
-        if ('publishBoards' in raw) {
-          Object.assign(persisted, { publishBoards: raw.publishBoards });
-          const materialized = new Map(stored.event.boards.map(board => [board.number, board]));
-          const original = new Map(raw.boards.map(board => [board.number, board]));
-          persisted.boards = persisted.boards.map(board =>
-            canonical(board) === canonical(materialized.get(board.number)) ? original.get(board.number)! : board);
-        }
-        for (const [key, old] of Object.entries(raw.results))
-          if (old.status === 'average' && canonical({ ...old, status: 'cancelled' }) === canonical(persisted.results[key]))
-            persisted.results[key] = old;
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent);
+        const persisted = preserveStoredValues(loaded.stored.event, stored.event, next.event);
+        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent, draft);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];

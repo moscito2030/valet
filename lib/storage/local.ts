@@ -1,4 +1,4 @@
-import { isLegacyKnockout, readKnockout } from './legacy-knockout';
+import { isLegacyKnockout, legacyKnockoutDraft, readKnockout } from './legacy-knockout';
 import { localClubStatus } from './club-status';
 import { clubAssignmentFinalized, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { canonical } from '../canonical-json';
@@ -28,7 +28,7 @@ import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
 import type { Assignment, BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
-import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, type ResultWrites, type LocalWriteVersions } from './cell-write';
+import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, preserveStoredValues, type ResultWrites, type LocalWriteVersions } from './cell-write';
 import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
@@ -223,7 +223,8 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });
       const versions = localWriteVersions(current.event, current.writeVersions);
-      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions);
+      const draft = legacyKnockoutDraft(current.event.knockout, command);
+      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions, draft);
       const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
       const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
@@ -237,7 +238,11 @@ export function createLocalRepository(directory: string): EventRepository & {
         : next.stored;
       const writeVersions = trackVersions(before.event, next.stored.event, versions, command);
       const event = isLegacyKnockout(current.event.knockout)
-        ? { ...saved.event, knockout: current.event.knockout } : saved.event;
+        ? {
+            ...preserveStoredValues(current.event, before.event, saved.event),
+            knockout: draft ?? current.event.knockout,
+          }
+        : saved.event;
       data[index] = { ...saved, event, resultWrites: next.writes, writeVersions } as LocalEvent;
       await localSave(data);
       return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
