@@ -68,7 +68,7 @@ function fixtureScore(text: string) {
 
 function fixture(
   fault?:
-    'missing' | 'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
+    'named-team' | 'missing' | 'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
   boardsPerRound = 2,
 ) {
   const sheets: Record<string, Cells> = {
@@ -109,7 +109,7 @@ function fixture(
   for (const [i, name] of labels.entries()) {
     Object.assign(players, {
       [`B${i + 3}`]: i + 1,
-      [`C${i + 3}`]: `${name}隊`,
+      [`C${i + 3}`]: fault === 'named-team' ? `${name}一` : `${name}隊`,
       [`D${i + 3}`]: `${name}一`,
       [`E${i + 3}`]: `${name}一`,
       [`F${i + 3}`]: `${name}二`,
@@ -900,5 +900,27 @@ test('C3 accepting mismatches cannot finalize a missing room result', async () =
     assert.equal(JSON.parse(reports[0]).results, 23);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('C4 dry-run hides team names in standings and provisional impact unless requested', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'synthetic.xlsx');
+  await writeFile(file, fixture('named-team'));
+  for (const show of [false, true]) {
+    const output: string[] = [];
+    await runImport([file, '--dry-run', '--provisional-vp', 'R1T1=8:12', ...(show ? ['--show-names'] : [])],
+      { VALET_IMPORT_XLSX: '1' }, text => output.push(text), async () => { throw new Error('unexpected connection'); });
+    const report = JSON.parse(output[0]);
+    for (const rows of [report.finalStandings, report.provisionalMatches[0].standingsImpact]) {
+      assert.ok(rows.length);
+      for (const row of rows) {
+        assert.ok(Number.isInteger(row.team));
+        assert.equal('name' in row, show);
+        if (show) assert.equal(row.name, '甲乙丙丁'[row.team - 1] + '一');
+      }
+    }
+    assert.equal(output.join('').includes('甲一'), show);
   }
 });

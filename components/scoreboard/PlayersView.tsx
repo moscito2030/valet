@@ -4,7 +4,7 @@ import { PairScoreValue } from '../score-value';
 import { TeamImpColumns, teamImpSides } from '../team-imp-columns';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
-import { directionalDatum } from '@/lib/datum';
+import { directionalDatum, getBoardDatums } from '@/lib/datum';
 import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
@@ -635,7 +635,7 @@ export function PlayersView({
                   .filter((other) => other.boards.includes(b))
                   .map((other) => event.results[resultKey(other.id, b)])
                   .filter(isPlayed);
-                const datum = directionalDatum(scores)[ns ? 'ns' : 'ew'].datum;
+                const datum = getBoardDatums(event, scores)[ns ? 'ns' : 'ew'].datum;
                 const popupId = `player-${a.id}-${b}`;
                 const openBoard = () => {
                   setSelectedResult('');

@@ -75,6 +75,8 @@ for (const storage of ['local', 'PGlite'] as const)
     ]) {
       const { response, bodyUsed } = await submit(rejection.token, rejection.origin);
       assert.equal(response.status, rejection.status, rejection.name);
+      if (rejection.status === 403)
+        assert.equal((await response.json()).code, rejection.origin ? undefined : 'club-link-invalid');
       assert.equal(bodyUsed, rejection.bodyUsed, rejection.name);
       assert.deepEqual((await repo.getEvent(id)).event.audit, before.audit, rejection.name);
     }

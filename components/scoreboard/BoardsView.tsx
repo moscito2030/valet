@@ -5,7 +5,7 @@ import { BoardDanmaku } from '../board-danmaku';
 import { BoardDiscussion } from '../board-discussion';
 import { knockoutBoardGroups } from '@/lib/knockout-display';
 import { displayedBoardNumber, neighboringBoard, boardRounds as getBoardRounds } from '@/lib/board-navigation';
-import { directionalDatum } from '@/lib/datum';
+import { getBoardDatums } from '@/lib/datum';
 
 import type { Assignment, Board, PublicEvent, Result } from '@/lib/model';
 import { resultKey } from '@/lib/model';
@@ -126,10 +126,7 @@ export function BoardsView({
           .map((a) => boardResults[resultKey(a.id, selectedBoard.number)])
           .filter(isPlayed)
       : [];
-  const boardDatums = directionalDatum(
-    completedBoardScores,
-    event?.kind === 'pairs' && event.pairMethod === 'butler' ? event.trim : 'none',
-  );
+  const boardDatums = getBoardDatums(event, completedBoardScores);
   const pairMethod = event?.pairMethod ?? 'mp';
   const displayBoardNumber = (n: number) => displayedBoardNumber(n, event ?? undefined);
   const butlerHint = (r: Result | undefined, side: 'ns' | 'ew') =>

@@ -35,7 +35,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     } else {
       token = input.action === 'issue' || input.action === 'issue-table' ? randomBytes(32).toString('hex') : undefined;
       await mutateEvent(id, { ...meta, action: 'club-config', enabled: input.action === 'enable' ? input.enabled : !!event.club?.enabled,
-        ...(input.action === 'enable' && input.mode ? { mode: input.mode } : {}),
+        ...(input.action === 'enable' && input.enabled && input.mode ? { mode: input.mode } : {}),
         ...(input.action === 'issue-table' ? { deviceKey: input.deviceKey, tokenHash: createHash('sha256').update(token!).digest('hex') } : {}),
         ...(input.action === 'input-rule' ? { inputRule: input.inputRule } : {}),
         ...(input.action === 'input-table' ? { assignmentId: input.assignmentId, inputPair: input.inputPair } : {}),

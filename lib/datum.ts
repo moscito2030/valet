@@ -1,6 +1,10 @@
 import { isPlayed } from './result-status';
-import type { Result, Trim } from './model';
+import type { BridgeEvent, Result, Trim } from './model';
 import { awardedResult, roundedDatum, trimScores } from './scoring';
+
+export function getBoardDatums(event: Pick<BridgeEvent, 'kind' | 'pairMethod' | 'trim'>, results: Result[]) {
+  return directionalDatum(results, event.kind === 'pairs' && event.pairMethod === 'butler' ? event.trim : 'none');
+}
 
 export function directionalDatum(results: Result[], trim: Trim = 'none') {
   const valid = results.filter(r => isPlayed(r));

@@ -7,6 +7,8 @@ import { withRenderedView } from './helpers/render-view';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { AdminPanel } from '../components/admin-panel';
+import { ClubAdmin } from '../components/club-admin';
+import QRCode from 'qrcode';
 import CompetitionHub from '../components/competition-hub';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import Scoreboard from '../components/scoreboard';
@@ -862,9 +864,10 @@ test('a ranking download started before logout cannot replace the public view af
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     if (url === '/api/session') return Response.json(options?.method === 'DELETE' ? {} : { admin: true, director: true });
     if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
-    if (url.includes('/progress?')) return progress([7, 9, 8][reads++], 1);
+    if (url.includes('/progress?')) return progress([7, 9, 8, 10][reads++], 1);
     if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
     if (url.endsWith(publicTag(8, 1))) return standings(8, 1);
+    if (url.endsWith(publicTag(10, 1))) return standings(10, 1);
     return gate.promise;
   });
   await withRenderedView(async ({ render, button }) => {
@@ -875,11 +878,12 @@ test('a ranking download started before logout cannot replace the public view af
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => button('裁判登出')!.click());
     assert.ok(button('賽事管理'));
+    assert.equal(reads, 3, 'logout forces an anonymous refresh');
     await act(async () => t.mock.timers.tick(30000));
     await act(async () => gate.resolve(standings(9, 1)));
-    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:07/);
-    await act(async () => button('手動更新')!.click());
     assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
+    await act(async () => button('手動更新')!.click());
+    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:10/);
   });
 });
 
@@ -2384,4 +2388,111 @@ test('B6 Butler fractional awards agree across ranking, detail, player and board
     assert.deepEqual(labels(scores.player(id), '.player-points'), [sign + '4', sign + '7', sign + '5.50']);
   }
   assert.ok(labels(board, '.board-results').includes('+5.50'));
+});
+
+test('B8 Butler player datums use board trimming for both seats', () => {
+  const scores = scoreViewFixture('pairs', 1, [...'ABCDEFGH']);
+  scores.raw.trim = 'one';
+  const [a, b, c, d] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(a.id, 1, 1), play(b.id, 1, 0), play(c.id, 1)] });
+  change({ action: 'adjusted-score', assignmentId: d.id, board: 1, award: { ns: 'A+', ew: 'A−' } });
+  change({ action: 'board-publication', item: 'hands', board: 1, published: true });
+  const event = audienceEvent(scores.raw);
+  assert.equal(event.projection.pairScores[resultKey(a.id, 1)].datum, 90);
+  for (const [id, datum] of [[a.ns, '+90'], [a.ew, '-90']]) {
+    const player = scores.player(id);
+    assert.ok(player.querySelector('[id$="-average"]')?.textContent?.includes(datum));
+    assert.equal(player.querySelector('.player-points .score-value')?.getAttribute('aria-label'), '+0');
+  }
+});
+
+test('F9 logout discards a stage-only archive before the anonymous list returns', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  const list = Promise.withResolvers<Response>();
+  let director = true, deniedReads = 0;
+  event.stageArchived = true;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') {
+      if (options?.method === 'DELETE') director = false;
+      return Response.json({ admin: director, director });
+    }
+    if (url === '/api/events') return director ? Response.json({ events: [{ id: event.id, status: 'review' }] }) : list.promise;
+    if (!director) {
+      deniedReads++;
+      return Response.json({ error: '找不到賽事' }, { status: 404 });
+    }
+    if (url.includes('/progress?')) return progress(7, 1);
+    return standings(7, 1);
+  });
+  await withRenderedView(async ({ render, button }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    assert.ok(document.querySelector('.ranking-table'));
+    await act(async () => button('登入身分：裁判')!.click());
+    await act(async () => button('裁判登出')!.click());
+    assert.equal(director, false);
+    assert.ok(!document.querySelector('.ranking-table'));
+    await act(async () => list.resolve(Response.json({ events: [] })));
+    assert.equal(deniedReads, 0);
+    assert.match(document.body.textContent!, /找不到賽事或賽段/);
+    assert.doesNotMatch(document.body.textContent!, /甲搭檔/);
+  });
+});
+
+for (const status of [401, 403]) test(`F8 director poll ${status} removes private cards and stops polling`, async t => {
+  const event = fixture();
+  event.club = { mode: 'table', enabled: true, tokens: {}, confirmations: {}, finalized: [] };
+  const stored = { event, projection: project(event), requests: [] };
+  let polls = 0, lost = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(QRCode, 'toDataURL', async () => 'data:image/png;base64,AA==');
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/status')) return new Response(null, { status: ++polls === 1 ? 503 : status });
+    if (options?.method === 'POST') return Response.json({ path: '/synthetic' });
+    return adminResponse(stored, true, null);
+  });
+  await withRenderedView(async ({ render, button }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    await render(createElement(AdminPanel, { eventId: event.id, onSaved: noop, onAccessLost: () => { lost++; } }));
+    await act(async () => button('圈次與裝置收分')!.click());
+    await act(async () => button('收分詳細設定')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.club-pair-links button')!.click());
+    await act(async () => t.mock.timers.tick(10000));
+    assert.ok(document.querySelector('.club-link-card img') && document.querySelector('.club-link-card input'));
+    await act(async () => t.mock.timers.tick(10000));
+    assert.equal(lost, 1);
+    assert.ok(!document.querySelector('.club-link-card, .admin-panel'));
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      t.mock.timers.tick(30000);
+    });
+    assert.equal(polls, 2);
+  });
+});
+
+test('F10 disabling collection omits a stale mode after a background reload', async t => {
+  const event = scoreViewFixture('pairs', 1).raw;
+  event.club = { mode: 'pair', enabled: false, tokens: {}, confirmations: {}, finalized: [] };
+  const admin = () => ({ ...event, projection: project(event), canDirect: true });
+  const writes: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    writes.push(JSON.parse(String(options.body)));
+    return Response.json({ ok: true });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    t.mock.method(window, 'confirm', () => true);
+    const show = () => render(createElement(ClubAdmin, { event: admin(), reload: async () => admin() }));
+    await show();
+    await act(async () => button('收分詳細設定')!.click());
+    event.club = { ...event.club!, mode: 'table', enabled: true };
+    event.revision++;
+    await show();
+    await act(async () => button('停用裝置收分')!.click());
+    assert.equal(writes[0].revision, event.revision);
+    assert.equal(writes[0].enabled, false);
+    assert.ok(!('mode' in writes[0]));
+    assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.getAttribute('disabled'), '');
+    assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.value, 'table');
+  });
 });

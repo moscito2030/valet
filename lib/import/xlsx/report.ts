@@ -25,7 +25,7 @@ export function importReport(data: ImportData, showNames: boolean) {
     ];
     return {
       team,
-      name: standing.name,
+      ...(showNames ? { name: standing.name } : {}),
       valetRank: standing.rank,
       valetVp: standing.score == null ? null : Number(standing.score.toFixed(2)),
       includesProvisional: !!standing.provisional,

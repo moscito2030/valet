@@ -404,7 +404,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
     saved = await repo.mutateEvent(id, mutationSchema.parse({ ...payload, revision: saved.event.revision,
       requestId: randomUUID(), reason: '公開時機測試' }));
     const receipt = await progress();
-    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'receivedByParticipant', 'snapshotTag']);
+    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'receivedByParticipant', 'resultCounts', 'snapshotTag']);
     const next = receipt.snapshotTag.slice(1, -1);
     assert.notEqual(next, tag);
     assert.equal(publishes, before + 1);

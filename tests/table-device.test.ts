@@ -2579,3 +2579,42 @@ test('switching binding before scores revokes previous tokens and ambiguous tabl
   assert.equal(deviceAssignment(t.e, t.key(a), 1), undefined);
   assert.throws(() => t.apply({ action: 'club-config', enabled: true }), /多筆/);
 });
+
+test('B10 revoked link hides scores and stops replay even after a late successful poll', async t => {
+  const { render, click, save, row, server, tick, editor, alert, online, box, requests, card, container } = queuedTablet(t);
+  await render();
+  await save(1);
+  assert.equal(box().entries.length, 1);
+  await click('更正', row(0));
+  server.read = () => new Response(null, { status: 503 });
+  await tick();
+  assert.ok(editor() && row(0));
+  const late = Promise.withResolvers<Response>();
+  server.read = () => late.promise;
+  await tick();
+  server.read = () => Response.json({ error: '連結已失效' }, { status: 403 });
+  await tick();
+  assert.equal(alert(), '連結已失效');
+  assert.ok(!row(0) && !editor());
+  assert.doesNotMatch(container.textContent!, /待送|重送/);
+  const stopped = requests.mock.callCount();
+  await act(async () => late.resolve(Response.json(card)));
+  await online();
+  await tick(30000);
+  assert.equal(requests.mock.callCount(), stopped);
+  assert.ok(!row(0) && !editor());
+  assert.equal(box().entries[0].state, 'pending');
+});
+
+test('B10 revoked link during replay preserves unsent scores for reauthorization', async t => {
+  const { render, save, server, row, online, box, posts, alert } = queuedTablet(t);
+  await render();
+  await save(0);
+  await save(1);
+  server.save = () => Response.json({ error: '連結已失效', code: 'club-link-invalid' }, { status: 403 });
+  await online();
+  assert.equal(alert(), '連結已失效');
+  assert.ok(!row(0));
+  assert.equal(posts.length, 3);
+  assert.deepEqual(box().entries.map(e => e.state), ['pending', 'pending']);
+});

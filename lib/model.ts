@@ -760,6 +760,7 @@ export type PublicEvent = Omit<BridgeEvent, 'audit' | 'club' | 'boards' | 'publi
   // Those stored boards totaled per participant, using the standings 完成 rule.
   // Counts only. Ranking and scores stay on the published projection.
   receivedByParticipant?: Record<string, number>;
+  resultCounts?: import('./result-status').ResultCounts;
   collectionProgress?: ReturnType<typeof import('./round-progress').roundProgress>;
   boards: (Omit<Board, 'deal' | 'publishedContract' | 'publishedVp'> & { deal?: Board['deal'] })[];
   projection: Projection;

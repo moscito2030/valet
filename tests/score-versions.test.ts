@@ -93,6 +93,22 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     assert.equal(current.penalties?.[a.ns], 3);
   });
 
+  await t.test('B11 one offline card replays multiple boards without false conflicts', async () => {
+    const { a, read, post, prepare, results } = await fixture();
+    const card = await read();
+    let box = emptyOutbox();
+    for (const board of a.boards) box = queueScore(box, card, prepare(card, board), null);
+    assert.equal(box.entries.length, 3);
+    for (const { submission } of box.entries) {
+      assert.equal(await post(submission), 200);
+      box = reconcileOutbox(box, await read()).box;
+      assert.ok(box.entries.every(entry => entry.state === 'pending'));
+    }
+    assert.deepEqual(box.entries, []);
+    assert.equal(Object.keys(await results()).length, 3);
+    assert.equal(await post(prepare(card, 1)), 409);
+  });
+
   await t.test('F4 rename blocks stale clear', async () => {
     const { a, mutate, results } = await fixture('pairs');
     const entered = await mutate({ action: 'results', results: [score(a)] });

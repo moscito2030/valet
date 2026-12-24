@@ -133,7 +133,7 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, resetEvent, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+  const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
@@ -260,6 +260,21 @@ export default function Scoreboard() {
       ? location.hash : '';
     history.replaceState(null, '', `?${params}${commentHash}`);
   }, [id, tab, board, person, playerRound, event?.id, knockout, selectedRound, selectedBoard?.number]);
+  const leaveAdmin = useCallback((role?: 'staff') => {
+    setAdmin(role === 'staff');
+    setAdminOpened(false);
+    setDirector(false);
+    setEvents([]);
+    setTab('standings');
+    // A single archived stage need not have an archived parent. Discard
+    // the whole privileged view before checking access with the new session.
+    clearSession();
+    void refreshEvent(undefined, true, async () => {
+      const list = await refreshList();
+      if (!list.some(entry => entry.id === id)) throw new Error('找不到賽事或賽段，請返回賽事入口。');
+      return list;
+    }).catch(error => setError(error.message));
+  }, [clearSession, id, refreshEvent, refreshList]);
   async function refresh() {
     setRefreshing(true);
     try {
@@ -416,13 +431,8 @@ export default function Scoreboard() {
                 onLogout={async () => {
                   try {
                     await api('/api/session', { method: 'DELETE' });
-                    setAdmin(false);
-                    setAdminOpened(false);
-                    setDirector(false);
-                    listRequest.current++;
-                    if (event?.competition?.archived) { resetEvent(); location.assign('/'); return; }
-                    invalidateRequests();
-                    setTab('standings');
+                    leaveAdmin();
+                    if (event?.competition?.archived) location.assign('/');
                   } catch (e) {
                     setError((e as Error).message);
                   }
@@ -709,7 +719,7 @@ export default function Scoreboard() {
                       eventId={id}
                       active={tab === 'admin'}
                       onSnapshot={applyConflictSnapshot}
-                      onAccessLost={invalidateRequests}
+                      onAccessLost={leaveAdmin}
                       onSaved={(reload) => {
                         const message = '已儲存並重新計分。';
                         setNotice(message);

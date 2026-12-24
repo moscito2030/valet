@@ -40,7 +40,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
   assertNormalizedMode(row);
   if (!row.id || (row.archived && !director)) throw new DomainError('找不到賽事', 404);
   if (!row.club_enabled || !row.device_key)
-    throw new DomainError('連結已失效或收分模式未開啟', 403);
+    throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
   return {
     size: Number(row.movement_size) as InterleavedSize,
     label: String(row.device_label ?? '桌次收分'),

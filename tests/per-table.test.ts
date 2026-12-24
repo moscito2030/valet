@@ -440,7 +440,7 @@ test('per-table storage', async t => {
     assert.equal(statements.length, 1);
     assert.match(statements[0], /max\(version\),0\) FROM bridge_assignments/);
     assert.doesNotMatch(statements[0], /bridge_(participants|boards|results|penalties|requests|audit)|a\.document/);
-    const { enteredBoards, collectionProgress, receivedByParticipant, ...expected } = audienceEvent((await repo.getEvent(id)).event);
+    const { enteredBoards, collectionProgress, receivedByParticipant, resultCounts, ...expected } = audienceEvent((await repo.getEvent(id)).event);
     assert.deepEqual(await changed.json(), JSON.parse(JSON.stringify(expected)));
     const etag = changed.headers.get('etag');
     statements.length = 0;

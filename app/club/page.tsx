@@ -1,4 +1,5 @@
 'use client';
+import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
@@ -128,6 +129,12 @@ function passingLocationLabel(location: BoardPassingLocation) {
 }
 
 export default function ClubPage() {
+  const [denied, setDenied] = useState('');
+  if (denied) return <main className="club-page"><div className="alert error" role="alert">{denied}</div></main>;
+  return <ActiveScorecard onDenied={setDenied} />;
+}
+
+function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) {
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
@@ -190,6 +197,13 @@ export default function ClubPage() {
       }
     }
   }
+  function revokeLink(message: unknown) {
+    // Invalidate pending reads and replay loops immediately. Unmounting
+    // drops the editor and timers but keeps the outbox for a valid link.
+    context.current = { id: '', token: '' };
+    latestCard.current = null;
+    onDenied(serverMessage(message) || '連結已失效或收分模式未開啟');
+  }
   async function read() {
     const link = context.current;
     const { id, token } = link;
@@ -197,6 +211,7 @@ export default function ClubPage() {
     const readbacks = latestCard.current ? new Set(outbox.snapshot().replays.map(r => r.requestId)) : undefined;
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     if (context.current !== link) return;
+    if (isAccessDenied(response.status)) return revokeLink(body?.error);
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
     if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
     // A late response from before the outage cannot establish reconnection.
@@ -437,6 +452,11 @@ export default function ClubPage() {
         body: JSON.stringify(submission),
       });
       if (link !== context.current) return;
+      if (response.status === 401 || response.status === 404 ||
+          body?.code === 'club-link-invalid' || body?.code === 'event-archived') {
+        revokeLink(body?.error);
+        return;
+      }
       if (queued && !confirm) {
         if (mode === 'initial') setCorrectingAssignment(undefined);
         if (!stillQueued()) {

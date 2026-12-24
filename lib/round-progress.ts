@@ -1,7 +1,7 @@
 import { publicBracket } from './read-models/public-bracket';
 import { knockoutExemptAssignments, matchOf } from './knockout-status';
 import type { Assignment, BridgeEvent, PublicEvent, Result } from './model';
-import { teamBoardReceived } from './result-status';
+import { dashboardResultCounts, teamBoardReceived } from './result-status';
 import { resultKey } from './model';
 
 // A board counts as soon as a result is stored. In club scoring that is the
@@ -121,7 +121,11 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
     if (played) for (const id of [a.ns, a.ew])
       receivedByParticipant[id] = (receivedByParticipant[id] ?? 0) + played;
   }
-  return { enteredBoards, receivedByParticipant, collectionProgress: collectionProgress(event, enteredBoards, exempt) };
+  return {
+    enteredBoards, receivedByParticipant, collectionProgress: collectionProgress(event, enteredBoards, exempt),
+    // Knockouts use the visible bracket and its exempt assignments instead.
+    resultCounts: event.knockout ? undefined : dashboardResultCounts(event),
+  };
 }
 
 export function mergeEventProgress(snapshot: PublicEvent, progress: ReturnType<typeof eventProgress>): PublicEvent {
@@ -131,5 +135,5 @@ export function mergeEventProgress(snapshot: PublicEvent, progress: ReturnType<t
     const assignment = assignments.get(table.assignment.id);
     return assignment ? [{ ...table, assignment }] : [];
   });
-  return { ...snapshot, enteredBoards, receivedByParticipant, collectionProgress: { ...collectionProgress, slowest } };
+  return { ...snapshot, enteredBoards, receivedByParticipant, resultCounts: progress.resultCounts, collectionProgress: { ...collectionProgress, slowest } };
 }

@@ -1,4 +1,5 @@
 'use client';
+import { isAccessDenied } from '@/lib/access-response';
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
@@ -53,7 +54,7 @@ type AdminProps = {
   eventId: string;
   onSaved: (reload?: Promise<void>) => void;
   onSnapshot?: UpdateAudience;
-  onAccessLost?: () => void;
+  onAccessLost?: (role?: 'staff') => void;
   active?: boolean;
 };
 
@@ -79,7 +80,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
 function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
-  const { load, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
+  const { load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
   // Recheck access on each entry before displaying the retained private data.
   const [ready, setReady] = useState(false);
   const event = ready ? resource.snapshot : null;
@@ -143,6 +144,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
     async function poll() {
       if (document.hidden) return;
       const { signal } = controller;
+      const request = beginRequest();
       if (correctionId) setFetchingCorrection(correctionId);
       try {
         const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}`
@@ -150,7 +152,12 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         const response = await fetch(`/api/admin/club/${eventId}/status${query}`, {
           headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
         });
-        if (response.status === 304) return;
+        if (signal.aborted || response.status === 304) return;
+        if (isAccessDenied(response.status) && denyAccess(request)) {
+          stop();
+          setError('無法存取賽段');
+          return;
+        }
         if (!response.ok) throw new Error((await response.json()).error);
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
@@ -194,7 +201,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision, beginRequest, denyAccess]);
   const selectedKey = resultKey(assignment, board);
   const selected = event?.assignments.find(a => a.id === assignment);
   const deal = event?.boards.find(b => b.number === board);
