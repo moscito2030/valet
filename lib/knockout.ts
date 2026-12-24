@@ -12,6 +12,7 @@ export function matches(bracket: Bracket) {
 export function sourceTeam(bracket: Bracket, source: Source) {
   if (source.kind === 'bye') return null;
   if (source.kind === 'team') return source.id;
+  if (source.legacyTeam) return source.legacyTeam;
   const decision = matches(bracket).find((m) => m.id === source.id)?.decision;
   if (!decision) return undefined;
   if (source.kind === 'winner') return decision.winner;

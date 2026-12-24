@@ -25,7 +25,7 @@ const fullVersion = 'v2';
 // The admin response now adapts legacy brackets. Invalidate old HTTP validators
 // independently of the stored scoring projection, without polling stage JSON.
 export function adminTag(version: unknown, competition: unknown) {
-  return `"v3.${version}.${competition ?? version}"`;
+  return `"v4.${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {

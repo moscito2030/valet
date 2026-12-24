@@ -33,7 +33,13 @@ export function boardsStillInPlay(event: InPlayEvent) {
     for (const assignment of event.assignments) {
       if (finalized.has(assignment.round) || published.has(assignment.id) || exempt.has(assignment.id))
         continue;
-      for (const board of assignment.boards) waiting.add(board);
+      // A replay opens only the replacement. As in tablet input, a lock
+      // ceases to apply if the director clears its result.
+      for (const board of assignment.boards) {
+        if (assignment.lockedBoards?.includes(board) && event.results[resultKey(assignment.id, board)])
+          continue;
+        waiting.add(board);
+      }
     }
     return waiting;
   }

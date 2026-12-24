@@ -63,8 +63,15 @@ export function readKnockout(
   const first = new Map(assignments.map((a) => [a.round, a.boards[0]]));
   const postponed = Object.keys(stored.extraLegs ?? {}).length > 0;
   const seeds = new Map(participants.map((p, i) => [p.id, i + 1]));
-  const source = (s: OldSource): Source =>
-    s.kind === 'team' ? { kind: s.kind, id: s.id, seed: seeds.get(s.id) ?? 1 } : s;
+  function source(s: OldSource, paired?: string): Source {
+    if (s.kind === 'bye') return s;
+    if (s.kind === 'team') {
+      const id = paired ?? s.id;
+      return { kind: s.kind, id, seed: seeds.get(id) ?? 1 };
+    }
+    // Keep the feed for the bracket, but an announced seat is historical fact.
+    return paired ? { ...s, legacyTeam: paired } : s;
+  }
   const rounds = new Map<number, Round>();
   const sets = new Map<string, string>();
   for (const node of stored.nodes) {
@@ -76,18 +83,20 @@ export function readKnockout(
     }
     for (let i = 0; i < node.rounds; i++)
       round.segments[i] = Math.max(round.segments[i] ?? 0, node.boardsPerRound);
+    const pairing = stored.published[id];
     const legacy: NonNullable<Match['legacy']> = {
       name: node.name,
       winnerPlace,
       loserPlace,
-      published: !!stored.published[id],
+      published: !!pairing,
       legs: [],
     };
     const match: Match = {
       id,
       table,
-      a: source(node.a),
-      b: source(node.b),
+      // A bye stores its winner in "a" regardless of the original side.
+      a: source(node.a, pairing?.b ? pairing.a : undefined),
+      b: source(node.b, pairing?.b ?? undefined),
       dealSet: null,
       legacy,
       ...(winnerPlace === 1 || winnerPlace === 3 ? { place: winnerPlace } : {}),
@@ -98,23 +107,19 @@ export function readKnockout(
     // were public. Never copy their basis, withdrawal notes or private reasons.
     const bye = node.a.kind === 'bye' || node.b.kind === 'bye';
     if (d) {
-      const withdrawn = d.loser && stored.withdrawn?.[d.loser];
+      // "withdrawn" is tournament-wide and can refer to a later match.
       match.decision = {
         winner: d.winner || null,
         ...(d.loser && { loser: d.loser }),
-        method: bye
-          ? 'bye'
-          : d.method === 'withdrawal' && !d.loser
-            ? 'walkover'
-            : withdrawn
-              ? 'withdrawal'
-              : (d.method ?? 'score'),
+        method: d.method === 'withdrawal' && !d.loser
+          ? 'walkover'
+          : (d.method ?? (bye ? 'bye' : 'score')),
         published: true,
       };
     }
     const adjustment = stored.adjustments?.[id];
     if (adjustment) match.adjustment = { a: adjustment.a, b: adjustment.b };
-    if (bye || stored.published[id]?.b === null) continue;
+    if (bye || pairing?.b === null) continue;
 
     for (let i = 0; i < node.rounds; i++) {
       const slot = startRound + i;

@@ -13,6 +13,7 @@ import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { clubReviewVersion } from '../lib/club-confirmation';
 import { boardGroups } from '../lib/board-groups';
+import { boardsStillInPlay } from '../lib/board-in-play';
 import { boardPublicationItems, teamBoardPublication } from '../lib/board-publication';
 import { displayedBoardNumber } from '../lib/board-navigation';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
@@ -453,6 +454,38 @@ test('retired hands cannot be re-imported and a substitute is a separate publica
   );
   e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true });
   assert.equal(teamBoardPublication(e).isPublic(e.boards.at(-1)!, 'hands'), false);
+});
+
+test('M1 locked shared hands stay public during a single-match tablet replay', () => {
+  let e = enable(apply(fixture(4, [[2, 2], [1]]), {
+    action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31], [3, 32], [4, 33]),
+  }));
+  e = apply(e, csv(e, 1));
+  e = apply(e, { action: 'round-control', round: 2, phase: 'playing' });
+  e = apply(e, csv(e, 2));
+  assert.equal(Object.keys(e.results).length, 16);
+  const publish = { action: 'board-publication', item: 'hands', board: 2, published: true };
+  e = apply(apply(e, publish), { ...publish, board: 3 });
+  const hands = () =>
+    publicSnapshot(e).boards.map((b) => 'deal' in b ? Object.values(b.deal).flat().length : 0);
+  assert.deepEqual(hands(), [52, 52, 52, 52, 0]);
+  e = apply(e, replace(34));
+  assert.deepEqual(e.club!.finalized, [2]);
+  assert.equal(Object.keys(e.results).length, 14);
+  assert.deepEqual(e.assignments.slice(0, 2).map((a) => a.lockedBoards), [[2], [2]]);
+  assert.deepEqual(hands(), [52, 52, 52, 52, 0, 0]);
+  assert.deepEqual([...boardsStillInPlay(e)].sort(), [5, 6]);
+  assert.deepEqual(parsePbn(exportPublicPbn(e)).map((b) => b.number), [1, 2, 3, 4]);
+  e = apply(e, { action: 'round-control', round: 1, phase: 'playing' });
+  e = apply(e, publish);
+  assert.deepEqual(hands(), [52, 52, 52, 52, 0, 0]);
+
+  // A lock without its saved result no longer prevents tablet input.
+  const cleared = apply(e, { action: 'clear-result', assignmentId: e.assignments[0].id, board: 2 });
+  assert.throws(() => apply(cleared, publish), /共用/);
+  assert.ok(!publicSnapshot(cleared).boards[1].published);
+  delete e.assignments[1].lockedBoards;
+  assert.throws(() => apply(e, publish), /共用/);
 });
 
 test('B2 the three remaining quarterfinals must finish their original hand before publication', () => {

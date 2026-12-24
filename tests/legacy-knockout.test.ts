@@ -20,7 +20,8 @@ import { makeBoard } from '../lib/events';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { resultKey, type BridgeEvent, type PublicEvent } from '../lib/model';
 import { project } from '../lib/scoring';
-import { command, pending, result } from './helpers/knockout';
+import type { LegacyKnockout } from '../lib/storage/legacy-knockout';
+import { apply, command, pending, result } from './helpers/knockout';
 import { insertTestStage } from './helpers/insert-stage';
 import { createTestDb } from './helpers/sql';
 
@@ -186,7 +187,7 @@ test('B6 legacy knockout on normalized storage', async (t) => {
     const response = await readAdmin(sql, id, null, true);
     const tag = response.headers.get('ETag')!;
     assert.equal((await readAdmin(sql, id, tag, true)).status, 304);
-    assert.equal((await readAdmin(sql, id, tag.replace('v3.', 'v2.'), true)).status, 200);
+    assert.equal((await readAdmin(sql, id, tag.replace('v4.', 'v3.'), true)).status, 200);
     const admin = await response.json();
     assert.equal(admin.knockout.rounds[0].matches[0].adjustment.a, -0.5);
     assert.ok(
@@ -287,6 +288,128 @@ async function localGraph(event: BridgeEvent, knockout: object) {
   }
 }
 
+function legacyNodes(): LegacyKnockout['nodes'] {
+  const left: LegacyKnockout['nodes'][number] = {
+    id: 'left',
+    name: '準決賽',
+    table: 1,
+    startRound: 1,
+    rounds: 1,
+    boardsPerRound: 1,
+    a: { kind: 'team', id: 't1' },
+    b: { kind: 'team', id: 't4' },
+  };
+  const right: typeof left = {
+    ...left,
+    id: 'right',
+    table: 2,
+    a: { kind: 'team', id: 't2' },
+    b: { kind: 'team', id: 't3' },
+  };
+  const final: typeof left = {
+    ...left,
+    id: 'final',
+    name: '冠軍賽',
+    startRound: 2,
+    winnerPlace: 1,
+    loserPlace: 2,
+    a: { kind: 'winner', id: 'left' },
+    b: { kind: 'winner', id: 'right' },
+  };
+  const bronze: typeof left = {
+    ...final,
+    id: 'third',
+    name: '季軍賽',
+    table: 2,
+    winnerPlace: 3,
+    loserPlace: 4,
+    a: { kind: 'loser', id: 'left' },
+    b: { kind: 'loser', id: 'right' },
+  };
+  return [left, right, final, bronze];
+}
+
+function legacySemifinals() {
+  const event = pending(4);
+  event.rounds = 2;
+  event.boardsPerRound = 1;
+  event.boards = [makeBoard(1), makeBoard(2)];
+  event.currentRound = 1;
+  event.roundPhase = 'break';
+  const knockout: LegacyKnockout = { nodes: legacyNodes(), published: {}, decisions: {} };
+  function seat(id: string, a: string, b: string, scored = true) {
+    const { startRound: round, table } = knockout.nodes.find((n) => n.id === id)!;
+    knockout.published[id] = { a, b };
+    const matchId = 'ko-' + id + '-r' + round;
+    for (const room of ['closed', 'open'] as const) {
+      const open = room === 'open';
+      const key = matchId + (open ? 'o' : 'c');
+      event.assignments.push({
+        id: key, matchId, table, round, room, ns: open ? a : b, ew: open ? b : a, boards: [round],
+      });
+      if (scored) event.results[resultKey(key, round)] = {
+        ...result(key, round, open), nsScore: open ? (round === 1 ? 420 : 620) : 0,
+        updatedAt: event.updatedAt,
+      };
+    }
+  }
+  seat('left', 't1', 't4');
+  seat('right', 't2', 't3');
+  return { event, knockout, seat };
+}
+
+test('C1 a bronze withdrawal preserves the scored semifinal, pairing and public final', async (t) => {
+  const { event, knockout, seat } = legacySemifinals();
+  seat('final', 't1', 't2');
+  seat('third', 't4', 't3', false);
+  knockout.decisions = {
+    left: { winner: 't1', loser: 't4', method: 'score' },
+    right: { winner: 't2', loser: 't3', method: 'score' },
+    third: { winner: 't3', loser: 't4', method: 'withdrawal' },
+    final: { winner: 't1', loser: 't2', method: 'score' },
+  };
+  knockout.withdrawn = { t4: { reason: '私人退賽原因' } };
+  event.status = 'finished';
+  event.currentRound = 2;
+  event.publicTiming = { contract: 'board', vp: 'board', hands: 'board' };
+  Object.assign(event.boards[1], { published: true, publishedContract: true, publishedVp: true });
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const { event: { id } } = await insertTestStage(repo, event);
+  await sql`UPDATE bridge_stages SET settings=jsonb_set(settings,'{knockout}',${JSON.stringify(knockout)}::jsonb) WHERE id=${id}`;
+  // A previous archive could have cached the already adapted, incorrect view.
+  await sql`UPDATE bridge_projection_cache SET projection=jsonb_build_object('publicVersion','v6','results','{}'::jsonb)
+           WHERE event_id=${id} AND audience='public'`;
+  const saved = (await repo.getEvent(id)).event;
+  const view: PublicEvent = audienceEvent(saved);
+  const ko = view.knockout!;
+  const [final, third] = ko.rounds[1].matches;
+  const total = knockoutScore(final, view.projection);
+  assert.deepEqual({
+    semifinal: ko.rounds[0].matches[0].decision?.method,
+    bronze: third.decision?.method,
+    teams: [sourceTeam(ko, third.a), sourceTeam(ko, third.b)],
+    contracts: Object.keys(view.results).length,
+    compared: total.counted,
+    imp: total.a,
+    cards: Object.values(view.boards[1].deal ?? {}).flat().length,
+  }, {
+    semifinal: 'score', bronze: 'withdrawal', teams: ['t4', 't3'],
+    contracts: 6, compared: 1, imp: 12, cards: 52,
+  });
+  assert.deepEqual([...knockoutExemptAssignments(saved)], ['ko-third-r2c', 'ko-third-r2o']);
+  assert.doesNotThrow(() => apply(saved, { action: 'board-publication', board: 2, published: true }));
+  assert.doesNotMatch(JSON.stringify(view), /私人退賽原因/);
+  const refreshed: PublicEvent = await (await readScoreboard(sql, id, null, false)).json();
+  assert.deepEqual(refreshed.results, view.results);
+  assert.deepEqual(refreshed.boards[1].deal, event.boards[1].deal);
+  // Even an old decision without a loser must not erase an announced pairing.
+  delete knockout.decisions.left.loser;
+  const historical = (await localGraph(event, knockout)).knockout!;
+  assert.equal(sourceTeam(historical, historical.rounds[1].matches[1].a), 't4');
+});
+
 test('B6 legacy live draw keeps withdrawal and a bronze walkover with no fake scores', async () => {
   const e = pending(4);
   e.rounds = 2;
@@ -314,45 +437,8 @@ test('B6 legacy live draw keeps withdrawal and a bronze walkover with no fake sc
       boards: [1],
     },
   ];
-  const left = {
-    id: 'left',
-    name: '準決賽',
-    table: 1,
-    startRound: 1,
-    rounds: 1,
-    boardsPerRound: 1,
-    a: { kind: 'team', id: 't1' },
-    b: { kind: 'team', id: 't4' },
-  };
-  const right = {
-    ...left,
-    id: 'right',
-    table: 2,
-    a: { kind: 'team', id: 't2' },
-    b: { kind: 'team', id: 't3' },
-  };
-  const final = {
-    ...left,
-    id: 'final',
-    name: '冠軍賽',
-    startRound: 2,
-    winnerPlace: 1,
-    loserPlace: 2,
-    a: { kind: 'winner', id: 'left' },
-    b: { kind: 'winner', id: 'right' },
-  };
-  const bronze = {
-    ...final,
-    id: 'third',
-    name: '季軍賽',
-    table: 2,
-    winnerPlace: 3,
-    loserPlace: 4,
-    a: { kind: 'loser', id: 'left' },
-    b: { kind: 'loser', id: 'right' },
-  };
   const event = await localGraph(e, {
-    nodes: [left, right, final, bronze],
+    nodes: legacyNodes(),
     published: {
       left: { a: 't1', b: 't4' },
       right: { a: 't2', b: 't3' },

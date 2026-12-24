@@ -80,7 +80,7 @@ export type KnockoutCommand = z.infer<(typeof knockoutCommands)[number]>;
 export type Source =
   | { kind: 'team'; id: string; seed: number }
   | { kind: 'bye' }
-  | { kind: 'winner' | 'loser'; id: string };
+  | { kind: 'winner' | 'loser'; id: string; legacyTeam?: string };
 
 export type Decision = {
   winner: string | null;
