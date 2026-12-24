@@ -1,5 +1,4 @@
 import { isImpKnockout } from '@/lib/knockout-status';
-import { tableProgress } from '@/lib/knockout-display';
 import { displayedTeamScore } from '@/lib/scoring';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
@@ -20,6 +19,9 @@ type Props = {
   setPerson: React.Dispatch<React.SetStateAction<string>>;
   setQuery: React.Dispatch<React.SetStateAction<string>>;
   setTab: React.Dispatch<React.SetStateAction<Tab>>;
+  selectedRound?: number | null;
+  setRound?: (slot: number) => void;
+  setPlayerRound?: (slot: number) => void;
   toggleFollow: (value: string) => void;
   autoRefresh?: boolean;
   autoRefreshDisabled?: boolean;
@@ -33,6 +35,9 @@ export function StandingsView({
   setQuery,
   setTab,
   toggleFollow,
+  selectedRound,
+  setRound,
+  setPlayerRound,
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
@@ -41,7 +46,16 @@ export function StandingsView({
   if (event.knockout)
     return (
       <>
-        <KnockoutView event={event} />
+        <KnockoutView
+          event={event}
+          selectedRound={selectedRound}
+          setRound={setRound}
+          onTeam={(id, slot) => {
+            setPerson(id);
+            setPlayerRound?.(slot);
+            setTab('players');
+          }}
+        />
         <WinAwards event={event} participantIds={event.participants.map((p) => p.id)} />
       </>
     );
@@ -66,20 +80,22 @@ export function StandingsView({
   }
   const team = event.kind === 'teams';
   if (team && !event.participants.length) return <EmptyCompetition title="參賽隊伍尚未公布" />;
-  const played = new Map<string, number>();
-  if (team) {
-    const tables = new Map<string, PublicEvent['assignments']>();
-    for (const a of event.assignments) {
-      if (!tables.has(a.matchId)) tables.set(a.matchId, []);
-      tables.get(a.matchId)!.push(a);
-    }
-    for (const m of event.projection.matches) {
-      const rows = tables.get(m.id) ?? [];
-      if ((rows.length === 2 && tableProgress(event, rows).complete) || m.completed === m.total)
-        for (const id of [m.a, m.b]) played.set(id, (played.get(id) ?? 0) + 1);
-    }
-  }
-  const competitionComplete = event?.status === 'finished';
+  const hasPenalty = team || event.projection.standings.some((s) => s.penalty);
+  const started = event.currentRound || Object.values(event.enteredBoards ?? {}).some(Boolean);
+  const state =
+    event.status === 'finished'
+      ? team
+        ? '已定案'
+        : '最終成績'
+      : event.status === 'review'
+        ? team
+          ? '覆核中'
+          : '成績覆核中'
+        : !team
+          ? '暫定成績'
+          : started
+            ? '進行中'
+            : '未開賽';
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
     ? event.projection.standings.filter((s) => {
@@ -113,35 +129,9 @@ export function StandingsView({
 
   return (
     <section className={doubleWinner ? 'double-winner-ranking league-panel' : 'panel league-panel'}>
-      <div className="competition-heading">
-        <div>
-          <h3>
-            總排名{' '}
-            {team ? (
-              <MatchStatus
-                state={
-                  competitionComplete
-                    ? '已定案'
-                    : event.status === 'review'
-                      ? '覆核中'
-                      : event.currentRound || played.size
-                        ? '進行中'
-                        : '未開賽'
-                }
-              />
-            ) : (
-              <MatchStatus
-                state={
-                  competitionComplete
-                    ? '最終成績'
-                    : event.status === 'review'
-                      ? '成績覆核中'
-                      : '暫定成績'
-                }
-              />
-            )}
-          </h3>
-        </div>
+      <h2 className="sr-only">總排名</h2>
+      <div className="panel-heading">
+        <MatchStatus state={state} />
         <label className="search">
           <Search size={17} />
           <input
@@ -160,25 +150,15 @@ export function StandingsView({
             >
               {group && (
                 <caption className="ranking-group-title">
-                  {group === 'NS' ? '南北 NS 排名' : '東西 EW 排名'}
+                  {group === 'NS' ? '南北' : '東西'}
                 </caption>
               )}
               <thead>
                 <tr>
-                  <th className="rank-col">排名</th>
-
-                  <th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th>
-                  {team ? (
-                    <>
-                      <th className="played-col">已打圈數</th>
-                      <th className="receipt-col">已收 / 應打</th>
-                      <th className="margin-col">
-                        {event.teamMethod === 'bam' ? 'VP 淨差' : 'IMP 淨差'}
-                      </th>
-                    </>
-                  ) : (
-                    <th>完成/安排牌數</th>
-                  )}
+                  <th className="rank-col">名次</th>
+                  <th>{team ? '隊名' : '搭檔'}</th>
+                  {!team && <th className="pair-progress">完成/安排牌數</th>}
+                  {hasPenalty && <th>判罰</th>}
                   <th className="score-col">
                     {event.kind === 'teams'
                       ? '累計 VP'
@@ -186,130 +166,128 @@ export function StandingsView({
                         ? '總百分比'
                         : '總 IMP'}
                   </th>
-                  <th aria-label="追蹤" />
+                  <th aria-label="追蹤">
+                    <Star size={13} aria-hidden />
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {rows.map((s) => (
-                  <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
-                    <td>
-                      {team && displayedTeamScore(event, s.id, s.score) === null ? (
-                        <span className="muted">—</span>
-                      ) : (
-                        <span className={`rank rank-${s.rank}`}>
-                          {s.rank <= awardPlacesFor(event, s.group) ? (
-                            <>
-                              <Trophy size={13} />
-                              {rankLabel(s)}
-                            </>
-                          ) : (
-                            rankLabel(s)
-                          )}
-                        </span>
-                      )}
-                    </td>
-
-                    <td>
-                      <button
-                        className="participant-link"
-                        onClick={() => {
-                          setPerson(s.id);
-                          setTab('players');
-                        }}
-                      >
-                        <span>
-                          <span className="standing-name" title={s.name}>
-                            {s.name}
+                {rows.map((s) => {
+                  // The public projection already includes the cumulative deduction.
+                  const score = displayedTeamScore(event, s.id, s.score);
+                  const penalty = score === null ? undefined : s.penalty;
+                  return (
+                    <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
+                      <td>
+                        {team && score === null ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <span className={`rank rank-${s.rank}`}>
+                            {s.rank <= awardPlacesFor(event, s.group) ? (
+                              <>
+                                <Trophy size={13} />
+                                {rankLabel(s)}
+                              </>
+                            ) : (
+                              rankLabel(s)
+                            )}
                           </span>
-                          <small>
-                            {participantNumber(s.id, event.kind)}
-                            {event.kind !== 'teams' && s.players && ` · ${s.players}`}
-                          </small>
-                        </span>
-                      </button>
-                    </td>
-                    {team && <td className="played-col">{played.get(s.id) ?? 0}</td>}
-                    <td className={team ? 'receipt-col' : undefined}>
-                      <span className="mono">
-                        {receivedCount(event, s)} <span className="muted">/ {s.total}</span>
-                      </span>
-                    </td>
-                    {team && (
-                      <td className="margin-col">
-                        <ScoreValue
-                          value={displayedTeamScore(event, s.id, s.secondary)}
-                          signed
-                          decimals={Number.isInteger(s.secondary) ? 0 : 2}
-                        />
+                        )}
                       </td>
-                    )}
-                    <td className="big-score">
-                      <button
-                        className="contract-link"
-                        popoverTarget={`standing-${s.id}`}
-                        onClick={(e) => positionDetail(e.currentTarget)}
-                        aria-label={`查看 ${s.name} 總分明細`}
-                      >
-                        <ScoreValue
-                          value={displayedTeamScore(event, s.id, s.score)}
-                          decimals={
-                            pairMethod === 'butler' &&
-                            event.kind === 'pairs' &&
-                            Number.isInteger(s.score)
-                              ? 0
-                              : 2
-                          }
-                          unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
-                        />
-                      </button>
-                      {s.provisional && <small className="muted">（含暫定）</small>}
-                      <div id={`standing-${s.id}`} popover="auto" className="player-detail-popover">
-                        <div>
-                          {event.kind === 'teams'
-                            ? event.teamMethod === 'bam'
-                              ? 'VP 淨差'
-                              : 'IMP 淨差'
-                            : pairMethod === 'mp'
-                              ? '累計 MP'
-                              : '累計 IMP'}
-                          ：
+
+                      <td>
+                        <button
+                          className="participant-link"
+                          onClick={() => {
+                            setPerson(s.id);
+                            setTab('players');
+                          }}
+                        >
+                          <span className="tournament-person">
+                            <span className="tournament-name" title={s.name}>
+                              {s.name}
+                            </span>
+                            <small>{participantNumber(s.id, event.kind)}</small>
+                          </span>
+                        </button>
+                      </td>
+                      {!team && (
+                        <td>
+                          <span className="mono">
+                            {receivedCount(event, s)} <span className="muted">/ {s.total}</span>
+                          </span>
+                        </td>
+                      )}
+                      {hasPenalty && (
+                        <td className="mono penalty">{penalty ? '−' + penalty : null}</td>
+                      )}
+                      <td className="big-score">
+                        <button
+                          className="contract-link"
+                          popoverTarget={`standing-${s.id}`}
+                          onClick={(e) => positionDetail(e.currentTarget)}
+                          aria-label={`查看 ${s.name} 總分明細`}
+                        >
                           <ScoreValue
-                            value={displayedTeamScore(event, s.id, s.secondary)}
-                            decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2}
-                          />
-                        </div>
-                        {event.projection.byes
-                          ?.filter((b) => b.participantId === s.id)
-                          .map((b) => (
-                            <div key={b.round}>
-                              第 {b.round} 圈輪空：{number(b.awarded ? b.vp : null)} VP（
-                              {b.awarded ? '已計入' : '待收齊'}）
-                            </div>
-                          ))}
-                        <div>
-                          調整 {event.kind === 'teams' ? 'VP' : pairMethod === 'mp' ? 'MP' : 'IMP'}
-                          ：
-                          <ScoreValue
-                            value={s.penalty ?? 0}
+                            value={score}
                             decimals={
-                              pairMethod === 'butler' && Number.isInteger(s.penalty ?? 0) ? 0 : 2
+                              pairMethod === 'butler' &&
+                              event.kind === 'pairs' &&
+                              Number.isInteger(s.score)
+                                ? 0
+                                : 2
                             }
+                            unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
                           />
+                        </button>
+                        {s.provisional && <small className="muted">（含暫定）</small>}
+                        <div
+                          id={`standing-${s.id}`}
+                          popover="auto"
+                          className="player-detail-popover"
+                        >
+                          <div>
+                            {event.kind === 'teams'
+                              ? event.teamMethod === 'bam'
+                                ? 'VP 淨差'
+                                : 'IMP 淨差'
+                              : pairMethod === 'mp'
+                                ? '累計 MP'
+                                : '累計 IMP'}
+                            ：
+                            <ScoreValue
+                              value={displayedTeamScore(event, s.id, s.secondary)}
+                              decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2}
+                            />
+                          </div>
+                          {event.projection.byes
+                            ?.filter((b) => b.participantId === s.id)
+                            .map((b) => (
+                              <div key={b.round}>
+                                第 {b.round} 圈輪空：{number(b.awarded ? b.vp : null)} VP（
+                                {b.awarded ? '已計入' : '待收齊'}）
+                              </div>
+                            ))}
+                          {!!penalty && (
+                            <div>
+                              判罰 −{penalty} {team ? 'VP' : pairMethod === 'mp' ? '百分點' : 'IMP'}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    </td>
-                    <td>
-                      <button
-                        className={`icon-button follow-button ${follow === `${id}:${s.id}` ? 'on' : ''}`}
-                        aria-label={`追蹤 ${s.name}`}
-                        aria-pressed={follow === `${id}:${s.id}`}
-                        onClick={() => toggleFollow(`${id}:${s.id}`)}
-                      >
-                        <Star size={17} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        <button
+                          className={`icon-button follow-button ${follow === `${id}:${s.id}` ? 'on' : ''}`}
+                          aria-label={`追蹤 ${s.name}`}
+                          aria-pressed={follow === `${id}:${s.id}`}
+                          onClick={() => toggleFollow(`${id}:${s.id}`)}
+                        >
+                          <Star size={17} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
             {rows.length === 0 && <div className="empty compact">沒有符合的參賽者</div>}
@@ -327,8 +305,7 @@ export function StandingsView({
             autoRefresh,
             autoRefreshDisabled,
             event.audienceRefreshSeconds ?? 30,
-          )}{' '}
-          · v{event.revision}
+          )}
         </span>
         <span>
           最後更新{' '}

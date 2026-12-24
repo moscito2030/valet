@@ -53,12 +53,12 @@ export function KnockoutPanel(props: KnockoutProps) {
       {ko.rounds.map((round) => {
         const canReplace = round.matches.every((m) => !m.decision || m.decision.method === 'bye');
         return (
-          <section key={round.size} className="ko-round">
-            <header>
+          <section key={round.size} className="panel ko-round">
+            <header className="panel-heading">
               <h4>
                 {roundTitle(round)} <small>{round.segments.join(' + ')} 牌</small>
               </h4>
-              <div className="ko-actions">
+              <div className="button-row ko-actions">
                 <button
                   type="button"
                   className="button subtle"
@@ -109,7 +109,7 @@ export function KnockoutPanel(props: KnockoutProps) {
                 </button>
               );
               return (
-                <article key={match.id} className="ko-match">
+                <article key={match.id} className="setting-row ko-match">
                   <div className="ko-match-data">
                     <div>
                       <strong>
@@ -126,7 +126,7 @@ export function KnockoutPanel(props: KnockoutProps) {
                     </div>
                     {teams.map((id, i) => (
                       <div key={i} className="ko-side">
-                        <strong>{teamName(event, id)}</strong>
+                        <strong className="tournament-name" title={teamName(event, id)}>{teamName(event, id)}</strong>
                         {!!id && decision?.winner === id && decision.loser && <span>勝方</span>}
                         {match.carryover && (
                           <span>
@@ -147,7 +147,7 @@ export function KnockoutPanel(props: KnockoutProps) {
                       </div>
                     ))}
                   </div>
-                  <div className="ko-actions">
+                  <div className="button-row ko-actions">
                     {editable &&
                       progress.complete &&
                       (score.tied ? (
@@ -168,7 +168,9 @@ export function KnockoutPanel(props: KnockoutProps) {
                             })
                           }
                         >
-                          確認勝方 · {teamName(event, teams[score.a > score.b ? 0 : 1])}
+                          <span className="tournament-name" title={teamName(event, teams[score.a > score.b ? 0 : 1])}>
+                            確認勝方 · {teamName(event, teams[score.a > score.b ? 0 : 1])}
+                          </span>
                         </button>
                       ))}
                     {decision?.loser && (
@@ -306,7 +308,7 @@ function MatchCommand({
       }}
     >
       <strong>
-        {roundTitle(round)} · {matchTeams(event, ko, match)}
+        {matchTitle(round, match)} · {matchTeams(event, ko, match)}
       </strong>
       {(carry || action === 'adjust') &&
         (['a', 'b'] as const).map((side, i) => (

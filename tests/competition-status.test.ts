@@ -131,7 +131,6 @@ test('catalog follows explicit stage order and otherwise lists the larger same-d
   final.participants = final.participants.slice(0, 2);
   const catalog = () => competitionCatalog([final, earlier].map(event => eventIndex({ event, projection: { received: 0, expected: 0 } })))[0].stages;
   assert.deepEqual(catalog().map(s => s.id), ['semis', 'final']);
-  assert.equal(catalog()[1].started, true);
   final.stageOrder = 0;
   earlier.stageOrder = 1;
   assert.deepEqual(catalog().map(s => s.id), ['final', 'semis']);

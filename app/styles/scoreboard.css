@@ -166,7 +166,7 @@
   box-shadow: 0 2px 4px var(--theme-shadow, #2f413003);
 }
 .panel-heading {
-  padding: 12px 16px;
+  padding: 22px 24px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -228,17 +228,17 @@ table {
 }
 th {
   background: var(--surface-table-heading);
-  color: var(--caption-ink);
-  font-size: 0.9rem;
-  font-weight: 550;
-  padding: 10px 14px;
+  color: var(--theme-muted, #8b9485);
+  font-size: 10px;
+  font-weight: 500;
+  padding: 13px 23px;
   letter-spacing: 0.3px;
   border-bottom: 1px solid var(--line);
 }
 td {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-default);
-  font-size: 1rem;
+  padding: 17px 23px;
+  border-bottom: 1px solid var(--theme-border, #edf0e8);
+  font-size: 12px;
 }
 /* Keep the final row border by default, including mixed th/td rows.
    Tables that intentionally omit it must opt in with a component-scoped rule. */
@@ -364,10 +364,8 @@ tbody tr.followed {
   fill: currentColor;
 }
 .table-footer {
-  padding: 12px 16px;
-  font-size: 0.88rem;
-  color: var(--caption-ink);
-  background: var(--surface-soft);
+  padding: 16px 24px;
+  background: var(--theme-surface, #fcfcf9);
   border-top: 1px solid var(--line);
   display: flex;
   justify-content: space-between;
@@ -391,27 +389,16 @@ tbody tr.followed {
   margin: 0 7px;
   color: var(--theme-muted, #b8bdad);
 }
-.app-version { color: inherit; font-size: 12px; letter-spacing: 0; white-space: nowrap; }
 .hcp-fields { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--theme-border, #dce4d4); border-radius: 8px; padding: 12px; margin: 0 0 16px; }
 .hcp-cross { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; max-width: 360px; margin: auto; }
 .hcp-cross .field { text-align: center; margin: 0; }
 .hcp-cross input { text-align: center; }
 .hcp-N { grid-area: 1 / 2; } .hcp-W { grid-area: 2 / 1; } .hcp-E { grid-area: 2 / 3; } .hcp-S { grid-area: 3 / 2; }
-.page-footer .app-version { margin: 0; color: inherit; }
-a.app-version { text-decoration: none; }
-a.app-version:hover { text-decoration: underline; }
 .page-footer > span:last-child {
   letter-spacing: 1.4px;
 }
 .mobile-tabs {
   display: none;
-}
-.round-select {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
 }
 select {
   background: var(--surface-bg);
@@ -526,7 +513,7 @@ select {
   padding: 19px;
 }
 
-.ranking-group-title { text-align: left; padding: 12px 16px; font-size: 1.1rem; font-weight: 600; color: var(--text-primary); background: var(--surface-soft); border-bottom: 1px solid var(--line); }
-.double-winner-ranking > .competition-heading { border-bottom: 0; padding: 0 0 12px; }
+.ranking-group-title { text-align: left; padding: 18px 24px; font-size: 18px; font-weight: 600; color: var(--forest); background: var(--theme-surface-muted, #f4f7f1); border-bottom: 1px solid var(--line); }
+.double-winner-ranking > .panel-heading { border-bottom: 0; padding: 0 0 20px; }
 .double-winner-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); align-items: start; gap: 20px; }
 .double-winner-tables > .table-scroll { min-width: 0; }

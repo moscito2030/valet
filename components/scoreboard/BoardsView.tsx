@@ -12,7 +12,7 @@ import { resultKey } from '@/lib/model';
 import { awardedResult, imps, teamBoardPoints } from '@/lib/scoring';
 import { tableNames } from '@/lib/table-names';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
-import { ArrowLeft, ArrowRight, Info } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { BoardInformation, DealExplorer } from '../deal-explorer';
 import { HcpSummary } from '../hcp-fields';
 import { BoardShareActions } from '../board-share-actions';
@@ -330,7 +330,7 @@ export function BoardsView({
           ) : (
             <div className="unpublished-board">
               <BoardInformation
-                number={displayBoardNumber(selectedBoard.number)}
+                number={event.knockout ? displayBoardNumber(selectedBoard.number) : selectedBoard.number}
                 averageScore={boardDatums[scoreSide].datum}
                 scoreSide={sideLabel}
                 datumDetails={{
@@ -366,7 +366,6 @@ export function BoardsView({
               </h3>
             </div>
             {event.kind === 'teams' && (
-              <div className="button-row">
               <button
                 type="button"
                 className="button subtle"
@@ -375,8 +374,6 @@ export function BoardsView({
               >
                 {awayPerspective ? '切換主隊視角' : '切換客隊視角'}
               </button>
-              <button type="button" className="icon-button" aria-label="逐副比較計分說明" popoverTarget="traveller-scoring"><Info size={17} /></button>
-              </div>
             )}
           </div>
           <div className="table-scroll">
@@ -439,7 +436,7 @@ export function BoardsView({
                               className="block muted board-team-name"
                               title={name(awayPerspective ? a.ns : a.ew)}
                             >
-                              對 {name(awayPerspective ? a.ns : a.ew)}
+                              vs {name(awayPerspective ? a.ns : a.ew)}
                             </small>
                           </td>
                           {contracts.map(({ table, label, result, side }) => {
@@ -463,7 +460,7 @@ export function BoardsView({
                                   }
                                 }}
                               >
-                                {!awarded && event.enteredBoards?.[table.id] === table.boards.length ? <span className="muted">未公開</span> : <Contract result={awarded} />}
+                                <Contract result={awarded} />
                                 <small className="block mono team-raw-score">
                                   {awarded?.status === 'average'
                                     ? '取消'
@@ -586,9 +583,13 @@ export function BoardsView({
               </table>
             )}
           </div>
-          {event.kind === 'teams' && <p className="footnote traveller-help" popover="auto" id="traveller-scoring">
-            {event.teamMethod === 'bam' ? 'BAM：以左欄第一支隊伍兩桌實得分數合計比較，依每牌勝／和／負給予 VP。' : `目前為${awayPerspective ? '客隊' : '主隊'}視角：南北合約為左欄第一支隊伍坐南北的那一桌，東西合約為該隊坐東西的那一桌。兩桌分數均為該隊實得分數，合計後換算 IMP，正數表示該隊得分。`}
-          </p>}
+          {event.kind === 'teams' && (
+            <p className="footnote">
+              {event.teamMethod === 'bam'
+                ? 'BAM：以左欄第一支隊伍兩桌實得分數合計比較，依每牌勝／和／負給予 VP。'
+                : `目前為${awayPerspective ? '客隊' : '主隊'}視角：南北合約為左欄第一支隊伍坐南北的那一桌，東西合約為該隊坐東西的那一桌。兩桌分數均為該隊實得分數，合計後換算 IMP，正數表示該隊得分。`}
+            </p>
+          )}
         </section>
       {selectedBoard && <BoardDiscussion key={`${event.id}:${selectedBoard.number}:${selectedBoard.published}`} eventId={event.id} board={selectedBoard.number} />}
       </div>

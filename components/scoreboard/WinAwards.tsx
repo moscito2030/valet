@@ -47,11 +47,11 @@ export function WinAwards({
                   <td>
                     <button
                       type="button"
-                      className="text-button"
+                      className="text-button tournament-name" title={r.name}
                       aria-haspopup="dialog"
                       onClick={() => setSelected(r.id)}
                     >
-                      {r.group && r.group + ' · '}
+                      {r.group && (r.group === 'NS' ? '南北 · ' : '東西 · ')}
                       {r.name}
                     </button>
                   </td>
@@ -83,7 +83,7 @@ export function WinAwards({
               <tbody>
                 {selectedRow.entries.map((entry) => (
                   <tr key={entry.key}>
-                    <td>{matchLabels.get(entry.key) ?? roundLabel(event, entry.round)}</td>
+                    <td title={matchLabels.get(entry.key)}>{matchLabels.get(entry.key) ?? roundLabel(event, entry.round)}</td>
                     <td>
                       {entry.score === null ? '—' : Number(entry.score.toFixed(4)) + scoreLabel}
                     </td>

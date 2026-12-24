@@ -180,8 +180,7 @@ main > .section-collapse[aria-controls='event-dashboard'][aria-expanded='false']
   }
   .admin-tabs button {
     min-width: 0;
-    padding: 8px 3px;
-    white-space: normal;
+    padding: 12px 3px;
     text-align: center;
   }
 }
@@ -271,20 +270,15 @@ main > .section-collapse[aria-controls='event-dashboard'][aria-expanded='false']
 }
 .board-team-name {
   display: block;
-  width: clamp(80px, 26vw, 13rem);
+  max-width: 68px;
   margin-inline: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .board-results table .selectable-result > td:first-child {
   padding-left: 12px;
   padding-right: 8px;
-}
-@media (max-width: 360px) {
-  .board-results table .selectable-result > td:first-child {
-    padding-inline: 4px;
-  }
 }
 .selectable-result {
   cursor: pointer;

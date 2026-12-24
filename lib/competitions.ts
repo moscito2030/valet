@@ -64,12 +64,11 @@ export function competitionCatalog(data: EventIndex[], records: StoredCompetitio
     const family = data.filter(s => (s.event.parentEventId ?? s.event.id) === root.id);
     const ordered = family.some(s => typeof s.event.stageOrder === 'number')
       ? [...family].sort((a, b) => (a.event.stageOrder ?? 1e9) - (b.event.stageOrder ?? 1e9) || a.event.date.localeCompare(b.event.date) || a.event.id.localeCompare(b.event.id))
-      : [...family].sort(({ event: a }, { event: b }) =>
-          a.date.localeCompare(b.date) ||
-          (a.teamFormat === 'knockout' && b.teamFormat === 'knockout'
-            ? b.participants.length - a.participants.length : Number(a.teamFormat === 'knockout') - Number(b.teamFormat === 'knockout')));
-    const allStages = ordered.map(({ event, projection }) => ({
-      started: !!event.currentRound || projection.received > 0,
+      : family.every(s => s.event.teamFormat === 'knockout')
+        ? [...family].sort(({ event: a }, { event: b }) =>
+            a.date.localeCompare(b.date) || b.participants.length - a.participants.length)
+        : family;
+    const allStages = ordered.map(({ event }) => ({
       ...stageSummary(event), venueOverride: event.venueOverride, venue: stageVenue(root.venue, event.venueOverride),
     }));
     const stages = includeArchivedStages ? allStages : allStages.filter(s => !s.stageArchived);

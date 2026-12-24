@@ -84,7 +84,7 @@ export function ImportPanel({
             .slice(0, 5)
             .map(
               (r) =>
-                `${r.assignmentId} · 牌號 ${event.boards.find(b => b.number === r.board)?.displayNumber ?? r.board} · ${r.status === 'cancelled' ? 'Cancelled（取消，不計分）' : `${displayContract(r)} ${r.declarer} ${resultText(r)}`}`,
+                `${r.assignmentId} · ${event.knockout ? `牌號 ${event.boards.find(b => b.number === r.board)?.displayNumber ?? r.board}` : `B${r.board}`} · ${r.status === 'cancelled' ? 'Cancelled（取消，不計分）' : `${displayContract(r)} ${r.declarer} ${resultText(r)}`}`,
             )
             .join('\n')}`,
         );

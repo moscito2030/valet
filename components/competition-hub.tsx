@@ -1,7 +1,5 @@
 'use client';
 import { SuitSymbol } from './suit-symbol';
-import { MatchStatus } from './competition-widgets';
-import { AppVersion } from './app-version';
 import { ManualLink } from './manual-link';
 import { Breadcrumbs } from './breadcrumbs';
 import { SessionControl } from './session-control';
@@ -106,7 +104,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
       <div className="sidebar-label">賽事工作區</div>
       <a href="/" className="nav-item active"><Trophy size={18} />瀏覽賽事</a>
       <ManualLink />
-      <div className="sidebar-bottom"><div className="sidebar-note"><span className="tiny-suits"><span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span></span><p>比賽不浪費白紙，環保從臺大開始</p><small><AppVersion /></small></div></div>
+      <div className="sidebar-bottom"><div className="sidebar-note"><span className="tiny-suits"><span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span></span><p>比賽不浪費白紙，環保從臺大開始</p></div></div>
     </aside>
     <div className="main-shell">
       <header className="topbar">{competitionId ? <Breadcrumbs items={[{ label: competition?.name ?? '賽事主頁' }]} /> : <nav className="breadcrumb home-navigation" aria-label="主要導覽">
@@ -165,49 +163,13 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             } catch (e) { await reportWriteError(e, load, setWriteError); } finally { setBusy(false); }
           }}><h3>賽事共用資訊</h3><label className="field">名稱<input name="name" minLength={2} maxLength={80} required defaultValue={competition.name} /></label><div className="form-grid"><label className="field">場館<input name="venue" maxLength={80} placeholder="例如：臺灣大學 第二學生活動中心" defaultValue={competition.venue} /></label></div><label className="checkbox-label"><input type="checkbox" name="disableAutoRefresh" defaultChecked={competition.disableAutoRefresh} />禁用瀏覽器端自動更新</label><button className="button primary" disabled={busy}>儲存共用資訊</button></form>}
           <section aria-label="選擇賽段">
-            <div className="hub-section-heading"><h2>選擇賽段</h2></div>
-            <div className="tournament-stages">
-              {competition.stages.map((s, index) => (
-                <a
-                  key={s.id}
-                  className="panel competition-card tournament-stage"
-                  href={`/?event=${encodeURIComponent(s.id)}&view=standings`}
-                >
-                  <span className="stage-index">{String(index + 1).padStart(2, '0')}</span>
-                  <div>
-                    <h3>{s.name}</h3>
-                    <p>
-                      {dateRangeLabel(s)}
-                      {s.venue && <> <span className="stage-venue">{s.venue}</span></>}
-                    </p>
-                  </div>
-                  <div className="stage-size">
-                    <strong>{format(s)}</strong>
-                    <p>
-                      {s.participants} {s.kind === 'pairs' ? '對搭檔' : '隊'}
-                      {s.rounds > 0 &&
-                        ` · ${s.rounds} ${s.teamFormat === 'knockout' ? '節' : '圈'} · ${s.boards} 副牌`}
-                    </p>
-                  </div>
-                  <MatchStatus
-                    state={
-                      s.stageArchived
-                        ? '已封存'
-                        : s.status === 'finished'
-                          ? '已結束'
-                          : s.status === 'review'
-                            ? '覆核中'
-                            : !s.rounds
-                              ? '待設定賽程'
-                              : s.started === false
-                                ? '未開賽'
-                                : '進行中'
-                    }
-                  />
-                </a>
-              ))}
-            </div>
-            {!competition.stages.length && <p className="empty">尚未安排賽段</p>}
+            <div className="hub-section-heading"><h2>選擇賽段</h2><p>各賽段的日期、名單、賽制與成績各自獨立。</p></div>
+            <div className="competition-grid competition-list">{competition.stages.map(s => <a key={s.id} className="panel competition-card competition-card-compact" href={`/?event=${encodeURIComponent(s.id)}&view=standings`}>
+              <span className={`event-icon ${s.kind}`} aria-hidden="true"><Users size={23} /></span>
+              <div className="competition-card-copy"><h3>{s.name}</h3><p>{dateRangeLabel(s)} · {format(s)}</p><p>{s.venue || '地點未公布'}</p><p>{s.participants} {s.kind === 'pairs' ? '對搭檔' : '隊'} · {s.rounds} {s.teamFormat === 'knockout' ? '節' : '圈'} · {s.boards} 副牌</p></div>
+              <span className="competition-status">{s.stageArchived ? '已封存 · 僅裁判可見' : s.status === 'finished' ? '已結束' : s.status === 'review' ? '成績覆核中' : !s.rounds ? '待設定賽程' : '進行中'}</span>
+            </a>)}</div>
+            {!competition.stages.length && <p className="empty">尚未安排賽段，裁判可點選「新增賽段」。</p>}
           </section>
         </> : <>
           <div className="page-heading"><div><h1>賽事</h1></div>{session.director && <button className="button subtle" onClick={() => setCreating(true)}><Plus size={16} />建立賽事</button>}</div>
@@ -222,12 +184,12 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
           <div className="competition-grid competition-list">{matches.map(c => <a key={c.id} className="panel competition-card competition-card-compact" href={`/?competition=${encodeURIComponent(c.id)}`}>
             <span className={`event-icon ${c.stages[0]?.kind ?? ''}`} aria-hidden="true"><Users size={23} /></span>
             <div className="competition-card-copy"><h2>{c.name}</h2><p>{c.organizerName && <span>{c.organizerName}</span>}<span>{`${c.stages.length} 個賽段`}</span><time dateTime={c.date}>{competitionDateLabel(c)}</time></p></div>
-            <MatchStatus className="competition-status" state={c.statusLabel ?? competitionStatusLabel(c, c.stages)} />
+            <span className="competition-status">{c.statusLabel ?? competitionStatusLabel(c, c.stages)}</span>
           </a>)}</div>
           {!competitions.length && <div className="empty">尚未建立賽事，請裁判登入後建立。</div>}
           {!!competitions.length && !matches.length && <div className="empty">沒有符合的賽事。</div>}
         </>}
-        <footer className="page-footer"><div><AppVersion /> <span>/</span> 由臺灣大學橋藝社自主研發</div></footer>
+        <footer className="page-footer"><div>Valet <span>/</span> 由臺灣大學橋藝社自主研發</div></footer>
       </main>
     </div>
     {creating && session.director && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}

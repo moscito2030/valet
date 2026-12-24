@@ -9,5 +9,5 @@ export function collectionScoreSide(data: Pick<ClubView, 'role' | 'pair' | 'role
 }
 export function collectionScoreLabel(result: Pick<Result, 'nsScore' | 'split'>, side: 'NS' | 'EW') {
   const score = side === 'NS' ? result.split?.ns.nsScore ?? result.nsScore : -(result.split?.ew.nsScore ?? result.nsScore);
-  return `${side === 'NS' ? '南北' : '東西'} ${score > 0 ? '+' : ''}${score}`;
+  return `${side} ${score > 0 ? '+' : ''}${score}`;
 }

@@ -41,8 +41,10 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
         <thead>
           <tr>
             <th>IMP 淨差</th>
-            <th>{name(sourceTeam(ko, match.a))}</th>
-            <th>{name(sourceTeam(ko, match.b))}</th>
+            {[match.a, match.b].map((source, i) => {
+              const label = name(sourceTeam(ko, source));
+              return <th key={i} title={label}>{label}</th>;
+            })}
           </tr>
         </thead>
         <tbody>
@@ -64,7 +66,7 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
           )}
         </tfoot>
       </table>
-      <p>
+      <p className="footnote">
         {decision?.winner
           ? '勝方 ' +
             name(decision.winner) +

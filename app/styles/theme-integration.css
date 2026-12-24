@@ -13,41 +13,6 @@
 :root[data-theme]:not([data-theme="forest"]) textarea { color: var(--text-primary); }
 /* Leave space at the document end so the floating control cannot hide the last action. */
 body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
-/* Keep the picker out of the score columns and tablet entry buttons. */
-body:has(.event-dashboard, .competition-hub, .club-page) {
-  --picker-edge: clamp(16px, 3vw, 44px);
-  --toolbar-height: 60px;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-body:has(.event-dashboard, .competition-hub) .topbar {
-  height: var(--toolbar-height);
-  padding-right: calc(var(--picker-edge) + 48px);
-}
-body:has(.event-dashboard, .competition-hub, .club-page) > valet-theme-picker::part(launcher) {
-  position: absolute;
-  inset: calc(var(--toolbar-height) / 2 - 20px) var(--picker-edge) auto auto;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  justify-content: center;
-  box-shadow: none;
-}
-body:has(.event-dashboard, .competition-hub, .club-page) > valet-theme-picker::part(label) {
-  display: none;
-}
-body:has(.event-dashboard, .competition-hub, .club-page) > valet-theme-picker::part(panel) {
-  inset: var(--toolbar-height) var(--picker-edge) auto auto;
-  max-width: calc(100% - 2 * var(--picker-edge));
-}
-body:has(.club-page) {
-  --picker-edge: max(16px, 50% - 344px);
-  --toolbar-height: 96px;
-}
-.club-page-heading h1 { padding-right: 48px; }
-@media (max-width: 560px) {
-  body:has(.event-dashboard, .competition-hub) { --toolbar-height: 54px; }
-  .main-shell:has(.event-dashboard) .breadcrumb-step:last-child { display: none; }
-}
 @media print { body { padding-bottom: 0; } valet-theme-picker { display: none; } }
 
 /* Semantic suit marks keep the Dracula palette consistent across viewer and host. */

@@ -291,8 +291,8 @@
   display: flex;
   flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
-  padding: 0 16px;
-  gap: 20px;
+  padding: 0 24px;
+  gap: 24px;
   overflow: visible;
 }
 .admin-tabs button {
@@ -300,17 +300,16 @@
   border-bottom: 2px solid transparent;
   background: none;
   white-space: nowrap;
-  padding: 10px 0;
-  min-height: 44px;
-  color: var(--caption-ink);
-  font-size: 0.94rem;
+  padding: 17px 0;
+  color: var(--theme-muted, #87947b);
+  font-size: 12px;
 }
 .admin-tabs button.selected {
   color: var(--accent);
   border-color: var(--accent);
 }
 .admin-content {
-  padding: 16px;
+  padding: 24px;
 }
 .admin-content > form {
   max-width: 850px;

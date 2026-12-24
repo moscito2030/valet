@@ -1316,11 +1316,10 @@ for (const action of ['complete-table', 'ruling'] as const) {
           await click('待處理 1');
         } else {
           await click('裁判更正成績');
-          const round = container.querySelector('select')!;
-          await act(async () => {
-            round.value = '3';
-            round.dispatchEvent(new window.Event('change', { bubbles: true }));
-          });
+          const next = container.querySelector<HTMLButtonElement>('.round-picker [aria-label="下一圈"]')!;
+          await act(async () => next.click());
+          await act(async () => next.click());
+          assert.equal(container.querySelector('.round-picker [aria-current]')?.textContent, '3');
         }
         const beforePoll = reads;
         s.apply({ action: 'penalty', participantId: 'p1', amount: 5 });

@@ -47,9 +47,9 @@ export function InterleavedRound({
             {tables.map((a) => (
               <tr key={a.id}>
                 <td>{a.table}</td>
-                <td>{name(a.ns)}</td>
-                <td>{name(a.ew)}</td>
-                <td>{boardRange(a.boards)}</td>
+                <td title={name(a.ns)}>{name(a.ns)}</td>
+                <td title={name(a.ew)}>{name(a.ew)}</td>
+                <td title={boardRange(a.boards)}>{boardRange(a.boards)}</td>
               </tr>
             ))}
           </tbody>

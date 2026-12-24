@@ -1,6 +1,8 @@
 'use client';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
+import { boardRange } from '@/lib/board-groups';
+import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { knockoutSlots } from '@/lib/knockout-display';
@@ -251,7 +253,7 @@ export function ClubAdmin({
             </p>
           )}
           <p>保留已有成績，由裁判確認以下桌次；尚未輸入的牌將記為取消，計入有效成績。</p>
-          <table className="club-force-table" aria-label="強制結算待處理桌次">
+          <table className={`club-force-table${event.knockout ? ' ko-review' : ''}`} aria-label="強制結算待處理桌次">
             <thead>
               <tr>
                 <th scope="col">桌號</th>
@@ -261,10 +263,12 @@ export function ClubAdmin({
             <tbody>
               {forceTables.map((a) => {
                 const missing = a.boards.filter((b) => !hasBoard(a, b));
+                const label = !missing.length ? '無，由裁判代為確認'
+                  : event.knockout ? boardRange(missing.map(n => displayedBoardNumber(n, event))) : missing.join(', ');
                 return (
                   <tr key={a.id}>
                     <th scope="row">{tableDeviceLabel(event, a)}</th>
-                    <td>{missing.length ? missing.map(n => displayedBoardNumber(n, event)).join(', ') : '無，由裁判代為確認'}</td>
+                    <td title={event.knockout ? label : undefined}>{label}</td>
                   </tr>
                 );
               })}
@@ -413,7 +417,7 @@ export function ClubAdmin({
                           {received < a.boards.length && (
                             <span>
                               缺牌：
-                              {a.boards.filter((b) => !hasBoard(a, b)).map(n => displayedBoardNumber(n, event)).join(', ')}
+                              {a.boards.filter((b) => !hasBoard(a, b)).map(n => event.knockout ? displayedBoardNumber(n, event) : n).join(', ')}
                             </span>
                           )}
                           <span>
@@ -466,10 +470,10 @@ export function ClubAdmin({
         <section>
           <h4>首引不符</h4>
           <div className="table-scroll">
-            <table className="club-force-table lead-mismatch-table" aria-label="首引不符">
+            <table className={`club-force-table lead-mismatch-table${event.knockout ? ' ko-review' : ''}`} aria-label="首引不符">
               <thead>
                 <tr>
-                  <th scope="col">圈</th>
+                  <th scope="col">{event.knockout ? '節次' : '圈'}</th>
                   <th scope="col">桌</th>
                   <th scope="col">牌號</th>
                   <th scope="col">合約</th>
@@ -486,8 +490,8 @@ export function ClubAdmin({
                   const board = displayedBoardNumber(result.board, event);
                   return (
                     <tr key={resultKey(assignment.id, result.board)}>
-                      <td>{round}</td>
-                      <td>{table}</td>
+                      <td title={event.knockout ? round : undefined}>{round}</td>
+                      <td title={event.knockout ? table : undefined}>{table}</td>
                       <td>
                         <button
                           type="button"
@@ -578,7 +582,7 @@ export function ClubAdmin({
                   ? '啟用大賽收分模式'
                   : '啟用俱樂部模式'}
             </button>
-            <h4>桌次 QR 碼</h4>
+            <h4>{event.knockout ? '桌次 QR 碼' : '產生 QRCode/重新簽發'}</h4>
             <label className="field">
               手機可連線的網站網址
               <input
@@ -703,19 +707,18 @@ export function ClubAdmin({
             <p className="footnote">
               個別桌次指定優先；改變分工會保留已輸入成績，並請新的確認方重新確認。
             </p>
-            <label className="field">
+            <div className="field">
               個別桌次 · 圈次
-              <select
-                value={settingsRound}
-                onChange={(e) => setSettingsRound(Number(e.target.value))}
-              >
-                {Array.from({ length: event.rounds }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {slotLabel(i + 1)}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {event.knockout ? (
+                <RoundPicker unit="節" labels={slots.map((s) => s.label)} round={settingsRound} onSelect={setSettingsRound} />
+              ) : (
+                <RoundPicker
+                  labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
+                  round={settingsRound}
+                  onSelect={setSettingsRound}
+                />
+              )}
+            </div>
             {event.assignments
               .filter((a) => a.round === settingsRound)
               .map((a) => {

@@ -19,6 +19,7 @@ import { contractScore } from '@/lib/scoring';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
+import { RoundPicker } from '../round-picker';
 import { Check } from 'lucide-react';
 import { DeclarerWarning, HcpFields } from '../hcp-fields';
 import { MiniContractFields } from '../mini-contract-fields';
@@ -79,8 +80,15 @@ export function ScorePanel({
   setRound,
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
-  // Auxiliary editors initialize from this result, independent of other tables' writes.
+  const rounds = [...new Set(event.assignments.map((a) => a.round))].sort((a, b) => a - b);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+  function selectRound(r: number) {
+    const first = event.assignments.find((a) => a.round === r)!;
+    setRound(r);
+    setAssignment(first.id);
+    setBoard(first.boards[0]);
+  }
+  // Auxiliary editors initialize from this result, independent of other tables' writes.
   const editorKey = canonical([correctionVersion, assignment, board, existing]);
   const otherRoom = event.kind === 'teams' && selected && event.assignments.find(a =>
     a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
@@ -117,27 +125,17 @@ export function ScorePanel({
         }}
       >
         <div className="form-grid">
-          <label className="field">
+          <div className="field">
             圈次
-            <select
-              value={round}
-              onChange={(e) => {
-                const r = Number(e.target.value),
-                  a = event.assignments.find((a) => a.round === r)!;
-                setRound(r);
-                setAssignment(a.id);
-                setBoard(a.boards[0]);
-              }}
-            >
-              {[...new Set(event.assignments.map((a) => a.round))]
-                .sort((a, b) => a - b)
-                .map((r) => (
-                  <option value={r} key={r}>
-                    {slots[r - 1]?.label ?? roundLabel(event, r)}
-                  </option>
-                ))}
-            </select>
-          </label>
+            {!rounds.length ? '尚未安排桌次' : (
+              <RoundPicker
+                unit={event.knockout ? '節' : '圈'}
+                labels={rounds.map((r) => slots[r - 1]?.label ?? roundLabel(event, r))}
+                round={rounds.indexOf(round) + 1}
+                onSelect={(index) => selectRound(rounds[index - 1])}
+              />
+            )}
+          </div>
           <label className="field">
             桌次
             <select
@@ -175,7 +173,7 @@ export function ScorePanel({
             return (
               <div className="seating-participant" key={side}>
                 <div className="seating-name" title={id ? name(id) : ''}>
-                  <b>{side === 'NS' ? '南北' : '東西'}</b>
+                  <b>{side}</b>
                   <span>{id ? name(id) : '—'}</span>
                 </div>
                 <small title={summary}>{summary}</small>
@@ -232,7 +230,7 @@ export function ScorePanel({
             牌號
             <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
               {selected?.boards.map((b) => (
-                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
+                <option key={b} value={b}>{event.knockout ? displayedBoardNumber(b, event) : b}</option>
               ))}
             </select>
           </label>
@@ -334,7 +332,7 @@ export function ScorePanel({
               className="button danger"
               disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
-                if (!window.confirm('清除此桌第 ' + displayedBoardNumber(board, event) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
+                if (!window.confirm('清除此桌第 ' + (event.knockout ? displayedBoardNumber(board, event) : board) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
                 void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
               }}
             >清除此副成績，回到未收分</button>

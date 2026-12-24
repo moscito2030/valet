@@ -260,7 +260,7 @@ test('receipt counts include both rooms, independently of cancellation and priva
   assert.equal(view.collectionProgress!.expected, 40);
   assert.deepEqual(view.results, {});
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
-  assert.equal(html.match(/已收齊/g)?.length, 2);
+  assert.equal(html.match(/已收 20 \/ 20 筆/g)?.length, 2);
   assert.doesNotMatch(html, /未收齊|勝方/);
 });
 
@@ -342,7 +342,9 @@ test('round names are optional, escaped, stable across overtime, and independent
     ['複賽', '複賽 · 第 1 場 · 加賽 1', '<總決賽> · 第 1 節', '<總決賽> · 第 2 節'],
   );
   const view = audienceEvent(renamed);
-  assert.match(exportKnockoutCsv(view), /<總決賽> · 季軍賽/);
+  assert.match(exportKnockoutCsv(view), /季軍賽/);
+  assert.doesNotMatch(exportKnockoutCsv(view), /<總決賽> · 季軍賽/);
+  assert.match(knockoutPrintHtml(view), /<h2>季軍賽 <small>/);
   assert.match(knockoutPrintHtml(view), /&lt;總決賽&gt;/);
   assert.doesNotMatch(knockoutPrintHtml(view), /<總決賽>/);
   for (const name of [' ', '', '　']) {

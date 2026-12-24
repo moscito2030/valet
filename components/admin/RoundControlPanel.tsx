@@ -1,7 +1,6 @@
 import { AdminEvent } from '../scoreboard-shared';
 import { useState } from 'react';
 import { Modal } from '../event-dialogs';
-import { MatchStatus } from '../competition-widgets';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { KnockoutView } from '../knockout-view';
 import { ScoreValue } from '../score-value';
@@ -60,12 +59,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                 ? '成績覆核中'
                 : round === 0
                   ? '準備開始'
-                  : (
-                    <>
-                      {slots[round - 1]?.label ?? `第 ${roundLabel(event, round)} 圈`}{' '}
-                      <MatchStatus state={settled ? '圈間休息' : paused ? '收分暫停' : '進行中'} />
-                    </>
-                  )}
+                  : `${slots[round - 1]?.label ?? `第 ${roundLabel(event, round)} 圈`} · ${settled ? '圈間休息' : paused ? '收分暫停' : '進行中'}`}
           </h4>
         </div>
         {onOpenSettings ? (
@@ -272,11 +266,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
               <th scope="row">{participantNumber(row.id, event.kind)} · {row.name}</th>
               <td><ScoreValue value={row.penalty ?? 0} /></td>
               <td>
-                <ScoreValue
-                  value={displayedTeamScore(event, row.id, row.score)}
-                  signed={!teams && !mp && (row.score ?? 0) > 0}
-                  unit={mp ? '%' : ''}
-                />
+                <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />
                 {row.provisional && <small>（含暫定）</small>}
               </td>
             </tr>

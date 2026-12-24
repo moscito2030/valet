@@ -2458,7 +2458,7 @@ test('tablet page shows departures and board passing together after confirmation
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
     await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
     assert.equal(container.querySelector('.club-round-start'), null);
-    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
+    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['NS', 'EW']);
     await poll(clubView(pairEvent, a.ns));
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
     await poll(clubView(pairEvent, fourth.ns));

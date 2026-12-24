@@ -16,7 +16,7 @@ test('table review includes missing and cancelled boards, lead, HCP and both awa
   event.results[`${other.id}:${other.boards[0]}`]={...r,assignmentId:other.id,nsScore:9999};
   const before=JSON.stringify(event);
   const html=renderToStaticMarkup(createElement(TableScoreReview,{event:{...event,projection:project(event)},assignment:a}));
-  for(const value of ['第 1 副','第 2 副','第 3 副','待收分','取消','SA','N 12','南北 +110','東西 +50','不平衡合約']) assert.ok(html.includes(value),value);
+  for(const value of ['第 1 副','第 2 副','第 3 副','待收分','取消','SA','N 12','NS +110','EW +50','不平衡合約']) assert.ok(html.includes(value),value);
   assert.ok(!html.includes('9999'));
   assert.equal(JSON.stringify(event),before);
 });

@@ -6,6 +6,7 @@ import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { defaultInterleavedGroups, roundLabel, type InterleavedGroups } from '@/lib/team-movement';
 import { buildMovement, movementOptions, movementBoardError } from '@/lib/movement-plans';
+import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 
 export function MovementPanel({
@@ -278,28 +279,37 @@ export function MovementPanel({
         {event.kind === 'pairs' && '縮短循環對戰的圈數依編排表而定，並非固定為完整循環的四分之三。'}
       </p>
       {switchable && (
-        <label className="field">
+        <div className="field">
           交換方位時機
-          <select
-            value={arrowSwitchRound}
-            disabled={locked || busy}
-            onChange={(e) => {
-              setSwitchChoice(Number(e.target.value));
-              setPreview(false);
-            }}
-          >
-            <option value={0}>不交換方位</option>
-            {Array.from({ length: rounds }, (_, i) => (
-              <option key={i + 1} value={i + 1}>
-                第 {i + 1} 圈
-              </option>
-            ))}
-          </select>
+          <div className="arrow-switch-round">
+            <label>
+              <input
+                type="checkbox"
+                checked={arrowSwitchRound === 0}
+                disabled={locked || busy}
+                onChange={(e) => {
+                  setSwitchChoice(e.target.checked ? 0 : null);
+                  setPreview(false);
+                }}
+              />
+              不交換方位
+            </label>
+            {arrowSwitchRound > 0 && rounds > 0 && (
+              <RoundPicker
+                labels={Array.from({ length: rounds }, (_, i) => String(i + 1))}
+                round={arrowSwitchRound}
+                disabled={locked || busy}
+                onSelect={(r) => {
+                  setSwitchChoice(r);
+                  setPreview(false);
+                }}
+              />
+            )}
+          </div>
           <small>
-            可選擇不交換方位；預設為第一次超過半場的圈次。從該圈起，各桌交換
-            NS/EW；搭檔移動與牌組輪轉仍依原編排，請以預覽方向為準。
+            預設從第一次超過半場的圈次起，各桌交換 NS/EW。搭檔移動與牌組輪轉仍依原編排，請以預覽方向為準。
           </small>
-        </label>
+        </div>
       )}
       {boardError && <p role="alert">{boardError}</p>}
       {playerBoardWarning(rounds, boardsPerRound) && (

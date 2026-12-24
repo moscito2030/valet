@@ -1,23 +1,37 @@
 'use client';
 
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 type Props = {
   labels: string[];
   round: number;
   onSelect: (round: number) => void;
-  triggerRef?: Ref<HTMLButtonElement>;
+  asHeading?: boolean;
+  unit?: '圈' | '輪' | '節';
   live?: number;
+  disabled?: boolean;
+  published?: boolean[];
 };
 
 // The schedule supplies the labels (including interleaved round numbers).
 // The value is always the one-based position in that schedule.
-export function RoundPicker({ labels, round, onSelect, triggerRef, live }: Props) {
+export function RoundPicker({
+  labels,
+  round,
+  onSelect,
+  asHeading = false,
+  unit = '圈',
+  live,
+  disabled,
+  published,
+}: Props) {
   const id = useId();
   const controls = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const named = unit !== '圈';
+  const title = (label: string) => (named ? label : `第 ${label} 圈`);
   const last = labels.length;
   const clamp = (n: number) => Math.max(1, Math.min(last, n));
 
@@ -27,7 +41,8 @@ export function RoundPicker({ labels, round, onSelect, triggerRef, live }: Props
     const place = () => {
       const anchor = controls.current!.getBoundingClientRect();
       const { width, height } = grid.getBoundingClientRect();
-      const left = Math.min(anchor.right - width, window.innerWidth - width - 8);
+      const center = anchor.left + anchor.width / 2;
+      const left = Math.min(center - width / 2, window.innerWidth - width - 8);
       const above = anchor.bottom + 6 + height > window.innerHeight - 8 && anchor.top > height + 14;
       grid.style.left = Math.max(8, left) + 'px';
       grid.style.top =
@@ -55,7 +70,7 @@ export function RoundPicker({ labels, round, onSelect, triggerRef, live }: Props
       ?.focus({ preventScroll: true });
   }
   function keyDown(e: KeyboardEvent) {
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (disabled || e.altKey || e.ctrlKey || e.metaKey) return;
     if (open && e.key === 'Escape') {
       e.preventDefault();
       close();
@@ -74,35 +89,42 @@ export function RoundPicker({ labels, round, onSelect, triggerRef, live }: Props
       onSelect(clamp(round + step));
     }
   }
+  const trigger = (
+    <button
+      className={`button ${open ? 'primary' : 'subtle'} round-picker-trigger`}
+      type="button"
+      title={title(labels[round - 1])}
+      disabled={disabled}
+      popoverTarget={id}
+      aria-controls={id}
+      aria-expanded={open}
+    >
+      <span>{title(labels[round - 1])}</span>
+    </button>
+  );
   return (
     <div
       className="round-picker"
       ref={controls}
       role="group"
-      aria-label="切換圈次"
+      aria-label={'切換' + unit + '次'}
       onKeyDown={keyDown}
     >
       <button
         type="button"
-        aria-label="上一圈"
-        disabled={round <= 1}
+        className="button subtle"
+        aria-label={'上一' + unit}
+        disabled={disabled || round <= 1}
         onClick={() => onSelect(round - 1)}
       >
         <ChevronLeft size={18} aria-hidden />
       </button>
+      {asHeading ? <h2>{trigger}</h2> : trigger}
       <button
         type="button"
-        ref={triggerRef}
-        popoverTarget={id}
-        aria-controls={id}
-        aria-expanded={open}
-      >
-        第 {labels[round - 1]} 圈 <ChevronDown size={14} aria-hidden />
-      </button>
-      <button
-        type="button"
-        aria-label="下一圈"
-        disabled={round >= last}
+        className="button subtle"
+        aria-label={'下一' + unit}
+        disabled={disabled || round >= last}
         onClick={() => onSelect(round + 1)}
       >
         <ChevronRight size={18} aria-hidden />
@@ -111,60 +133,31 @@ export function RoundPicker({ labels, round, onSelect, triggerRef, live }: Props
         id={id}
         popover="auto"
         ref={panel}
-        className="round-picker-grid"
+        className={'player-detail-popover round-picker-grid' + (named ? ' named-rounds' : '')}
         role="group"
-        aria-label="選擇圈次"
+        aria-label={'選擇' + unit + '次'}
         onToggle={(e) => setOpen(e.newState === 'open')}
       >
         {labels.map((label, i) => (
           <button
             type="button"
             key={i}
-            aria-label={`第 ${label} 圈`}
+            disabled={disabled}
+            className={round === i + 1 ? 'button primary' : 'button subtle'}
+            title={named ? label : undefined}
+            aria-label={`${title(label)}${published?.[i] ? '（已完整公布）' : ''}`}
             aria-current={round === i + 1 ? 'step' : undefined}
             onClick={() => {
               onSelect(i + 1);
               close();
             }}
           >
-            {label}
+            <span>{label}</span>
+            {published?.[i] && <Check size={12} aria-hidden />}
             {live === i + 1 && <i aria-label="進行中" />}
           </button>
         ))}
       </div>
     </div>
-  );
-}
-
-// Knockout segments are few and have descriptive names, so keep them in sight.
-export function RoundStrip({
-  labels,
-  round,
-  onSelect,
-  live,
-  numeric,
-}: Props & { numeric?: boolean }) {
-  const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const list = ref.current;
-    const selected = list?.querySelector<HTMLElement>('[aria-current]');
-    if (list && selected)
-      list.scrollLeft = selected.offsetLeft - (list.clientWidth - selected.offsetWidth) / 2;
-  }, [round]);
-  return (
-    <nav className="round-strip" ref={ref} aria-label="切換圈次">
-      {labels.map((label, i) => (
-        <button
-          type="button"
-          key={i}
-          aria-current={round === i + 1 ? 'step' : undefined}
-          aria-label={numeric ? `第 ${label} 圈` : label}
-          onClick={() => onSelect(i + 1)}
-        >
-          {label}
-          {live === i + 1 && <i aria-label="進行中" />}
-        </button>
-      ))}
-    </nav>
   );
 }

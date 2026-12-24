@@ -166,11 +166,9 @@ table th[aria-sort='descending'] > button {
   text-align: left;
 }
 .round-pairs-table .round-pair-summary {
-  white-space: normal;
-  text-wrap: balance;
+  white-space: nowrap;
   letter-spacing: 0;
-  font-size: 0.75rem;
-  color: var(--caption-ink);
+  font-size: clamp(8px, 2.2vw, 9px);
 }
 .round-pairs-table .text-button {
   max-width: 100%;

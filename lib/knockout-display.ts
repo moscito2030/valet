@@ -15,12 +15,9 @@ type RoundLabel = Pick<Round, 'size' | 'name'>;
 export const roundTitle = ({ size, name }: RoundLabel) =>
   name?.trim() || titles[size] || size + ' 強';
 
-function matchSuffix(m: Match) {
-  return m.place === 1 ? '' : m.place === 3 ? '季軍賽' : `第 ${m.table} 場`;
-}
 export function matchTitle(round: RoundLabel, match: Match) {
-  if (match.place === 3 && !round.name?.trim()) return matchSuffix(match);
-  return [roundTitle(round), matchSuffix(match)].filter(Boolean).join(' · ');
+  if (match.place === 3) return '季軍賽';
+  return match.place === 1 ? roundTitle(round) : `${roundTitle(round)} · 第 ${match.table} 場`;
 }
 export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
 export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
@@ -31,7 +28,7 @@ export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m:
 }
 
 // Follow the schedule, including extra sessions inserted before another round.
-export function knockoutSlots(ko: Bracket) {
+export function knockoutSlots(ko: Bracket, teamId?: string) {
   const plan = segments(ko);
   const slots = new Map<number, typeof plan>();
   for (const s of plan) {
@@ -43,17 +40,25 @@ export function knockoutSlots(ko: Bracket) {
   return [...slots].map(([slot, items]) => {
     const s = items[0];
     const round = ko.rounds.find((r) => r.matches.includes(s.match))!;
-    const title = roundTitle(round);
+    // A shared slot names the round, except when viewing a bronze team's own schedule.
+    const bronze =
+      teamId &&
+      items.find(
+        ({ match }) =>
+          match.place === 3 &&
+          [match.a, match.b].some((source) => sourceTeam(ko, source) === teamId),
+      );
+    const title = s.overtime
+      ? matchTitle(round, s.match)
+      : bronze
+        ? matchTitle(round, bronze.match)
+        : roundTitle(round);
     const owner = s.overtime ? s.match : round;
     const order = (counts.get(owner) ?? 0) + 1;
     counts.set(owner, order);
     const part = s.overtime ? `加賽 ${order}` : `第 ${order} 節`;
     const suffix = ' · ' + part;
-    const label = s.overtime
-      ? matchTitle(round, s.match) + suffix
-      : round.segments.length === 1
-        ? title
-        : title + suffix;
+    const label = s.overtime || round.segments.length > 1 ? title + suffix : title;
     return { slot, round, title, items, order, part, suffix, label, overtime: s.overtime };
   });
 }
@@ -131,7 +136,7 @@ export function matchProgress(
   return { ...p, state };
 }
 export function knockoutBoardGroups(ko: Bracket) {
-  return knockoutSlots(ko).flatMap(({ slot, items, label }) => {
+  return knockoutSlots(ko).flatMap(({ slot, items, label, round, suffix }) => {
     // A one-match substitution forks the set, but unaffected boards still have
     // multiple owners. The traveller and publication controls list each ID once.
     const owners = new Map<number, Match | null>();
@@ -141,9 +146,11 @@ export function knockoutBoardGroups(ko: Bracket) {
     const multiple = new Set(items.map((s) => s.match.dealSet)).size > 1;
     const groups: { round: number; label: string; boards: number[] }[] = [];
     for (const [id, owner] of owners) {
-      const title = multiple
-        ? [label, owner ? matchSuffix(owner) : '共用'].filter(Boolean).join(' · ')
-        : label;
+      const title = !multiple
+        ? label
+        : owner
+          ? matchTitle(round, owner) + (round.segments.length > 1 ? suffix : '')
+          : label + ' · 共用';
       const last = groups.at(-1);
       if (last?.label === title) last.boards.push(id);
       else groups.push({ round: slot, label: title, boards: [id] });

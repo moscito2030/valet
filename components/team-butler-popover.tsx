@@ -5,12 +5,11 @@ import { createPortal } from 'react-dom';
 import { BarChart3, X } from 'lucide-react';
 import type { BridgeEvent } from '@/lib/model';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
-import { knockoutSlots } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 import { teamButlerStats } from '@/lib/team-butler';
 
 type Props = {
-  event: Pick<BridgeEvent, 'teamMovement' | 'kind' | 'rounds' | 'assignments' | 'results' | 'participants' | 'knockout'>;
+  event: Pick<BridgeEvent, 'teamMovement' | 'kind' | 'rounds' | 'assignments' | 'results' | 'participants'>;
   teamId: string;
   inline?: boolean;
 };
@@ -21,7 +20,6 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
   const [team, setTeam] = useState(teamId);
   useEffect(() => setMounted(true), []);
   const stats = useMemo(() => teamButlerStats(event), [event]);
-  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   const rows = stats[mode].filter((r) => !team || r.teamId === team);
   const pairs = mode === 'pairs';
   const selectedTeam = event.participants.find((participant) => participant.id === team);
@@ -90,9 +88,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
             </section>}
             <p className="team-butler-scope">
               {stats.rounds.length
-                ? event.knockout
-                  ? '已納入' + stats.rounds.map(r => slots[r - 1]?.label).join('、')
-                  : `已納入第 ${stats.rounds.map(r => roundLabel(event, r)).join('、')} 圈 · 共 ${stats.rounds.length} 圈`
+                ? `已納入第 ${stats.rounds.map(r => roundLabel(event, r)).join('、')} 圈 · 共 ${stats.rounds.length} 圈`
                 : '尚無已完成圈次'}
               <span>排名以全場計算，同分並列；預設依每牌 IMP 排序。</span>
             </p>

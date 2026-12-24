@@ -1,4 +1,5 @@
 'use client';
+import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
@@ -21,10 +22,10 @@ export function SwissPanel({
   const [rounds, setRounds] = useState(event.rounds || 3);
   const [boards, setBoards] = useState(event.boardsPerRound || 8);
   const [byeVp, setByeVp] = useState(event.byeVp ?? (event.teamMethod === 'bam' ? 0 : 12));
-  const firstPending = Array.from({ length: event.rounds }, (_, i) => i + 1).find(
-    (r) => !swissRoundComplete(event, r),
-  );
-  const [round, setRound] = useState(firstPending ?? event.rounds);
+  const published = event.swiss
+    ? Array.from({ length: event.rounds }, (_, i) => swissRoundComplete(event, i + 1))
+    : [];
+  const [round, setRound] = useState(published.indexOf(false) + 1 || event.rounds);
   const [partial, setPartial] = useState(false);
   const [preview, setPreview] = useState<ReturnType<typeof swissPreview> | null>(null);
   const [error, setError] = useState('');
@@ -137,23 +138,19 @@ export function SwissPanel({
             </p>
           )}
           <div className="form-grid">
-            <label className="field">
-              編排圈次
-              <select
-                value={round}
-                onChange={(e) => {
-                  setRound(Number(e.target.value));
+            <div className="field">
+              編排圈次{published[round - 1] && '（已完整公布）'}
+              <RoundPicker
+                labels={published.map((_, i) => String(i + 1))}
+                round={round}
+                published={published}
+                onSelect={(r) => {
+                  setRound(r);
                   setPreview(null);
                   setError('');
                 }}
-              >
-                {Array.from({ length: event.rounds }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    第 {i + 1} 圈{swissRoundComplete(event, i + 1) ? '（已完整公布）' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
             <label className="field">
               公布方式
               <select

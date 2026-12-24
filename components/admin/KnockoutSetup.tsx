@@ -1,3 +1,4 @@
+import { RoundPicker } from '../round-picker';
 import { useState } from 'react';
 import { MAX_ROUND_NAME } from '@/lib/knockout-schema';
 import { seedOrder } from '@/lib/knockout';
@@ -77,19 +78,18 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
           </label>
         ))}
       </div>
-      <div className="ko-setup-heading">
+      <div className="button-row ko-setup-heading">
         <h4>賽程</h4>
         {depth > 1 && (
-          <label>
-            打到{' '}
-            <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
-              {Array.from({ length: depth }, (_, i) => (
-                <option key={i} value={i + 1}>
-                  {roundTitle({ size: order.length / 2 ** i })}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="button-row">
+            打到
+            <RoundPicker
+              unit="輪"
+              labels={Array.from({ length: depth }, (_, i) => roundTitle({ size: order.length / 2 ** i }))}
+              round={count}
+              onSelect={setCount}
+            />
+          </div>
         )}
         {count === depth && seeds.length >= 4 && (
           <label>
@@ -104,7 +104,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
           (_, j) => j + 1,
         ).filter((n) => i !== 0 || tables[n - 1].every((seed) => seed <= seeds.length));
         return (
-          <div className="ko-setup-row" key={size}>
+          <div className="form-grid four ko-setup-row" key={size}>
             <strong>
               {roundTitle({ size })}
               {size === 2 && thirdPlace ? '、季軍賽' : ''}
@@ -143,7 +143,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
               </label>
             )}
             {available.length > 1 && separate[i] === 'select' && (
-              <div className="ko-tables">
+              <div className="button-row ko-tables">
                 {available.map((n) => (
                   <label key={n}>
                     <input type="checkbox" name={'tables-' + i} value={n} />{' '}
@@ -158,9 +158,10 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
       <p className="footnote">每輪從牌號 1 開始。分節可填 4+6，每節最多 16 副。</p>
       <h4>首輪對戰</h4>
       <ol className="ko-feeds">
-        {tables.map((pair, i) => (
-          <li key={i}>{pair.map((n) => teamName(event, seeds[n - 1] ?? null)).join(' / ')}</li>
-        ))}
+        {tables.map((pair, i) => {
+          const label = pair.map((n) => teamName(event, seeds[n - 1] ?? null)).join(' / ');
+          return <li key={i} className="tournament-name" title={label}>{label}</li>;
+        })}
       </ol>
       {error && (
         <p role="alert" className="alert error">

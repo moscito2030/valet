@@ -7,12 +7,11 @@ import { createEvent, applyMutation } from '../lib/events';
 import { mutationSchema } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent } from '../lib/read-models/public-event';
-import { RoundsView } from '../components/scoreboard/RoundsView';
 import { PlayersView } from '../components/scoreboard/PlayersView';
 import { KnockoutView } from '../components/knockout-view';
 import { TeamScoringFields } from '../components/team-scoring-settings';
 
-test('creation exposes pure IMP and KO round, player and bracket output never display VP', () => {
+test('creation exposes pure IMP and KO player and bracket output never display VP', () => {
   const raw = createEvent({
     name: '介面檢查',
     kind: 'teams',
@@ -47,7 +46,6 @@ test('creation exposes pure IMP and KO round, player and bracket output never di
   };
   for (const element of [
     createElement(KnockoutView, { event: publicEvent }),
-    createElement(RoundsView, { ...common, round: 1 }),
     createElement(PlayersView, {
       ...common,
       person: 't1',

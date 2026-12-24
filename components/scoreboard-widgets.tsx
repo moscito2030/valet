@@ -1,6 +1,5 @@
 'use client';
 import { SuitSymbol } from './suit-symbol';
-import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent, Seat } from '@/lib/model';
 import { Activity, LockKeyhole } from 'lucide-react';
 import { hasDeal, seatNames, suitSymbols } from './scoreboard-shared';
@@ -15,7 +14,7 @@ export function Stat({
   detail,
 }: {
   label: string;
-  value: number | string;
+  value: React.ReactNode;
   suffix: string;
   icon?: React.ReactNode;
   progress?: number;
@@ -47,34 +46,6 @@ export function Stat({
     </button>
   ) : (
     <div className="stat-card">{content}</div>
-  );
-}
-export function RoundSelect({
-  event,
-  count,
-  round,
-  setRound,
-}: {
-  event: PublicEvent;
-  count: number;
-  round: number;
-  setRound: (n: number) => void;
-}) {
-  return (
-    <label className="round-select">
-      圈次{' '}
-      <select
-        aria-label="選擇圈次"
-        value={round}
-        onChange={(e) => setRound(Number(e.target.value))}
-      >
-        {Array.from({ length: count }, (_, i) => (
-          <option key={i} value={i + 1}>
-            {`第 ${roundLabel(event, i + 1)} 圈`}
-          </option>
-        ))}
-      </select>
-    </label>
   );
 }
 export function DealDiagram({ board, onPreview, previewing }: { board: PublicEvent['boards'][number]; onPreview?: () => void; previewing?: boolean }) {

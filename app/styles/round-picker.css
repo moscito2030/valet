@@ -1,68 +1,56 @@
 .round-picker {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-self: end;
-  border-radius: 8px;
-  border: 1px solid var(--border-control);
-  background: var(--surface-bg);
-  font-variant-numeric: tabular-nums;
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px;
 }
-.round-picker button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+.round-picker:has(h2) {
+  margin: 16px auto;
+  max-width: min(342px, 100% - 30px);
+}
+.round-picker h2 {
+  min-width: 0;
+}
+.round-picker .button {
   min-width: 44px;
   min-height: 44px;
   padding: 4px;
-  color: var(--text-primary);
-  font-weight: 600;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
 }
-.round-picker > [aria-controls] {
-  min-width: 7em;
-  padding-inline: 8px;
-  border-inline: 1px solid var(--border-default);
-  border-radius: 0;
-  background: var(--surface-soft);
-  white-space: nowrap;
+.round-picker .round-picker-trigger {
+  max-width: 100%;
+  padding-inline: 16px;
 }
-.round-picker button:enabled:hover,
-.round-picker button[aria-expanded='true'] {
-  color: var(--action-secondary);
+.round-picker h2 .round-picker-trigger {
+  font: inherit;
+}
+.round-picker-trigger.subtle:active {
   background: var(--surface-control-hover);
+  border-color: var(--accent);
 }
-.round-picker button:focus-visible {
-  outline-offset: -3px;
+.round-picker button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .round-picker-grid {
-  position: fixed;
-  inset: auto;
-  width: min(342px, 100vw - 24px);
-  margin: 0;
+  width: 342px;
   padding: 8px;
-  max-height: min(55dvh, 330px);
-  overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--border-control);
-  border-radius: 10px;
-  background: var(--surface-bg);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--text-primary) 16%, transparent);
 }
 .round-picker-grid:popover-open {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
   gap: 2px;
 }
+.round-picker-grid.named-rounds:popover-open {
+  grid-template-columns: minmax(0, 1fr);
+}
 .round-picker-grid button {
   position: relative;
 }
-.round-picker-grid button[aria-current],
-.round-picker-grid button[aria-current]:hover {
-  color: var(--text-on-action);
-  background: var(--action-secondary);
+.round-picker-grid button:focus-visible {
+  outline-offset: -3px;
 }
 .round-picker-grid i {
   position: absolute;
@@ -71,4 +59,22 @@
   height: 4px;
   border-radius: 50%;
   background: currentColor;
+}
+.round-picker-grid button svg {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+}
+.form-grid:has(.round-picker) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.arrow-switch-round,
+.arrow-switch-round label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.arrow-switch-round input {
+  width: auto;
 }

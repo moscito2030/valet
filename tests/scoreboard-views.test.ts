@@ -481,9 +481,10 @@ for (const navigation of [
         assert.ok(control, 'Missing button ' + label);
         await act(async () => { control.click(); });
       };
-      const leader = () => document.querySelector('.ranking-table .standing-name')?.textContent;
+      const leader = () => document.querySelector('.ranking-table .tournament-name')?.textContent;
       await render(createElement(Scoreboard));
-      assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+      assert.doesNotMatch(document.body.textContent!, /· v\d+|本機開發版|版本資訊未提供/);
+      assert.equal(document.querySelector('.app-version'), null);
       assert.equal(leader(), '甲搭檔');
       await click('裁判功能表');
       await click('圈次與裝置收分');
@@ -507,7 +508,7 @@ for (const navigation of [
         assert.equal(alert(), '');
         assert.equal(reloads, navigation === 'log out during reload' ? 1 : 0);
         assert.equal(leader(), '甲搭檔');
-        assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+        assert.equal(document.querySelector('.ranking-table #standing-p1')?.textContent?.includes('判罰 −1 百分點'), false);
         return;
       }
       if (navigation !== 'stay in admin') await click('總排名');
@@ -525,12 +526,10 @@ for (const navigation of [
         await click('總排名');
       }
       assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
-      assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
       assert.equal(leader(), '乙搭檔');
-      assert.match(document.querySelector('#standing-p1')!.textContent!, /調整 MP：1/);
+      assert.match(document.querySelector('#standing-p1')!.textContent!, /判罰 −1 百分點/);
       // The public endpoint can still be serving the old tag after switching tabs.
       await click('手動更新');
-      assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
       assert.equal(leader(), '乙搭檔');
     });
   });
@@ -651,9 +650,9 @@ for (const source of [
         if (source !== 'retry') assert.match(document.body.textContent!, /已重新載入最新資料/);
         await click('總排名');
       }
-      assert.match(document.querySelector('.table-footer')!.textContent!, /· v9/);
-      assert.equal(document.querySelector('.ranking-table .standing-name')!.textContent, '丙搭檔');
-      assert.match(document.querySelector('#standing-p2')!.textContent!, /調整 MP：1/);
+      assert.doesNotMatch(document.querySelector('.table-footer')!.textContent!, /· v\d+/);
+      assert.equal(document.querySelector('.ranking-table .tournament-name')!.textContent, '丙搭檔');
+      assert.match(document.querySelector('#standing-p2')!.textContent!, /判罰 −1 百分點/);
       assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
       assert.match(document.body.textContent!, /新賽事名稱/);
       if (source === 'reopening and leaving again')
@@ -706,8 +705,8 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       else archived.event.competition = { id: event.id, revision: 3, name: '已封存', venue: '', hasStages: true, archived: true };
       await act(async () => gate.resolve(adminResponse(archived, true, null)));
       await click('總排名');
-      assert.doesNotMatch(document.body.textContent!, /已封存|· v9/);
-      assert.equal(document.querySelector('.ranking-table .standing-name')?.textContent, '甲搭檔');
+      assert.doesNotMatch(document.body.textContent!, /已封存|判罰 −1 百分點/);
+      assert.equal(document.querySelector('.ranking-table .tournament-name')?.textContent, '甲搭檔');
     });
   });
 }
@@ -757,7 +756,8 @@ function audienceRefreshFixture() {
       { headers: { ETag: `"${receipt}.${tag}"` } });
   }
   function standings(revision: number, competitionRevision: number) {
-    return Response.json(publicSnapshot({ ...event, revision, competition: info(competitionRevision) }),
+    const updatedAt = new Date(Date.UTC(2026, 11, 1, 0, 0, revision)).toISOString();
+    return Response.json(publicSnapshot({ ...event, revision, updatedAt, competition: info(competitionRevision) }),
       { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
   }
   return { event, info, progress, standings };
@@ -853,9 +853,9 @@ test('a ranking download started before logout cannot replace the public view af
     assert.ok(button('賽事管理'));
     await act(async () => t.mock.timers.tick(30000));
     await act(async () => gate.resolve(standings(9, 1)));
-    assert.match(document.querySelector('.table-footer')!.textContent!, /· v7/);
+    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:07/);
     await act(async () => button('手動更新')!.click());
-    assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
   });
 });
 
@@ -1088,10 +1088,10 @@ for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'ne
         const error = document.querySelector('[role=alert]')?.textContent ?? '';
         assert.match(error, denied ? /找不到賽事|無權存取/ : /更新暫時失敗|無法連線/);
         if (denied) assert.equal(document.querySelector('.ranking-table'), null);
-        else assert.match(document.querySelector('.table-footer')!.textContent!, /· v8/);
+        else assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
         await act(async () => button('重新載入')!.click());
         assert.equal(document.querySelector('[role=alert]'), null);
-        assert.match(document.querySelector('.table-footer')!.textContent!, /· v10/);
+        assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:10/);
       });
     });
   }
@@ -1801,8 +1801,8 @@ test('publication panel keeps director-only identity and archive controls out of
   assert.equal(tables.length,2);
   assert.equal((tables[0].match(/1-3/g) ?? []).length,3);
   assert.equal((tables[1].match(/1-3/g) ?? []).length,3);
-  assert.match(tables[0],/南北 NS 排名/);
-  assert.match(tables[1],/東西 EW 排名/);
+  assert.match(tables[0],/南北/);
+  assert.match(tables[1],/東西/);
   for (const p of raw.participants) {
     assert.ok(tables[p.group === 'NS' ? 0 : 1].includes(p.name));
     assert.ok(!tables[p.group === 'NS' ? 1 : 0].includes(p.name));

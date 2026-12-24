@@ -37,8 +37,8 @@
       const root = this.attachShadow({ mode: 'open' });
       const palette = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.5-3.3 1.5 1.5 0 0 1 1.1-2.5H17a4 4 0 0 0 4-4C21 6.7 17 3 12 3Z"/><circle cx="7.5" cy="10" r=".7"/><circle cx="11" cy="6.8" r=".7"/><circle cx="15.5" cy="8" r=".7"/></svg>';
       root.innerHTML = `<link rel="stylesheet" href="/theme-picker.css">
-        <button class="launcher" part="launcher" aria-label="選擇外觀主題" title="選擇外觀主題" aria-haspopup="dialog" aria-expanded="false" popovertarget="appearance">${palette}<span part="label">外觀</span></button>
-        <section id="appearance" part="panel" popover="auto" role="dialog" aria-labelledby="appearance-title">
+        <button class="launcher" aria-label="選擇外觀主題" aria-haspopup="dialog" aria-expanded="false" popovertarget="appearance">${palette}<span>外觀</span></button>
+        <section id="appearance" popover="auto" role="dialog" aria-labelledby="appearance-title">
           <header><div><small>MAKE IT YOURS</small><h2 id="appearance-title">選一種喜歡的色調</h2></div><button class="close" aria-label="關閉外觀選單" popovertarget="appearance" popovertargetaction="hide">×</button></header>
           <div class="options" role="radiogroup" aria-label="主題">
             ${themes.map(([id,name,description,bg,ink,accent]) => `<button class="option" role="radio" aria-checked="false" aria-label="${name}" data-choice="${id}"><span class="swatch" style="--sample-bg:${bg};--sample-ink:${ink};--sample-accent:${accent}" aria-hidden="true"><i></i><b></b><em></em></span><span class="caption"><span>${name}<small>${description}</small></span><span class="check" aria-hidden="true">✓</span></span></button>`).join('')}

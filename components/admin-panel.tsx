@@ -322,7 +322,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const formKey = `${event.revision}:${conflicts}`;
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
-      <div className="competition-heading admin-panel-heading">
+      <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
       </div>
       <div className="admin-tabs">
@@ -372,7 +372,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         )}
         {!clubOpen && stageRefresh}
         {consoleOpen && event.knockout && (
-          <div className="ko-tools">
+          <div className="button-row ko-tools">
             {(
               [
                 ['pbn', '備牌與 PBN'],
@@ -399,7 +399,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             ))}
             <button
               type="button"
-              className="button subtle"
+              className={tool === 'publication' ? 'button primary' : 'button subtle'}
               aria-pressed={tool === 'publication'}
               onClick={() => setTool(tool === 'publication' ? null : 'publication')}
             >

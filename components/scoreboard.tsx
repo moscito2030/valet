@@ -4,10 +4,9 @@ import { teamScoringLabel } from '@/lib/team-method';
 import { followedParticipant, followStorageKey } from '@/lib/followed-participant';
 import { resultsSelection } from '@/lib/scoreboard-link';
 import { awardRangeDescription } from '@/lib/awards';
-import { AppVersion } from './app-version';
 
 import { dateRangeLabel } from '@/lib/date-range';
-import { knockoutExemptAssignments } from '@/lib/knockout-status';
+import { isImpKnockout, knockoutExemptAssignments } from '@/lib/knockout-status';
 import { knockoutSlots, roundTitle, tableProgress } from '@/lib/knockout-display';
 import { dashboardResultCounts } from '@/lib/result-status';
 import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
@@ -136,6 +135,7 @@ export default function Scoreboard() {
     [loggingIn, setLoggingIn] = useState(false);
   const { event, resetEvent, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
+  const knockout = !!event && isImpKnockout(event);
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
   const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
   const selectedBoard = event?.boards.find(b => b.number === board) ??
@@ -148,7 +148,7 @@ export default function Scoreboard() {
     setError,
   );
   const firstLoad = useRef(true);
-  const playerRound = event?.kind === 'teams'
+  const playerRound = event?.knockout
     ? scoreboardRound(event, chosenPlayerRound)
     : chosenPlayerRound || 1;
   const requestedResults = useRef<URLSearchParams | null>(null);
@@ -228,18 +228,28 @@ export default function Scoreboard() {
   }, [refreshEvent, resetEvent]);
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
-    const specified = requestedResults.current.has('round');
-    const selection = resultsSelection(requestedResults.current, event);
+    const params = requestedResults.current;
+    // Old rounds links address a collection slot, including inserted overtime.
+    if (params.get('view') === 'rounds' || (knockout && params.get('view') === 'standings')) {
+      const slot = Number(params.get('round'));
+      if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
+    }
+    const selection = resultsSelection(params, event);
     requestedResults.current = null;
     if (selection) {
       setPerson(selection.person);
-      if (specified) setPlayerRound(selection.round);
+      if (!knockout || params.has('round')) setPlayerRound(selection.round);
     }
-  }, [event, id]);
+  }, [event, id, knockout]);
   useEffect(() => {
-    if (!id) return;
+    if (knockout && tab === 'rounds') setTab('standings');
+  }, [knockout, tab]);
+  useEffect(() => {
+    if (!id || !event || event.id !== id || (knockout && tab === 'rounds')) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
-    if (tab === 'boards') params.set('board', String(board));
+    if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
+    if ((tab === 'rounds' || (knockout && tab === 'standings')) && selectedRound)
+      params.set('round', String(selectedRound));
     if (tab === 'players') {
       if (person) params.set('person', person);
       params.set('round', String(playerRound));
@@ -249,7 +259,7 @@ export default function Scoreboard() {
       currentParams.get('board') === String(board) && location.hash.startsWith('#comment-')
       ? location.hash : '';
     history.replaceState(null, '', `?${params}${commentHash}`);
-  }, [id, tab, board, person, playerRound]);
+  }, [id, tab, board, person, playerRound, event?.id, knockout, selectedRound, selectedBoard?.number]);
   async function refresh() {
     setRefreshing(true);
     try {
@@ -324,8 +334,8 @@ export default function Scoreboard() {
   const currentTiming = event?.roundTimes?.[progressRound];
   const pairMethod = event?.pairMethod ?? 'mp';
   const navItems: [Tab, string, typeof Trophy][] = [
-    ['standings', '總排名', Trophy],
-    ['rounds', '圈次與對戰', ClipboardList],
+    ['standings', knockout ? '對戰表' : '總排名', Trophy],
+    ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
     ['boards', '逐副成績', Spade],
     ['players', event?.kind === 'pairs' ? '搭檔成績' : '隊伍成績', Users],
   ];
@@ -378,9 +388,6 @@ export default function Scoreboard() {
               <span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span>
             </span>
             <p>比賽不浪費白紙，環保從臺大開始</p>
-            <small>
-              <AppVersion />
-            </small>
           </div>
         </div>
       </aside>
@@ -458,7 +465,7 @@ export default function Scoreboard() {
                 <>
                   <section className="event-heading">
                     <div className="event-intro">
-                      {event.stageName && event.kind !== 'teams' && (
+                      {event.stageName && (
                         <div className="section-kicker">
                           {event.competition?.name ?? event.name}
                         </div>
@@ -536,7 +543,7 @@ export default function Scoreboard() {
                     </span>
                     <ChevronDown size={15} className={dashboardCollapsed ? 'collapsed' : ''} />
                   </button>
-                  <div id="event-dashboard" className="stats-grid event-dashboard" hidden={dashboardCollapsed}>
+                  <div id="event-dashboard" className="stats-grid" hidden={dashboardCollapsed}>
                     <Stat
                       label={event.kind === 'teams' ? '參賽隊伍' : '參賽搭檔'}
                       value={event.participants.length}
@@ -547,7 +554,9 @@ export default function Scoreboard() {
                     />
                     <Stat
                       label={event.knockout ? (competitionComplete ? completionLabel : '目前輪次') : '目前圈數'}
-                      value={slot?.title ?? (event.knockout ? '—' : roundLabel(event, progressRound))}
+                      value={slot
+                        ? <span className="stat-round-title" title={slot.title}>{slot.title}</span>
+                        : event.knockout ? '—' : roundLabel(event, progressRound)}
                       suffix={event.knockout ? (slot?.suffix ?? '') : ` / ${roundLabel(event, event.rounds)} 圈`}
                       detail={
                         competitionComplete
@@ -601,9 +610,9 @@ export default function Scoreboard() {
                       {event.movementDescription || '尚未提供詳細說明'}
                     </div>
                     <div>
-                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌，共 ${event.boards.length} 副牌。`}
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${event.boards.length} 副牌。`}
                     </div>
-                    <div>實際對戰、牌組與輪空請見「圈次與對戰」。</div>
+                    <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>
                   </div>
                   <div
                     id="current-round-information"
@@ -708,7 +717,7 @@ export default function Scoreboard() {
                       }}
                     />
                   )}
-                  {tab === 'standings' && (
+                  {(tab === 'standings' || (knockout && tab === 'rounds')) && (
                     <StandingsView
                       event={event}
                       follow={follow}
@@ -717,12 +726,15 @@ export default function Scoreboard() {
                       setPerson={setPerson}
                       setQuery={setQuery}
                       setTab={setTab}
+                      selectedRound={selectedRound}
+                      setRound={setSelectedRound}
+                      setPlayerRound={setPlayerRound}
                       toggleFollow={toggleFollow}
                       autoRefresh={autoRefresh}
                       autoRefreshDisabled={autoRefreshDisabled}
                     />
                   )}
-                  {tab === 'rounds' && (
+                  {!knockout && tab === 'rounds' && (
                     <RoundsView
                       event={event}
                       round={scoreboardRound(event, selectedRound)}
@@ -734,8 +746,8 @@ export default function Scoreboard() {
                       setTab={setTab}
                     />
                   )}
-                  {tab === 'boards' && !selectedBoard && <EmptyCompetition title="牌局尚未編排" />}
-                  {tab === 'players' && !event.participants.length && (
+                  {tab === 'boards' && knockout && !selectedBoard && <EmptyCompetition title="牌局尚未編排" />}
+                  {tab === 'players' && knockout && !event.participants.length && (
                     <EmptyCompetition
                       title={event.kind === 'teams' ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'}
                     />
@@ -762,7 +774,7 @@ export default function Scoreboard() {
                       travellerSide={travellerSide}
                     />
                   )}
-                  {tab === 'players' && event.participants.length > 0 && (
+                  {tab === 'players' && (!knockout || event.participants.length > 0) && (
                     <PlayersView
                       showContractButler={showContractButler}
                       setShowContractButler={setShowContractButler}
@@ -782,7 +794,7 @@ export default function Scoreboard() {
                   )}
                   <footer className="page-footer">
                     <span>
-                      <AppVersion /> <span>/</span> 由臺灣大學橋藝社自主研發
+                      Valet <span>/</span> 由臺灣大學橋藝社自主研發
                     </span>
                     <span>
                       {event.kind === 'teams' ? teamScoringLabel(event) : methodNames[pairMethod]}　♠ ♥ ♦ ♣

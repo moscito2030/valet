@@ -12,6 +12,7 @@ import { createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
+import { knockoutPrintHtml } from '../lib/knockout-report';
 import { knockoutBoardGroups } from '../lib/knockout-display';
 import { KnockoutPanel } from '../components/knockout-panel';
 import { StandingsView } from '../components/scoreboard/StandingsView';
@@ -39,12 +40,13 @@ const props = (e: BridgeEvent) => ({
   setRound: noop,
   toggleFollow: noop,
 });
-const standings = (e: BridgeEvent) => dom(createElement(StandingsView, props(e)));
+const standings = (e: BridgeEvent, selectedRound?: number) =>
+  dom(createElement(StandingsView, { ...props(e), selectedRound }));
 const rounds = (e: BridgeEvent, round: number) =>
   dom(createElement(RoundsView, { ...props(e), round }));
 const longName = '東區大專校院橋牌聯隊很長很長的繁體中文隊名';
 
-for (const n of [4, 6, 8, 12]) {
+for (const n of [4, 6, 8, 12, 32]) {
   test(`${n}-team bracket preserves seed order, feeder rows, byes and unequal segments`, () => {
     const depth = Math.ceil(Math.log2(n));
     const e = fixture(
@@ -62,24 +64,33 @@ for (const n of [4, 6, 8, 12]) {
     assert.equal(tree.querySelector('.tree-seed')!.textContent, '1');
     assert.deepEqual(
       [...tree.querySelectorAll('.knockout-stage h4 span')].map((node) => node.textContent),
-      ['十六強', '八強', '四強', '決賽'].slice(-depth),
+      ['三十二強', '十六強', '八強', '四強', '決賽'].slice(-depth),
     );
-    assert.match(rounds(e, 2).querySelector('.match-meta')!.textContent!, /牌號 5-10/);
-    assert.match(rounds(e, 3).querySelector('.match-meta')!.textContent!, /牌號 1-8/);
+    assert.match(
+      standings(e, 2).querySelector('.knockout-card:not([data-state="輪空"]) .match-meta')!
+        .textContent!,
+      /牌號 5-10/,
+    );
+    assert.match(
+      standings(e, 3).querySelector('.knockout-stage:nth-child(2) .match-meta')!.textContent!,
+      /牌號 1-8/,
+    );
     assert.equal(tree.querySelector('.winner-tick'), null);
   });
 }
 
-test('public bracket and round show receipts without an unpublished winner or advancing lineup', () => {
+test('public bracket shows receipts without an unpublished winner or advancing lineup', () => {
   let e = fixture(4, [[10], [16]], true);
   for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
   const tree = standings(e);
   assert.equal(tree.querySelectorAll('.knockout-card[data-state="待公布"]').length, 2);
   assert.equal(tree.querySelectorAll('.winner-tick,.tree-podium').length, 0);
-  assert.doesNotMatch(rounds(e, 2).textContent!, /Team |勝方/);
-  assert.doesNotMatch(rounds(e, 1).textContent!, /勝方|未收齊/);
+  assert.doesNotMatch(tree.querySelector('.knockout-stage:last-child')!.textContent!, /Team |勝方/);
+  assert.doesNotMatch(tree.textContent!, /勝方|未收齊/);
   assert.deepEqual(
-    [...rounds(e, 1).querySelectorAll('.receipt-meter')].map((n) => n.textContent),
+    [...tree.querySelectorAll('.knockout-stage:first-child .match-bottom small:first-child')].map(
+      (n) => n.textContent,
+    ),
     ['已收 20 / 20 筆', '已收 20 / 20 筆'],
   );
   for (const id of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
@@ -90,11 +101,42 @@ test('public bracket and round show receipts without an unpublished winner or ad
     [...standings(e).querySelectorAll('.tree-podium li span')].map((n) => n.textContent),
     ['冠軍', '亞軍', '季軍', '第四名'],
   );
-  assert.equal(rounds(e, 2).querySelectorAll('.won').length, 2);
+  assert.equal(standings(e).querySelectorAll('.knockout-stage:last-child .won').length, 2);
   e = apply(e, { action: 'knockout-release', matchId: 'r1m1', published: false });
   assert.equal(standings(e).querySelector('.tree-podium'), null);
-  assert.doesNotMatch(rounds(e, 2).textContent!, /勝方|Team 1|Team 4/);
+  assert.doesNotMatch(
+    standings(e).querySelector('.knockout-stage:last-child')!.textContent!,
+    /勝方|Team 1|Team 4/,
+  );
 });
+
+test('open segment details follow publication of scores, carryover and the final decision', () =>
+  withRenderedView(async ({ render }) => {
+    const matchId = 'r1m1';
+    let e = apply(play(fixture(2, [[1, 1]]), matchId), {
+      action: 'knockout-carryover', matchId, a: 1.5, b: 0,
+    });
+    e = decide(e, matchId);
+    const refresh = () => render(createElement(StandingsView, props(e)));
+    const detail = () => document.querySelector('.knockout-match-summary')!;
+    await refresh();
+    await click('分節明細');
+    assert.doesNotMatch(detail().textContent!, /帶分|勝方|\+/);
+    for (const board of e.boards) board.publishedVp = true;
+    await refresh();
+    const labels = () => Array.from(detail().querySelectorAll('tbody th, tfoot th'), h => h.textContent);
+    assert.deepEqual(labels(), ['第 1 節', '第 2 節', '合計']);
+    assert.doesNotMatch(detail().textContent!, /帶分|勝方/);
+    e = apply(e, { action: 'knockout-release', matchId, published: true });
+    await refresh();
+    assert.deepEqual(labels(), ['第 1 節', '第 2 節', '帶分', '合計']);
+    const firstScores = [...detail().querySelectorAll('td:first-of-type .score-value')];
+    assert.deepEqual(firstScores.map(n => n.getAttribute('aria-label')), ['+9', '+12', '+1.5', '+22.50']);
+    assert.match(detail().textContent!, /勝方 Team 1/);
+    e = apply(e, { action: 'knockout-release', matchId, published: false });
+    await refresh();
+    assert.doesNotMatch(detail().textContent!, /帶分|勝方|22\.5/);
+  }));
 
 test('standings cover empty stages and 20 teams with 19 scheduled rounds and private scores', () => {
   assert.match(standings(pending()).textContent!, /待設定/);
@@ -118,7 +160,17 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   const rows = standings(e);
   assert.equal(rows.querySelectorAll('tbody tr').length, 20);
   assert.equal(rows.querySelectorAll('.rank').length, 0);
-  assert.equal(rows.querySelector('td.played-col')!.textContent, '1');
+  assert.deepEqual(
+    [...rows.querySelectorAll('thead th')].map((th) => th.textContent),
+    ['名次', '隊名', '判罰', '累計 VP', ''],
+  );
+  assert.equal(rows.querySelector('.tournament-name')?.getAttribute('title'), longName);
+  e.penalties = { t1: 2 };
+  const hidden = audienceEvent(e);
+  assert.equal(hidden.penalties?.t1, undefined);
+  assert.equal(hidden.projection.standings.find(s => s.id === 't1')?.penalty, undefined);
+  assert.equal(e.penalties.t1, 2);
+  assert.equal(standings(e).querySelector('.penalty')?.textContent, '');
   assert.equal(rows.querySelector('.big-score .score-value')!.getAttribute('aria-label'), '—');
   e.boards.forEach((b) => {
     b.publishedVp = true;
@@ -127,9 +179,136 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     standings(e).querySelector('.big-score .score-value')!.getAttribute('aria-label'),
     '10.00',
   );
+  const view = audienceEvent(e);
+  const row = view.projection.standings.find((s) => s.id === 't1')!;
+  assert.equal(view.penalties?.t1, 2);
+  assert.equal(row.penalty, 2);
+  assert.equal(row.score, 8);
+  const filtered = dom(createElement(StandingsView, { ...props(e), query: 'T1' }));
+  const team = filtered.querySelector('#standing-t1')!.closest('tr')!;
+  assert.equal(team.querySelector('.penalty')?.textContent, '−2');
+  assert.equal(team.querySelector('.score-value')?.getAttribute('aria-label'), '8.00');
+  assert.equal(filtered.querySelector('#standing-t2'), null);
+  e.boards.forEach(b => { b.publishedVp = false; });
+  assert.equal(audienceEvent(e).penalties?.t1, undefined);
+  e.boards.forEach(b => { b.publishedVp = true; });
+  e.penalties.t1 = 0;
+  assert.equal(standings(e).querySelector('.penalty')?.textContent, '');
+  assert.equal(audienceEvent(e).projection.standings[0].score, 10);
 });
 
-test('team results follow the selected seats and keep unpublished round scores private', async () => {
+test('pairs share the live round picker, Chinese headers and a revision-free refresh footer', () => {
+  const e = createEvent({
+    kind: 'pairs',
+    name: '雙人賽',
+    venue: '',
+    date: '2026-12-24',
+    rounds: 3,
+    boardsPerRound: 2,
+    names: ['甲', '乙', '丙', '丁'],
+  });
+  e.currentRound = 2;
+  e.roundPhase = 'playing';
+  const view = rounds(e, 2);
+  assert.equal(view.querySelector('select, .round-strip'), null);
+  assert.equal(view.querySelector('.round-picker [aria-controls]')?.textContent?.trim(), '第 2 圈');
+  assert.ok(view.querySelector('.round-picker-grid [aria-current] [aria-label="進行中"]'));
+  assert.deepEqual(
+    [...view.querySelectorAll('th')].map((th) => th.textContent),
+    ['桌號', '南北', '東西', '牌號', '完成'],
+  );
+  assert.equal(standings(e).querySelector('.table-footer span')?.textContent, '手動更新');
+  assert.equal(standings(e).querySelector('.penalty'), null);
+  e.penalties = { p1: 1.5 };
+  const row = standings(e).querySelector('#standing-p1')!.closest('tr')!;
+  assert.equal(row.querySelector('.penalty')!.textContent, '−1.5');
+  assert.equal(row.querySelector('.score-value')?.getAttribute('aria-label'), '48.50 %');
+  e.penalties.p1 = 0;
+  assert.equal(standings(e).querySelector('.penalty'), null);
+});
+
+test('Swiss counts only teams missing from this round, excluding a pending bye', () => {
+  const stage = createEvent({
+    kind: 'teams',
+    name: '瑞士賽',
+    venue: '',
+    date: '2026-12-24',
+    rounds: 2,
+    boardsPerRound: 2,
+    names: ['甲', '乙', '丙', '丁', '戊'],
+  });
+  const swiss = apply(stage, {
+    action: 'swiss-config',
+    mode: 'current',
+    rounds: 2,
+    boardsPerRound: 2,
+    byeVp: 12,
+  });
+  const full = apply(swiss, { action: 'swiss-publish', round: 1, partial: false });
+  const notes = (e: BridgeEvent, round: number) =>
+    [...rounds(e, round).querySelectorAll('.team-bye-note')].map((p) => p.textContent!);
+  assert.deepEqual(notes(stage, 1).length, 1);
+  const scheduled = notes(full, 1);
+  assert.equal(scheduled.length, 1);
+  assert.match(scheduled[0], /^戊：輪空/);
+  assert.deepEqual(notes(full, 2), ['尚有 5 隊未排入本圈']);
+  const partial = { ...full, assignments: full.assignments.filter((a) => a.table === 1) };
+  assert.deepEqual(notes(partial, 1), ['尚有 2 隊未排入本圈', ...scheduled]);
+});
+
+test('bronze retains its own match and segment titles on every surface', () => {
+  let e = apply(pending(), {
+    action: 'knockout-config',
+    seeds: ['t1', 't2', 't3', 't4'],
+    rounds: [{ segments: [1] }, { segments: [2, 2], independent: true }],
+    thirdPlace: true,
+  });
+  for (const matchId of ['r1m1', 'r1m2']) {
+    e = apply(decide(play(e, matchId), matchId), {
+      action: 'knockout-release',
+      matchId,
+      published: true,
+    });
+  }
+  e.currentRound = 3;
+  e.roundPhase = 'playing';
+  e.club = { mode: 'table', enabled: true, confirmations: {}, tokens: {}, finalized: [] };
+  const table = e.assignments.find((a) => a.round === 3 && a.table === 2)!;
+  const segment = '季軍賽 · 第 2 節';
+  for (const name of ['', '冠軍決戰']) {
+    const current = apply(e, { action: 'knockout-round-name', round: 2, name });
+    assert.equal(
+      standings(current).querySelector('[data-place="3"] header strong')?.textContent,
+      '季軍賽',
+    );
+    const bronze = standings(current, 3).querySelector('[data-place="3"]')!;
+    assert.match(bronze.textContent!, /季軍賽.*第 2 桌.*第 2 節.*牌號 3, 4/);
+    assert.doesNotMatch(bronze.textContent!, /決賽|冠軍決戰/);
+    assert.equal(
+      bronze.querySelector('.match-results-link')?.getAttribute('aria-label'),
+      '季軍賽 · 分節明細',
+    );
+    assert.match(knockoutPrintHtml(audienceEvent(current)), /<h2>季軍賽 <small>/);
+    assert.equal(clubView(current, tableDeviceKey(current, table)).segmentLabel, segment);
+    assert.equal(
+      knockoutBoardGroups(current.knockout!).find((g) => g.boards.includes(table.boards[0]))?.label,
+      segment,
+    );
+    const team = dom(
+      createElement(PlayersView, {
+        ...props(current),
+        person: table.ns,
+        playerRound: 3,
+        playerSort: 'board',
+        setPlayerSort: noop,
+        setTravellerSide: noop,
+      }),
+    );
+    assert.equal(team.querySelector('select option[selected]')?.textContent, segment);
+  }
+});
+
+test('team results retain open then closed order for both teams and a native round selector', async () => {
   let e = createEvent({
     kind: 'teams',
     name: '循環賽',
@@ -158,25 +337,18 @@ test('team results follow the selected seats and keep unpublished round scores p
     });
   const scores = (person: string, selector: string) =>
     [...dom(view(person)).querySelectorAll(selector)].map((node) => node.textContent);
-  const values = '.team-round-results tbody .score-value';
-  assert.deepEqual(scores(open.ns, values), Array(6).fill('—'));
-  e.boards[0].publishedVp = true;
   assert.deepEqual(scores(open.ns, '.team-player-results > thead th'), [
     '牌號',
-    '南北合約',
-    '東西合約',
+    '公開',
+    '關閉',
     'IMP',
   ]);
   assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);
-  assert.deepEqual(scores(open.ew, '.team-raw-score'), ['0', '-420']);
-  assert.equal(scores(open.ns, values)[0], '+9');
-  assert.equal(scores(open.ew, values)[0], '-9');
-  assert.deepEqual(scores(open.ew, values).slice(2), Array(4).fill('—'));
+  assert.deepEqual(scores(open.ew, '.team-raw-score'), ['-420', '0']);
+  assert.equal(dom(view(open.ns)).querySelector('.round-picker, .team-round-results'), null);
   await withRenderedView(async ({ render }) => {
     await render(view(open.ew));
-    const buttons = document.querySelectorAll<HTMLButtonElement>('.team-round-results button');
-    assert.equal(buttons[0].getAttribute('aria-current'), 'step');
-    await act(async () => buttons[1].click());
+    await change('[aria-label="選擇成績圈次"]', '2');
     assert.deepEqual(selected, [2]);
   });
 });
@@ -282,7 +454,11 @@ test('director swaps seeds, previews byes and stops after one round', () =>
     await change('[aria-label="第 1 種子"]', 't6');
     await change('input[name="segments-0"]', '4+6');
     await change('input[name="name-0"]', '  第一輪  ');
-    await change('.ko-setup-heading select', '1');
+    const previous = document.querySelector<HTMLButtonElement>(
+      '.ko-setup-heading [aria-label="上一輪"]',
+    )!;
+    await act(async () => previous.click());
+    await act(async () => previous.click());
     await change('[name="scope-0"]', 'select');
     await act(async () => document.querySelector<HTMLInputElement>('[name="tables-0"]')!.click());
     assert.equal(document.querySelectorAll('.seed-list small').length, 2);
@@ -331,7 +507,7 @@ test('tied match creates overtime with a local starting number, leaving other ma
       event().boards.map((b) => b.displayNumber),
       [1, 1, 1, 2],
     );
-    assert.match(rounds(event(), 2).textContent!, /加賽 1/);
+    assert.match(standings(event(), 2).textContent!, /加賽 1/);
   }));
 
 for (const whole of [true, false]) {
@@ -507,9 +683,7 @@ test('director edits and clears the same round name on bracket, rounds, board, t
         standings(current).querySelector('.knockout-stage h4 span')?.textContent,
         expected,
       );
-      const schedule = rounds(current, 1);
-      assert.equal(schedule.querySelector('select'), null);
-      assert.equal(schedule.querySelector('.round-strip [aria-current]')?.textContent, segment);
+      assert.match(standings(current, 1).querySelector('.match-meta')!.textContent!, /第 1 節/);
       const team = dom(
         createElement(PlayersView, {
           ...props(current),
@@ -520,7 +694,7 @@ test('director edits and clears the same round name on bracket, rounds, board, t
           setTravellerSide: noop,
         }),
       );
-      assert.equal(team.querySelector('.round-strip [aria-current]')?.textContent, segment);
+      assert.equal(team.querySelector('select option[selected]')?.textContent, segment);
       const board = dom(
         createElement(BoardsView, {
           ...props(current),

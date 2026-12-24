@@ -55,7 +55,7 @@ export function publicTeamTotals(
   const view = { ...event, projection };
   const standings = projection.standings.map(row => {
     const score = displayedTeamScore(view, row.id, row.score);
-    return { ...row, score, secondary: score === null ? null : row.secondary };
+    return score === null ? { ...row, score, secondary: null, penalty: undefined } : row;
   });
   return {
     ...projection,
@@ -196,7 +196,16 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     revision: event.revision,
     updatedAt: event.updatedAt,
   };
-  if (event.kind === 'teams') return { ...data, ...timedTeamSnapshot(event,original) };
+  if (event.kind === 'teams') {
+    const snapshot = timedTeamSnapshot(event, original);
+    // The two public representations of a deduction follow the same VP visibility.
+    const penalties = event.penalties && Object.fromEntries(
+      snapshot.projection.standings
+        .filter(row => row.score !== null && row.penalty)
+        .map(row => [row.id, row.penalty!]),
+    );
+    return { ...data, ...snapshot, penalties };
+  }
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
   const safe = { ...data, results };
