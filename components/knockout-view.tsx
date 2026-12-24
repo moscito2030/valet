@@ -134,7 +134,7 @@ function BracketCard({
   );
 }
 
-// The director's final review still shows seeds, receipts and signed margins.
+// The director's final review also shows seeds, receipts and the current lead.
 function DirectorBracketCard({
   event,
   match,
@@ -149,6 +149,7 @@ function DirectorBracketCard({
   const tables = event.assignments.filter((a) => a.matchId === segment?.id);
   const { received, expected } = tableProgress(event, tables);
   const score = knockoutScore(match, event.projection);
+  const totals = bracketTotals(match, event.projection, slot.slot);
   const title = matchTitle(round, match);
   return (
     <article className="match-card ko-review-card" data-state={state} data-place={match.place}>
@@ -167,7 +168,7 @@ function DirectorBracketCard({
         const id = sourceTeam(event.knockout!, source);
         const won = !!id && id === match.decision?.winner && !bye;
         const name = teamName(event, id);
-        const imp = i === 0 ? score.a : score.b;
+        const lead = (i ? score.b - score.a : score.a - score.b) / 2;
         return (
           <div
             key={i}
@@ -183,12 +184,11 @@ function DirectorBracketCard({
               {name}
             </strong>
             {won && <Check className="winner-tick" size={14} aria-label={'勝方 ' + name} />}
+            {!bye && score.hasScore && lead > 0 && (
+              <small className="muted">領先 {lead.toFixed(2)}</small>
+            )}
             <b>
-              <ScoreValue
-                value={score.hasScore && !bye ? imp : null}
-                decimals={Number.isInteger(imp) ? 0 : 2}
-                signed={imp > 0}
-              />
+              <ScoreValue value={bye ? null : totals[i ? 'b' : 'a'].total} />
             </b>
           </div>
         );

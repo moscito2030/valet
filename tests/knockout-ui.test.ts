@@ -321,7 +321,8 @@ test('segment breaks, partial publication and a released final use one public sc
   const director = dom(
     createElement(KnockoutView, { event: { ...e, projection: project(e) }, director: true }),
   );
-  assert.deepEqual(texts(director, '.match-team b'), ['-17.75', '+17.75']);
+  assert.deepEqual(texts(director, '.match-team b'), ['18.25', '36.00']);
+  assert.match(director.querySelector('.team-away')!.textContent!, /領先 17\.75/);
   assert.match(director.textContent!, /牌號/);
 });
 
@@ -897,7 +898,12 @@ test('director enters tenth IMP, adjustment, decision, publication and withdrawa
     await click('確認帶分');
     await refresh();
     assert.equal(event().knockout!.rounds[0].matches[0].carryover?.a, 1.3);
-    assert.match(document.querySelector('.ko-side b')!.textContent!, /\+10.3 IMP/);
+    // The console shows the same cumulative IMP as the public card, plus the lead.
+    const side = document.querySelector('.ko-side')!;
+    assert.equal(side.querySelector('.score-value')!.getAttribute('aria-label'), '10.30');
+    assert.match(side.textContent!, /帶分 \+1\.30/);
+    assert.match(side.textContent!, /領先 10\.30/);
+    assert.doesNotMatch(document.querySelectorAll('.ko-side')[1].textContent!, /領先|帶分/);
     await click('調整 IMP');
     await change('input[name="b"]', '0.25');
     await change('input[name="reason"]', '裁判更正');
