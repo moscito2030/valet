@@ -1,5 +1,5 @@
 import { adjustedImps, adjustedMatchpoints, matchAward, neubergMatchpoints } from './adjusted-score';
-import { isImpKnockout, matchPlaces } from './knockout-status';
+import { isImpKnockout } from './knockout-status';
 import { bamBoardPoints, type TeamScoring } from './team-method';
 import {
   BridgeEvent,
@@ -478,11 +478,10 @@ export function project(e: ProjectionInput): Projection {
   }
   if (isImpKnockout(e)) {
     const places = new Map<string,number>();
-    for (const m of e.knockout?.rounds.flatMap(r => r.matches) ?? []) {
-      if (!m.decision) continue;
-      const [winner,loser] = matchPlaces(m);
-      if (winner && m.decision.winner) places.set(m.decision.winner,winner);
-      if (loser && m.decision.loser) places.set(m.decision.loser,loser);
+    for (const m of e.knockout?.rounds.at(-1)?.matches ?? []) {
+      if (!m.place || !m.decision) continue;
+      if (m.decision.winner) places.set(m.decision.winner,m.place);
+      if (m.decision.loser) places.set(m.decision.loser,m.place+1);
     }
     projection.standings = standing.map(row => ({...row,score:null,secondary:0,rank:places.get(row.id) ?? 0}));
     return projection;

@@ -3,7 +3,6 @@ import { DomainError } from '../domain-error';
 import { resultKey, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
 import { applyMutation } from '../mutations/apply';
 import { deviceAssignment } from '../table-device';
-import type { LegacyKnockout } from './legacy-knockout';
 
 export { canonical } from '../canonical-json';
 
@@ -154,10 +153,8 @@ export function localWriteVersions(event: BridgeEvent, saved?: Partial<LocalWrit
 
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
-  legacyDraft?: LegacyKnockout,
 ) {
-  if (!independentWrite(stored.event, command))
-    return applyMutation(stored, command, durableRequests, command.revision, legacyDraft);
+  if (!independentWrite(stored.event, command)) return applyMutation(stored, command, durableRequests);
   const tables = affectedTables(stored.event, command);
   const clubControl = command.action === 'club-complete-table' || command.action === 'club-config';
   if (command.revision > stored.event.revision ||
@@ -174,7 +171,6 @@ export function commitDocumentMutation(
   writes?: ResultWrites,
   durableRequests = false,
   versions = localWriteVersions(stored.event),
-  legacyDraft?: LegacyKnockout,
 ): { stored: StoredEvent; writes: ResultWrites } {
   const known = seedResultWrites(stored.event, writes);
   if (stored.requests.includes(command.requestId)) return { stored, writes: known };
@@ -187,6 +183,6 @@ export function commitDocumentMutation(
     if (stale)
       throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   }
-  const next = applyVersionedMutation(stored, command, durableRequests, versions, legacyDraft);
+  const next = applyVersionedMutation(stored, command, durableRequests, versions);
   return { stored: next, writes: trackResultWrites(stored, next, known) };
 }

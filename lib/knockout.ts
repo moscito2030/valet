@@ -3,7 +3,7 @@ import { standardBoardMetadata } from './domain/board-factory';
 import type { Bracket, KnockoutCommand, Match, Round, Source } from './knockout-schema';
 import type { Assignment, BridgeEvent, Projection } from './model';
 import { MAX_PLAYER_BOARDS } from './schedule-limits';
-import { legacyBracket, matchOf } from './knockout-status';
+import { matchOf } from './knockout-status';
 
 export function matches(bracket: Bracket) {
   return bracket.rounds.flatMap((r) => r.matches);
@@ -12,7 +12,6 @@ export function matches(bracket: Bracket) {
 export function sourceTeam(bracket: Bracket, source: Source) {
   if (source.kind === 'bye') return null;
   if (source.kind === 'team') return source.id;
-  if (source.legacyTeam) return source.legacyTeam;
   const decision = matches(bracket).find((m) => m.id === source.id)?.decision;
   if (!decision) return undefined;
   if (source.kind === 'winner') return decision.winner;
@@ -157,11 +156,6 @@ export type Segment = {
 
 // Collection slots are a projection. A slot can move without changing a segment or board ID.
 export function segments(bracket: Bracket) {
-  if (legacyBracket(bracket)) {
-    return matches(bracket)
-      .flatMap((match) => match.legacy!.legs.map((leg) => ({ match, ...leg })))
-      .sort((a, b) => a.slot - b.slot || a.match.table - b.match.table);
-  }
   const plan: Segment[] = [];
   let slot = 0;
   for (const round of bracket.rounds) {
@@ -202,9 +196,7 @@ export function knockoutRoundReady(event: Pick<BridgeEvent, 'knockout'>, slot: n
       .filter((s) => s.slot === slot)
       .every(
         ({ match }) =>
-          (!match.legacy || match.legacy.published) &&
-          sourceTeam(ko, match.a) !== undefined &&
-          sourceTeam(ko, match.b) !== undefined,
+          sourceTeam(ko, match.a) !== undefined && sourceTeam(ko, match.b) !== undefined,
       )
   );
 }
@@ -266,8 +258,8 @@ export function syncSchedule(event: BridgeEvent) {
 
 export function knockoutScore(match: Match, projection: Pick<Projection, 'matches'>) {
   const scores = projection.matches.filter((s) => matchOf(s.id) === match.id);
-  const rawA = scores.reduce((sum, s) => sum + (s.bamA ?? s.marginA), 0);
-  const rawB = scores.reduce((sum, s) => sum + (s.bamB ?? s.marginB), 0);
+  const rawA = scores.reduce((sum, s) => sum + s.marginA, 0);
+  const rawB = scores.reduce((sum, s) => sum + s.marginB, 0);
   const delta = [match.carryover, match.adjustment].reduce(
     (sum, x) => sum + (x ? x.a - x.b : 0),
     0,

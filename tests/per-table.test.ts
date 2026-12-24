@@ -161,7 +161,7 @@ test('per-table storage', async t => {
     assert.deepEqual(await cachedProjection(sql, before), first);
     assert.equal(statements.length, 1);
     assert.match(statements[0], /bridge_projection_cache/);
-    const adminTag = `"v4.${before.revision}.${before.competition!.revision}"`;
+    const adminTag = `"v2.${before.revision}.${before.competition!.revision}"`;
     statements.length = 0;
     const unchanged = await readAdmin(sql, id, adminTag, true);
     assert.equal(unchanged.status, 304);

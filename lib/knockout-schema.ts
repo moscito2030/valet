@@ -35,8 +35,6 @@ export const knockoutCommands = [
     round: z.number().int().positive(),
     name: roundName,
   }),
-  // Legacy graphs already contain the plan. No client-supplied nodes or seats.
-  z.strictObject({ ...base, action: z.literal('knockout-publish') }),
   z.strictObject({ ...match, action: z.literal('knockout-decide'), winner: id.optional() }),
   z.strictObject({ ...match, action: z.literal('knockout-reopen') }),
   z.strictObject({ ...match, action: z.literal('knockout-release'), published: z.boolean() }),
@@ -82,7 +80,7 @@ export type KnockoutCommand = z.infer<(typeof knockoutCommands)[number]>;
 export type Source =
   | { kind: 'team'; id: string; seed: number }
   | { kind: 'bye' }
-  | { kind: 'winner' | 'loser'; id: string; legacyTeam?: string };
+  | { kind: 'winner' | 'loser'; id: string };
 
 export type Decision = {
   winner: string | null;
@@ -96,15 +94,6 @@ export type Match = {
   a: Source;
   b: Source;
   place?: 1 | 3;
-  // Only the public scheduling fields of an original node. The storage
-  // document (including decision bases and reasons) stays outside the view.
-  legacy?: {
-    name: string;
-    winnerPlace?: number;
-    loserPlace?: number;
-    published: boolean;
-    legs: { id: string; slot: number; boards: number[]; overtime: boolean }[];
-  };
   dealSet: string | null;
   started?: true;
   decision?: Decision;

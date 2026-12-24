@@ -7,7 +7,6 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   'knockout-overtime': 'director',
   'knockout-forfeit': 'director',
   'knockout-config': 'director',
-  'knockout-publish': 'director',
   'knockout-round-name': 'director',
   'knockout-release': 'director',
   'knockout-replace': 'director',

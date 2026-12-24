@@ -1,5 +1,4 @@
 import type { PublicEvent } from './model';
-import { matchPlaces } from './knockout-status';
 import { knockoutScore, segments, sourceTeam } from './knockout';
 import { displayRange, knockoutSlots, matchTitle, teamName } from './knockout-display';
 import { formatImp } from './score-format';
@@ -7,7 +6,7 @@ import { csvCell } from './csv-cell';
 
 type ReportEvent = Pick<
   PublicEvent,
-  'name' | 'teamMethod' | 'stageName' | 'participants' | 'knockout' | 'projection' | 'boards'
+  'name' | 'stageName' | 'participants' | 'knockout' | 'projection' | 'boards'
 >;
 export const knockoutDecisionLabel = (method?: string) =>
   ({
@@ -33,8 +32,8 @@ export function knockoutReportRows(event: ReportEvent) {
       '牌號',
       '已比較',
       '副數',
-      event.teamMethod === 'bam' ? 'BAM A' : 'IMP A',
-      event.teamMethod === 'bam' ? 'BAM B' : 'IMP B',
+      'IMP A',
+      'IMP B',
       '帶分 A',
       '帶分 B',
       '調整 A',
@@ -49,7 +48,7 @@ export function knockoutReportRows(event: ReportEvent) {
   const ko = event.knockout;
   if (!ko) return rows;
   const plan = segments(ko);
-  const numbers = new Map(event.boards.map((b) => [b.number, b.displayNumber ?? b.number]));
+  const numbers = new Map(event.boards.map((b) => [b.number, b.displayNumber]));
   const name = (id?: string | null) => event.participants.find((p) => p.id === id)?.name ?? '';
   for (const [index, round] of ko.rounds.entries())
     for (const match of round.matches) {
@@ -70,14 +69,13 @@ export function knockoutReportRows(event: ReportEvent) {
           segment.boards.map((n) => numbers.get(n)).join(';'),
           score?.completed ?? 0,
           segment.boards.length,
-          score?.completed ? score.bamA ?? score.marginA : '',
-          score?.completed ? score.bamB ?? score.marginB : '',
+          score?.completed ? score.marginA : '',
+          score?.completed ? score.marginB : '',
           ...Array(9).fill(''),
         ]);
       }
       const score = knockoutScore(match, event.projection);
-      const { decision, carryover, adjustment } = match;
-      const [place, loserPlace] = matchPlaces(match);
+      const { decision, carryover, adjustment, place } = match;
       rows.push([
         ...base,
         '對局合計',
@@ -95,7 +93,7 @@ export function knockoutReportRows(event: ReportEvent) {
         name(decision?.loser),
         decision ? knockoutDecisionLabel(decision.method) : '',
         decision?.winner && place ? place : '',
-        decision?.loser && loserPlace ? loserPlace : '',
+        decision?.loser && place ? place + 1 : '',
       ]);
     }
   return rows;
@@ -116,15 +114,14 @@ export function knockoutPrintHtml(event: ReportEvent) {
       /[&<>"']/g,
       (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s]!,
     );
-  const title = escape(event.stageName ?? event.name) + (event.teamMethod === 'bam' ? ' · 對戰成績 (BAM)' : ' · 對戰成績 (IMP)');
+  const title = escape(event.stageName ?? event.name) + ' · 對戰成績 (IMP)';
   const ko = event.knockout;
   const slots = ko ? knockoutSlots(ko) : [];
   const name = (id?: string | null) => escape(teamName(event, id));
   const teamHeader = (id?: string | null) => `<th title="${name(id)}">${name(id)}</th>`;
   const tables = ko?.rounds.flatMap((round, index) =>
     round.matches.map((match) => {
-      const { decision, carryover, adjustment } = match;
-      const [place, loserPlace] = matchPlaces(match);
+      const { decision, place, carryover, adjustment } = match;
       const total = knockoutScore(match, event.projection);
       const rows = slots.flatMap((slot) =>
         slot.items
@@ -134,8 +131,8 @@ export function knockoutPrintHtml(event: ReportEvent) {
             return `<tr><th>${s.overtime ? '加賽節 ' + slot.order : slot.part}</th>
         <td>${slot.slot}</td><td>${displayRange(event, s.boards)}</td>
         <td>${score?.completed ?? 0} / ${s.boards.length}</td>
-        <td>${score?.completed ? formatImp(score.bamA ?? score.marginA) : '—'}</td>
-        <td>${score?.completed ? formatImp(score.bamB ?? score.marginB) : '—'}</td></tr>`;
+        <td>${score?.completed ? formatImp(score.marginA) : '—'}</td>
+        <td>${score?.completed ? formatImp(score.marginB) : '—'}</td></tr>`;
           }),
       );
       const sum = (label: string, value?: { a: number; b: number }, decimals?: number) =>
@@ -149,7 +146,7 @@ export function knockoutPrintHtml(event: ReportEvent) {
             decision.winner &&
               `勝方 <span title="${name(decision.winner)}">${name(decision.winner)}</span>` + (place ? `（第 ${place} 名）` : ''),
             decision.loser &&
-              `敗方 <span title="${name(decision.loser)}">${name(decision.loser)}</span>` + (loserPlace ? `（第 ${loserPlace} 名）` : ''),
+              `敗方 <span title="${name(decision.loser)}">${name(decision.loser)}</span>` + (place ? `（第 ${place + 1} 名）` : ''),
           ]
             .filter(Boolean)
             .join(' · ')

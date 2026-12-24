@@ -1,4 +1,3 @@
-import { isLegacyKnockout, legacyKnockoutDraft, readKnockout } from './legacy-knockout';
 import { localClubStatus } from './club-status';
 import { clubAssignmentFinalized, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { canonical } from '../canonical-json';
@@ -28,7 +27,7 @@ import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
 import type { Assignment, BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
-import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, preserveStoredValues, type ResultWrites, type LocalWriteVersions } from './cell-write';
+import { affectedTables, commitDocumentMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions, type ResultWrites, type LocalWriteVersions } from './cell-write';
 import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
@@ -159,9 +158,6 @@ export function createLocalRepository(directory: string): EventRepository & {
     const { resultWrites, writeVersions, ...rest } = stored as LocalEvent;
     void writeVersions;
     void resultWrites;
-    const { event } = rest;
-    if (isLegacyKnockout(event.knockout))
-      rest.event = { ...event, knockout: readKnockout(event.knockout, event.assignments, event.participants) };
     return materializeStoredPublication(rest);
   }
   async function getRawEvent(id: string): Promise<LocalEvent> {
@@ -223,8 +219,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });
       const versions = localWriteVersions(current.event, current.writeVersions);
-      const draft = legacyKnockoutDraft(current.event.knockout, command);
-      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions, draft);
+      const next = commitDocumentMutation(before, command, current.resultWrites, false, versions);
       const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
       const saved = isAdjustedScoreWrite(command) && !publishes
         ? {
@@ -237,13 +232,7 @@ export function createLocalRepository(directory: string): EventRepository & {
           }
         : next.stored;
       const writeVersions = trackVersions(before.event, next.stored.event, versions, command);
-      const event = isLegacyKnockout(current.event.knockout)
-        ? {
-            ...preserveStoredValues(current.event, before.event, saved.event),
-            knockout: draft ?? current.event.knockout,
-          }
-        : saved.event;
-      data[index] = { ...saved, event, resultWrites: next.writes, writeVersions } as LocalEvent;
+      data[index] = { ...saved, resultWrites: next.writes, writeVersions } as LocalEvent;
       await localSave(data);
       return Object.assign(present(next.stored), { stageRevision: localStageRevision(next.stored.event) });
     });
@@ -260,7 +249,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const pairSeat = event.club?.mode === 'table' ? undefined
         : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
       const table = event.club?.mode === 'table'
-        ? tableDevices(present(stored).event).find(({ key }) => key === device)?.label
+        ? tableDevices(event).find(({ key }) => key === device)?.label
         : pairSeat && `第 ${pairSeat.table} 桌`;
       event.audit.push({ at, action: '收分卡確認失敗', reason, revision: event.revision,
         detail: `第 ${round ?? '?'} 圈 · ${table ?? '桌次未能辨識'}` });

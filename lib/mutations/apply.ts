@@ -17,7 +17,6 @@ export function applyMutation(
   command: InteractiveMutation,
   durableRequests = false,
   clientRevision = command.revision,
-  legacyDraft?: MutationContext['legacyDraft'],
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
   if (command.revision !== stored.event.revision)
@@ -26,7 +25,7 @@ export function applyMutation(
   if (stored.event.status === 'finished' && (
     ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
       'split-contract', 'penalty', 'movement', 'movement-plan', 'participants-setup',
-      'round-control', 'swiss-config', 'swiss-publish', 'knockout-config', 'knockout-publish',
+      'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
       'knockout-replace', 'knockout-carryover', 'knockout-decide', 'knockout-reopen',
       'knockout-adjust', 'knockout-overtime', 'knockout-forfeit',
       'club-play', 'club-finalize', 'club-complete-table'].includes(command.action) ||
@@ -59,7 +58,7 @@ export function applyMutation(
     throw new DomainError('待設定賽程，請先選擇賽程編排並設定圈數與每圈牌數');
   const changes: { key: string; before: Result | null; after: Result | null }[] = [];
   let detail: string | undefined;
-  const context: MutationContext = { event: e, at, changes, legacyDraft };
+  const context: MutationContext = { event: e, at, changes };
   if (e.knockout && ['movement', 'movement-plan', 'swiss-config'].includes(command.action))
     throw new DomainError('淘汰賽請使用對戰表安排，不可覆寫為其他編排');
   if(e.participants.length < (e.kind==='teams'?2:4) && ['movement-plan','movement','swiss-config','knockout-config','round-control'].includes(command.action))throw new DomainError('請先在賽程與牌局管理完成參賽名單');
@@ -123,7 +122,6 @@ export function applyMutation(
       'knockout-overtime': '追加淘汰加賽',
       'knockout-forfeit': '淘汰對局棄權/退賽',
       'knockout-config': '設定淘汰賽對戰表',
-      'knockout-publish': '公布淘汰賽對戰',
       'knockout-round-name': '修改淘汰賽輪次名稱',
       'knockout-release': '公開淘汰賽勝負設定',
       'knockout-carryover': '淘汰賽帶分',

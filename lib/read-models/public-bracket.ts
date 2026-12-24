@@ -8,9 +8,8 @@ export function publicBracket(bracket: Bracket) {
   const rounds = bracket.rounds.map((round) => ({
     ...round,
     matches: round.matches.map(
-      ({ id, a, b, table, place, dealSet, decision, carryover, adjustment, legacy }): Match => {
-        const match: Match = { id, a, b, table, place, dealSet, ...(legacy && { legacy }) };
-        if (legacy && adjustment) match.adjustment = adjustment;
+      ({ id, a, b, table, place, dealSet, decision, carryover, adjustment }): Match => {
+        const match: Match = { id, a, b, table, place, dealSet };
         if ([a, b].every((s) => s.kind === 'team' || s.kind === 'bye' || released.has(s.id))) {
           visible.add(id);
           if (decision?.published) {

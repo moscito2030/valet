@@ -1,4 +1,3 @@
-import { readKnockout } from './legacy-knockout';
 import { resultKey, type Assignment, type BridgeEvent, type PublicEvent, type Result } from '../model';
 import { eventProgress } from '../round-progress';
 import type { Sql } from './neon';
@@ -70,8 +69,7 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
     return { id, matchId, round: Number(row.round), room: row.room as Assignment['room'],
       ns: String(row.ns), ew: String(row.ew), boards: row.boards as number[] };
   });
-  const knockout = readKnockout(head.knockout as BridgeEvent['knockout'], assignments);
-  const progress = eventProgress({ assignments, results, knockout, currentRound: Number(head.current_round) }, exempt, pending);
+  const progress = eventProgress({ assignments, results, knockout:head.knockout as BridgeEvent['knockout'], currentRound: Number(head.current_round) }, exempt, pending);
   progressCache(sql, key, progress);
   return Response.json({ ...progress, ...metadata }, { headers });
 }

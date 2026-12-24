@@ -1,5 +1,4 @@
 import { knockoutDealOwners } from './knockout';
-import { legacyBracket } from './knockout-status';
 import { boardsStillInPlay, completedTeamBoards, type TeamPlayEvent } from './board-in-play';
 import type { Board, BridgeEvent, StoredEvent } from './model';
 
@@ -35,7 +34,7 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   let sharedInPlay: Set<number> | undefined;
   function sharedAfterReplacement() {
     const blocked = new Set<number>();
-    if (!event.knockout || legacyBracket(event.knockout)) return blocked;
+    if (!event.knockout) return blocked;
     const uses = knockoutDealOwners(event.knockout);
     const split = new Set(event.knockout.rounds.filter(r => r.splitDealSet));
     // Older draws have no marker. Look for overlapping sets or the saved

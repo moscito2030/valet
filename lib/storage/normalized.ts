@@ -1,4 +1,3 @@
-import { isLegacyKnockout, legacyKnockoutDraft } from './legacy-knockout';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -236,13 +235,12 @@ export function createNormalizedRepository(query: Sql) {
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
-      const draft = legacyKnockoutDraft(loaded.legacyKnockout, command);
       const next = applyVersionedMutation(stored, command, true, {
         stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions,
-      }, draft);
+      });
       try {
         const persisted = preserveStoredValues(loaded.stored.event, stored.event, next.event);
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent, draft);
+        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
@@ -378,7 +376,7 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
   const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
   const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
   let snapshot: PublicEvent = stored;
-  if (live || storedVersion !== publicVersion || isLegacyKnockout(stored.knockout)) {
+  if (live || storedVersion !== publicVersion) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate
     // from the original schedule, switches and scores without writing on read.
     const key = JSON.stringify([id, tag]);

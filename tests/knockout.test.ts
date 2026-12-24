@@ -92,7 +92,7 @@ test('complete seeded field preserves roster identities, unequal segments, bronz
   assert.equal(apply(e, { action: 'settings', status: 'finished' }).status, 'finished');
 });
 
-test('invalid seeding, stages, segment limits, old commands and paths are rejected before persistence', () => {
+test('invalid seeding, stages, segment limits and paths are rejected before persistence', () => {
   const e = pending();
   const config = {
     action: 'knockout-config',
@@ -109,13 +109,10 @@ test('invalid seeding, stages, segment limits, old commands and paths are reject
     { rounds: [{ segments: [17] }] },
     { rounds: [{ segments: [2], independent: [3] }] },
     { rounds: [{ segments: Array(65).fill(16) }] },
-    { nodes: [] },
-    { action: 'knockout-publish' },
   ])
     assert.throws(() => apply(e, { ...config, ...patch }));
   assert.throws(() => apply({ ...e, teamFormat: 'league' }, config), /純 IMP/);
   assert.throws(() => apply(fixture(), config), /尚未編排/);
-  assert.throws(() => apply(fixture(), { action: 'knockout-publish' }), /舊版對戰表/);
   assert.equal(e.boards.length, 0);
 });
 
@@ -230,7 +227,6 @@ test('strict director-only actions never enter the agent allowlist', () => {
   for (const payload of [
     { action: 'knockout-config', seeds: ['t1', 't2'], rounds: [{ segments: [1] }] },
     { action: 'knockout-round-name', round: 1, name: '總決賽' },
-    { action: 'knockout-publish' },
     { action: 'knockout-carryover', matchId, a: 0.1, b: 0.5 },
     { action: 'knockout-adjust', matchId, a: -2, b: 0 },
     { action: 'knockout-overtime', matchId, boards: 1, start: 1 },

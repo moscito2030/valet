@@ -20,9 +20,9 @@ import { standardBoardMetadata } from '../lib/domain/board-factory';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { exportPbn, exportResultsCsv, parsePbn } from '../lib/imports';
 import { publicSnapshot } from '../lib/read-models/public-event';
-import { knockoutScore } from '../lib/knockout';
+import { knockoutScore, sourceTeam } from '../lib/knockout';
 import { project } from '../lib/scoring';
-import { resultKey, type BridgeEvent } from '../lib/model';
+import { resultKey, type BridgeEvent, type PublicEvent } from '../lib/model';
 import { roundProgress } from '../lib/round-progress';
 
 const matchId = 'r1m1';
@@ -423,6 +423,39 @@ test('forfeit settles a mixed slot without inventing missing results', () => {
   assert.deepEqual(e.club!.finalized, [1]);
   assert.equal(e.status, 'review');
   assert.equal(Object.keys(e.results).length, 2);
+});
+
+test('C1 a bronze withdrawal preserves the scored semifinal, pairing and public final', async (t) => {
+  let e = fixture(4, [[1], [1]], true);
+  e = apply(e, { action: 'pbn', dealSetId: 'r2', pbn: pbn([1, 35]) });
+  e = apply(e, { action: 'public-timing', hands: 'board', contract: 'board', vp: 'board' });
+  for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
+  e = apply(e, { action: 'round-control', round: 2, phase: 'playing' });
+  e = decide(play(e, 'r2m1'), 'r2m1');
+
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const { event } = await insertTestStage(repo, e);
+  await repo.mutateEvent(
+    event.id,
+    command(event, { action: 'knockout-forfeit', matchId: 'r2m2', loser: 't4', withdraw: true }),
+  );
+  const { event: review } = await repo.getEvent(event.id);
+  assert.deepEqual(review.knockout!.rounds[0], e.knockout!.rounds[0]);
+  await repo.mutateEvent(event.id, command(review, { action: 'review-publication', publishGroups: [2] }));
+
+  const view: PublicEvent = await (await readScoreboard(db.sql, event.id, null, false)).json();
+  const ko = view.knockout!;
+  const [final, bronze] = ko.rounds[1].matches;
+  assert.equal(ko.rounds[0].matches[0].decision?.method, 'score');
+  assert.equal(bronze.decision?.method, 'withdrawal');
+  assert.deepEqual([sourceTeam(ko, bronze.a), sourceTeam(ko, bronze.b)], ['t4', 't3']);
+  assert.deepEqual(view.projection.standings.map((row) => row.rank), [1, 2, 3, 4]);
+  assert.equal(Object.keys(view.results).length, 6);
+  assert.equal(knockoutScore(final, view.projection).a, 9);
+  assert.deepEqual(view.boards[1].deal, e.boards[1].deal);
+  assert.doesNotMatch(JSON.stringify(view), /裁判私人原因/);
 });
 
 test('a director can replay an earlier segment and advance past settled slots without unlocking peers', () => {
