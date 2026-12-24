@@ -1,4 +1,5 @@
 import { knockoutDealOwners } from './knockout';
+import { legacyBracket } from './knockout-status';
 import { boardsStillInPlay, completedTeamBoards, type TeamPlayEvent } from './board-in-play';
 import type { Board, BridgeEvent, StoredEvent } from './model';
 
@@ -34,10 +35,22 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   let sharedInPlay: Set<number> | undefined;
   function sharedAfterReplacement() {
     const blocked = new Set<number>();
-    if (!event.knockout) return blocked;
+    if (!event.knockout || legacyBracket(event.knockout)) return blocked;
+    const uses = knockoutDealOwners(event.knockout);
+    const split = new Set(event.knockout.rounds.filter(r => r.splitDealSet));
+    // Older draws have no marker. Look for overlapping sets or the saved
+    // single-match replacement batch (a full swap has no overlap left).
+    const inventory: Pick<Board, 'number' | 'group'>[] = event.boards;
+    for (const { number, group } of inventory) {
+      const owners = uses.get(number);
+      if (!owners?.length || split.has(owners[0].round)) continue;
+      if (owners.some(o => o.setId !== owners[0].setId) || /^r\d+m\d+-s\d+-b\d+$/.test(group ?? ''))
+        split.add(owners[0].round);
+    }
+    if (!split.size) return blocked;
     const waiting = boardsStillInPlay(event);
-    for (const [number, owners] of knockoutDealOwners(event.knockout)) {
-      if (waiting.has(number) && owners.some(o => o.setId !== owners[0].setId))
+    for (const [number, owners] of uses) {
+      if (owners.length > 1 && split.has(owners[0].round) && waiting.has(number))
         blocked.add(number);
     }
     return blocked;

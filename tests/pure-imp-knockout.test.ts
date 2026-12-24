@@ -455,6 +455,36 @@ test('retired hands cannot be re-imported and a substitute is a separate publica
   assert.equal(teamBoardPublication(e).isPublic(e.boards.at(-1)!, 'hands'), false);
 });
 
+test('B2 the three remaining quarterfinals must finish their original hand before publication', () => {
+  let e = fixture(8, [[2], [1], [1]]);
+  e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31]) });
+  e = play(apply(e, replace(32)), 'r1m2');
+  const publish = { action: 'board-publication', item: 'hands', board: 1, published: true };
+  assert.throws(() => apply(e, publish), /共用/);
+  e = play(play(e, 'r1m3'), 'r1m4');
+  e = apply(e, publish);
+  const view = publicSnapshot(e);
+  assert.ok('deal' in view.boards[0]);
+  assert.equal(view.boards[0].deal.N.length, 13);
+  assert.ok(!('deal' in view.boards[1]));
+  assert.throws(() => apply(e, { ...publish, board: 2 }), /共用/);
+  e = apply(play(e, 'r1m1'), { ...publish, board: 2 });
+  assert.ok('deal' in publicSnapshot(e).boards[1]);
+});
+
+test('B2 replacing every board for one match still protects the remaining shared set', () => {
+  let e = fixture(8, [[1], [1], [1]]);
+  e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30]) });
+  e = play(apply(e, replace(32)), 'r1m2');
+  assert.throws(() => apply(e, {
+    action: 'board-publication', item: 'hands', board: 1, published: true,
+  }), /共用/);
+  // A draw saved by adf966f only recorded the substitution in the batch.
+  delete e.knockout!.rounds[0].splitDealSet;
+  e.boards[0].published = true;
+  assert.ok(!('deal' in publicSnapshot(e).boards[0]));
+});
+
 test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', async (t) => {
   const db = await createTestDb();
   t.after(db.close);
@@ -481,5 +511,13 @@ test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', 
   const view = await (await readScoreboard(db.sql, e.id, null, false)).json();
   assert.equal(view.boards[0].deal.N.length, 13);
   assert.equal(view.boards[1].deal, undefined);
+  // Re-read even a previously cached v5 response that included the shared hand.
+  view.boards[1].deal = e.boards[1].deal;
+  view.boards[1].published = true;
+  await db.sql`UPDATE bridge_projection_cache SET projection =
+    ${JSON.stringify({ ...view, publicVersion: 'v5' })}::jsonb
+    WHERE event_id = ${e.id} AND audience = 'public'`;
+  const rebuilt = await (await readScoreboard(db.sql, e.id, null, false)).json();
+  assert.equal(rebuilt.boards[1].deal, undefined);
   await assert.rejects(submit({ ...edit, pbn: pbn([2, 35]), confirmShared: true }), /已收分/);
 });

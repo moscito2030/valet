@@ -98,7 +98,10 @@ export function replaceDeals(
       }
     }
     ko.dealSets[destination] = copy;
-    if (fork) owners[0].dealSet = destination;
+    if (fork) {
+      owners[0].dealSet = destination;
+      round.splitDealSet = true;
+    }
   }
   if (duplicateDeals(added).length) throw new DomainError('替補牌型重複');
   const active = new Set(Object.values(ko.dealSets).flat());

@@ -113,6 +113,8 @@ export type Round = {
   name?: string;
   size: number;
   segments: number[];
+  // A full single-match substitution leaves no overlapping board IDs.
+  splitDealSet?: true;
   matches: Match[];
   overtime: { matchId: string; dealSet: string }[];
 };
