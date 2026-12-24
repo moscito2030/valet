@@ -769,11 +769,11 @@ test('C2 only an active imported VP award offers removal', async () => {
   function canRemove() {
     const html = renderToStaticMarkup(createElement(ScorePanel, {
       event: { ...event, projection: project(event), canDirect: true },
-      assignment: first.id, board: 1, round: 1, input: emptyScoreForm(first.id, 1),
+      assignment: first.id, board: 1, input: emptyScoreForm(first.id, 1),
       busy: false, correctionPending: false, refreshingStage: false, correctionConflict: false,
       correctionVersion: 1, reason: '', reloadCorrection: async () => {},
       save: async () => true, saveResult: async () => true,
-      setAssignment: noop, setBoard: noop, setRound: noop, setInput: noop, setReason: noop,
+      setAssignment: noop, setBoard: noop, setInput: noop, setReason: noop,
     }));
     return html.includes('移除本場暫定 VP');
   }
