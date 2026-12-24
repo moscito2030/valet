@@ -114,10 +114,11 @@ export function knockoutPrintHtml(event: ReportEvent) {
       /[&<>"']/g,
       (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s]!,
     );
-  const title = escape(event.stageName ?? event.name) + ' · 對戰成績';
+  const title = escape(event.stageName ?? event.name) + ' · 對戰成績 (IMP)';
   const ko = event.knockout;
   const slots = ko ? knockoutSlots(ko) : [];
   const name = (id?: string | null) => escape(teamName(event, id));
+  const teamHeader = (id?: string | null) => `<th title="${name(id)}">${name(id)}</th>`;
   const tables = ko?.rounds.flatMap((round, index) =>
     round.matches.map((match) => {
       const { decision, place, carryover, adjustment } = match;
@@ -143,16 +144,16 @@ export function knockoutPrintHtml(event: ReportEvent) {
         ? [
             knockoutDecisionLabel(decision.method),
             decision.winner &&
-              '勝方 ' + name(decision.winner) + (place ? `（第 ${place} 名）` : ''),
+              `勝方 <span title="${name(decision.winner)}">${name(decision.winner)}</span>` + (place ? `（第 ${place} 名）` : ''),
             decision.loser &&
-              '敗方 ' + name(decision.loser) + (place ? `（第 ${place + 1} 名）` : ''),
+              `敗方 <span title="${name(decision.loser)}">${name(decision.loser)}</span>` + (place ? `（第 ${place + 1} 名）` : ''),
           ]
             .filter(Boolean)
             .join(' · ')
         : '';
       return `<section><h2>${escape(matchTitle(round, match))} <small>第 ${index + 1} 輪 · 第 ${match.table} 桌</small></h2>
-      <table><thead><tr><th>分節</th><th>收分圈</th><th>牌號</th><th>已計 / 副數</th>
-      <th>${name(sourceTeam(ko, match.a))} (IMP)</th><th>${name(sourceTeam(ko, match.b))} (IMP)</th></tr></thead>
+      <table><thead><tr><th>分節</th><th>收分圈</th><th>牌號</th><th>已計/副數</th>
+      ${teamHeader(sourceTeam(ko, match.a))}${teamHeader(sourceTeam(ko, match.b))}</tr></thead>
       <tbody>${rows.join('')}${sum('帶分', carryover, 1)}${sum('調整', adjustment)}</tbody>
       <tfoot>${sum(total.complete ? '合計' : '暫計', total.hasScore ? total : undefined)}</tfoot></table>
       ${outcome ? `<p>${outcome}</p>` : ''}</section>`;
@@ -166,7 +167,7 @@ export function knockoutPrintHtml(event: ReportEvent) {
       body { background:var(--surface-bg); font: 14px/1.4 'DM Sans','Noto Sans TC',system-ui,sans-serif; color: var(--text-primary);
         font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin: 16px }
       main { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr)); align-items:start }
-      section { break-inside:avoid; border:1px solid var(--border-control); border-radius:8px }
+      section { min-width:0; break-inside:avoid; border:1px solid var(--border-control); border-radius:8px }
       h1 { font-size:22px; border-bottom:2px solid var(--action-secondary); padding-bottom:8px }
       h2, p { padding:10px; margin:0 }
       h2 { font-size:16px }
@@ -174,10 +175,16 @@ export function knockoutPrintHtml(event: ReportEvent) {
       table { width:100%; border-collapse:collapse; table-layout:fixed }
       th, td { border-top:1px solid var(--border-default); padding:6px; text-align:right }
       th:first-child { text-align:left }
-      th:nth-child(n+5) { width:22% }
+      thead th:first-child { width:5em }
+      thead th:nth-child(2) { width:3em }
+      thead th:nth-child(3), thead th:nth-child(4) { width:5em }
       thead, tfoot { background:var(--surface-table-heading); font-weight:600 }
       tfoot { color:var(--action-secondary) }
       tr { break-inside:avoid }
+      @media screen {
+        h1, h2, th, p span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+        p { display:flex; align-items:baseline; white-space:nowrap; gap:0.25em }
+      }
       @media screen and (max-width:560px) { body { margin:8px; font-size:12px } th,td { padding:5px 2px } }
       @media print {
         body { margin:0; font-size:12px; color:CanvasText; background:Canvas }

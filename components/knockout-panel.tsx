@@ -56,7 +56,8 @@ export function KnockoutPanel(props: KnockoutProps) {
           <section key={round.size} className="panel ko-round">
             <header className="panel-heading">
               <h4>
-                {roundTitle(round)} <small>{round.segments.join(' + ')} 牌</small>
+                <span className="tournament-name" title={roundTitle(round)}>{roundTitle(round)}</span>
+                <small>{round.segments.join(' + ')} 牌</small>
               </h4>
               <div className="button-row ko-actions">
                 <button
@@ -113,7 +114,7 @@ export function KnockoutPanel(props: KnockoutProps) {
                   <div className="ko-match-data">
                     <div>
                       <strong>
-                        第 {match.table} 桌{match.place ? ' · ' + title : ''}
+                        第 {match.table} 桌{match.place === 3 ? ' · ' + title : ''}
                       </strong>
                       <MatchStatus state={state} />
                       {!!progress.expected && (

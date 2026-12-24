@@ -37,6 +37,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const finished = event.status === 'finished';
   const reviewing = isInReview(event, entered);
   const paused = event.roundPhase === 'break' && !settled;
+  const phaseLabel = settled ? '圈間休息' : paused ? '收分暫停' : '進行中';
+  const collectingKnockout = event.knockout && round > 0 && !paused && !settled && !finished && !reviewing;
+  const receipts = `已收 ${progress.received} / ${progress.expected} 筆`;
   const next = nextScheduledRound(event, round);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   const previous = previousScheduledRound(event, round);
@@ -51,7 +54,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   return (
     <section className="round-workflow" aria-label="圈次進度">
       <div className="round-workflow-heading">
-        <div>
+        {collectingKnockout ? (
+          <small className="muted">{receipts}</small>
+        ) : (
           <h4>
             {finished
               ? '賽段已結束'
@@ -59,20 +64,22 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                 ? '成績覆核中'
                 : round === 0
                   ? '準備開始'
-                  : `${slots[round - 1]?.label ?? `第 ${roundLabel(event, round)} 圈`} · ${settled ? '圈間休息' : paused ? '收分暫停' : '進行中'}`}
+                  : event.knockout
+                    ? phaseLabel
+                    : `第 ${roundLabel(event, round)} 圈 · ${phaseLabel}`}
           </h4>
-        </div>
+        )}
         {onOpenSettings ? (
           <button type="button" className="button subtle round-settings-trigger" aria-haspopup="dialog" onClick={onOpenSettings}>
             <SlidersHorizontal aria-hidden="true" />
             <span>{event.knockout ? '平板連結與收分設定' : '收分詳細設定'}</span>
           </button>
-        ) : round > 0 && !reviewing && !finished && !collection ? (
+        ) : round > 0 && !reviewing && !finished && !collection && !collectingKnockout ? (
           <span className="badge">{settled ? '成績已發布' : `已收 ${progress.received} / ${progress.expected} 副`}</span>
         ) : null}
       </div>
-      <p className="round-workflow-description">
-        {event.knockout && !finished && !reviewing ? (round && !settled ? `已收 ${progress.received} / ${progress.expected} 筆` : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
+      {!collectingKnockout && <p className="round-workflow-description">
+        {event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
           ? '成績已定案，不再接受更正。'
           : reviewing
             ? '處理更正請求後，完成覆核並結束賽段。'
@@ -85,7 +92,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                   : event.club?.enabled
                     ? '全桌確認後自動結算。'
                     : '收齊後自動結算，由裁判開始下一圈。'}
-      </p>
+      </p>}
       {collection && !reviewing && !finished && (
         <>
           <div className="round-console" role="group" aria-label="收分控制台">

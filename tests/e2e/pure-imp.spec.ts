@@ -439,24 +439,28 @@ for (const kind of ['teams', 'pairs'] as const) {
       ).toBe(1);
     };
     await checkRows();
-    const search = table.getByRole('button', { name: team ? '搜尋隊伍' : '搜尋搭檔' });
-    const columns = () => table.locator('th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
-    const widths = await columns();
-    const size = await search.boundingBox();
-    expect(Math.min(size!.width, size!.height)).toBeGreaterThanOrEqual(44);
-    await search.click();
-    expect(await columns()).toEqual(widths);
-    const input = table.getByLabel('搜尋參賽者');
-    await expect(input).toBeFocused();
+    const search = page.locator('.league-panel > .panel-heading .search');
+    const input = search.getByLabel('搜尋參賽者');
+    await expect(input).toHaveAttribute('placeholder', team ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…');
+    await expect(table.locator('thead :is(button, input)')).toHaveCount(0);
+    const box = await search.boundingBox();
+    const header = await table.locator('thead').boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(header!.y);
+    const inset = await search.evaluate((el) => {
+      const parent = el.parentElement!;
+      const style = getComputedStyle(parent);
+      const card = parent.getBoundingClientRect();
+      const field = el.getBoundingClientRect();
+      return [field.left - card.left - parseFloat(style.paddingLeft),
+        card.right - field.right - parseFloat(style.paddingRight)];
+    });
+    expect(inset).toEqual([0, 0]);
     await input.fill(participantId.toUpperCase());
     await expect(table.locator('tbody tr')).toHaveCount(1);
-    await page.getByRole('button', { name: '清除搜尋' }).click();
+    await expect(table.locator('thead')).toBeVisible();
+    await input.clear();
     await expect(table.locator('tbody tr')).toHaveCount(4);
-    await expect(input).toBeFocused();
-    await input.fill(participantId.toUpperCase());
-    await input.press('Escape');
-    await expect(search).toBeFocused();
-    await expect(table.locator('tbody tr')).toHaveCount(4);
+    await checkRows();
     await page
       .getByRole('button', { name: '圈次與對戰', exact: true })
       .filter({ visible: true })

@@ -139,7 +139,7 @@ test('open segment details follow publication of scores, carryover and the final
   }));
 
 for (const kind of ['teams', 'pairs'] as const) {
-  test(`${kind} standings keep search inside the column headings and expose active filters`, () => {
+  test(`${kind} standings show a persistent search above the column headings`, () => {
     const e = createEvent({
       kind,
       name: '排名測試',
@@ -149,37 +149,54 @@ for (const kind of ['teams', 'pairs'] as const) {
       boardsPerRound: 2,
       names: ['甲', '乙', '丙', '丁'],
     });
-    const label = kind === 'teams' ? '搜尋隊伍' : '搜尋搭檔';
+    const placeholder = kind === 'teams' ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…';
     e.currentRound = 2;
     e.roundPhase = 'playing';
     for (const status of ['live', 'review', 'finished'] as const) {
       e.status = status;
       const table = standings(e);
-      assert.equal(table.querySelector('.panel-heading, .search input'), null);
-      assert.equal(table.querySelector('thead button')?.getAttribute('aria-label'), label);
+      assert.ok(table.querySelector('.league-panel > .panel-heading + .ranking-tables'));
+      assert.equal(table.querySelectorAll('.search input').length, 1);
+      assert.equal(table.querySelector('.panel-heading .search input')?.getAttribute('placeholder'), placeholder);
+      assert.equal(table.querySelector('.panel-heading :is(h3, p, button), thead :is(button, input)'), null);
+      assert.equal(table.querySelector('thead th:nth-child(2)')?.textContent, kind === 'teams' ? '隊伍' : '搭檔');
     }
     const filtered = dom(createElement(StandingsView, { ...props(e), query: '甲' }));
-    const input = filtered.querySelector('thead .search input')!;
+    const input = filtered.querySelector('.panel-heading .search input')!;
     assert.equal(input.getAttribute('value'), '甲');
-    assert.equal(input.getAttribute('placeholder'), label);
     assert.match(input.getAttribute('aria-label')!, kind === 'teams' ? /隊員.*隊長/ : /姓名.*搭檔/);
     assert.equal(filtered.querySelectorAll('.ranking-table tbody tr').length, 1);
   });
 }
 
-test('double winner tables identify their direction in the first row and show the same filter', () => {
+test('team search includes players and captains', () => {
+  const e = createEvent({
+    kind: 'teams', name: '名單搜尋', venue: '', date: '2026-12-24',
+    rounds: 3, boardsPerRound: 2, names: ['甲', '乙', '丙', '丁'],
+  });
+  Object.assign(e.participants[0], { players: '秋風、冬雪', captain: '夏雨' });
+  for (const query of ['冬雪', '夏雨']) {
+    const view = dom(createElement(StandingsView, { ...props(e), query }));
+    assert.deepEqual([...view.querySelectorAll('.tournament-name')].map(n => n.textContent), ['甲']);
+  }
+});
+
+test('double winner tables share one search above both directional headings', () => {
   const e = createEvent({
     kind: 'pairs', name: '雙冠軍', rankingMode: 'double', venue: '', date: '2026-12-24',
     boardsPerRound: 2, names: ['北甲', '北乙', '北丙', '東甲', '東乙', '東丙'],
   });
   const view = standings(e);
-  assert.equal(view.querySelector('caption, .panel-heading'), null);
+  assert.ok(view.querySelector('.league-panel > .panel-heading + .double-winner-tables'));
+  assert.equal(view.querySelectorAll('input').length, 1);
+  assert.equal(view.querySelector('.search input')?.getAttribute('placeholder'), '搜尋姓名或搭檔…');
+  assert.equal(view.querySelector('caption, thead input, thead button'), null);
   assert.deepEqual(
-    [...view.querySelectorAll('thead button')].map(b => b.textContent),
+    [...view.querySelectorAll('thead th:nth-child(2)')].map(b => b.textContent),
     ['南北搭檔', '東西搭檔'],
   );
   const filtered = dom(createElement(StandingsView, { ...props(e), query: '北甲' }));
-  assert.equal(filtered.querySelectorAll('thead input[value="北甲"]').length, 2);
+  assert.equal(filtered.querySelector('.search input')?.getAttribute('value'), '北甲');
   assert.equal(filtered.querySelectorAll('.ranking-table tbody tr').length, 1);
 });
 
@@ -203,7 +220,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     for (const n of a.boards)
       e.results[a.id + ':' + n] = { ...result(a.id, n), nsScore: 0, updatedAt: e.updatedAt };
   const rows = standings(e);
-  assert.equal(rows.querySelector('.panel-heading'), null);
+  assert.equal(rows.querySelector('.panel-heading h3'), null);
   assert.equal(rows.querySelectorAll('tbody tr').length, 20);
   assert.equal(rows.querySelectorAll('.rank').length, 0);
   assert.deepEqual(
@@ -311,6 +328,10 @@ test('Swiss counts only teams missing from this round, excluding a pending bye',
     byeVp: 12,
   });
   const full = apply(swiss, { action: 'swiss-publish', round: 1, partial: false });
+  assert.equal(
+    standings(full).querySelector('.league-panel > .panel-heading input')?.getAttribute('placeholder'),
+    '搜尋隊名、隊員或隊長…',
+  );
   const notes = (e: BridgeEvent, round: number) =>
     [...rounds(e, round).querySelectorAll('.team-bye-note')].map((p) => p.textContent!);
   assert.deepEqual(notes(stage, 1).length, 1);
@@ -320,6 +341,16 @@ test('Swiss counts only teams missing from this round, excluding a pending bye',
   assert.deepEqual(notes(full, 2), ['尚有 5 隊未排入本圈']);
   const partial = { ...full, assignments: full.assignments.filter((a) => a.table === 1) };
   assert.deepEqual(notes(partial, 1), ['尚有 2 隊未排入本圈', ...scheduled]);
+});
+
+test('knockout print preview labels IMP once and keeps long team names available', () => {
+  const e = fixture(4, [[4], [4]], true);
+  e.participants[0].name = longName;
+  const report = JSDOM.fragment(knockoutPrintHtml(audienceEvent(e)));
+  assert.match(report.querySelector('h1')!.textContent!, /對戰成績 \(IMP\)$/);
+  const columns = [...report.querySelectorAll('thead th:nth-child(n+5)')];
+  assert.ok(columns.some((th) => th.textContent === longName));
+  for (const th of columns) assert.equal(th.getAttribute('title'), th.textContent);
 });
 
 test('bronze retains its own match and segment titles on every surface', () => {
@@ -636,6 +667,9 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     history.replaceState(null, '', '/club?event=' + e.id + '#local-fixture');
     assert.ok(writeOutbox(outboxKey(before), queued));
     await render(createElement(ClubPage));
+    assert.equal(document.querySelector('.club-segment .tournament-name')?.textContent, '決賽');
+    assert.equal(document.querySelectorAll('.club-matchup .tournament-name').length, 2);
+    assert.doesNotMatch(document.querySelector('.club-section')!.textContent!, /輸入：|確認：/);
     assert.match(
       document.querySelector('.club-section h2')!.textContent!,
       /決賽 · 第 1 節 · 牌號 1, 2/,
@@ -680,6 +714,9 @@ test('director uses the same panel for scoped PBN import, tablet settings, mixed
   await withRenderedView(async ({ render, button }) => {
     await render(createElement(AdminPanel, { eventId: e.id, onSaved: noop }));
     assert.equal(document.querySelector('.admin-tabs .selected')?.textContent, '淘汰賽');
+    const workflow = document.querySelector('.round-workflow')!;
+    assert.equal(workflow.querySelector('h4'), null);
+    assert.match(workflow.textContent!, /已收 1 \/ 40 筆/);
     await click('平板連結與收分設定');
     assert.match(document.querySelector('dialog')!.textContent!, /同桌跨輪沿用/);
     await act(async () =>
@@ -709,6 +746,7 @@ test('director uses the same panel for scoped PBN import, tablet settings, mixed
       document.querySelectorAll('.ko-match-data .match-status[data-state="待確認"]').length,
       2,
     );
+    assert.equal(document.querySelector('.ko-match-data .badge'), null);
     await click('確認勝方 · Team 1');
     await click('公開勝負');
     await click('確認勝方 · Team 2');
@@ -745,6 +783,8 @@ test('director edits and clears the same round name on bracket, rounds, board, t
       const current = event();
       const segment = expected + ' · 第 1 節';
       assert.ok(document.querySelector('.ko-round h4')!.textContent!.includes(expected));
+      assert.equal(document.querySelector('.ko-round h4 .tournament-name')?.getAttribute('title'), expected);
+      assert.equal(document.querySelector('.ko-match-data strong')?.textContent, '第 1 桌');
       assert.equal(
         standings(current).querySelector('.knockout-stage h4 span')?.textContent,
         expected,

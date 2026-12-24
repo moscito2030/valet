@@ -7,6 +7,8 @@
 .club-page .alert { font-size: 12px; }
 .club-page h1 { font-size: 26px; }
 .club-page h2 { font-size: 20px; margin: 0 0 12px; }
+.club-segment { display: flex; align-items: baseline; white-space: nowrap; }
+.club-matchup .tournament-name { max-width: 100%; }
 .club-section { padding: 20px; margin-bottom: 16px; }
 .club-section p { line-height: 1.7; }
 .club-departures { overflow-wrap: anywhere; }
@@ -167,6 +169,10 @@
 .club-round-start .club-board-result { padding: 6px 12px; font-size: 18px; }
 .club-round-start .club-board-result > button { margin-left: 0; min-height: 44px; font-size: inherit; }
 @media (max-width: 420px) { .club-round-start .club-matchup strong { font-size: 28px; } }
+@media (max-width: 389px) {
+  .club-round-start:has(.club-segment) .club-board-result { gap: 6px; padding-inline: 6px; font-size: 1rem; }
+  .club-round-start:has(.club-segment) .club-board-result > button { padding-inline: 8px; }
+}
 .pair-name-separator { color: inherit; font-weight: 400; }
 .club-results-link { color: inherit; text-decoration: none; border-radius: 3px; }
 .club-results-link:hover { color: var(--forest); text-decoration: underline; text-underline-offset: 4px; }

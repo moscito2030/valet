@@ -36,62 +36,14 @@
   width: fit-content;
   max-width: 100%;
 }
-.ranking-table thead {
-  position: relative;
+.league-panel > .panel-heading {
+  padding-block: 16px 15px;
 }
-.ranking-search-trigger {
-  min-width: 44px;
-  height: 44px;
-  margin-block: -16px;
-  padding: 0;
-  justify-content: start;
-  gap: 6px;
-  vertical-align: middle;
+.league-panel .search {
+  width: 100%;
 }
-.ranking-search-trigger[aria-expanded='true'] {
-  visibility: hidden;
-}
-.ranking-search {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 8px 4px;
-  background: var(--surface-table-heading);
-  font-size: 12px;
-}
-.ranking-search .search {
-  flex: 1;
-  min-width: 0;
-  height: calc(100% - 8px);
-  padding-block: 0;
-  padding-right: 0;
-}
-.ranking-search .search:focus-within {
+.league-panel .search:focus-within {
   border-color: var(--focus-ring);
-}
-.ranking-search .search input {
-  height: 44px;
-  font-size: 16px;
-  color: var(--ink);
-}
-.ranking-search .icon-button {
-  flex: 0 0 44px;
-  height: 44px;
-}
-/* Extend touch targets into the first row's padding, keeping the header height. */
-@media (max-width: 560px) {
-  .ranking-search-trigger,
-  .ranking-search .icon-button,
-  .ranking-search .search input {
-    position: relative;
-    top: 2px;
-    padding: 0 0 4px;
-  }
-}
-.ranking-table thead .icon-button:focus-visible {
-  outline-offset: -3px;
 }
 /* Let the ranking table determine the card width, even with a long review notice. */
 .league-panel :is(.table-footer, .win-awards) {
@@ -149,6 +101,15 @@
 .knockout-card .match-meta {
   align-items: center;
   gap: 4px;
+}
+@media (width > 560px) {
+  .knockout-card .match-status {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+  }
 }
 .knockout-card .match-team b,
 .ko-side {
@@ -227,6 +188,11 @@
   }
   .ranking-table .rank:has(svg) {
     min-width: 0;
+  }
+}
+@container (max-width: 320px) {
+  .league-panel .pair-ranking-table :is(th, td) {
+    padding-inline: 2px;
   }
 }
 
@@ -336,7 +302,11 @@
   gap: 12px;
   margin-top: 16px;
 }
+.ko-console {
+  container-type: inline-size;
+}
 .ko-round .panel-heading,
+.ko-round h4,
 .ko-setup-heading,
 .ko-setup-heading .button-row,
 .ko-match-data > div,
@@ -352,9 +322,18 @@
 .ko-setup-heading .round-picker {
   flex: 1;
 }
-.ko-round .panel-heading,
+.ko-round .panel-heading {
+  flex-wrap: nowrap;
+}
+.ko-round h4 {
+  min-width: 0;
+  white-space: nowrap;
+}
+.ko-round .panel-heading .ko-actions {
+  flex: none;
+}
 .ko-match-data > div:first-child {
-  flex-wrap: wrap;
+  white-space: nowrap;
 }
 .ko-round h4,
 .ko-setup h4 {
@@ -391,7 +370,6 @@
 .ko-setup > button {
   justify-self: start;
 }
-.ko-round h4,
 .ko-command,
 .ko-feeds,
 .board-stage,
@@ -403,8 +381,28 @@
     --columns: 2;
     padding-inline: 15px;
   }
-  .ko-match > div {
-    width: 100%;
+}
+@container (max-width: 940px) {
+  .ko-match {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@container (max-width: 480px) {
+  .ko-match .ko-actions .button {
+    padding-inline: 5px;
+  }
+}
+@container (max-width: 300px) {
+  .ko-match {
+    padding-inline: 8px;
+  }
+  .ko-match-data > div:first-child {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .ko-match .ko-actions .button {
+    padding-inline: 1px;
   }
 }
 @media print {

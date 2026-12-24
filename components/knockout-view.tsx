@@ -61,7 +61,7 @@ function BracketCard({
             <span>牌號 {displayRange(event, segment.boards)}</span>
           </>
         )}
-        <MatchStatus state={state} />
+        <MatchStatus state={state} badge />
       </header>
       {[match.a, match.b].map((source, i) => {
         const id = sourceTeam(event.knockout!, source);

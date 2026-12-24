@@ -550,6 +550,8 @@ export default function ClubPage() {
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const tableRoundActive = data?.mode === 'table' && active;
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
+  // Keep the segment and board range visible even for a long custom round name.
+  const partStart = data?.segmentLabel?.lastIndexOf(' · ') ?? -1;
   const board = data?.boards.find(b => b.number === draft?.board);
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
   const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
@@ -682,9 +684,17 @@ export default function ClubPage() {
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
       <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
-        <h2>
+        <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
           {data.segmentLabel
-            ? <>{data.segmentLabel}{data.boards.length > 0 && <> · 牌號 {boardRange(data.boards.map(b => displayBoardNumber(b.number)))}</>}</>
+            ? <>
+                <span className="tournament-name" title={data.segmentLabel}>
+                  {partStart < 0 ? data.segmentLabel : data.segmentLabel.slice(0, partStart)}
+                </span>
+                <span>
+                  {partStart >= 0 && data.segmentLabel.slice(partStart)}
+                  {data.boards.length > 0 && <> · 牌號 {boardRange(data.boards.map(b => displayBoardNumber(b.number)))}</>}
+                </span>
+              </>
             : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
         </h2>
         {data.assignment ? <>
@@ -692,7 +702,13 @@ export default function ClubPage() {
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
                 <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
-                <strong><a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.names?.[side]} /></a></strong>
+                <strong className={data.knockout ? 'tournament-name' : undefined}>
+                  <a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)}
+                    target="_blank" rel="noopener noreferrer"
+                    title={(data.knockout && data.names?.[side] ? data.names[side] + ' · ' : '') + '查看個別成績（另開分頁）'}>
+                    <PairDisplayName name={data.names?.[side]} />
+                  </a>
+                </strong>
               </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}
@@ -735,7 +751,10 @@ export default function ClubPage() {
             </div>;
           })}</div>
           {tableRoundActive && entryHint}
-          <p>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>
+          <p>
+            {!data.knockout && <>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · </>}
+            {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
+          </p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>

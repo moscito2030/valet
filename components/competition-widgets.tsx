@@ -1,8 +1,8 @@
 import { GitFork } from 'lucide-react';
 
-export function MatchStatus({ state }: { state: string }) {
+export function MatchStatus({ state, badge = false }: { state: string; badge?: boolean }) {
   return (
-    <span className="badge match-status" data-state={state}>
+    <span className={badge ? 'badge match-status' : 'match-status muted'} data-state={state}>
       {state}
     </span>
   );
