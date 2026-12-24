@@ -288,10 +288,6 @@
   flex-wrap: wrap;
   padding: 10px;
 }
-.bracket-panel > .button-row {
-  justify-content: center;
-  padding: 8px 16px 16px;
-}
 
 /* Director forms keep the normal panel, setting rows and button groups. */
 .ko-console,

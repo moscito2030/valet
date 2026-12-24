@@ -1,9 +1,17 @@
 import type { PublicEvent } from '@/lib/model';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import { matchOf } from '@/lib/knockout-status';
-import { knockoutDecisionLabel } from '@/lib/knockout-report';
 import { teamName, matchProgress, knockoutSlots } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
+
+const knockoutDecisionLabel = (method?: string) =>
+  ({
+    director: '裁判決勝',
+    forfeit: '本場棄權',
+    withdrawal: '退賽',
+    bye: '輪空',
+    walkover: '免賽',
+  })[method ?? ''] ?? '裁判確認';
 
 export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
   const ko = event.knockout;

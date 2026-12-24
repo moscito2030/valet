@@ -1,8 +1,7 @@
 'use client';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowRight, Check, Download, Printer } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
-import { exportKnockoutCsv, knockoutPrintHtml } from '@/lib/knockout-report';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import type { Match, Round } from '@/lib/knockout-schema';
 import {
@@ -268,57 +267,6 @@ export function KnockoutView({
             </section>
           );
         })}
-      </div>
-      <div className="button-row">
-        <button
-          type="button"
-          className="button subtle"
-          aria-label="匯出淘汰賽成績 CSV"
-          onClick={() => {
-            const url = URL.createObjectURL(
-              new Blob([exportKnockoutCsv(event)], { type: 'text/csv;charset=utf-8' }),
-            );
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = event.id + '-knockout.csv';
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          <Download size={15} />
-          CSV
-        </button>
-        <button
-          type="button"
-          className="button subtle"
-          aria-label="列印淘汰賽成績"
-          onClick={() => {
-            const page = window.open('', '_blank');
-            if (!page) return;
-            page.opener = null;
-            page.document.write(knockoutPrintHtml(event));
-            page.document.close();
-            // A blank print window has no app stylesheet. Carry over the active palette
-            // synchronously so the preview is ready when the print dialog opens.
-            const palette = getComputedStyle(document.documentElement);
-            for (const role of [
-              '--text-primary',
-              '--text-muted',
-              '--border-control',
-              '--border-default',
-              '--action-secondary',
-              '--surface-table-heading',
-              '--surface-bg',
-            ]) {
-              page.document.documentElement.style.setProperty(role, palette.getPropertyValue(role));
-            }
-            page.focus();
-            page.print();
-          }}
-        >
-          <Printer size={15} />
-          列印
-        </button>
       </div>
       {detailMatch && detailRound && (
         <Modal

@@ -2,7 +2,6 @@ import { addStage } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
-import { readFile } from 'node:fs/promises';
 
 const origin = 'http://127.0.0.1:3117';
 async function get(request: APIRequestContext, id: string): Promise<BridgeEvent> {
@@ -49,7 +48,7 @@ test.beforeEach(async ({ page }) => {
   expect(login.ok(), await login.text()).toBeTruthy();
 });
 
-test('director configures a pure IMP final, adds overtime, applies a deciding penalty and exports results', async ({
+test('director configures a pure IMP final, adds overtime and applies a deciding penalty', async ({
   page,
 }, info) => {
   const errors: string[] = [];
@@ -130,22 +129,6 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   await page.getByRole('button', { name: '對戰表', exact: true }).filter({ visible: true }).click();
   await expect(page.locator('.knockout-grid .won .tree-name')).toHaveText('Beta');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
-  const popupPromise = page.waitForEvent('popup');
-  await page.getByRole('button', { name: '列印淘汰賽成績' }).click();
-  const popup = await popupPromise;
-  await expect(popup.locator('table')).toContainText('加賽節');
-  await expect(popup.locator('body')).not.toContainText(/\bVP\b/);
-  await popup.close();
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: '匯出淘汰賽成績 CSV' }).click();
-  const download = await downloadPromise;
-  const target = info.outputPath('knockout.csv');
-  await download.saveAs(target);
-  const csv = await readFile(target, 'utf8');
-  expect(csv).toContain('加賽節');
-  expect(csv).not.toContain('遲到扣二十 IMP');
-  expect(csv).toContain('Beta');
-  expect(csv).not.toMatch(/\bVP\b/);
   await expect(page.getByRole('button', { name: '圈次與對戰', exact: true })).toHaveCount(0);
   await page.goto(`/?event=${id}&view=rounds&round=${extra.round}`);
   await expect(page.locator('.knockout-card .match-meta')).toContainText('加賽 1');

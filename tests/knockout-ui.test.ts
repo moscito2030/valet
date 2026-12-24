@@ -13,7 +13,6 @@ import { applyMutation, createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
-import { knockoutPrintHtml } from '../lib/knockout-report';
 import { knockoutBoardGroups } from '../lib/knockout-display';
 import { KnockoutPanel } from '../components/knockout-panel';
 import { StandingsView } from '../components/scoreboard/StandingsView';
@@ -344,16 +343,6 @@ test('Swiss counts only teams missing from this round, excluding a pending bye',
   assert.deepEqual(notes(partial, 1), ['尚有 2 隊未排入本圈', ...scheduled]);
 });
 
-test('knockout print preview labels IMP once and keeps long team names available', () => {
-  const e = fixture(4, [[4], [4]], true);
-  e.participants[0].name = longName;
-  const report = JSDOM.fragment(knockoutPrintHtml(audienceEvent(e)));
-  assert.match(report.querySelector('h1')!.textContent!, /對戰成績 \(IMP\)$/);
-  const columns = [...report.querySelectorAll('thead th:nth-child(n+5)')];
-  assert.ok(columns.some((th) => th.textContent === longName));
-  for (const th of columns) assert.equal(th.getAttribute('title'), th.textContent);
-});
-
 test('bronze retains its own match and segment titles on every surface', () => {
   let e = apply(pending(), {
     action: 'knockout-config',
@@ -386,7 +375,6 @@ test('bronze retains its own match and segment titles on every surface', () => {
       bronze.querySelector('.match-results-link')?.getAttribute('aria-label'),
       '季軍賽 · 分節明細',
     );
-    assert.match(knockoutPrintHtml(audienceEvent(current)), /<h2>季軍賽 <small>/);
     assert.equal(clubView(current, tableDeviceKey(current, table)).segmentLabel, segment);
     assert.equal(
       knockoutBoardGroups(current.knockout!).find((g) => g.boards.includes(table.boards[0]))?.label,

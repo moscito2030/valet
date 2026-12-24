@@ -9,7 +9,6 @@ import { knockoutSlots, matchProgress, roundTitle } from '../lib/knockout-displa
 import { knockoutAssignments } from '../lib/knockout-status';
 import { winAwardStats } from '../lib/win-awards';
 import { project } from '../lib/scoring';
-import { exportKnockoutCsv, knockoutPrintHtml } from '../lib/knockout-report';
 import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { canMutate } from '../lib/mutation-permissions';
 import { isAgentAction } from '../lib/agent/commands';
@@ -186,7 +185,7 @@ test('a withdrawal skips only the bronze feed, a forfeit preserves eligibility, 
   assert.equal(project(e).expected, 6);
 });
 
-test('an unreleased decision is absent from standings, downstream assignments, progress, awards, HTML and reports', () => {
+test('an unreleased decision is absent from standings, downstream assignments, progress, awards and HTML', () => {
   let e = fixture(4, [[1], [1]], true);
   e.participants[0].name = '<b>Alpha</b>';
   for (const matchId of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
@@ -204,7 +203,6 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
   assert.doesNotMatch(html, /勝方|未收齊|私人原因/);
   assert.ok(html.includes('四強') && html.indexOf('四強') < html.indexOf('決賽'));
-  assert.doesNotMatch(exportKnockoutCsv(view), /私人原因|累積成績/);
   const release = (matchId: string, published = true) =>
     (e = apply(e, { action: 'knockout-release', matchId, published }));
   release('r2m1');
@@ -214,9 +212,9 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   const visible = audienceEvent(e);
   assert.equal(visible.assignments.length, 8);
   assert.equal(visible.projection.standings[0].rank, 1);
-  assert.match(renderToStaticMarkup(createElement(KnockoutView, { event: visible })), /勝方/);
-  assert.match(exportKnockoutCsv(visible), /0.5/);
-  assert.doesNotMatch(knockoutPrintHtml(visible), /<b>Alpha|私人原因/);
+  const visibleHtml = renderToStaticMarkup(createElement(KnockoutView, { event: visible }));
+  assert.match(visibleHtml, /勝方/);
+  assert.doesNotMatch(visibleHtml, /<b>Alpha|私人原因/);
   release('r1m1', false);
   assert.ok(publicSnapshot(e).projection.standings.every((s) => !s.rank));
 });
@@ -339,12 +337,9 @@ test('round names are optional, escaped, stable across overtime, and independent
     knockoutSlots(renamed.knockout!).map((s) => s.label),
     ['複賽', '複賽 · 第 1 場 · 加賽 1', '<總決賽> · 第 1 節', '<總決賽> · 第 2 節'],
   );
-  const view = audienceEvent(renamed);
-  assert.match(exportKnockoutCsv(view), /季軍賽/);
-  assert.doesNotMatch(exportKnockoutCsv(view), /<總決賽> · 季軍賽/);
-  assert.match(knockoutPrintHtml(view), /<h2>季軍賽 <small>/);
-  assert.match(knockoutPrintHtml(view), /&lt;總決賽&gt;/);
-  assert.doesNotMatch(knockoutPrintHtml(view), /<總決賽>/);
+  const html = renderToStaticMarkup(createElement(KnockoutView, { event: audienceEvent(renamed) }));
+  assert.match(html, /&lt;總決賽&gt;/);
+  assert.doesNotMatch(html, /<總決賽>/);
   for (const name of [' ', '', '　']) {
     const cleared = apply(renamed, { ...rename, name });
     assert.deepEqual(cleared.knockout, e.knockout);
