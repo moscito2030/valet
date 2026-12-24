@@ -726,7 +726,7 @@ test('board publication follows shared versions across warm and cold workers', a
   }
 });
 
-test('admin ignores unmarked full BAM projections even after a legacy worker overwrites the cache', async t => {
+test('admin ignores unmarked and outdated full BAM projections even after a legacy worker overwrites the cache', async t => {
   const { sql, close } = await createTestDb();
   t.after(close);
   const event = fixture('teams', 2), id = event.id;
@@ -740,20 +740,20 @@ test('admin ignores unmarked full BAM projections even after a legacy worker ove
   const legacy = project(saved);
   assert.equal(legacy.matches[0].provisional, true);
   legacy.matches[0].vpA = 19;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify(legacy)}::jsonb
+  for (const fullVersion of [undefined, 'v2', undefined]) {
+    await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...legacy, fullVersion })}::jsonb
       WHERE event_id = ${id} AND audience = 'full' AND data_version = ${saved.revision}`;
     const response = await readAdmin(sql, id, old, true);
     assert.equal(response.status, 200);
     const tag = response.headers.get('etag');
-    assert.equal(tag, '"v2.' + old.slice(1));
+    assert.equal(tag, '"v5.' + old.slice(1));
     const body = await response.json();
     assert.equal(body.revision, saved.revision);
     assert.equal(body.projection.matches[0].vpA, legacy.matches[0].bamA);
     assert.equal((await readAdmin(sql, id, tag, true)).status, 304);
     const [cached] = await sql`SELECT projection->>'fullVersion' AS format FROM bridge_projection_cache
       WHERE event_id = ${id} AND audience = 'full'`;
-    assert.equal(cached.format, 'v2');
+    assert.equal(cached.format, 'v3');
   }
 });
 
