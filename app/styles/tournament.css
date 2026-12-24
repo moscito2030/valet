@@ -293,6 +293,9 @@
   .knockout-standings > .panel-heading {
     display: none;
   }
+  .knockout-standings .rank {
+    min-width: max-content;
+  }
 }
 .single .match-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));

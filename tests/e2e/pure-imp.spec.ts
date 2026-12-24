@@ -304,9 +304,7 @@ async function expectFits(page: Page) {
   expect(wide).toEqual([]);
 }
 
-test('finished knockout standings fit long names and match the two final cards', async ({
-  page,
-}) => {
+async function openFinishedKnockout(page: Page) {
   const names = ['城市橋牌研習社'.repeat(8), '飛魚', '夏日', '春風'];
   const id = await addStage(page.request, origin, {
     name: '山海盃決賽',
@@ -349,6 +347,37 @@ test('finished knockout standings fit long names and match the two final cards',
   await page.goto(`/?event=${id}&view=standings`);
   const table = page.getByRole('table', { name: '已公布名次' });
   await expect(table.locator('.rank')).toHaveText(['冠軍', '亞軍', '季軍', '殿軍']);
+  return { table, names };
+}
+
+test('finished knockout standings keep titles on one line and rows equally tall on mobile', async ({
+  page,
+}) => {
+  const { table } = await openFinishedKnockout(page);
+  for (const width of [320, 390, 560]) {
+    await page.setViewportSize({ width, height: 844 });
+    const rows = await table.locator('tbody tr').evaluateAll((rows) =>
+      rows.map((row) => {
+        const title = document.createRange();
+        title.selectNodeContents(row.querySelector('.rank')!);
+        return {
+          lines: title.getClientRects().length,
+          height: row.getBoundingClientRect().height,
+          overflow: [...row.querySelectorAll('td')].some((cell) => cell.scrollWidth > cell.clientWidth),
+        };
+      }),
+    );
+    expect(rows.map((row) => row.lines)).toEqual([1, 1, 1, 1]);
+    expect(new Set(rows.map((row) => row.height)).size).toBe(1);
+    expect(rows.some((row) => row.overflow)).toBe(false);
+    await expectFits(page);
+  }
+});
+
+test('finished knockout standings fit long names and match the two final cards', async ({
+  page,
+}) => {
+  const { table, names } = await openFinishedKnockout(page);
   await expect(table.locator('small')).toHaveText(['T1', 'T2', 'T4', 'T3']);
   await expect(table.locator('.penalty')).toHaveText(['+0.25', '-0.15', '', '']);
   const cards = page.locator('.knockout-card[data-place] .match-team');
