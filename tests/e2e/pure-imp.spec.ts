@@ -633,9 +633,8 @@ for (const kind of ['teams', 'pairs'] as const) {
       await checkRows();
       await row.locator('.contract-link').click();
       await expect(row.locator('.player-detail-popover')).toContainText('判罰 −2.00 VP');
-      await expect(caption).toHaveText('T1', { useInnerText: true });
-      await page.keyboard.press('Escape');
       await expect(caption).toHaveText('T1 判罰 −2.00', { useInnerText: true });
+      await page.keyboard.press('Escape');
     }
     await page
       .getByRole('button', { name: '圈次與對戰', exact: true })

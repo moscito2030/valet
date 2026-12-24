@@ -214,11 +214,7 @@ export function StandingsView({
                             </span>
                             <small>
                               {participantNumber(s.id, event.kind)}
-                              {team && penalty && (
-                                <span className="team-penalty">
-                                  {`　判罰 −${formatScore(s.penalty)}`}
-                                </span>
-                              )}
+                              {team && penalty && `　判罰 −${formatScore(s.penalty)}`}
                             </small>
                           </span>
                         </button>
