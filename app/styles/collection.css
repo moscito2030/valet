@@ -9,8 +9,8 @@
 .club-page h2 { font-size: 20px; margin: 0 0 12px; }
 .club-segment { display: flex; align-items: baseline; white-space: nowrap; }
 .club-matchup .tournament-name { width: 100%; }
-.club-matchup [data-fitted] { text-overflow: clip; }
-[data-fitted] > .fitted-name { display: inline-block; transform: scaleX(var(--name-scale)); transform-origin: left; }
+.club-matchup [data-scrolls] { text-overflow: clip; }
+[data-scrolls] > .scrolling-name { display: inline-block; }
 .club-section { padding: 20px; margin-bottom: 16px; }
 .club-section p { line-height: 1.7; }
 .club-departures { overflow-wrap: anywhere; }

@@ -2,7 +2,7 @@
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
-import { FittedName } from '@/components/fitted-name';
+import { ScrollingName } from '@/components/scrolling-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
@@ -710,7 +710,7 @@ export default function ClubPage() {
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
                 <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
-                {data.kind === 'teams' ? <FittedName>{resultsLink(side)}</FittedName> : <strong>{resultsLink(side)}</strong>}
+                {data.kind === 'teams' ? <ScrollingName>{resultsLink(side)}</ScrollingName> : <strong>{resultsLink(side)}</strong>}
               </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}

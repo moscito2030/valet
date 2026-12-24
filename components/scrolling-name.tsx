@@ -1,12 +1,11 @@
 'use client';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-const narrowest = 0.85;
 const holdMs = 2500;
 const pixelsPerSecond = 60;
 
-/** Keeps the font size: narrows a slightly long name, and scrolls a longer one at its natural width. */
-export function FittedName({ children }: { children: ReactNode }) {
+/** Scrolls a name only when it does not fit; the font itself never changes. */
+export function ScrollingName({ children }: { children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -15,19 +14,16 @@ export function FittedName({ children }: { children: ReactNode }) {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)');
     let run: Animation | undefined;
     let measured = '';
-    const fit = () => {
+    const update = () => {
       const available = outer.clientWidth, natural = inner.offsetWidth;
       const key = `${available}/${natural}/${still.matches}`;
       if (!available || key === measured) return;
       measured = key;
       run?.cancel();
-      const ratio = available / natural;
-      const scrolls = ratio < narrowest;
-      const scale = scrolls ? 1 : Math.min(1, ratio);
-      // Without motion, a name that cannot fit falls back to an ellipsis.
-      outer.toggleAttribute('data-fitted', ratio < 1 && !(scrolls && still.matches));
-      inner.style.setProperty('--name-scale', String(scale));
-      if (!scrolls || still.matches) return;
+      // Without motion, a name that cannot fit keeps its ellipsis.
+      const scrolls = natural > available && !still.matches;
+      outer.toggleAttribute('data-scrolls', scrolls);
+      if (!scrolls) return;
       const travel = natural / pixelsPerSecond * 1000;
       const at = (x: number) => `translateX(${x}px)`;
       run = inner.animate(
@@ -35,12 +31,12 @@ export function FittedName({ children }: { children: ReactNode }) {
         { duration: holdMs + travel, iterations: Infinity },
       );
     };
-    fit();
-    const observer = new ResizeObserver(fit);
+    update();
+    const observer = new ResizeObserver(update);
     observer.observe(outer);
     observer.observe(inner);
-    still.addEventListener('change', fit);
-    return () => { observer.disconnect(); still.removeEventListener('change', fit); run?.cancel(); };
+    still.addEventListener('change', update);
+    return () => { observer.disconnect(); still.removeEventListener('change', update); run?.cancel(); };
   }, []);
-  return <strong ref={box} className="tournament-name"><span ref={text} className="fitted-name">{children}</span></strong>;
+  return <strong ref={box} className="tournament-name"><span ref={text} className="scrolling-name">{children}</span></strong>;
 }
