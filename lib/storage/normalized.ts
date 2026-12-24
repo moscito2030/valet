@@ -1,3 +1,4 @@
+import { assertCanFinish } from '../event-finalization';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -34,7 +35,7 @@ import { adminTag, cachedProjection, checkStage, adminVersion } from './projecti
 import { readOrganizerNames } from './organizer-names';
 import { resolveCompetitionOrganizer } from '../competitions';
 import type { Sql } from './neon';
-import type { AgentWrite, EventRepository } from './repository';
+import { archivedWriteError, type AgentWrite, type EventRepository } from './repository';
 import {
   loadCompetitions,
   loadStage,
@@ -164,7 +165,7 @@ export function createNormalizedRepository(query: Sql) {
     return { requests: [], competition: { id, name: String(root.name), venue: String(root.venue ?? ''),
       hasStages: true, revision: Number(root.revision), updatedAt: new Date(String(root.updated_at)).toISOString(), audit: [] } };
   }
-  async function getEvent(id: string, history = true, rankings = true): Promise<StoredEvent & { stageRevision?: number }> {
+  async function getEvent(id: string, history = true, rankings = true): ReturnType<EventRepository['getEvent']> {
     const stage = await loadStage(sql(), id, history);
     if (!stage) throw new DomainError('找不到賽事', 404);
     const competitionId = stageCompetitionId(stage.stored.event);
@@ -179,7 +180,9 @@ export function createNormalizedRepository(query: Sql) {
     const event = { ...stored.event, results: normalizeResults(stored.event.results) };
     const projection = rankings ? await cachedProjection(query, event) : null;
     const record = projection ? { event, requests: stored.requests, projection } : storedWithProjection(event, stored.requests);
-    return Object.assign(inheritCompetition(record, root.competition, organizer.name), { stageRevision: stage.stageVersion });
+    return Object.assign(inheritCompetition(record, root.competition, organizer.name), {
+      stageRevision: stage.stageVersion, scoreVersions: stage.scoreVersions, tableIdentities: stage.tableIdentities,
+    });
   }
   async function deleteEvent(id: string, revision: number) {
     const stage = await loadStage(sql(), id);
@@ -217,7 +220,7 @@ export function createNormalizedRepository(query: Sql) {
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
   }
-  async function mutateEvent(id: string, command: InteractiveMutation, agent?: AgentWrite): Promise<StoredEvent> {
+  async function mutateEvent(id: string, command: InteractiveMutation, director = false, agent?: AgentWrite): Promise<StoredEvent> {
     if (command.action === 'competition-settings' && !agent) {
       await mutateCompetition(id, {
         name: command.name,
@@ -232,15 +235,17 @@ export function createNormalizedRepository(query: Sql) {
       if (!loaded && attempt > 0) throw new DomainError('賽段已變更，請重新載入。', 409, 'stage-revision');
       if (!loaded) throw new DomainError('找不到賽事', 404);
       const stored = materializeStoredPublication(loaded.stored);
+      if (!director && stored.event.stageArchived) throw archivedWriteError();
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
       const next = applyVersionedMutation(stored, command, true, {
-        stage: loaded.stageVersion, tables: loaded.assignmentVersions, penalties: loaded.penaltyVersions,
+        stage: loaded.stageVersion, tables: loaded.assignmentVersions, tableIdentities: loaded.tableIdentities,
+        penalties: loaded.penaltyVersions, participantIdentities: loaded.participantIdentities, scores: loaded.scoreVersions,
       });
       try {
         const persisted = preserveStoredValues(loaded.stored.event, stored.event, next.event);
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, !!agent);
+        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, { agent: !!agent, director });
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
@@ -297,8 +302,12 @@ export function createNormalizedRepository(query: Sql) {
   }
   async function appendClubConfirmationFailure(id: string, { at, round, tokenHash, reason }: ClubConfirmationFailure) {
     // Keep stage deletion from leaving orphaned audit rows. Versions remain read-only.
-    await sql()`WITH stage AS (
-        SELECT id, revision, table_mode FROM bridge_stages WHERE id = ${id} FOR KEY SHARE
+    const cap = captureSql();
+    cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+    cap.sql`WITH stage AS (
+        SELECT s.id, s.revision, s.table_mode FROM bridge_stages s
+        LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+        WHERE s.id = ${id} AND (s.archived OR c.archived) IS NOT TRUE FOR KEY SHARE OF s
       )
       INSERT INTO bridge_audit(event_id, seq, document)
       SELECT s.id, nextval('bridge_data_version'), jsonb_build_object(
@@ -313,8 +322,10 @@ export function createNormalizedRepository(query: Sql) {
           AND (a.ns = t.device_key OR a.ew = t.device_key)
         ORDER BY a.ordinal LIMIT 1
       ) seat ON true`;
+    await commitSql(sql(), cap.batches);
   }
   async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
+    if (stage.status === 'finished') assertCanFinish(stage);
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = storedWithProjection(child, []);
@@ -373,8 +384,8 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
   if (!row.projection) throw new DomainError('找不到賽事', 404);
-  const { publicVersion: storedVersion, ...stored } = row.projection as PublicEvent & { publicVersion?: string };
-  const { publication: tag, live } = publicationState({ ...row, format: storedVersion });
+  const { publicVersion: storedVersion, manualScores, ...stored } = row.projection as PublicEvent & { publicVersion?: string; manualScores?: boolean };
+  const { publication: tag, live } = publicationState({ ...row, format: storedVersion, manualScores });
   let snapshot: PublicEvent = stored;
   if (live || storedVersion !== publicVersion) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate

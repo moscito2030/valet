@@ -16,15 +16,16 @@ export async function publicHead(sql: Sql, id: string, director: boolean): Promi
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(head, director);
-  // Only legacy teams rebuild from raw scores outside board timing. Keep the
-  // normal board/pairs poll independent of the stored projection.
+  // Board timing always follows tablet writes. Otherwise check for manual releases.
   if (head.kind === 'teams' && Number(head.version) > Number(head.public_version) &&
       !Object.values(head.timing ?? {}).includes('board')) {
-    const [stored] = await sql`SELECT p.projection->>'publicVersion' AS format FROM bridge_stages s
+    const [stored] = await sql`SELECT p.projection->>'publicVersion' AS format,
+      p.projection->'manualScores' AS manual_scores FROM bridge_stages s
       LEFT JOIN bridge_projection_cache p ON p.event_id = s.id AND p.audience = 'public'
       WHERE s.id = ${id} AND s.public_version = ${head.public_version}`;
     if (!stored) return publicHead(sql, id, director);
     head.format = stored.format;
+    head.manualScores = stored.manual_scores;
   }
   return head;
 }
@@ -34,7 +35,7 @@ export const rebuiltSnapshots = publicCache<PublicEvent>(32);
 export function publicationState(head: Record<string, unknown>) {
   const base = publicTag(head.public_version, head.revision);
   const live = head.kind === 'teams' && Number(head.version) > Number(head.public_version) &&
-    (Object.values(head.timing ?? {}).includes('board') || head.format !== publicVersion);
+    (Object.values(head.timing ?? {}).includes('board') || head.manualScores === true || head.format !== publicVersion);
   return { publication: live ? `${base}.${head.version}` : base, live };
 }
 

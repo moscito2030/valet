@@ -1,7 +1,8 @@
 import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { resultKey, mutationSchema } from '../lib/model';
+import { exportMovement } from '../lib/imports';
+import { resultKey, mutationSchema, type BridgeEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent } from '../lib/read-models/public-event';
@@ -67,7 +68,7 @@ function fixtureScore(text: string) {
 
 function fixture(
   fault?:
-    'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
+    'named-team' | 'missing' | 'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
   boardsPerRound = 2,
 ) {
   const sheets: Record<string, Cells> = {
@@ -108,7 +109,7 @@ function fixture(
   for (const [i, name] of labels.entries()) {
     Object.assign(players, {
       [`B${i + 3}`]: i + 1,
-      [`C${i + 3}`]: `${name}隊`,
+      [`C${i + 3}`]: fault === 'named-team' ? `${name}一` : `${name}隊`,
       [`D${i + 3}`]: `${name}一`,
       [`E${i + 3}`]: `${name}一`,
       [`F${i + 3}`]: `${name}二`,
@@ -234,6 +235,10 @@ function fixture(
           Object.values(totals).filter((other) => other.vp > total.vp + 1e-8).length + 1;
       }
     }
+  }
+  if (fault === 'missing') {
+    delete sheets.R1.G10;
+    delete sheets.R1.S174;
   }
   if (fault === 'scoring') {
     sheets['Swiss R'].H3 = 1;
@@ -795,5 +800,127 @@ test('imports provisional VP and uses played VP after both rooms submit all 12 s
   } finally {
     await db.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function deferredEvent() {
+  const deferredMatches = new Map<string, [number, number] | null>([['R1T1', [8, 12]], ['R1T2', null]]);
+  const { event } = buildImport(fixture(), { deferredMatches }, identity);
+  for (const b of event.boards) b.publishedVp = true;
+  return event;
+}
+
+function editImport(event: BridgeEvent, command: object) {
+  return applyMutation({ event, projection: project(event), requests: [] }, mutationSchema.parse({
+    ...command, reason: '測試補登', revision: event.revision, requestId: randomUUID(),
+  })).event;
+}
+
+function reimport(event: BridgeEvent, assignments: BridgeEvent['assignments']) {
+  return editImport(event, { action: 'movement', csv: exportMovement({ ...event, assignments }) });
+}
+
+test('C1 unchanged and other-round CSV imports preserve deferred seats', () => {
+  const e = deferredEvent();
+  for (const rows of [e.assignments, e.assignments.filter(a => a.round === 2)]) {
+    const saved = reimport(e, rows);
+    for (const a of e.assignments) {
+      assert.ok(a.playerNames);
+      assert.deepEqual(saved.assignments.find(row => row.id === a.id)?.playerNames, a.playerNames);
+    }
+    assert.deepEqual(saved.provisionalVp, e.provisionalVp);
+  }
+});
+
+test('C1 table swaps move both rooms and the award or blank with the teams', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const { event: e } = await insertTestStage(repo, deferredEvent());
+  const assignments = e.assignments.filter(a => a.round === 1).map(a => ({ ...a, table: 3 - Number(a.table) }));
+  await repo.mutateEvent(e.id, mutationSchema.parse({
+    action: 'movement', csv: exportMovement({ ...e, assignments }), reason: '換桌',
+    revision: e.revision, requestId: randomUUID(),
+  }));
+  const { event: moved } = await repo.getEvent(e.id);
+  for (const view of [project(moved), audienceEvent(moved).projection]) {
+    const matches = view.matches.filter(m => m.round === 1);
+    assert.deepEqual(matches.map(m => [m.a, m.b, m.vpA, m.vpB]), [['t2', 't3', null, null], ['t1', 't4', 8, 12]]);
+  }
+  for (const a of moved.assignments) {
+    const old = e.assignments.find(row => row.round === a.round && row.room === a.room && row.ns === a.ns)!;
+    assert.deepEqual(a.playerNames, old.playerNames);
+    assert.deepEqual(moved.provisionalVp?.[a.matchId], e.provisionalVp?.[old.matchId]);
+  }
+});
+
+test('C1 rejects changed directions and boards for awards and blanks', () => {
+  const e = deferredEvent();
+  for (const table of [1, 2]) {
+    const rows = e.assignments.filter(a => a.round === 1);
+    assert.throws(() => reimport(e, rows.map(a => a.table === table ? { ...a, ns: a.ew, ew: a.ns } : a)), /待補登/);
+    assert.throws(() => reimport(e, rows.map(a => a.table === table ? { ...a, boards: [3, 4] } : a)), /待補登/);
+  }
+});
+
+test('C2 board timing respects assigned, removed and blank VP until both rooms finish', () => {
+  const e = deferredEvent();
+  const results = (board: number) => e.assignments.filter(a => a.round === 1).map(a => ({
+    assignmentId: a.id, board, level: 0, strain: 'NT', declarer: 'N', doubled: 1, tricks: 0,
+  }));
+  function check(event: BridgeEvent, expected: (number | null)[][]) {
+    for (const view of [project(event), audienceEvent(event).projection]) {
+      assert.deepEqual(view.matches.filter(m => m.round === 1).map(m => [m.vpA, m.vpB]), expected);
+    }
+  }
+  const partial = editImport(e, { action: 'results', results: results(1) });
+  const expected = [[8, 12], [null, null]];
+  check(partial, expected);
+  const live = editImport(partial, { action: 'public-timing', vp: 'board', hands: 'manual', contract: 'manual' });
+  check(live, expected);
+  const removed = editImport(live, { action: 'settings', status: 'live', removeProvisionalVp: 'r1m1' });
+  check(removed, [[null, null], [null, null]]);
+  for (const event of [live, removed]) {
+    const last = results(2);
+    const waiting = editImport(event, { action: 'results', results: last.filter((_, i) => i % 2 === 0) });
+    check(waiting, [event.provisionalVp!.r1m1.vp ?? [null, null], [null, null]]);
+    check(editImport(waiting, { action: 'results', results: last.filter((_, i) => i % 2 === 1) }), [[10, 10], [10, 10]]);
+  }
+});
+
+test('C3 accepting mismatches cannot finalize a missing room result', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-xlsx-gap-'));
+  try {
+    const file = join(dir, 'gap.xlsx');
+    await writeFile(file, fixture('missing'));
+    const reports: string[] = [];
+    await assert.rejects(runImport([file, ...dateArgs, '--accept-mismatches'], {
+      VALET_IMPORT_XLSX: '1', get DATABASE_URL(): string { throw new Error('unexpected connection'); },
+    }, report => reports.push(report)), /第 1 圈.*桌 1.*開室.*第 1 副.*未收齊/);
+    assert.equal(JSON.parse(reports[0]).results, 23);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('C4 dry-run hides team names in standings and provisional impact unless requested', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'synthetic.xlsx');
+  await writeFile(file, fixture('named-team'));
+  for (const show of [false, true]) {
+    const output: string[] = [];
+    await runImport([file, '--dry-run', '--provisional-vp', 'R1T1=8:12', ...(show ? ['--show-names'] : [])],
+      { VALET_IMPORT_XLSX: '1' }, text => output.push(text), async () => { throw new Error('unexpected connection'); });
+    const report = JSON.parse(output[0]);
+    for (const rows of [report.finalStandings, report.provisionalMatches[0].standingsImpact]) {
+      assert.ok(rows.length);
+      for (const row of rows) {
+        assert.ok(Number.isInteger(row.team));
+        assert.equal('name' in row, show);
+        if (show) assert.equal(row.name, '甲乙丙丁'[row.team - 1] + '一');
+      }
+    }
+    assert.equal(output.join('').includes('甲一'), show);
   }
 });

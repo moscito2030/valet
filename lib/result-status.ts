@@ -17,7 +17,12 @@ export function expectedResultCount(event: ResultCountEvent) {
     : assignment.boards.length), 0);
 }
 
-export function dashboardResultCounts(event: ResultCountEvent) {
+export type ResultCounts = { validResults: number; expectedResults: number; cancelledResults: number };
+
+export function dashboardResultCounts(event: ResultCountEvent & { resultCounts?: ResultCounts }): ResultCounts {
+  // Audience results only contain published contracts. Use the independent
+  // progress receipt when available, including for VP-only publications.
+  if (event.resultCounts) return event.resultCounts;
   const receivedResults = Object.values(event.results);
   return {
     validResults: receivedResults.length,

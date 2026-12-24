@@ -169,6 +169,8 @@ export type BridgeEvent = {
   roundTimes?: Record<number, { startAt: string; endAt: string }>;
   status: 'live' | 'review' | 'finished';
   pairMethod?: PairMethod;
+  /** Last full revision before the most recent pair scoring method change. */
+  pairMethodChangedAfter?: number;
   neuberg?: boolean;
   adjustedSession?: boolean;
   trim?: Trim;
@@ -605,6 +607,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('penalty'),
+      pairMethod: z.enum(['mp', 'crossimp', 'butler']).optional(),
       revision: z.number().int().min(1),
       requestId: z.string().uuid(),
       reason: z.string().trim().min(2).max(200),
@@ -758,6 +761,7 @@ export type PublicEvent = Omit<BridgeEvent, 'audit' | 'club' | 'boards' | 'publi
   // Those stored boards totaled per participant, using the standings 完成 rule.
   // Counts only. Ranking and scores stay on the published projection.
   receivedByParticipant?: Record<string, number>;
+  resultCounts?: import('./result-status').ResultCounts;
   collectionProgress?: ReturnType<typeof import('./round-progress').roundProgress>;
   boards: (Omit<Board, 'deal' | 'publishedContract' | 'publishedVp'> & { deal?: Board['deal'] })[];
   projection: Projection;

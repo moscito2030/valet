@@ -352,7 +352,7 @@ test('penalties subtract from aggregate, replace rather than accumulate, and unp
     id = e.assignments[0].ns;
   const n = applyMutation(
     { event: e, projection: original, requests: [] },
-    { ...meta, action: 'penalty', participantId: id, amount: 10 },
+    { ...meta, action: 'penalty', pairMethod: 'crossimp', participantId: id, amount: 10 },
   );
   assert.equal(
     n.projection.standings.find((s) => s.id === id)!.score,
@@ -363,7 +363,7 @@ test('penalties subtract from aggregate, replace rather than accumulate, and unp
     ...meta,
     revision: 2,
     requestId: 'two',
-    action: 'penalty',
+    action: 'penalty', pairMethod: 'crossimp',
     participantId: id,
     amount: 0,
   });

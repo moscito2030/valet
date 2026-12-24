@@ -1,8 +1,8 @@
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
-import { makeBoard } from '../domain/board-factory';
+import { scheduleBoards } from '../domain/board-slots';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { type BridgeEvent, type Mutation, resultKey } from '../model';
+import { type Assignment, type BridgeEvent, type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
@@ -10,22 +10,32 @@ import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange, legacyDefaultBoards } from '../board-groups';
+import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
 
-function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
-  const defaults = legacyDefaultBoards(event.boards, previousSize);
-  const slots = new Map(event.boards.map(board => [board.number, board]));
-  return Array.from({ length: count }, (_, i) => {
-    const board = slots.get(i + 1) ?? {
-      ...makeBoard(i + 1),
-      deal: { N: [], E: [], S: [], W: [] },
-      published: false,
-    };
-    if (event.gameMode === 'minibridge') board.vulnerability = 'None';
-    if (defaults.has(board.number)) delete board.group;
-    return board;
-  });
+function sameBoards(a: Assignment, b: Assignment) {
+  return a.boards.length === b.boards.length && a.boards.every(n => b.boards.includes(n));
+}
+
+// CSV table numbers generate new IDs. Resolve both rooms before replacing any
+// keys so a swap cannot overwrite another match's award or explicit blank.
+function preserveDeferredMatches(e: BridgeEvent, next: Assignment[]) {
+  if (!e.provisionalVp) return;
+  const moved: typeof e.provisionalVp = {};
+  for (const [id, entry] of Object.entries(e.provisionalVp)) {
+    const original = e.assignments.filter(a => a.matchId === id);
+    const rooms = original.map(old => {
+      const matches = next.filter(a => a.round === old.round && a.room === old.room &&
+        a.ns === old.ns && a.ew === old.ew && sameBoards(a, old));
+      if (matches.length !== 1) throw new DomainError(`第 ${old.round} 圈待補登對戰無法對應，不可改動對陣、方向或牌組。`);
+      matches[0].playerNames = old.playerNames;
+      return matches[0];
+    });
+    if (rooms.length !== 2 || rooms[0].matchId !== rooms[1].matchId || moved[rooms[0].matchId])
+      throw new DomainError('待補登對戰無法唯一對應開閉室。');
+    moved[rooms[0].matchId] = entry;
+  }
+  e.provisionalVp = moved;
 }
 
 export function applyScheduleCommand(
@@ -123,6 +133,8 @@ export function applyScheduleCommand(
     detail = `第 ${command.round} 圈：${command.startAt ?? '未設定'} — ${command.endAt ?? '未設定'}`;
   } else if (command.action === 'swiss-config') {
     assertSwissTeams(e);
+    if (Object.keys(e.provisionalVp ?? {}).length)
+      throw new DomainError('已有待補登對戰，不能重新設定 Swiss 賽程。');
     if (e.teamMethod !== 'bam' && command.byeVp > 20)
       throw new DomainError('IMP/VP 輪空分不可超過 20');
     if (e.status !== 'live' || Object.keys(e.results).length || e.swiss?.publications.length)
@@ -180,6 +192,7 @@ export function applyScheduleCommand(
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);
+      preserveDeferredMatches(e, plan.assignments);
       e.assignments = plan.assignments;
       e.teamMovement = plan.option.interleavedSize ? 'interleaved' : undefined;
       e.movementImported = true;
@@ -230,8 +243,7 @@ export function applyScheduleCommand(
           !old ||
           old.ns !== a.ns ||
           old.ew !== a.ew ||
-          [...old.boards].sort((x, y) => x - y).join(',') !==
-            [...a.boards].sort((x, y) => x - y).join(',')
+          !sameBoards(old, a)
         )
           throw new Error(`第 ${a.round} 圈已有成績，不可改動其賽程`);
         a.id = old.id;
@@ -246,6 +258,7 @@ export function applyScheduleCommand(
         ),
         ...incoming,
       ];
+      preserveDeferredMatches(e, combined);
       parseMovement(exportMovement({ ...e, assignments: combined }), e);
       e.assignments = combined.sort(
         (a, b) =>

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DomainError } from '../domain-error';
 import { BridgeEvent, createSchema } from '../model';
 import { buildMovement } from '../movement-plans';
-import { makeBoard } from './board-factory';
+import { emptyBoard } from './board-slots';
 export function createEvent(
   input: z.infer<typeof createSchema>,
   id: string = randomUUID(),
@@ -42,10 +42,7 @@ export function createEvent(
     penalties: {},
     demo: false,
     participants,
-    boards: Array.from({ length: data.rounds * data.boardsPerRound }, (_, i) => ({
-      ...makeBoard(i + 1),
-      ...(data.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
-    })),
+    boards: [],
     assignments: [],
     results: {},
     audit: [],
@@ -99,6 +96,7 @@ export function createEvent(
       group: i < e.participants.length / 2 ? 'NS' : 'EW',
     }));
   }
+  let boardCount = data.rounds * data.boardsPerRound;
   if (data.movementPlan && data.rounds) {
     const plan = (() => {
       try {
@@ -109,15 +107,11 @@ export function createEvent(
     })();
     e.participants = plan.participants;
     e.assignments = plan.assignments;
-    e.boards = Array.from({ length: plan.boardCount }, (_, i) => ({
-      ...makeBoard(i + 1),
-      ...(e.gameMode === 'minibridge' ? { vulnerability: 'None' as const } : {}),
-    }));
+    boardCount = plan.boardCount;
     e.movementImported = true;
     e.movementDescription = `${plan.option.label}；${plan.option.note}`;
   }
-  // New events have no real deals until PBN import. Use empty hands instead of generated ones.
-  e.boards = e.boards.map((b) => ({ ...b, deal: { N: [], E: [], S: [], W: [] } }));
+  e.boards = Array.from({ length: boardCount }, (_, i) => emptyBoard(i + 1, e));
   e.audit = [
     {
       at: now,

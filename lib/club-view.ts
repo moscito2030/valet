@@ -3,7 +3,7 @@ import { boardPassingGuides, type BoardPassingAssignment } from './board-passing
 import { knockoutExemptAssignments } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
-import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
@@ -53,7 +53,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
   passingAssignments?: BoardPassingAssignment[];
-}) {
+}, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
   const assignment = tableMode
@@ -172,7 +172,8 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           : ('confirm' as const)
       : null,
     roles,
-    reviewVersion: assignment ? clubReviewVersion(event, assignment) : '',
+    reviewVersion: assignment
+      ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,
     assignment,
     names: assignment
@@ -187,6 +188,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           .sort((a,b) => event.knockout ? assignment.boards.indexOf(a.number) - assignment.boards.indexOf(b.number) : 0)
           .map((b) => ({
             number: b.number,
+            scoreVersion: scoreVersions[resultKey(assignment.id, b.number)] ?? 0,
             ...(b.displayNumber && {displayNumber:b.displayNumber}),
             dealer: b.dealer,
             vulnerability: b.vulnerability,

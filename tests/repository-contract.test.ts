@@ -272,7 +272,7 @@ for (const kind of ['local', 'normalized'] as const)
         assert.ok(!competitionCatalog(indexes,records,false).flatMap(c=>c.stages).some(s=>s.id===e.id));
         assert.ok(competitionCatalog(indexes,records,false).flatMap(c=>c.stages).some(s=>s.id===other.id));
         assert.ok(competitionCatalog(indexes,records,true).flatMap(c=>c.stages).some(s=>s.id===e.id));
-        await repo.mutateEvent(e.id,command({action:'stage-archive',archived:false},archived.event.revision));
+        await repo.mutateEvent(e.id,command({action:'stage-archive',archived:false},archived.event.revision),true);
         assert.equal((await repo.getEvent(e.id)).event.stageArchived,false);
       });
       await t.test('archive persists across repositories, inherits to stages and survives metadata edits', async () => {
@@ -528,9 +528,11 @@ test('normalized tablet settlement allows explicit review publication while stor
     for (const assignment of event.assignments.filter((a) => a.round === round)) {
       const tokenHash = event.club.tokens[tableDeviceKey(event, assignment)];
       const play = { action: 'club-play' as const, revision: 0, reason: '平板收分', round, tokenHash };
-      for (const board of assignment.boards)
+      const initial = await pollTablet(sql, id, tokenHash, null, false);
+      assert.ok('boards' in initial);
+      for (const { number: board, scoreVersion } of initial.boards)
         await submitTablet(sql, id, {
-          ...play, requestId: randomUUID(), confirm: false,
+          ...play, revision: scoreVersion, requestId: randomUUID(), confirm: false,
           result: { assignmentId: assignment.id, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
         }, false);
       const card = await pollTablet(sql, id, tokenHash, null, false);

@@ -9,11 +9,16 @@ import type { Sql } from './neon';
 
 export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: number | null) {
   const snapshot = publicSnapshot(materializeBoardPublication(event));
+  // A tablet can change a manually released board even before the first
+  // visible contract or complete match exists. Keep this flag cache-only.
+  const manualScores = event.kind === 'teams' && event.boards.some(board =>
+    (board.publishedContract && (event.publicTiming?.contract ?? 'manual') === 'manual') ||
+    (board.publishedVp && (event.publicTiming?.vp ?? 'manual') === 'manual'));
   sql`WITH published AS (UPDATE bridge_stages SET public_version = current_setting('valet.data_version')::bigint,
       updated_at = ${event.updatedAt} WHERE id = ${event.id} AND public_version IS NOT DISTINCT FROM ${previous}::bigint RETURNING public_version),
     saved AS (INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection)
       SELECT ${event.id}, 'public', public_version,
-        jsonb_set(${JSON.stringify({ ...snapshot, publicVersion })}::jsonb, '{revision}', to_jsonb(public_version))
+        jsonb_set(${JSON.stringify({ ...snapshot, publicVersion, manualScores })}::jsonb, '{revision}', to_jsonb(public_version))
       FROM published ON CONFLICT(event_id,audience) DO UPDATE SET
         data_version = excluded.data_version, projection = excluded.projection RETURNING 1)
     SELECT 1 / (SELECT count(*)::int FROM saved)`;

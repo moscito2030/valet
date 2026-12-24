@@ -12,8 +12,7 @@ const submissionSchema = z.object({
   confirm: z.literal(false),
   requestId: z.string().uuid(),
   round: z.number().int().positive(),
-  localRevision: z.number().int().positive().optional(),
-  baseUpdatedAt: z.string().max(40),
+  baseVersion: z.number().int().nonnegative(),
   result: resultSchema.refine(r => !r.miniBridge ||
     (r.doubled === 1 && (r.level === 1 || r.level === miniGameLevel(r.strain)))),
 });
@@ -148,7 +147,7 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
   let delivered = false;
   const entries: OutboxEntry[] = [];
   for (const entry of box.entries) {
-    const { round, result, baseUpdatedAt } = entry.submission;
+    const { round, result, baseVersion } = entry.submission;
     const row = view.boards.find(b => b.number === result.board);
     if (round !== view.round || !a || a.id !== result.assignmentId || !sameSeats(a, entry) ||
         !row || !a.boards.includes(result.board)) {
@@ -161,7 +160,7 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
     const expired = now - entry.createdAt > maxAge;
     const latest = row.result;
     if (isPlayed(latest) && !latest.split && sameScore(latest, result) &&
-        (latest.updatedAt !== baseUpdatedAt || latest.nsScore !== entry.unchangedNsScore)) {
+        (row.scoreVersion !== baseVersion || latest.nsScore !== entry.unchangedNsScore)) {
       if (!expired) delivered = true;
       continue;
     }
@@ -174,7 +173,7 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
     if (expired) continue;
     // A pause can end without settlement. Keep the queue, but never send a
     // result for a locked table, a protected board, or the wrong input side.
-    const blocked = view.locked || view.accepted || (view.role !== 'input' && view.role !== 'shared') ||
+    const blocked = row.scoreVersion !== baseVersion || view.locked || view.accepted || (view.role !== 'input' && view.role !== 'shared') ||
       a.lockedBoards?.includes(result.board) || (latest && (!isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
     entries.push(blocked && entry.state === 'pending' ? { ...entry, state: 'conflict' } : entry);
   }

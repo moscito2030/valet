@@ -25,6 +25,12 @@ export function clubReviewVersion(event: Pick<BridgeEvent, 'club' | 'results'>, 
   })]);
 }
 
+// Bind an open tablet dialog to the roster it displayed. Keep committed
+// approvals in their existing format so a rename cannot reopen a locked table.
+export function tabletReviewPrefix(identityVersion = 0) {
+  return identityVersion ? `${identityVersion}:` : '';
+}
+
 export function clubConfirmationKey(event: Pick<BridgeEvent, 'club'>, assignment: Assignment) {
   return event.club?.mode === 'table' ? `table:${assignment.id}` : `${assignment.round}:${clubRoles(event, assignment).confirmPair}`;
 }

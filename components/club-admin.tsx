@@ -88,6 +88,9 @@ export function ClubAdmin({
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
+  useEffect(() => {
+    if (event.club?.enabled) setMode(event.club.mode ?? 'pair');
+  }, [event.club?.enabled, event.club?.mode]);
   const tableMode = (event.club?.enabled ? event.club.mode : mode) === 'table';
   const devices = tableDevices(event);
   const { assignments: schedule, boards, canDirect, results } = event;
@@ -588,7 +591,9 @@ export function ClubAdmin({
                   !window.confirm('停用後，觀眾將可看到所有已收成績。確定停用？')
                 )
                   return;
-                void act({ action: 'enable', enabled: !event.club?.enabled, mode });
+                void act(event.club?.enabled
+                  ? { action: 'enable', enabled: false }
+                  : { action: 'enable', enabled: true, mode });
               }}
             >
               {event.club?.enabled

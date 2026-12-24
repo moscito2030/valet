@@ -25,7 +25,7 @@ export function createNeonRepository(query: Sql): EventRepository {
     getEvent: async (id) => (await ready()).getEvent(id),
     deleteEvent: async (id, revision) => (await ready()).deleteEvent(id, revision),
     deleteCompetition: async (input) => (await ready()).deleteCompetition(input),
-    mutateEvent: async (id, command) => (await ready()).mutateEvent(id, command),
+    mutateEvent: async (...args) => (await ready()).mutateEvent(...args),
     appendClubConfirmationFailure: async (id, failure) => (await ready()).appendClubConfirmationFailure(id, failure),
     listCompetitionRecords: async () => (await ready()).listCompetitionRecords(),
     getCompetition: async (id) => (await ready()).getCompetition(id),

@@ -1,5 +1,5 @@
 import { isPlayed } from '@/lib/result-status';
-import { TeamImpColumns } from './team-imp-columns';
+import { TeamImpColumns, teamImpSides } from './team-imp-columns';
 import { boardRange } from '@/lib/board-groups';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
@@ -97,13 +97,8 @@ export function InterleavedRound({
                       const points = event.teamMethod === 'bam'
                         ? m.bamBoards?.[board]
                         : x && y && !cancelled ? teamBoardImps(x, y) : undefined;
-                      const ownIndex = teamId === m.a ? 0 : 1;
-                      const awarded: [number, number] | undefined =
-                        points && (x?.status === 'adjusted' || y?.status === 'adjusted')
-                          ? [points[ownIndex], points[1 - ownIndex]]
-                          : undefined;
-                      const imp =
-                        points?.[ownIndex] ?? null;
+                      const sides = teamImpSides(points, teamId === m.a);
+                      const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (
                         <tr key={board}>
                           <td>{board}</td>
@@ -129,7 +124,7 @@ export function InterleavedRound({
                               </td>
                             );
                           })}
-                          <td>{event.teamMethod === 'bam' ? (imp === null ? '—' : imp) : <TeamImpColumns value={imp} awarded={awarded} />}</td>
+                          <td>{event.teamMethod === 'bam' ? (sides?.[0] ?? '—') : <TeamImpColumns scores={sides} awarded={awarded} />}</td>
                         </tr>
                       );
                     })}

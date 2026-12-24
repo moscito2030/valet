@@ -15,7 +15,7 @@ import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismatches';
-import { mutationSchema, resultKey, type Assignment, type Mutation } from '../lib/model';
+import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation } from '../lib/model';
 import { createNormalizedRepository, mutationResponse, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
 import { mergeEventProgress } from '../lib/round-progress';
@@ -85,16 +85,19 @@ test('per-table storage', async t => {
     assert.equal(Object.keys((await repo.getEvent(id)).event.results).length, 2);
   });
   await t.test('a score writes one cell, assignment version, audit and request', async () => {
+    const card = await poll();
+    assert.ok('boards' in card);
+    const command = { ...play(a), revision: card.boards[0].scoreVersion };
     batches.length = 0;
-    const command = play(a);
     await submitTablet(sql, id, command, false);
-    await submitTablet(sql, id, command, false, '');
+    await submitTablet(sql, id, command, false);
     assert.equal(batches.length, 1);
-    assert.deepEqual(batches[0].slice(1).map(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.[1]),
+    assert.deepEqual(batches[0].slice(2).map(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.[1]),
       ['bridge_assignments','bridge_results','bridge_requests','bridge_audit']);
   });
   await t.test('tablet guard checks both observed versions without changing the stage', () => {
-    assert.match(batches[0][1], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
+    assert.match(batches[0][1], /s.archived OR c.archived/);
+    assert.match(batches[0][2], /AND version = \$\d+[\s\S]*SELECT revision FROM bridge_stages/);
     assert.doesNotMatch(batches[0].join(' '), /UPDATE bridge_stages|FOR UPDATE/);
   });
   await t.test('PATCH includes a second table committed between load and lock', async () => {
@@ -134,7 +137,9 @@ test('per-table storage', async t => {
     const before = (await repo.getEvent(id)).event;
     const command = mutationSchema.parse({ action: 'results', requestId: randomUUID(), revision: before.revision,
       results: [{ ...play(b).result, tricks: 8 }] });
-    await Promise.all([repo.mutateEvent(id, command), submitTablet(sql, id, play(a), false)]);
+    const card = await poll();
+    assert.ok('boards' in card);
+    await Promise.all([repo.mutateEvent(id, command), submitTablet(sql, id, { ...play(a), revision: card.boards[0].scoreVersion }, false)]);
     assert.equal((await repo.getEvent(id)).event.results[`${b.id}:${b.boards[0]}`].tricks, 8);
   });
   await t.test('simultaneous last confirmations settle exactly once', async () => {
@@ -150,7 +155,7 @@ test('per-table storage', async t => {
     assert.equal(after.audit.filter(entry => entry.action === '圈次結算').length, 1);
   });
   await t.test('confirmation writes its assignment, audit and request', () => {
-    const confirm = batches.find(batch => batch[1]?.includes('SET confirmation'))!;
+    const confirm = batches.find(batch => batch[2]?.includes('SET confirmation'))!;
     assert.deepEqual(confirm.slice(1).flatMap(q => q.match(/(?:UPDATE|INSERT INTO) (bridge_\w+)/)?.slice(1) ?? []),
       ['bridge_assignments','bridge_requests','bridge_audit']);
   });
@@ -368,7 +373,9 @@ test('per-table storage', async t => {
     const initialStatus = await (await readClubStatus(sql, e.id, before.headers.get('etag'))).json();
     assert.ok(initialStatus.stageRevision > inserted.event.revision);
     assert.deepEqual(initialStatus.leadMismatches, []);
-    const command = play(assignment);
+    const card = await pollTablet(sql, e.id, assignment.ns, null, false);
+    assert.ok('boards' in card);
+    const command = { ...play(assignment), revision: card.boards[0].scoreVersion };
     const lead = board.deal.N[0];
     await submitTablet(sql, e.id, { ...command, result: { ...command.result!, lead } }, false);
 
@@ -414,7 +421,7 @@ test('per-table storage', async t => {
       assert.ok(view.boards.length > 0);
       for (const board of view.boards) assert.ok(!('deal' in board));
     }
-    await submitTablet(sql, e.id, { ...play(assignment), result: { ...command.result!, lead: board.deal.E[0] } }, false);
+    await submitTablet(sql, e.id, { ...play(assignment), revision: tablet.boards[0].scoreVersion, result: { ...command.result!, lead: board.deal.E[0] } }, false);
     const corrected = await readClubStatus(sql, e.id, tag, assignment.id);
     const receipt = await corrected.json();
     assert.equal(receipt.stageRevision, status.stageRevision);
@@ -433,7 +440,7 @@ test('per-table storage', async t => {
     assert.equal(statements.length, 1);
     assert.match(statements[0], /max\(version\),0\) FROM bridge_assignments/);
     assert.doesNotMatch(statements[0], /bridge_(participants|boards|results|penalties|requests|audit)|a\.document/);
-    const { enteredBoards, collectionProgress, receivedByParticipant, ...expected } = audienceEvent((await repo.getEvent(id)).event);
+    const { enteredBoards, collectionProgress, receivedByParticipant, resultCounts, ...expected } = audienceEvent((await repo.getEvent(id)).event);
     assert.deepEqual(await changed.json(), JSON.parse(JSON.stringify(expected)));
     const etag = changed.headers.get('etag');
     statements.length = 0;
@@ -493,14 +500,14 @@ test('per-table storage', async t => {
     }
   });
   await t.test('different penalty rows accept the same client revision and stale same-row writes conflict', async () => {
-    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', reason: '測試判罰',
+    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰',
       participantId, amount, requestId: randomUUID(), revision: initial.event.revision });
     await Promise.all([repo.mutateEvent(id, penalty(a.ns, 2)), repo.mutateEvent(id, penalty(b.ns, 3))]);
     await assert.rejects(repo.mutateEvent(id, penalty(a.ns, 4)), { status: 409 });
   });
   await t.test('director writes the changed penalty, public snapshot, audit and request', async () => {
     batches.length = 0;
-    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', reason: '測試判罰', participantId: a.ns, amount: 5,
+    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰', participantId: a.ns, amount: 5,
       requestId: randomUUID(), revision: (await repo.getEvent(id)).event.revision }));
     const writes = batches.at(-1)!.filter(q => /INSERT INTO|UPDATE bridge_|DELETE FROM/.test(q));
     assert.ok(writes.some(q => q.includes('INSERT INTO bridge_projection_cache')));
@@ -591,4 +598,36 @@ test('migration preserves fifteen board documents, scores, audit, tokens, confir
   const publicView = await (await readScoreboard(sql, id, null, false)).json();
   const progress = await (await readProgress(sql, id, null, false)).json();
   assert.deepEqual(plain({ ...mergeEventProgress(publicView, progress), revision: legacy.event.revision }), plain(audienceEvent(legacy.event, full)));
+});
+
+test('F6 a parent archive between tablet confirmation and automatic settlement blocks settlement', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const { event } = await insertTestStage(repo, fixture());
+  const { id } = event;
+  const tables = event.assignments.filter(a => a.round === 1);
+  for (const row of tables) await submitTablet(db.sql, id, play(row), false);
+  const before = (await repo.getEvent(id)).event;
+  const confirm = (row: Assignment) => ({
+    ...play(row), tokenHash: row.ew, confirm: true, result: undefined, reviewVersion: clubReviewVersion(before, row),
+  });
+  await submitTablet(db.sql, id, confirm(tables[0]), false);
+  const delayed: Sql = (strings, ...values) => db.sql(strings, ...values);
+  let sealed: BridgeEvent | undefined;
+  delayed.transaction = async queries => {
+    if (!sealed && queries.some(q => q.text.includes('UPDATE bridge_stages'))) {
+      const { event: current } = await repo.getEvent(id);
+      const parent = current.competition!;
+      await repo.mutateCompetition(parent.id, { name: parent.name, venue: parent.venue,
+        revision: parent.revision, requestId: randomUUID(), archived: true, stages: [{ id, revision: current.revision }] });
+      sealed = (await repo.getEvent(id)).event;
+    }
+    return db.sql.transaction!(queries);
+  };
+  await assert.rejects(submitTablet(delayed, id, confirm(tables[1]), false), { status: 409, code: 'event-archived' });
+  assert.ok(sealed);
+  assert.equal(Object.keys(sealed.club!.confirmations).length, 2);
+  assert.deepEqual(sealed.club!.finalized, []);
+  assert.deepEqual((await repo.getEvent(id)).event, sealed);
 });

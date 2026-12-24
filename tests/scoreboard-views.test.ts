@@ -7,6 +7,8 @@ import { withRenderedView } from './helpers/render-view';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { AdminPanel } from '../components/admin-panel';
+import { ClubAdmin } from '../components/club-admin';
+import QRCode from 'qrcode';
 import CompetitionHub from '../components/competition-hub';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import Scoreboard from '../components/scoreboard';
@@ -491,7 +493,7 @@ for (const navigation of [
       await click('完成覆核並結束賽段');
       assert.deepEqual(writes, []);
       current = applyMutation(cached, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', pairMethod: 'mp', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       await click('確認定案');
       assert.deepEqual(writes, [7]);
@@ -551,7 +553,7 @@ for (const source of [
     const partial = source === 'partial status' || source === 'progress without standings';
     const deduct = (participantId: string) => {
       current = applyMutation(current, mutationSchema.parse({
-        action: 'penalty', participantId, amount: 1, revision: current.event.revision,
+        action: 'penalty', pairMethod: 'mp', participantId, amount: 1, revision: current.event.revision,
         requestId: randomUUID(), reason: '覆核前判罰',
       }));
     };
@@ -698,7 +700,7 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       assert.equal(reads, 3);
       assert.equal(button('操作紀錄'), undefined);
       const archived = applyMutation(stored, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', pairMethod: 'mp', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       archived.event.revision = 9;
       if (denial === 'staff') archived.event.stageArchived = true;
@@ -864,9 +866,10 @@ test('a ranking download started before logout cannot replace the public view af
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     if (url === '/api/session') return Response.json(options?.method === 'DELETE' ? {} : { admin: true, director: true });
     if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
-    if (url.includes('/progress?')) return progress([7, 9, 8][reads++], 1);
+    if (url.includes('/progress?')) return progress([7, 9, 8, 10][reads++], 1);
     if (url.endsWith(publicTag(7, 1))) return standings(7, 1);
     if (url.endsWith(publicTag(8, 1))) return standings(8, 1);
+    if (url.endsWith(publicTag(10, 1))) return standings(10, 1);
     return gate.promise;
   });
   await withRenderedView(async ({ render, button }) => {
@@ -877,11 +880,12 @@ test('a ranking download started before logout cannot replace the public view af
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => button('裁判登出')!.click());
     assert.ok(button('賽事管理'));
+    assert.equal(reads, 3, 'logout forces an anonymous refresh');
     await act(async () => t.mock.timers.tick(30000));
     await act(async () => gate.resolve(standings(9, 1)));
-    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:07/);
-    await act(async () => button('手動更新')!.click());
     assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
+    await act(async () => button('手動更新')!.click());
+    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:10/);
   });
 });
 
@@ -2306,4 +2310,191 @@ test('IMP cumulative VP distinguishes unpublished scores from a shutout and awar
   assert.equal(bye.awarded, true);
   assert.equal(bye.vp, 0);
   assert.equal(zeroBye.standings.find(row => row.id === bye.participantId)!.score, 0);
+});
+
+function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names = ['A', 'B', 'C', 'D']) {
+  let event = createEvent({ kind, boardsPerRound, rounds: 1, names, pairMethod: 'butler',
+    date: '2026-12-01', venue: '', name: '公開成績' });
+  const change = (body: object) => {
+    event = applyMutation({ event, requests: [], projection: project(event) }, mutationSchema.parse({
+      revision: event.revision, requestId: randomUUID(), reason: '合成測試', ...body,
+    })).event;
+  };
+  const play = (assignmentId: string, board: number, level = 4) => ({
+    assignmentId, board, level, strain: level === 1 ? 'NT' : 'S', declarer: 'N',
+    tricks: level ? level + 6 : 0, doubled: 1, lead: '',
+  });
+  const player = (person: string) => JSDOM.fragment(renderToStaticMarkup(createElement(PlayersView, {
+    event: audienceEvent(event), person, playerRound: 1, playerSort: 'round', setBoard: noop,
+    setPerson: noop, setPlayerRound: noop, setPlayerSort: noop, setRound: noop,
+    setSelectedResult: noop, setTab: noop, setTravellerSide: noop,
+  })));
+  return { change, play, player, get raw() { return event; } };
+}
+
+test('F7 contract-only double A+ shows both IMP margins from either team', () => {
+  const scores = scoreViewFixture('teams', 2, ['A', 'B']);
+  const [open, closed] = scores.raw.assignments;
+  scores.change({ action: 'adjusted-score', assignmentId: open.id, board: 1, award: { ns: 'A+', ew: 'A+' } });
+  scores.change({ action: 'board-publication', item: 'contract', board: 1, published: true });
+  assert.equal(audienceEvent(scores.raw).projection.matches[0].vpA, null);
+  for (const id of [open.ns, open.ew]) {
+    const summary = scores.player(id).querySelector('.team-match-summary')!;
+    assert.deepEqual([...summary.querySelectorAll('button:nth-child(2) span')].map(s => s.textContent), ['+3', '+3']);
+    assert.match(summary.textContent!, /IMP 淨差/);
+  }
+  scores.change({ action: 'results', results: [scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0)] });
+  for (const [id, own, opponent] of [[open.ns, '+6', '0'], [open.ew, '0', '+6']]) {
+    const totals = scores.player(id).querySelectorAll('.team-match-summary button:nth-child(2) span');
+    assert.deepEqual([...totals].map(node => node.textContent), [own, opponent]);
+  }
+});
+
+test('B5 split contracts show both assigned IMPs in normal and interleaved rounds', () => {
+  const scores = scoreViewFixture('teams', 1, ['A', 'B']);
+  const [open, closed] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(open.id, 1), play(closed.id, 1, 0)] });
+  change({ action: 'split-contract', assignmentId: open.id, board: 1,
+    contracts: { ns: play(open.id, 1, 1), ew: play(open.id, 1) } });
+  for (const item of ['contract', 'vp']) change({ action: 'board-publication', item, board: 1, published: true });
+  const { event } = teamBoardViewProps(scores.raw, true);
+  for (const [id, own, opponent] of [[open.ns, '+3', '-9'], [open.ew, '-9', '+3']]) {
+    const player = scores.player(id);
+    const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
+      event, round: 1, teamId: id, onBoard: noop,
+    })));
+    for (const view of [player, interleaved])
+      assert.equal(view.querySelector('.team-imp-columns')?.getAttribute('aria-label'), `我方 ${own} IMP，對手 ${opponent} IMP`);
+    assert.deepEqual([...player.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), [own, opponent]);
+  }
+});
+
+test('B6 Butler fractional awards agree across ranking, detail, player and board', () => {
+  const scores = scoreViewFixture('pairs', 3);
+  const [a, b] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(a.id, 1), play(a.id, 2), play(b.id, 1, 1), play(b.id, 2, 0), play(b.id, 3, 1)] });
+  change({ action: 'adjusted-score', assignmentId: a.id, board: 3, award: { ns: 'A+', ew: 'A−' } });
+  change({ action: 'board-publication', item: 'hands', board: 1, published: true });
+  const event = audienceEvent(scores.raw);
+  const standings = JSDOM.fragment(renderToStaticMarkup(createElement(StandingsView, {
+    event, query: '', id: event.id, follow: '', setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop,
+  })));
+  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...boardViewProps(scores.raw), board: 3 })));
+  const labels = (root: ParentNode, selector: string) =>
+    [...root.querySelectorAll(selector + ' .score-value')].map(node => node.getAttribute('aria-label'));
+  for (const [id, sign, total] of [[a.ns, '+', '16.50'], [a.ew, '-', '-16.50']]) {
+    assert.equal(event.projection.standings.find(row => row.id === id)?.score, Number(total));
+    assert.deepEqual(labels(standings.querySelector('#standing-' + id)!.parentElement!, ''), [total, total]);
+    assert.deepEqual(labels(scores.player(id), '.player-points'), [sign + '4', sign + '7', sign + '5.50']);
+  }
+  assert.ok(labels(board, '.board-results').includes('+5.50'));
+});
+
+test('B8 Butler player datums use board trimming for both seats', () => {
+  const scores = scoreViewFixture('pairs', 1, [...'ABCDEFGH']);
+  scores.raw.trim = 'one';
+  const [a, b, c, d] = scores.raw.assignments;
+  const { play, change } = scores;
+  change({ action: 'results', results: [play(a.id, 1, 1), play(b.id, 1, 0), play(c.id, 1)] });
+  change({ action: 'adjusted-score', assignmentId: d.id, board: 1, award: { ns: 'A+', ew: 'A−' } });
+  change({ action: 'board-publication', item: 'hands', board: 1, published: true });
+  const event = audienceEvent(scores.raw);
+  assert.equal(event.projection.pairScores[resultKey(a.id, 1)].datum, 90);
+  for (const [id, datum] of [[a.ns, '+90'], [a.ew, '-90']]) {
+    const player = scores.player(id);
+    assert.ok(player.querySelector('[id$="-average"]')?.textContent?.includes(datum));
+    assert.equal(player.querySelector('.player-points .score-value')?.getAttribute('aria-label'), '+0');
+  }
+});
+
+test('F9 logout discards a stage-only archive before the anonymous list returns', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  const list = Promise.withResolvers<Response>();
+  let director = true, deniedReads = 0;
+  event.stageArchived = true;
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url === '/api/session') {
+      if (options?.method === 'DELETE') director = false;
+      return Response.json({ admin: director, director });
+    }
+    if (url === '/api/events') return director ? Response.json({ events: [{ id: event.id, status: 'review' }] }) : list.promise;
+    if (!director) {
+      deniedReads++;
+      return Response.json({ error: '找不到賽事' }, { status: 404 });
+    }
+    if (url.includes('/progress?')) return progress(7, 1);
+    return standings(7, 1);
+  });
+  await withRenderedView(async ({ render, button }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    assert.ok(document.querySelector('.ranking-table'));
+    await act(async () => button('登入身分：裁判')!.click());
+    await act(async () => button('裁判登出')!.click());
+    assert.equal(director, false);
+    assert.ok(!document.querySelector('.ranking-table'));
+    await act(async () => list.resolve(Response.json({ events: [] })));
+    assert.equal(deniedReads, 0);
+    assert.match(document.body.textContent!, /找不到賽事或賽段/);
+    assert.doesNotMatch(document.body.textContent!, /甲搭檔/);
+  });
+});
+
+for (const status of [401, 403]) test(`F8 director poll ${status} removes private cards and stops polling`, async t => {
+  const event = fixture();
+  event.club = { mode: 'table', enabled: true, tokens: {}, confirmations: {}, finalized: [] };
+  const stored = { event, projection: project(event), requests: [] };
+  let polls = 0, lost = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(QRCode, 'toDataURL', async () => 'data:image/png;base64,AA==');
+  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/status')) return new Response(null, { status: ++polls === 1 ? 503 : status });
+    if (options?.method === 'POST') return Response.json({ path: '/synthetic' });
+    return adminResponse(stored, true, null);
+  });
+  await withRenderedView(async ({ render, button }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    await render(createElement(AdminPanel, { eventId: event.id, onSaved: noop, onAccessLost: () => { lost++; } }));
+    await act(async () => button('圈次與裝置收分')!.click());
+    await act(async () => button('收分詳細設定')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.club-pair-links button')!.click());
+    await act(async () => t.mock.timers.tick(10000));
+    assert.ok(document.querySelector('.club-link-card img') && document.querySelector('.club-link-card input'));
+    await act(async () => t.mock.timers.tick(10000));
+    assert.equal(lost, 1);
+    assert.ok(!document.querySelector('.club-link-card, .admin-panel'));
+    await act(async () => {
+      document.dispatchEvent(new window.Event('visibilitychange'));
+      t.mock.timers.tick(30000);
+    });
+    assert.equal(polls, 2);
+  });
+});
+
+test('F10 disabling collection omits a stale mode after a background reload', async t => {
+  const event = scoreViewFixture('pairs', 1).raw;
+  event.club = { mode: 'pair', enabled: false, tokens: {}, confirmations: {}, finalized: [] };
+  const admin = () => ({ ...event, projection: project(event), canDirect: true });
+  const writes: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    writes.push(JSON.parse(String(options.body)));
+    return Response.json({ ok: true });
+  });
+  await withRenderedView(async ({ render, button }) => {
+    t.mock.method(window, 'confirm', () => true);
+    const show = () => render(createElement(ClubAdmin, { event: admin(), reload: async () => admin() }));
+    await show();
+    await act(async () => button('收分詳細設定')!.click());
+    event.club = { ...event.club!, mode: 'table', enabled: true };
+    event.revision++;
+    await show();
+    await act(async () => button('停用裝置收分')!.click());
+    assert.equal(writes[0].revision, event.revision);
+    assert.equal(writes[0].enabled, false);
+    assert.ok(!('mode' in writes[0]));
+    assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.getAttribute('disabled'), '');
+    assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.value, 'table');
+  });
 });

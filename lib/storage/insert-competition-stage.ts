@@ -1,3 +1,4 @@
+import { assertCanFinish } from '../event-finalization';
 import type { StoredCompetition } from '../competition-record';
 import type { StoredEvent } from '../model';
 import { captureSql, commitSql } from './batch';
@@ -25,6 +26,7 @@ export async function insertCompetitionWithStage(
 ) {
   if (stage.event.parentEventId !== competition.competition.id)
     throw new Error('賽段的賽事 ID 不符');
+  if (stage.event.status === 'finished') assertCanFinish(stage.event);
   await requireNormalizedStorage(sql);
   const organizerId = stage.event.organizerId;
   if (organizerId !== undefined) {

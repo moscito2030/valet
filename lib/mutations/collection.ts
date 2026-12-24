@@ -99,7 +99,7 @@ export function applyCollectionCommand(
     const pair = Object.entries(club?.tokens ?? {}).find(
       ([, hash]) => hash === command.tokenHash,
     )?.[0];
-    if (!club?.enabled || !pair) throw new DomainError('連結無效或收分模式未開啟', 403);
+    if (!club?.enabled || !pair) throw new DomainError('連結無效或收分模式未開啟', 403, 'club-link-invalid');
     if (
       e.status !== 'live' ||
       command.round !== e.currentRound ||

@@ -1,8 +1,9 @@
-import { knockoutExemptAssignments } from '../knockout-status';
+import { numberBoardSlots } from '../domain/board-slots';
+import { assertCanFinish } from '../event-finalization';
 import { hasDirectionalAwards } from '../awards';
 import { DomainError } from '../domain-error';
-import { resultKey, Mutation } from '../model';
-import { swissRoundComplete } from '../swiss';
+import type { Mutation } from '../model';
+import { pairPenaltyConflict } from '../scoring-context';
 import { allRoundsComplete } from '../round-progress';
 import type { MutationContext } from './context';
 
@@ -25,40 +26,7 @@ export function applySettingsCommand(
       throw new DomainError('全部圈次完成後才可進入成績覆核。');
     if (e.status === 'review' && command.status === 'live')
       throw new DomainError('目前為成績覆核中，請直接更正成績，完成覆核後再結束賽段。');
-    if (
-      command.status === 'finished' &&
-      e.knockout &&
-      e.knockout.rounds.some(r => r.matches.some(m => !m.decision))
-    )
-      throw new DomainError('淘汰賽尚有未決對局，不能結束賽事');
-    if (
-      command.status === 'finished' &&
-      e.swiss &&
-      Array.from({ length: e.rounds }, (_, i) => i + 1).some((r) => !swissRoundComplete(e, r))
-    )
-      throw new DomainError('Swiss 尚有圈次未完整公布，不能結束賽事。');
-    if (
-      command.status === 'finished' &&
-      !e.knockout &&
-      new Set(e.assignments.map((a) => a.round)).size !== e.rounds
-    )
-      throw new DomainError('尚有圈次未安排賽程，不能結束賽事。');
-    const scheduled = new Map(e.assignments.map((a) => [a.id, new Set(a.boards)]));
-    if (command.status === 'finished' && Object.entries(e.results).some(([key, r]) =>
-      key !== resultKey(r.assignmentId, r.board) || !scheduled.get(r.assignmentId)?.has(r.board)))
-      throw new DomainError('成績包含不在現有賽程的紀錄，不能結束賽事。');
-    const exempt = knockoutExemptAssignments(e);
-    if (
-      command.status === 'finished' &&
-      e.assignments.some((a) => !exempt.has(a.id) && a.boards.some((b) => !e.results[resultKey(a.id, b)]))
-    )
-      throw new DomainError('還有未收齊的成績，不能結束賽事。');
-    if (
-      command.status === 'finished' &&
-      e.club?.enabled &&
-      e.assignments.some((a) => !exempt.has(a.id) && !e.club!.finalized.includes(a.round) && !e.club!.publishedAssignments?.includes(a.id))
-    )
-      throw new DomainError('請先結算所有圈次');
+    if (command.status === 'finished') assertCanFinish(e);
     e.status = command.status;
     if (command.removeProvisionalVp !== undefined) {
       const id = command.removeProvisionalVp;
@@ -70,7 +38,10 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (!e.knockout && command.maxBoardNumber !== undefined) e.maxBoardNumber = command.maxBoardNumber;
+    if (!e.knockout && command.maxBoardNumber !== undefined) {
+      e.boards = numberBoardSlots(e, command.maxBoardNumber);
+      e.maxBoardNumber = command.maxBoardNumber;
+    }
     if (
       (e.parentEventId || e.hasStages) &&
       command.name !== undefined
@@ -117,6 +88,9 @@ export function applySettingsCommand(
       if (Object.keys(e.results).length || e.status === 'finished')
         throw new DomainError('已有成績，不能變更計分規則');
       const method = command.pairMethod ?? e.pairMethod ?? 'mp';
+      const conflict = pairPenaltyConflict(e, method);
+      if (conflict) throw new DomainError(conflict);
+      if (method !== (e.pairMethod ?? 'mp')) e.pairMethodChangedAfter = e.revision;
       if (method !== 'mp' && (command.neuberg ?? false)) throw new DomainError('Neuberg 僅適用 MP');
       e.pairMethod = method;
       e.neuberg = method === 'mp' ? (command.neuberg ?? e.neuberg ?? false) : false;

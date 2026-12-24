@@ -1,3 +1,4 @@
+import { isAccessDenied } from '@/lib/access-response';
 import { isCurrentSnapshotTag, publicVersion } from '@/lib/public-version';
 import { mergeEventProgress, type eventProgress } from '@/lib/round-progress';
 import type { PublicEvent } from '@/lib/model';
@@ -50,15 +51,18 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     held.current = null;
     setAutoRefreshDisabled(policy.current.disabled);
   }, []);
-  const resetEvent = useCallback(() => {
-    policy.current = { revision: 0, disabled: false };
-    pendingPolicy.current = null;
+  const clearSession = useCallback(() => {
     invalidateRequests();
     latest.current = null;
     receipts.current = null;
     setEvent(null);
     setAutoRefresh(false);
   }, [invalidateRequests]);
+  const resetEvent = useCallback(() => {
+    policy.current = { revision: 0, disabled: false };
+    pendingPolicy.current = null;
+    clearSession();
+  }, [clearSession]);
   // Stop scheduling as soon as progress disables refresh. Keep the viewer's
   // choice until we know whether a stale URL returned a newer competition.
   const acceptPolicy = useCallback((next: Policy, source: 'progress' | 'snapshot' | 'partial') => {
@@ -92,10 +96,10 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     const coversCompetition = merged.competition
       ? incoming.event.competition?.revision === merged.competition.revision
       : coversStage;
-    const { enteredBoards, receivedByParticipant, collectionProgress } = incoming.event;
+    const { enteredBoards, receivedByParticipant, collectionProgress, resultCounts } = incoming.event;
     if (enteredBoards && receivedByParticipant && collectionProgress &&
         (!receipts.current || incoming.progressRevision > receipts.current.revision))
-      receipts.current = { revision: incoming.progressRevision, data: { enteredBoards, receivedByParticipant, collectionProgress } };
+      receipts.current = { revision: incoming.progressRevision, data: { enteredBoards, receivedByParticipant, collectionProgress, resultCounts } };
     // Remap raw receipts to the chosen assignments even when they arrived
     // before the standings that introduced those assignments.
     const next = receipts.current ? mergeEventProgress(merged, receipts.current.data) : merged;
@@ -203,7 +207,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
         // A late success can still improve data, but only the latest request
         // owns errors. Losing access also invalidates every in-flight response.
         if (request !== lastRequest.current) return;
-        if ([401, 403, 404].includes((error as { status?: number }).status ?? 0)) {
+        if (isAccessDenied((error as { status?: number }).status)) {
           resetEvent();
           setError((error as Error).message);
         }
@@ -270,5 +274,5 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     };
   }, [autoRefresh, autoRefreshDisabled, event?.id, event?.status, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
 
-  return { event, resetEvent, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled };
+  return { event, resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled };
 }
