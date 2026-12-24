@@ -1,6 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import { canonical } from '@/lib/canonical-json';
+import { tableIdentityKey } from '@/lib/scoring-context';
+import { matchOf } from '@/lib/knockout-status';
 import { formatImp } from '@/lib/score-format';
 import { knockoutScore, sourceTeam } from '@/lib/knockout';
 import { MAX_ROUND_NAME, type Match, type Round } from '@/lib/knockout-schema';
@@ -39,10 +42,44 @@ const commands = {
 type Action = keyof typeof commands;
 type Selection = { round: Round; match?: Match; action: Action };
 
+// Only replacement drafts can survive a new score snapshot. Recompute their
+// preview from the latest scores, but never retarget the pasted deals.
+function commandKey(event: AdminEvent, { round, match, action }: Selection) {
+  if (action !== 'replace') return event.revision;
+  const ko = event.knockout!;
+  const targets = match ? [match] : round.matches;
+  const matches = new Set(targets.map(m => m.id));
+  const overtime = round.overtime.filter(o => o.matchId === match?.id);
+  const sets = new Set([...targets.map(m => m.dealSet), ...overtime.map(o => o.dealSet)]);
+  const boards = new Set([...sets].flatMap(id => id ? ko.dealSets[id] : []));
+  return canonical([
+    event.id, event.status === 'finished', round.size, round.segments, overtime,
+    targets.map(m => [m.id, m.dealSet, m.decision, sourceTeam(ko, m.a), sourceTeam(ko, m.b)]),
+    event.assignments.filter(a => matches.has(matchOf(a))).map(a => tableIdentityKey(event, a)),
+    event.boards.filter(b => boards.has(b.number)).map(b => [b.number, b.displayNumber, b.deal]),
+  ]);
+}
+
 export function KnockoutPanel(props: KnockoutProps) {
   const { event, busy, save, error } = props;
   const ko = event.knockout;
-  const [selected, setSelected] = useState<Selection>();
+  const [draft, setDraft] = useState<{
+    index: number; matchId?: string; action: Action; key: string | number;
+  }>();
+  function setSelected(selection?: Selection) {
+    setDraft(selection && {
+      index: ko!.rounds.indexOf(selection.round), matchId: selection.match?.id,
+      action: selection.action, key: commandKey(event, selection),
+    });
+  }
+  const round = draft && ko?.rounds[draft.index];
+  const match = round?.matches.find(m => m.id === draft?.matchId);
+  const selected = draft && round && (!draft.matchId || match)
+    ? { round, match, action: draft.action } : undefined;
+  if (draft && (!selected || draft.key !== commandKey(event, selected))) {
+    setDraft(undefined);
+    return null;
+  }
   if (!event.canDirect || event.teamFormat !== 'knockout' || event.participants.length < 2)
     return null;
   if (!ko) return <KnockoutSetup {...props} />;

@@ -11,6 +11,7 @@ export function SplitContractEditor({
   result,
   vulnerability,
   miniBridge,
+  pending,
   disabled,
   names,
   save,
@@ -18,6 +19,7 @@ export function SplitContractEditor({
   result: Result;
   vulnerability: Vulnerability;
   miniBridge: boolean;
+  pending?: boolean;
   disabled: boolean;
   names: { ns: string; ew: string };
   save: (payload: Record<string, unknown>) => Promise<unknown>;
@@ -27,6 +29,7 @@ export function SplitContractEditor({
     ew: { ...scoreFormFromResult(result.split?.ew ?? result), miniBridge },
   }));
   const [reason, setReason] = useState('');
+  if (pending) return null;
   const ready = { ns: parsedResult(forms.ns), ew: parsedResult(forms.ew) };
   const valid = !!ready.ns && !!ready.ew;
   return (

@@ -221,6 +221,66 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.deepEqual(hands((await repo.getEvent(id)).event), [52, 52]);
     });
 
+    for (const tab of ['裁判更正成績', '判罰調整']) {
+      await t.test(tab + ' keeps unrelated drafts through a lineup poll and full reload', async t => {
+        const e = teams();
+        e.currentRound = 1;
+        const [a, , other] = e.assignments;
+        for (const p of e.participants) p.players = p.id + '甲、' + p.id + '乙';
+        const { event } = await insertTestStage(repo, e);
+        const { id } = event;
+        await repo.mutateEvent(id, command(event.revision, { action: 'results', results: [score(a)] }));
+        const before = await repo.getEvent(id);
+        const old = before.event.revision;
+        let receipt: Response | undefined;
+        const reload = Promise.withResolvers<Response>();
+        t.mock.method(globalThis, 'fetch', async (url: string) => url.includes('/status')
+          ? receipt?.clone() ?? new Response(null, { status: 304 })
+          : receipt ? reload.promise : adminResponse(before, true, null));
+        await withRenderedView(async ({ render, button }) => {
+          Object.defineProperty(document, 'hidden', { value: false });
+          await render(createElement(AdminPanel, { eventId: id, onSaved() {} }));
+          await act(async () => button(tab)!.click());
+          const fields = tab === '判罰調整' ? [
+            ['[name=participantId]', a.ew], ['[name=amount]', '1.25'], ['input[name=reason]', '判罰草稿'],
+          ] : [
+            ['[name=seat-N]', a.ns + '乙'], ['[name=ns]', 'A+'], ['input[name=reason]', '調整理由'],
+            ['.split-contract-editor input[maxlength="200"]', '合約理由'],
+          ];
+          const field = (selector: string) => document.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
+          for (const [selector, value] of fields) await act(async () => {
+            const input = field(selector);
+            Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value);
+            input.dispatchEvent(new window.Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+          });
+          const values = () => fields.map(([selector]) => field(selector).value);
+          const expected = fields.map(([, value]) => value);
+          const splitLevel = () => document.querySelector<HTMLButtonElement>(
+            '.split-contract-editor [aria-label="3 階"]',
+          )!;
+          if (tab === '裁判更正成績') {
+            await act(async () => splitLevel().click());
+            assert.equal(splitLevel().getAttribute('aria-checked'), 'true');
+          }
+          assert.deepEqual(values(), expected);
+          await repo.mutateEvent(id, command(old, {
+            action: 'table-lineup', assignmentId: other.id, playerNames: { N: other.ns + '甲', E: '', S: '', W: '' },
+          }));
+          const correction = tab === '判罰調整' ? null : a.id;
+          receipt = db ? await readClubStatus(db.sql, id, `"${old}"`, correction)
+            : await local!.readClubStatus(id, `"${old}"`, correction);
+          await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+          assert.ok(!button('儲存調整分'));
+          if (!correction) assert.ok(button('儲存判罰調整')!.disabled);
+          const fresh = await repo.getEvent(id);
+          await act(async () => reload.resolve(adminResponse(fresh, true, null)));
+          assert.equal(document.querySelector('.admin-panel')!.getAttribute('data-revision'), String(fresh.event.revision));
+          assert.deepEqual(values(), expected);
+          if (correction) assert.equal(splitLevel().getAttribute('aria-checked'), 'true');
+        });
+      });
+    }
+
     for (const change of ['lineup', 'other room lineup', 'RENAME', 'SWAP', 'PBN', 'REPLACE']) {
       await t.test('F4 correction poll after ' + change, async t => {
         const pairs = change === 'RENAME' || change === 'SWAP';

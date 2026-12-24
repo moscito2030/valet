@@ -10,6 +10,7 @@ import {
   type ScoreFormState,
 } from '@/lib/contract-choice';
 import { canonical } from '@/lib/canonical-json';
+import { tableIdentityKey } from '@/lib/scoring-context';
 import { adjustedGrades, resultKey, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
@@ -89,10 +90,10 @@ export function ScorePanel({
   const otherRoom = event.kind === 'teams' && selected && event.assignments.find(a =>
     a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
   const adjustmentKey = otherRoom
-    ? canonical([editorKey, otherRoom, event.results[resultKey(otherRoom.id, board)]]) : editorKey;
+    ? canonical([editorKey, tableIdentityKey(event, otherRoom), event.results[resultKey(otherRoom.id, board)]]) : editorKey;
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const adjusted = existing?.status === 'adjusted';
-  const adjustmentLocked = busy || event.status === 'finished' || !!existing?.split ||
+  const adjustmentLocked = busy || correctionPending || event.status === 'finished' || !!existing?.split ||
     (!!selected && clubAssignmentFinalized(event, selected));
   const mini = event.gameMode === 'minibridge';
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
@@ -178,7 +179,7 @@ export function ScorePanel({
           })}
         </div>
         {event.kind === 'teams' && selected && (
-          <fieldset key={`${selected.id}-${event.revision}`}>
+          <fieldset key={tableIdentityKey(event, selected)}>
             <legend>本桌上場賽員</legend>
             <div className="form-grid">
               {(['N', 'E', 'S', 'W'] as const).map((seat) => {
@@ -344,9 +345,10 @@ export function ScorePanel({
         )}
         </>}
       </form>
-      {!correctionPending && event.canDirect && selected?.boards.includes(board) && (
+      {event.canDirect && selected?.boards.includes(board) && (
         <form
           key={`adjusted:${adjustmentKey}`}
+          hidden={correctionPending}
           onSubmit={(e) => {
             e.preventDefault();
             const submitter = (e.nativeEvent as SubmitEvent).submitter;
@@ -378,14 +380,14 @@ export function ScorePanel({
               裁定理由
               <input name="reason" minLength={2} maxLength={200} required />
             </label>
-            <div className="button-row">
+            {!correctionPending && <div className="button-row">
               <button className="button subtle">儲存調整分</button>
               {adjusted && <button className="button danger" value="clear">撤銷調整分</button>}
-            </div>
+            </div>}
           </fieldset>
         </form>
       )}
-      {!correctionPending && event.canDirect &&
+      {event.canDirect &&
         !adjusted &&
         event.kind === 'teams' &&
         existing &&
@@ -394,6 +396,7 @@ export function ScorePanel({
         selected && (
           <SplitContractEditor
             key={`split:${editorKey}`}
+            pending={correctionPending}
             result={existing}
             names={{ ns: name(selected.ns), ew: name(selected.ew) }}
             vulnerability={event.boards.find((b) => b.number === board)?.vulnerability ?? 'None'}

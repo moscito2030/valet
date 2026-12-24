@@ -58,7 +58,7 @@ export function KnockoutReplacement({
       className="ko-command"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!valid) return;
+        if (busy || !valid) return;
         const data = new FormData(e.currentTarget);
         void save({
           action: 'knockout-replace',
@@ -133,7 +133,7 @@ export function KnockoutReplacement({
         </p>
       )}
       {valid && (
-        <div key={selection + warnings.join('、')}>
+        <div key={event.revision + ':' + selection + warnings.join('、')}>
           <p>
             牌號 {selection} · 原成績 {affected.size} 筆移至操作紀錄，改採重打成績。
           </p>

@@ -1,4 +1,7 @@
 import { isImpKnockout } from '@/lib/knockout-status';
+import { useState } from 'react';
+import { canonical } from '@/lib/canonical-json';
+import { participantIdentityKey, scoringRulesKey } from '@/lib/scoring-context';
 import { AdminEvent } from '../scoreboard-shared';
 
 type Props = {
@@ -7,9 +10,14 @@ type Props = {
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
 export function PenaltyPanel({ busy, event, save }: Props) {
+  const [target, setTarget] = useState(event.participants[0]?.id);
   if (isImpKnockout(event)) return <p>淘汰賽請至「淘汰賽」分頁選擇對局，由裁判調整 IMP 或處理棄權。</p>;
+  const participant = event.participants.find(p => p.id === target) ?? event.participants[0];
+  const draftKey = canonical([event.id, scoringRulesKey(event), event.pairMethodChangedAfter,
+    participantIdentityKey(participant), participant && event.penalties?.[participant.id]]);
   return (
     <form
+      key={draftKey}
       onSubmit={async (e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
@@ -34,7 +42,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
       </p>
       <label className="field">
         處罰對象
-        <select name="participantId">
+        <select name="participantId" value={participant?.id ?? ''} onChange={e => setTarget(e.target.value)}>
           {event.participants.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name} · 目前扣分 {event.penalties?.[p.id] ?? 0}

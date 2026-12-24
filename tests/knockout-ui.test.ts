@@ -12,6 +12,7 @@ import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { applyMutation, createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
+import { localClubStatus } from '../lib/storage/club-status';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
 import { knockoutPrintHtml } from '../lib/knockout-report';
 import { knockoutBoardGroups } from '../lib/knockout-display';
@@ -1039,5 +1040,89 @@ test('B5 review previews every winner, advancement and place including the pendi
       ['第四名', 3],
     ])
       assert.ok(dialog.includes(place + ' · Team ' + id), dialog);
+  });
+});
+
+test('replacement draft follows the current draw through a score poll, then submits the refreshed revision', async t => {
+  let e = fixture(4, [[2], [1]]);
+  const writes: Record<string, unknown>[] = [];
+  const reload = Promise.withResolvers<Response>();
+  let refreshing = false;
+  const snapshot = () => Response.json({ ...e, canDirect: true, projection: project(e) });
+  t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+    if (url.includes('/status')) return Response.json(localClubStatus(e));
+    if (init?.method === 'PATCH') {
+      const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(
+        JSON.parse(String(init.body)),
+      );
+      writes.push(payload);
+      e = applyMutation(
+        { event: e, requests: [], projection: project(e) },
+        { ...command(e, payload), reviewPublication },
+      ).event;
+      return snapshot();
+    }
+    return refreshing ? reload.promise : snapshot();
+  });
+  await withRenderedView(async ({ render }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    await render(createElement(AdminPanel, { eventId: e.id, onSaved: noop }));
+    await click('單場換牌');
+    const text = pbn([1, 51]);
+    await change('dialog textarea', text);
+    await change('dialog input[name=reason]', '需更換');
+    const submit = () => document.querySelector<HTMLButtonElement>('dialog .ko-command button.primary')!;
+    assert.ok(!submit().disabled);
+    e = apply(e, { action: 'results', results: [result(e.assignments[2].id, 1)] });
+    const revision = e.revision;
+    refreshing = true;
+    await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+    assert.ok(submit().disabled);
+    await act(async () => reload.resolve(snapshot()));
+    assert.equal(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value, text);
+    assert.equal(document.querySelector<HTMLInputElement>('dialog input[name=reason]')?.value, '需更換');
+    assert.equal(writes.length, 0);
+    await click('確認換牌並開放重打');
+    assert.equal(writes[0].revision, revision);
+    assert.equal(writes[0].round, 1);
+    assert.equal(writes[0].matchId, 'r1m1');
+    assert.ok(!document.querySelector('dialog'));
+    assert.deepEqual(e.knockout!.dealSets.r1m1, [4, 2]);
+    assert.equal(Object.keys(e.results).length, 1);
+  });
+});
+
+test('whole-round replacement refreshes the affected count and cannot carry consent across a reload', async () => {
+  let e = fixture(4, [[2], [1]]);
+  const table = e.assignments[0];
+  e.participants.find(p => p.id === table.ns)!.players = '甲、乙';
+  await withRenderedView(async ({ render }) => {
+    const refresh = () => render(createElement(KnockoutPanel, {
+      event: { ...e, projection: project(e), canDirect: true },
+      busy: false,
+      save: async () => assert.fail('background refresh must never submit'),
+    }));
+    await refresh();
+    await click('整輪換牌');
+    const text = pbn([1, 55]).replace('Dealer "N"', 'Dealer "W"');
+    await change('dialog textarea', text);
+    await change('dialog input[name=reason]', '重打理由');
+    const consent = () => document.querySelector<HTMLInputElement>('dialog [name=nonstandard]')!;
+    await act(async () => consent().click());
+    assert.ok(consent().checked);
+    assert.match(document.querySelector('dialog')!.textContent!, /原成績 0 筆/);
+    e = apply(e, { action: 'results', results: [result(table.id, 1)] });
+    await refresh();
+    assert.equal(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value, text);
+    assert.match(document.querySelector('dialog')!.textContent!, /原成績 1 筆/);
+    assert.equal(consent().checked, false);
+    e = apply(e, {
+      action: 'table-lineup', assignmentId: table.id, playerNames: { N: '乙', E: '', S: '', W: '' },
+    });
+    await refresh();
+    assert.ok(!document.querySelector('dialog'));
+    await click('整輪換牌');
+    assert.equal(document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value, '');
+    assert.equal(document.querySelector<HTMLInputElement>('dialog input[name=reason]')?.value, '');
   });
 });

@@ -3,7 +3,7 @@ import { isAccessDenied } from '@/lib/access-response';
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
-import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '@/lib/scoring-context';
+import { scoringBoardKey, scoringRulesKey, tableIdentityKey } from '@/lib/scoring-context';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
@@ -216,15 +216,15 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   }
   const deal = event?.boards.find(b => b.number === board);
   const draftKey = canonical([
-    eventId, selectedKey, selected, event && scoringRulesKey(event),
-    participantIdentityKey(event?.participants.find(p => p.id === selected?.ns)),
-    participantIdentityKey(event?.participants.find(p => p.id === selected?.ew)),
+    eventId, selectedKey, event && selected && tableIdentityKey(event, selected), event && scoringRulesKey(event),
     event && deal && scoringBoardKey(event, deal),
     // Staff cannot compare the contents of two unreleased hands.
     !event?.canDirect && stageRevision,
   ]);
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
-  const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
+  // Retain the last known cell while the editor is suspended. Falling back
+  // to the older full snapshot here would reset a draft twice on reload.
+  const correction = event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
     ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
   const correctionPending = !!pendingStage || !!(event && correctionId && !correction && clubStatus &&
@@ -499,8 +499,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             save={save}
           />
         )}
-        {consoleOpen && <KnockoutPanel key={formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
-        {section === 'penalty' && <PenaltyPanel key={formKey} busy={disabled} event={event} save={save} />}
+        {consoleOpen && <KnockoutPanel key={event.knockout ? conflicts : formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
+        {section === 'penalty' && <PenaltyPanel key={conflicts} busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>
     </section>

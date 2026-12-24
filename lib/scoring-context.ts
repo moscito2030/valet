@@ -1,6 +1,6 @@
 import { displayedBoardNumber } from './board-navigation';
 import { canonical } from './canonical-json';
-import type { Board, BridgeEvent, PairMethod, Participant } from './model';
+import type { Assignment, Board, BridgeEvent, PairMethod, Participant } from './model';
 import { defaultBam } from './team-method';
 
 export function pairPenaltyConflict(event: Pick<BridgeEvent, 'pairMethod' | 'penalties'>, next: PairMethod) {
@@ -29,6 +29,12 @@ export function participantIdentityKey(participant: Participant | undefined) {
   if (!participant) return '';
   return canonical([participant.id, participant.name, participant.group,
     participant.players ?? '', participant.captain ?? '']);
+}
+
+// A full refresh can change another table without changing this draft's owners.
+export function tableIdentityKey(event: Pick<BridgeEvent, 'participants'>, table: Assignment) {
+  return canonical([table, ...[table.ns, table.ew].map(id =>
+    participantIdentityKey(event.participants.find(p => p.id === id)))]);
 }
 
 // Publication flags do not change a score. The number printed on the board
