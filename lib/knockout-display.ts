@@ -218,5 +218,7 @@ export function bracketTotals(match: Match, projection: PublicEvent['projection'
       total: !asymmetric && hasScore ? Number((sum(scores) + adjustment).toFixed(2)) : null,
     };
   }
-  return { a: side('a'), b: side('b'), current, asymmetric };
+  const a = side('a');
+  const b = side('b');
+  return { a, b, current, asymmetric, decimals: a.adjustment || b.adjustment ? 2 : 0 };
 }

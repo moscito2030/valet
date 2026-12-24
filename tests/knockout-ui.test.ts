@@ -178,8 +178,7 @@ test('midway public bracket and details include carryover and penalty before any
     '-0.15',
   ]);
   assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
-  assert.deepEqual(texts(detail, 'tfoot .compact-imp-fraction'), ['10', '85']);
-  assert.equal(detail.querySelector('tbody .compact-imp'), null);
+  assert.equal(detail.querySelector('.compact-imp'), null);
   const team = dom(
     createElement(PlayersView, {
       ...props(e),
@@ -274,8 +273,8 @@ test('overtime carries prior IMP forward and only counts its own compared boards
   const detail = dom(createElement(KnockoutMatchSummary, { event, matchId, totals }));
   assert.deepEqual(texts(detail, 'tbody td'), ['0', '0', '0', '12']);
   assert.deepEqual(texts(detail, 'tfoot th'), ['暫計']);
-  assert.deepEqual(texts(detail, 'tfoot td'), ['0.00', '12.00']);
-  assert.deepEqual(texts(detail, 'tfoot .compact-imp-fraction'), ['00', '00']);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['0', '12']);
+  assert.equal(detail.querySelector('tfoot .compact-imp'), null);
 });
 
 test('only released forfeits and director decisions appear on the card', () => {
@@ -332,7 +331,7 @@ test('an A versus A− award keeps the published decision and both official marg
   assert.deepEqual(texts(standings(e), '.won .tree-name'), ['Team 1']);
   const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
   assert.match(detail.textContent!, /IMP 淨差/);
-  assert.deepEqual(texts(detail, 'tfoot td'), ['0.00', '-3.00']);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
 });
 
 test('open segment details keep carryover independent of score and winner publication', () =>
