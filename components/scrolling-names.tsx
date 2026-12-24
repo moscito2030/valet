@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 're
 
 const holdMs = 2500;
 const blankMs = 1000;
-const fadeMs = 600;
+const fadeMs = 250;
 const pixelsPerSecond = 60;
 
 /** Scrolls the names inside that do not fit, in one shared cycle so they all reappear together. */
