@@ -127,7 +127,6 @@ export function KnockoutPanel(props: KnockoutProps) {
                           {progress.complete ? '已收齊 · ' : ''}
                           {progress.received} / {progress.expected} 筆
                           {score.hasScore && !score.complete && ` · 暫計 ${score.counted} 副`}
-                          {totals.asymmetric && ' · 不對稱裁定分'}
                         </span>
                       )}
                     </div>

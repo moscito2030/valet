@@ -43,7 +43,6 @@ export function KnockoutMatchSummary({
   );
   const score = knockoutScore(scoringMatch, event.projection);
   // Team results and the director's review retain their signed-margin table.
-  const cumulative = totals?.asymmetric ? undefined : totals;
   const name = (id: string | null | undefined) => teamName(event, id);
   const penalty = totals && adjustment && adjustment.a <= 0 && adjustment.b <= 0;
   const outcome = decision?.winner
@@ -59,7 +58,7 @@ export function KnockoutMatchSummary({
     label: string,
     a: number | null,
     b: number | null,
-    { signed = !cumulative, decimals }: { signed?: boolean; decimals?: number } = {},
+    { signed = !totals, decimals }: { signed?: boolean; decimals?: number } = {},
   ) => (
     <tr key={label}>
       <th scope="row">{label}</th>
@@ -80,7 +79,7 @@ export function KnockoutMatchSummary({
       <table>
         <thead>
           <tr>
-            <th>{cumulative ? 'IMP' : 'IMP 淨差'}</th>
+            <th>{totals ? 'IMP' : 'IMP 淨差'}</th>
             {[match.a, match.b].map((source, i) => {
               const label = name(sourceTeam(ko, source));
               return (
@@ -95,8 +94,8 @@ export function KnockoutMatchSummary({
           {slots.map(({ label, score }) =>
             row(
               label,
-              score?.completed ? (cumulative ? score.impsA : score.marginA) : null,
-              score?.completed ? (cumulative ? score.impsB : score.marginB) : null,
+              score?.completed ? (totals ? score.impsA : score.marginA) : null,
+              score?.completed ? (totals ? score.impsB : score.marginB) : null,
             ),
           )}
           {carryover &&
@@ -110,15 +109,12 @@ export function KnockoutMatchSummary({
         <tfoot>
           {row(
             score.complete ? '合計' : '暫計',
-            cumulative ? cumulative.a.total : score.hasScore ? score.a : null,
-            cumulative ? cumulative.b.total : score.hasScore ? score.b : null,
-            { decimals: cumulative?.decimals },
+            totals ? totals.a.total : score.hasScore ? score.a : null,
+            totals ? totals.b.total : score.hasScore ? score.b : null,
+            { decimals: totals?.decimals },
           )}
         </tfoot>
       </table>
-      {totals?.asymmetric && (
-        <p className="footnote">有不對稱裁定分，表中列出雙方各自的 IMP 淨差。</p>
-      )}
       {outcome && <p className="footnote">{outcome}</p>}
     </div>
   );

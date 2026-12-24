@@ -22,7 +22,18 @@ export function awardedResult(result: Result | undefined, side: 'ns' | 'ew'): Re
     ? { ...result, ...result.split[side] }
     : result;
 }
-export function teamBoardImps(open: Result, closed: Result): [number, number] {
+export function teamBoardImps(
+  open: Result,
+  closed: Result,
+  event: Pick<BridgeEvent, 'teamFormat'>,
+): [number, number] {
+  const [a, b] = independentBoardImps(open, closed);
+  if (!isImpKnockout(event)) return [a, b];
+  // Law 12C4: average the two separately calculated scores in knockout play.
+  const margin = (a - b) / 2;
+  return [margin, -margin];
+}
+function independentBoardImps(open: Result, closed: Result): [number, number] {
   const award = matchAward(open, closed);
   if (award) return [adjustedImps(award.ns), adjustedImps(award.ew)];
   if (
@@ -44,7 +55,7 @@ export function teamBoardPoints(
 ): [number, number] {
   return event.teamMethod === 'bam'
     ? bamBoardPoints(open, closed, event)
-    : teamBoardImps(open, closed);
+    : teamBoardImps(open, closed, event);
 }
 export function trimScores(values: number[], trim: Trim = 'none') {
   const ordered = [...values].sort((a, b) => a - b);
@@ -268,7 +279,7 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       // The public projection uses VP-visible results, independently of visible contracts.
       if (x.status !== 'average' && y.status !== 'average') match.hasComparedScore = true;
-      const [imp, otherImp] = teamBoardImps(x, y);
+      const [imp, otherImp] = teamBoardImps(x, y, e);
       if (e.teamMethod === 'bam') {
         const [a, b] = bamBoardPoints(x, y, e);
         (match.bamBoards ??= {})[board] = [a, b];
@@ -277,7 +288,7 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       match.marginA += imp;
       match.marginB += otherImp;
-      const uneven = !!(x.split || y.split) || imp !== -otherImp;
+      const uneven = !isImpKnockout(e) && (!!(x.split || y.split) || imp !== -otherImp);
       match.split ||= uneven;
       const side = uneven ? ruling.awards : ruling.imps;
       side[0] += uneven ? imp : Math.max(0, imp);

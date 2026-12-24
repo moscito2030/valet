@@ -403,7 +403,7 @@ export function buildImport(zip: Buffer, options: ImportOptions, identity: Ident
           }
         }
         const [x, y] = results;
-        const imp = x && y ? teamBoardImps(x, y) : [null, null];
+        const imp = x && y ? teamBoardImps(x, y, {}) : [null, null];
         for (const [team, primaryCol, duplicateCol, score] of [
           [first.team, 'AK', 'AN', imp[0]],
           [second.team, 'AN', 'AK', imp[1]],

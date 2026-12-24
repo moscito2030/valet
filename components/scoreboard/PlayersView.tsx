@@ -123,7 +123,7 @@ export function PlayersView({
         ? event.projection.matches.find((match) => match.id === a.matchId)?.bamBoards?.[b]
         : openResult && closedResult &&
           openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
-          ? teamBoardImps(openResult, closedResult)
+          ? teamBoardImps(openResult, closedResult, event)
           : undefined;
       const ownIndex = a.ns === playerId ? 0 : 1;
       const impDiff = points?.[ownIndex] ?? null;

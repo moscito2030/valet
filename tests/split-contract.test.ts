@@ -109,8 +109,8 @@ test('closed-room split uses reversed team perspectives and both-room rulings co
   assert.deepEqual([m.marginA, m.marginB], [-11, -11]);
   const x = f.stored.event.results[resultKey(f.open.id, 1)];
   const y = f.stored.event.results[resultKey(f.closed.id, 1)];
-  assert.deepEqual(teamBoardImps(x, y), [-11, -11]);
-  assert.deepEqual(teamBoardImps({ ...x, status: 'cancelled' }, y), [0, 0]);
+  assert.deepEqual(teamBoardImps(x, y, {}), [-11, -11]);
+  assert.deepEqual(teamBoardImps({ ...x, status: 'cancelled' }, y, {}), [0, 0]);
 });
 
 test('ruling removal restores scoring, normal writes and cancellation cannot erase awards', () => {

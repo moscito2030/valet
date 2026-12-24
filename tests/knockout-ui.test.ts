@@ -392,43 +392,54 @@ test('only released forfeits and director decisions appear on the card', () => {
   assert.doesNotMatch(tree.textContent!, /私人原因/);
 });
 
-test('independent A+ awards cannot be represented by subtracting cumulative scores', () => {
-  let e = fixture(2);
+test('knockout averages a double ruling on every board and total without a special mark', () => {
+  const matchId = 'r1m1';
+  let e = fixture(2, [[1, 1]]);
+  e.boards.forEach(b => { b.vulnerability = 'All'; });
+  const [open, closed] = ['open', 'closed'].map(room => e.assignments.find(a => a.room === room)!);
+  const board = open.boards[0];
+  const contract = (id: string, level: number, tricks: number) => ({ ...result(id, board, true), level, tricks });
+  e = apply(e, { action: 'results', results: [contract(open.id, 6, 10), contract(closed.id, 4, 10)] });
+  // Offenders get 4S making (620); the gambling side keeps 6S down two (-200).
   e = apply(e, {
-    action: 'adjusted-score',
-    assignmentId: e.assignments[0].id,
-    board: 1,
-    award: { ns: 'A+', ew: 'A+' },
+    action: 'split-contract', assignmentId: open.id, board,
+    contracts: { ns: contract(open.id, 6, 10), ew: contract(open.id, 4, 10) },
   });
-  e.boards[0].publishedVp = true;
+  e = apply(e, { action: 'knockout-carryover', matchId, a: 40, b: 35 });
+  for (const b of e.boards) b.publishedVp = true;
   const view = audienceEvent(e);
-  const { a, b } = knockoutScore(view.knockout!.rounds[0].matches[0], view.projection);
-  assert.deepEqual([a, b], [3, 3]);
+  const match = view.knockout!.rounds[0].matches[0];
+  const segment = view.projection.matches.find(m => m.id === open.matchId)!;
+  assert.deepEqual([segment.marginA, segment.marginB, segment.impsA, segment.impsB], [-6.5, 6.5, 0, 6.5]);
+  const score = knockoutScore(match, view.projection);
+  assert.deepEqual([score.a, score.b], [-1.5, 1.5]);
   const card = standings(e);
-  assert.deepEqual(texts(card, '.match-team b'), ['—', '—']);
-  assert.match(card.textContent!, /不對稱裁定分/);
+  assert.deepEqual(
+    Array.from(card.querySelectorAll('.match-team b .score-value'), n => n.getAttribute('aria-label')),
+    ['40.00', '41.50'],
+  );
+  assert.doesNotMatch(card.textContent!, /不對稱|\*/);
+  const totals = bracketTotals(match, view.projection, 1);
+  const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
+  assert.deepEqual(
+    Array.from(detail.querySelectorAll('tfoot .score-value'), n => n.getAttribute('aria-label')),
+    ['40.00', '41.50'],
+  );
 });
 
-test('an A versus A− award keeps the published decision and both official margins in details', () => {
-  const matchId = 'r1m1';
-  let e = fixture(2);
-  e = apply(e, {
-    action: 'adjusted-score',
-    assignmentId: e.assignments[0].id,
-    board: 1,
-    award: { ns: 'A', ew: 'A−' },
-  });
-  e.boards[0].publishedVp = true;
-  e = apply(decide(e, matchId), { action: 'knockout-release', matchId, published: true });
-  const view = audienceEvent(e);
-  const totals = bracketTotals(view.knockout!.rounds[0].matches[0], view.projection, 1);
-  assert.deepEqual(texts(standings(e), '.won .tree-name'), ['Team 1']);
-  const finished = standings(apply(e, { action: 'settings', status: 'finished' }));
-  assert.deepEqual(texts(finished, '.match-team b'), ['—', '—']);
-  assert.equal(finished.querySelectorAll('.lucide-trophy').length, 2);
-  const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
-  assert.match(detail.textContent!, /IMP 淨差/);
-  assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
+test('equal assigned grades cancel and unequal grades share one knockout margin', () => {
+  for (const [ns, ew, a, b] of [
+    ['A+', 'A+', 0, 0], ['A−', 'A−', 0, 0], ['A', 'A−', 1.5, 0], ['A+', 'A−', 3, 0],
+  ] as const) {
+    let e = fixture(2);
+    e = apply(e, {
+      action: 'adjusted-score', assignmentId: e.assignments[0].id, board: 1, award: { ns, ew },
+    });
+    e.boards[0].publishedVp = true;
+    const view = audienceEvent(e);
+    const totals = bracketTotals(view.knockout!.rounds[0].matches[0], view.projection, 1);
+    assert.deepEqual([totals.a.total, totals.b.total], [a, b]);
+  }
 });
 
 test('open segment details keep carryover independent of score and winner publication', () =>

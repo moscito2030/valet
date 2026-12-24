@@ -68,7 +68,6 @@ function BracketCard({
   const extra = round.overtime.filter((s) => s.matchId === match.id).length;
   const notes = [
     extra && `加賽 ${extra}`,
-    score.asymmetric && '不對稱裁定分',
     decision?.method === 'director' && (match.place ? '裁判決勝' : '裁決晉級'),
     decision?.loser &&
       (decision.method === 'forfeit' || decision.method === 'withdrawal') &&

@@ -66,7 +66,7 @@ function apply(e: BridgeEvent, input: object): StoredEvent {
   );
 }
 test('BAM uses raw differences including 10 points; custom win/draw/loss and split awards', () => {
-  assert.deepEqual(teamBoardImps(raw(110), raw(100)), [0, -0]);
+  assert.deepEqual(teamBoardImps(raw(110), raw(100), {}), [0, -0]);
   assert.deepEqual(bamBoardPoints(raw(110), raw(100), {}), [2, 0]);
   assert.deepEqual(bamBoardPoints(raw(100), raw(100), {}), [1, 1]);
   assert.deepEqual(bamBoardPoints(raw(90), raw(100), {}), [0, 2]);

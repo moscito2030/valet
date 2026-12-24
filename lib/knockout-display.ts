@@ -200,11 +200,6 @@ export function bracketTotals(match: Match, projection: PublicEvent['projection'
   const scores = projection.matches.filter((s) => matchOf(s.id) === match.id);
   const current = scores.find((s) => s.round === slot);
   const earlier = scores.filter((s) => s.round < slot && s.completed);
-  // Independent rulings can give the teams margins that are not opposites.
-  // There is then no pair of totals that represents both official margins.
-  const asymmetric = scores.some(
-    (s) => s.impsA - s.impsB !== s.marginA || s.impsB - s.impsA !== s.marginB,
-  );
   const hasScore = scores.some((s) => s.completed);
   function side(key: 'a' | 'b') {
     const field = key === 'a' ? 'impsA' : 'impsB';
@@ -214,11 +209,12 @@ export function bracketTotals(match: Match, projection: PublicEvent['projection'
     );
     return {
       adjustment,
-      before: !asymmetric && earlier.length ? sum(earlier) : null,
-      total: !asymmetric && hasScore ? Number((sum(scores) + adjustment).toFixed(2)) : null,
+      before: earlier.length ? sum(earlier) : null,
+      total: hasScore ? Number((sum(scores) + adjustment).toFixed(2)) : null,
     };
   }
   const a = side('a');
   const b = side('b');
-  return { a, b, current, asymmetric, decimals: a.adjustment || b.adjustment ? 2 : 0 };
+  const whole = [a, b].every((s) => !s.adjustment && Number.isInteger(s.total ?? 0));
+  return { a, b, current, decimals: whole ? 0 : 2 };
 }
