@@ -193,3 +193,32 @@ export function knockoutBoardGroups(ko: Bracket, showOwners = false) {
     return groups;
   });
 }
+
+// Use only the scoreboard projection. Receipt counts and visible contracts can
+// both run ahead of the IMP publication window.
+export function bracketTotals(match: Match, projection: PublicEvent['projection'], slot: number) {
+  const scores = projection.matches.filter((s) => matchOf(s.id) === match.id);
+  const current = scores.find((s) => s.round === slot);
+  const earlier = scores.filter((s) => s.round < slot && s.completed);
+  // Independent rulings can give the teams margins that are not opposites.
+  // There is then no pair of totals that represents both official margins.
+  const asymmetric = scores.some(
+    (s) => s.impsA - s.impsB !== s.marginA || s.impsB - s.impsA !== s.marginB,
+  );
+  const hasScore = scores.some((s) => s.completed);
+  function side(key: 'a' | 'b') {
+    const field = key === 'a' ? 'impsA' : 'impsB';
+    const sum = (rows: typeof scores) => rows.reduce((n, s) => n + s[field], 0);
+    const adjustment = Number(
+      ((match.carryover?.[key] ?? 0) + (match.adjustment?.[key] ?? 0)).toFixed(2),
+    );
+    return {
+      adjustment,
+      before: !asymmetric && earlier.length ? sum(earlier) : null,
+      total: !asymmetric && hasScore ? Number((sum(scores) + adjustment).toFixed(2)) : null,
+    };
+  }
+  const a = side('a');
+  const b = side('b');
+  return { a, b, current, asymmetric, decimals: a.adjustment || b.adjustment ? 2 : 0 };
+}

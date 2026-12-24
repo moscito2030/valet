@@ -256,7 +256,8 @@ test('receipt counts include both rooms, independently of cancellation and priva
   assert.equal(view.collectionProgress!.expected, 40);
   assert.deepEqual(view.results, {});
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));
-  assert.equal(html.match(/已收 20 \/ 20 筆/g)?.length, 2);
+  assert.equal(html.match(/已比對 0 \/ 10 副/g)?.length, 2);
+  assert.doesNotMatch(html, /已收 20|已收齊/);
   assert.doesNotMatch(html, /未收齊|勝方/);
 });
 

@@ -5,7 +5,7 @@ import { act, createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { withRenderedView } from './helpers/render-view';
-import { command, apply, fixture, play, decide, pbn, pending, result } from './helpers/knockout';
+import { command, apply, fixture, play, decide, pbn, pending, result, midwayResult } from './helpers/knockout';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { project } from '../lib/scoring';
 import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
@@ -13,7 +13,10 @@ import { applyMutation, createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
 import { clubView } from '../lib/club-view';
 import { queueScore, outboxKey, emptyOutbox, writeOutbox, readOutbox } from '../lib/club-outbox';
-import { knockoutBoardGroups } from '../lib/knockout-display';
+import { knockoutScore } from '../lib/knockout';
+import { BracketCard, KnockoutView } from '../components/knockout-view';
+import { KnockoutMatchSummary } from '../components/knockout-match-summary';
+import { bracketTotals, knockoutSlots, knockoutBoardGroups } from '../lib/knockout-display';
 import { KnockoutPanel } from '../components/knockout-panel';
 import { StandingsView } from '../components/scoreboard/StandingsView';
 import { RoundsView } from '../components/scoreboard/RoundsView';
@@ -61,37 +64,39 @@ for (const n of [4, 6, 8, 12, 32]) {
     assert.equal(tree.querySelectorAll('.knockout-card[data-state="輪空"]').length, 2 ** depth - n);
     assert.equal(tree.querySelectorAll('[data-place="3"]').length, Number(n === 8));
     assert.equal(tree.querySelector('.tree-name')!.textContent, longName);
-    assert.equal(tree.querySelector('.tree-seed')!.textContent, '1');
+    assert.equal(tree.querySelector('.match-team-link small')!.textContent, 'T1');
+    assert.equal(tree.querySelector('.tree-seed'), null);
     assert.deepEqual(
       [...tree.querySelectorAll('.knockout-stage h4 span')].map((node) => node.textContent),
       ['三十二強', '十六強', '八強', '四強', '決賽'].slice(-depth),
     );
+    e.currentRound = 2;
     assert.match(
       standings(e, 2).querySelector('.knockout-card:not([data-state="輪空"]) .match-meta')!
         .textContent!,
-      /牌號 5-10/,
+      /已比對 0 \/ 6 副/,
     );
     assert.match(
       standings(e, 3).querySelector('.knockout-stage:nth-child(2) .match-meta')!.textContent!,
-      /牌號 1-8/,
+      /待排桌/,
     );
     assert.equal(tree.querySelector('.winner-tick'), null);
   });
 }
 
-test('public bracket shows receipts without an unpublished winner or advancing lineup', () => {
+test('public bracket withholds private scores, winners and advancing lineups', () => {
   let e = fixture(4, [[10], [16]], true);
   for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
   const tree = standings(e);
-  assert.equal(tree.querySelectorAll('.knockout-card[data-state="待公布"]').length, 2);
+  assert.doesNotMatch(tree.textContent!, /已結束/);
   assert.equal(tree.querySelectorAll('.winner-tick,.tree-podium').length, 0);
   assert.doesNotMatch(tree.querySelector('.knockout-stage:last-child')!.textContent!, /Team |勝方/);
   assert.doesNotMatch(tree.textContent!, /勝方|未收齊/);
   assert.deepEqual(
-    [...tree.querySelectorAll('.knockout-stage:first-child .match-bottom small:first-child')].map(
+    [...tree.querySelectorAll('.knockout-stage:first-child .match-meta span')].map(
       (n) => n.textContent,
     ),
-    ['已收 20 / 20 筆', '已收 20 / 20 筆'],
+    ['已比對 0 / 10 副', '已比對 0 / 10 副'],
   );
   for (const id of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
     if (id.startsWith('r2')) e = decide(play(e, id), id);
@@ -108,6 +113,203 @@ test('public bracket shows receipts without an unpublished winner or advancing l
     standings(e).querySelector('.knockout-stage:last-child')!.textContent!,
     /勝方|Team 1|Team 4/,
   );
+});
+
+const texts = (root: ParentNode, selector: string) =>
+  [...root.querySelectorAll(selector)].map((el) => el.textContent);
+
+function midway() {
+  let e = fixture(2, [[8, 8]]);
+  e.currentRound = 2;
+  e.roundPhase = 'playing';
+  e = apply(e, {
+    action: 'results',
+    results: e.assignments.flatMap((a) =>
+      a.boards.filter((n) => n <= 12).map((n) => midwayResult(a.id, n, n, a.room === 'open')),
+    ),
+  });
+  for (const board of e.boards) board.publishedVp = true;
+  return e;
+}
+
+test('midway final shows each side’s IMP, with carryover and penalty only when supplied', () => {
+  const matchId = 'r1m1';
+  let e = apply(midway(), { action: 'knockout-carryover', matchId, a: 0.1, b: 0 });
+  e = apply(e, { action: 'knockout-adjust', matchId, a: 0, b: -0.15 });
+  const view = audienceEvent(e);
+  assert.deepEqual(
+    view.projection.matches.map((s) => [s.impsA, s.impsB]),
+    [
+      [6, 30],
+      [12, 6],
+    ],
+  );
+  // Live public snapshots still withhold adjustments until the winner is released.
+  assert.deepEqual(texts(standings(e), '.match-team b'), ['18', '36']);
+  assert.doesNotMatch(standings(e).textContent!, /調整|帶分|罰分/);
+
+  // Exercise the card and its detail with the example's adjustments supplied.
+  const event = { ...view, knockout: e.knockout! };
+  const round = event.knockout.rounds[0];
+  const match = round.matches[0];
+  const slot = knockoutSlots(event.knockout)[1];
+  const card = dom(createElement(BracketCard, { event, match, round, slot, onSelect: noop }));
+  assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已比對 4 / 8 副']);
+  assert.deepEqual(texts(card, '.match-team b'), ['18.10', '35.85']);
+  assert.deepEqual(texts(card, '.match-team-link small'), [
+    'T1 / 本節之前 6 IMP / 調整 +0.10 IMP',
+    'T2 / 本節之前 30 IMP / 調整 -0.15 IMP',
+  ]);
+  assert.equal(card.querySelector('.match-bottom')?.textContent?.trim(), '分節明細');
+  const totals = bracketTotals(match, event.projection, slot.slot);
+  const score = knockoutScore(match, event.projection);
+  assert.equal(Number((totals.a.total! - totals.b.total!).toFixed(2)), score.a);
+  assert.equal(score.a, -score.b);
+  const detail = dom(createElement(KnockoutMatchSummary, { event, matchId, totals }));
+  assert.deepEqual(texts(detail, 'tbody th'), ['第 1 節', '第 2 節', '帶分', '罰分']);
+  assert.deepEqual(texts(detail, 'tbody td'), [
+    '6',
+    '30',
+    '12',
+    '6',
+    '+0.10',
+    '0.00',
+    '0.00',
+    '-0.15',
+  ]);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
+});
+
+test('segment breaks, partial publication and a released final use one public score window', () => {
+  let e = midway();
+  e.currentRound = 1;
+  e.roundPhase = 'break';
+  for (const b of e.boards) b.publishedVp = b.number <= 8;
+  const first = standings(e);
+  assert.deepEqual(texts(first, '.match-meta'), ['冠軍賽 已收齊']);
+  assert.deepEqual(texts(first, '.match-team b'), ['6', '30']);
+  assert.deepEqual(texts(first, '.match-team-link small'), ['T1', 'T2']);
+  e.currentRound = 2;
+  e.roundPhase = 'playing';
+  e.boards[0].publishedVp = false;
+  e.boards[8].publishedVp = true;
+  const partial = standings(e, 1); // A bookmarked first segment must not replace the live count.
+  assert.deepEqual(texts(partial, '.match-meta'), ['冠軍賽 已比對 1 / 8 副']);
+  assert.deepEqual(texts(partial, '.match-team b'), ['6', '26']);
+  assert.deepEqual(texts(partial, '.match-team-link small'), [
+    'T1 / 本節之前 6 IMP',
+    'T2 / 本節之前 20 IMP',
+  ]);
+  assert.deepEqual(audienceEvent(e).results, {});
+  const matchId = 'r1m1';
+  e = apply(play(e, matchId, true), { action: 'knockout-carryover', matchId, a: 0.5, b: 0 });
+  e = apply(e, { action: 'knockout-adjust', matchId, a: -0.25, b: 0 });
+  e = apply(decide(e, matchId), { action: 'knockout-release', matchId, published: true });
+  const done = standings(e);
+  assert.deepEqual(texts(done, '.match-meta'), ['冠軍賽 已結束']);
+  assert.deepEqual(texts(done, '.match-team b'), ['6.25', '26.00']);
+  assert.deepEqual(texts(done, '.match-team-link small'), ['T1 / 調整 +0.25 IMP', 'T2']);
+  assert.equal(done.querySelector('.won .tree-name')?.textContent, 'Team 2');
+  const director = dom(
+    createElement(KnockoutView, { event: { ...e, projection: project(e) }, director: true }),
+  );
+  assert.deepEqual(texts(director, '.match-team b'), ['-17.75', '+17.75']);
+  assert.match(director.textContent!, /牌號/);
+});
+
+test('a finished stage does not reveal the withheld winner, carryover or previous segment', () => {
+  const matchId = 'r1m1';
+  const e = apply(play(midway(), matchId, true), {
+    action: 'knockout-carryover',
+    matchId,
+    a: 1,
+    b: 0,
+  });
+  const finished = apply(decide(e, matchId), { action: 'settings', status: 'finished' });
+  const card = standings(finished);
+  assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已結束']);
+  assert.deepEqual(texts(card, '.match-team b'), ['18', '36']);
+  assert.deepEqual(texts(card, '.match-team-link small'), ['T1', 'T2']);
+  assert.equal(card.querySelector('.winner-tick,.tree-podium'), null);
+});
+
+test('overtime carries prior IMP forward and only counts its own compared boards', () => {
+  const matchId = 'r1m1';
+  let e = apply(play(fixture(2), matchId, true), {
+    action: 'knockout-overtime',
+    matchId,
+    boards: 2,
+  });
+  e.currentRound = 2;
+  e = apply(e, {
+    action: 'results',
+    results: e.assignments
+      .filter((a) => a.round === 2)
+      .map((a) => result(a.id, a.boards[0], a.room === 'closed')),
+  });
+  for (const board of e.boards) board.publishedVp = true;
+  const tree = standings(e);
+  assert.deepEqual(texts(tree, '.match-meta'), ['冠軍賽 已比對 1 / 2 副']);
+  assert.deepEqual(texts(tree, '.match-team b'), ['0', '12']);
+  assert.deepEqual(texts(tree, 'small'), ['T1 / 本節之前 0 IMP', 'T2 / 本節之前 0 IMP']);
+  assert.match(tree.querySelector('.match-bottom')!.textContent!, /加賽 1/);
+});
+
+test('only released forfeits and director decisions appear on the card', () => {
+  const matchId = 'r1m1';
+  for (const withdraw of [true, false]) {
+    let e = apply(fixture(2), { action: 'knockout-forfeit', matchId, loser: 't1', withdraw });
+    assert.doesNotMatch(standings(e).textContent!, /棄權|退賽|已結束/);
+    e = apply(e, { action: 'knockout-release', matchId, published: true });
+    const card = standings(e);
+    assert.deepEqual(texts(card, '.match-meta'), ['冠軍賽 已結束']);
+    assert.deepEqual(texts(card, '.match-team b'), ['—', '—']);
+    assert.deepEqual(texts(card, '.match-bottom span'), [withdraw ? 'T1 退賽' : 'T1 棄權']);
+  }
+  const e = apply(play(fixture(4), matchId, true), {
+    action: 'knockout-decide',
+    matchId,
+    winner: 't1',
+  });
+  const tree = standings(apply(e, { action: 'knockout-release', matchId, published: true }));
+  assert.match(tree.textContent!, /裁決晉級/);
+  assert.doesNotMatch(tree.textContent!, /私人原因/);
+});
+
+test('independent A+ awards cannot be represented by subtracting cumulative scores', () => {
+  let e = fixture(2);
+  e = apply(e, {
+    action: 'adjusted-score',
+    assignmentId: e.assignments[0].id,
+    board: 1,
+    award: { ns: 'A+', ew: 'A+' },
+  });
+  e.boards[0].publishedVp = true;
+  const view = audienceEvent(e);
+  const { a, b } = knockoutScore(view.knockout!.rounds[0].matches[0], view.projection);
+  assert.deepEqual([a, b], [3, 3]);
+  const card = standings(e);
+  assert.deepEqual(texts(card, '.match-team b'), ['—', '—']);
+  assert.match(card.textContent!, /不對稱裁定分/);
+});
+
+test('an A versus A− award keeps the published decision and both official margins in details', () => {
+  const matchId = 'r1m1';
+  let e = fixture(2);
+  e = apply(e, {
+    action: 'adjusted-score',
+    assignmentId: e.assignments[0].id,
+    board: 1,
+    award: { ns: 'A', ew: 'A−' },
+  });
+  e.boards[0].publishedVp = true;
+  e = apply(decide(e, matchId), { action: 'knockout-release', matchId, published: true });
+  const view = audienceEvent(e);
+  const totals = bracketTotals(view.knockout!.rounds[0].matches[0], view.projection, 1);
+  assert.deepEqual(texts(standings(e), '.won .tree-name'), ['Team 1']);
+  const detail = dom(createElement(KnockoutMatchSummary, { event: view, matchId, totals }));
+  assert.match(detail.textContent!, /IMP 淨差/);
+  assert.deepEqual(texts(detail, 'tfoot td'), ['0', '-3']);
 });
 
 test('open segment details follow publication of scores, carryover and the final decision', () =>
@@ -131,7 +333,7 @@ test('open segment details follow publication of scores, carryover and the final
     await refresh();
     assert.deepEqual(labels(), ['第 1 節', '第 2 節', '帶分', '合計']);
     const firstScores = [...detail().querySelectorAll('td:first-of-type .score-value')];
-    assert.deepEqual(firstScores.map(n => n.getAttribute('aria-label')), ['+9', '+12', '+1.5', '+22.50']);
+    assert.deepEqual(firstScores.map(n => n.getAttribute('aria-label')), ['9', '12', '+1.50', '22.50']);
     assert.match(detail().textContent!, /勝方 Team 1/);
     e = apply(e, { action: 'knockout-release', matchId, published: false });
     await refresh();
@@ -365,12 +567,12 @@ test('bronze retains its own match and segment titles on every surface', () => {
   for (const name of ['', '冠軍決戰']) {
     const current = apply(e, { action: 'knockout-round-name', round: 2, name });
     assert.equal(
-      standings(current).querySelector('[data-place="3"] header strong')?.textContent,
-      '季軍賽',
+      standings(current).querySelector('[data-place="1"] .match-meta')?.textContent,
+      '冠軍賽 已比對 0 / 2 副',
     );
     const bronze = standings(current, 3).querySelector('[data-place="3"]')!;
-    assert.match(bronze.textContent!, /季軍賽.*第 2 桌.*第 2 節.*牌號 3, 4/);
-    assert.doesNotMatch(bronze.textContent!, /決賽|冠軍決戰/);
+    assert.equal(bronze.querySelector('.match-meta')?.textContent, '季軍賽 已比對 0 / 2 副');
+    assert.doesNotMatch(bronze.textContent!, /決賽|冠軍決戰|第 2 桌|第 2 節|牌號/);
     assert.equal(
       bronze.querySelector('.match-results-link')?.getAttribute('aria-label'),
       '季軍賽 · 分節明細',
@@ -778,7 +980,7 @@ test('director edits and clears the same round name on bracket, rounds, board, t
         standings(current).querySelector('.knockout-stage h4 span')?.textContent,
         expected,
       );
-      assert.match(standings(current, 1).querySelector('.match-meta')!.textContent!, /第 1 節/);
+      assert.equal(standings(current, 1).querySelector('.match-meta')!.textContent, '冠軍賽 已比對 0 / 2 副');
       const team = dom(
         createElement(PlayersView, {
           ...props(current),

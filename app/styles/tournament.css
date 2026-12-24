@@ -98,12 +98,12 @@
 .league-panel .big-score small {
   font-size: 10px;
 }
-.knockout-card .match-meta {
+.ko-review-card .match-meta {
   align-items: center;
   gap: 4px;
 }
 @media (width > 560px) {
-  .knockout-card .match-status {
+  .ko-review-card .match-status {
     font: inherit;
     color: inherit;
     background: none;
@@ -111,7 +111,7 @@
     padding: 0;
   }
 }
-.knockout-card .match-team b,
+.ko-review-card .match-team b,
 .ko-side {
   white-space: nowrap;
 }
@@ -255,7 +255,7 @@
 .knockout-stage:nth-child(2) .with-third {
   grid-template-rows: 1fr 1fr;
 }
-.knockout-stage:nth-child(2) .with-third > article {
+.knockout-stage:nth-child(2) .with-third > .match-card {
   grid-row: auto;
   align-self: center;
 }
@@ -276,17 +276,75 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   padding-top: 0;
 }
-.knockout-card .match-team {
+.ko-review-card .match-team {
   gap: 6px;
   padding-block: 8px;
 }
-.knockout-card .match-team :is(.match-team-link, strong.tree-name) {
+.ko-review-card .match-team strong.tree-name {
   flex: 1;
 }
-.knockout-card .match-meta,
-.knockout-card .match-bottom {
+.ko-review-card .match-meta,
+.ko-review-card .match-bottom {
   flex-wrap: wrap;
   padding: 10px;
+}
+
+/* Keep the shared card typography and leave the fixed appearance control
+   outside the score column on the public bracket. */
+.public-bracket .tree-node {
+  padding-block: 12px;
+}
+.public-bracket .tree-node.with-third {
+  gap: 24px;
+}
+@media (max-width: 600px) {
+  .knockout-card :is(.match-meta, .match-team, .match-bottom) {
+    padding-inline-end: 28px;
+  }
+}
+@media (600px < width <= 1860px) {
+  .public-bracket {
+    --bracket-end: 56px;
+  }
+  .public-bracket :is(.tree, .tree-podium, .match-grid) {
+    padding-inline-end: var(--bracket-end);
+  }
+}
+@media (600px < width <= 1200px) {
+  .public-bracket {
+    --bracket-end: 72px;
+  }
+}
+.public-bracket .tree-podium strong,
+.public-bracket .knockout-match-summary thead th[title] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.knockout-card .match-team-link small {
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.knockout-card div.match-team-link {
+  cursor: default;
+}
+.knockout-card div.match-team-link strong {
+  text-decoration: none;
+}
+.knockout-card .match-team b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.knockout-card .match-results-link {
+  margin-left: auto;
+}
+.knockout-card .match-bottom > span {
+  font-size: 11px;
+  text-wrap: balance;
 }
 
 /* Director forms keep the normal panel, setting rows and button groups. */

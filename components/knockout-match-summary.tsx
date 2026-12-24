@@ -1,7 +1,7 @@
 import type { PublicEvent } from '@/lib/model';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import { matchOf } from '@/lib/knockout-status';
-import { teamName, matchProgress, knockoutSlots } from '@/lib/knockout-display';
+import { teamName, matchProgress, knockoutSlots, type bracketTotals } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 
 const knockoutDecisionLabel = (method?: string) =>
@@ -13,7 +13,15 @@ const knockoutDecisionLabel = (method?: string) =>
     walkover: '免賽',
   })[method ?? ''] ?? '裁判確認';
 
-export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
+export function KnockoutMatchSummary({
+  event,
+  matchId,
+  totals,
+}: {
+  event: PublicEvent;
+  matchId?: string;
+  totals?: ReturnType<typeof bracketTotals>;
+}) {
   const ko = event.knockout;
   const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
   if (!ko || !match) return null;
@@ -27,17 +35,34 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
       })),
   );
   const score = knockoutScore(match, event.projection);
-  const { state } = matchProgress(event, match);
+  // Team results and the director's review retain their signed-margin table.
+  const cumulative = totals?.asymmetric ? undefined : totals;
   const name = (id: string | null | undefined) => teamName(event, id);
-  const row = (label: string, a: number | null, b: number | null) => (
+  const penalty = totals && adjustment && adjustment.a <= 0 && adjustment.b <= 0;
+  const outcome = decision?.winner
+    ? '勝方 ' +
+      name(decision.winner) +
+      (decision.method !== 'score' ? ' · ' + knockoutDecisionLabel(decision.method) : '')
+    : !totals
+      ? matchProgress(event, match).state
+      : score.complete
+        ? '已收齊'
+        : '';
+  const row = (
+    label: string,
+    a: number | null,
+    b: number | null,
+    { signed = !cumulative, decimals }: { signed?: boolean; decimals?: number } = {},
+  ) => (
     <tr key={label}>
       <th scope="row">{label}</th>
       {[a, b].map((v, i) => (
         <td key={i}>
           <ScoreValue
             value={v}
-            signed={(v ?? 0) > 0}
-            decimals={label === '帶分' ? 1 : Number.isInteger(v) ? 0 : 2}
+            compact={!totals}
+            signed={signed && (v ?? 0) > 0}
+            decimals={decimals ?? (Number.isInteger(v) ? 0 : 2)}
           />
         </td>
       ))}
@@ -48,10 +73,14 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
       <table>
         <thead>
           <tr>
-            <th>IMP 淨差</th>
+            <th>{cumulative ? 'IMP' : 'IMP 淨差'}</th>
             {[match.a, match.b].map((source, i) => {
               const label = name(sourceTeam(ko, source));
-              return <th key={i} title={label}>{label}</th>;
+              return (
+                <th key={i} title={label}>
+                  {label}
+                </th>
+              );
             })}
           </tr>
         </thead>
@@ -59,28 +88,31 @@ export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; m
           {slots.map(({ label, score }) =>
             row(
               label,
-              score?.completed ? score.marginA : null,
-              score?.completed ? score.marginB : null,
+              score?.completed ? (cumulative ? score.impsA : score.marginA) : null,
+              score?.completed ? (cumulative ? score.impsB : score.marginB) : null,
             ),
           )}
-          {carryover && row('帶分', carryover.a, carryover.b)}
-          {adjustment && row('調整', adjustment.a, adjustment.b)}
+          {carryover &&
+            row('帶分', carryover.a, carryover.b, { signed: true, decimals: totals ? 2 : 1 })}
+          {adjustment &&
+            row(penalty ? '罰分' : '調整', adjustment.a, adjustment.b, {
+              signed: true,
+              decimals: totals ? 2 : undefined,
+            })}
         </tbody>
         <tfoot>
           {row(
             score.complete ? '合計' : '暫計',
-            score.hasScore ? score.a : null,
-            score.hasScore ? score.b : null,
+            cumulative ? cumulative.a.total : score.hasScore ? score.a : null,
+            cumulative ? cumulative.b.total : score.hasScore ? score.b : null,
+            { decimals: cumulative?.decimals },
           )}
         </tfoot>
       </table>
-      <p className="footnote">
-        {decision?.winner
-          ? '勝方 ' +
-            name(decision.winner) +
-            (decision.method !== 'score' ? ' · ' + knockoutDecisionLabel(decision.method) : '')
-          : state}
-      </p>
+      {totals?.asymmetric && (
+        <p className="footnote">有不對稱裁定分，表中列出雙方各自的 IMP 淨差。</p>
+      )}
+      {outcome && <p className="footnote">{outcome}</p>}
     </div>
   );
 }

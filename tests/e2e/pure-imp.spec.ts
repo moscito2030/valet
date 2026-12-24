@@ -131,9 +131,10 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
   await expect(page.getByRole('button', { name: '圈次與對戰', exact: true })).toHaveCount(0);
   await page.goto(`/?event=${id}&view=rounds&round=${extra.round}`);
-  await expect(page.locator('.knockout-card .match-meta')).toContainText('加賽 1');
+  await expect(page.locator('.knockout-card .match-meta')).toHaveText('冠軍賽 已結束');
+  await expect(page.locator('.knockout-card .match-bottom')).toContainText('加賽 1');
   await page.getByRole('button', { name: /分節明細/ }).click();
-  await expect(page.locator('dialog tbody th')).toHaveText(['第 1 節', '加賽 1', '調整']);
+  await expect(page.locator('dialog tbody th')).toHaveText(['第 1 節', '加賽 1', '罰分']);
   await expect(page.locator('dialog tfoot td')).toHaveCount(2);
   await page.keyboard.press('Escape');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
@@ -334,7 +335,7 @@ for (const size of [4, 8, 32]) {
     ]);
     const bronze = page.locator('.knockout-card[data-place="3"]');
     await expect(bronze).toContainText('季軍賽');
-    await expect(bronze).toContainText('第 2 節');
+    await expect(bronze).not.toContainText(/第 2 節|牌號|進行中/);
     await expect(bronze).not.toContainText('冠軍決戰');
     await expectFits(page);
     await page.goto(`/?event=${id}&view=standings`);
