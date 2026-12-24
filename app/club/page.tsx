@@ -2,6 +2,7 @@
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
+import { FittedName } from '@/components/fitted-name';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
@@ -531,6 +532,13 @@ export default function ClubPage() {
       }
     }
   }
+  const resultsLink = (side: 'ns' | 'ew') => data?.assignment && (
+    <a className="club-results-link" href={participantResultsLink(data.id, data.assignment[side], data.round)}
+      target="_blank" rel="noopener noreferrer"
+      title={(data.kind === 'teams' && data.names?.[side] ? data.names[side] + ' · ' : '') + '查看個別成績（另開分頁）'}>
+      <PairDisplayName name={data.names?.[side]} />
+    </a>
+  );
   const active = !!data && data.status === 'live' && !locked && !retry && !data.finalized && data.phase !== 'break' && data.round > 0;
   const missing = data?.boards.filter(b => !b.result || entries.some(e => e.submission.result.board === b.number)).length ?? 0;
   const replaced = replacedScores?.filter(s => s.result.assignmentId === data?.assignment?.id && s.round === data.round) ?? [];
@@ -702,13 +710,7 @@ export default function ClubPage() {
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
                 <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
-                <strong className={data.knockout ? 'tournament-name' : undefined}>
-                  <a className="club-results-link" href={participantResultsLink(data.id, data.assignment![side], data.round)}
-                    target="_blank" rel="noopener noreferrer"
-                    title={(data.knockout && data.names?.[side] ? data.names[side] + ' · ' : '') + '查看個別成績（另開分頁）'}>
-                    <PairDisplayName name={data.names?.[side]} />
-                  </a>
-                </strong>
+                {data.kind === 'teams' ? <FittedName>{resultsLink(side)}</FittedName> : <strong>{resultsLink(side)}</strong>}
               </div>
               <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
             </div>)}

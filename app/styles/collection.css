@@ -8,7 +8,9 @@
 .club-page h1 { font-size: 26px; }
 .club-page h2 { font-size: 20px; margin: 0 0 12px; }
 .club-segment { display: flex; align-items: baseline; white-space: nowrap; }
-.club-matchup .tournament-name { max-width: 100%; }
+.club-matchup .tournament-name { width: 100%; }
+.club-matchup [data-fitted] { text-overflow: clip; }
+[data-fitted] > .fitted-name { display: inline-block; transform: scaleX(var(--name-scale)); transform-origin: left; }
 .club-section { padding: 20px; margin-bottom: 16px; }
 .club-section p { line-height: 1.7; }
 .club-departures { overflow-wrap: anywhere; }
@@ -161,10 +163,11 @@
 .club-matchup strong { font-size: 15px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
 .club-section .club-entry-hint { margin: 10px 0 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 @media (max-width: 420px) { .club-matchup { gap: 12px; } .club-matchup strong { font-size: 14px; } }
-.club-round-start .club-matchup { margin: 8px 0; padding: 8px 12px; }
-.club-round-start .club-matchup-name { flex-direction: column; align-items: flex-start; gap: 2px; }
+.club-round-start .club-matchup { margin: 12px 0 14px; padding: 14px 16px; }
+.club-round-start .club-matchup > div { gap: 6px; }
+.club-round-start .club-matchup-name { flex-direction: column; align-items: flex-start; gap: 6px; }
 .club-round-start .club-seat-label { font-size: 14px; }
-.club-round-start .club-matchup strong { font-size: 30px; line-height: 1.2; }
+.club-round-start .club-matchup strong { font-size: 30px; line-height: 1.4; }
 .club-round-start .club-board-list { gap: 8px; margin: 8px 0; }
 .club-round-start .club-board-result { padding: 6px 12px; font-size: 18px; }
 .club-round-start .club-board-result > button { margin-left: auto; min-height: 44px; font-size: inherit; }
