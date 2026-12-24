@@ -43,7 +43,10 @@ const score = (a: Assignment, tricks = 7, board = a.boards[0]) => ({
   declarer: 'N' as const, tricks, doubled: 1 as const, lead: '',
 });
 const penalty = (event: BridgeEvent, amount = 1) =>
-  command(event.revision, { action: 'penalty', participantId: event.participants[0].id, amount });
+  command(event.revision, {
+    action: 'penalty', participantId: event.participants[0].id, amount,
+    pairMethod: event.kind === 'pairs' ? event.pairMethod ?? 'mp' : undefined,
+  });
 const finish = { action: 'settings', status: 'finished' };
 const conflict = { status: 409, code: 'stage-revision' };
 // Cached projections have gone through JSON, which omits undefined properties.
@@ -306,7 +309,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const reopened = await snapshot(repo, id);
       assert.deepEqual(reopened.event.penalties, before.event.penalties);
       for (const { id: participantId } of event.participants.slice(0, 2)) {
-        const stale = command(before.event.revision, { action: 'penalty', participantId, amount: 4 });
+        const stale = command(before.event.revision, { action: 'penalty', pairMethod: 'mp', participantId, amount: 4 });
         const response = await send('patch', id, stale);
         assert.equal(response.status, 409);
         assert.equal((await response.json()).code, 'stage-revision');
@@ -316,7 +319,7 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(fresh.event.penalties![event.participants[0].id], 2);
     });
 
-    if (!db) await t.test('a pending MP penalty cannot become a Butler IMP deduction after collection', async () => {
+    await t.test('F3 a pending MP penalty cannot become a Butler IMP deduction after collection', async () => {
       const { event } = await insertTestStage(repo, fixture());
       const stale = penalty(event, 3);
       const changed = await repo.mutateEvent(event.id, command(event.revision, {
@@ -332,10 +335,54 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(response.status, 409);
       assert.equal((await response.json()).code, 'stage-revision');
       assert.deepEqual(await snapshot(repo, event.id), reviewed);
+      // A refreshed revision alone cannot legitimize an old or missing method.
+      for (const pairMethod of ['mp', 'crossimp', undefined]) {
+        const wrong = await send('patch', event.id, { ...stale, pairMethod, revision: reviewed.event.revision });
+        assert.equal(wrong.status, 409);
+        assert.equal((await wrong.json()).code, 'stage-revision');
+      }
+      assert.deepEqual(await snapshot(repo, event.id), reviewed);
       // Collecting scores did not invalidate an edit made with the new unit.
       const fresh = await repo.mutateEvent(event.id, penalty(changed.event, 3));
       assert.equal(fresh.projection.standings.at(-1)!.id, event.participants[0].id);
       assert.equal(fresh.projection.standings.at(-1)!.score, -3);
+    });
+
+    await t.test('F3 an existing penalty blocks switching units until withdrawn', async () => {
+      const { event } = await insertTestStage(repo, fixture());
+      const { id } = event;
+      const change = (revision: number, pairMethod: string) => send('patch', id,
+        command(revision, { action: 'settings', status: 'live', pairMethod }));
+      let current = (await repo.mutateEvent(id, penalty(event, 3))).event;
+      for (const method of ['butler', 'crossimp']) {
+        const response = await change(current.revision, method);
+        assert.equal(response.status, 400);
+        assert.match((await response.json()).error, /判罰.*撤銷/);
+      }
+      const before = await snapshot(repo, id);
+      assert.equal(before.event.pairMethod, 'mp');
+      assert.deepEqual(before.event.penalties, { p1: 3 });
+      current = (await repo.mutateEvent(id, penalty(current, 0))).event;
+      assert.equal((await change(current.revision, 'butler')).status, 200);
+      current = (await repo.mutateEvent(id, penalty((await repo.getEvent(id)).event, 2))).event;
+      assert.equal((await change(current.revision, 'mp')).status, 400);
+      assert.equal((await change(current.revision, 'crossimp')).status, 200);
+      const saved = await snapshot(repo, id);
+      assert.equal(saved.event.pairMethod, 'crossimp');
+      assert.deepEqual(saved.event.penalties, { p1: 2 });
+    });
+
+    await t.test('F3 stale first penalty stays invalid after switching back to MP', async () => {
+      const { event } = await insertTestStage(repo, fixture());
+      const { id } = event;
+      const stale = penalty(event, 3);
+      const change = (revision: number, pairMethod: string) => repo.mutateEvent(id,
+        command(revision, { action: 'settings', status: 'live', pairMethod }));
+      const imp = await change(event.revision, 'butler');
+      const restored = await change(imp.event.revision, 'mp');
+      await assert.rejects(repo.mutateEvent(id, stale), conflict);
+      assert.deepEqual((await snapshot(repo, id)).event.penalties, {});
+      await repo.mutateEvent(id, penalty(restored.event, 2));
     });
 
     if (!db) await t.test('each scoring change invalidates local scores, awards and penalties, even after switching back', async () => {
@@ -353,7 +400,7 @@ for (const kind of ['local', 'normalized'] as const) {
           }))).event;
           for (const participant of current.participants) {
             await assert.rejects(repo.mutateEvent(event.id, command(previous.revision, {
-              action: 'penalty', participantId: participant.id, amount: 3,
+              action: 'penalty', pairMethod: previous.kind === 'pairs' ? previous.pairMethod : undefined, participantId: participant.id, amount: 3,
             })), conflict, JSON.stringify(settings));
           }
           for (const table of current.assignments) {
@@ -442,19 +489,20 @@ for (const kind of ['local', 'normalized'] as const) {
       }));
       await assert.rejects(repo.mutateEvent(event.id, penalty(event)), conflict);
       await repo.mutateEvent(event.id, command(event.revision, {
-        action: 'penalty', participantId: other.id, amount: 2,
+        action: 'penalty', pairMethod: 'mp', participantId: other.id, amount: 2,
       }));
       const saved = await repo.mutateEvent(event.id, penalty(renamed.event));
       assert.deepEqual(saved.event.penalties, { [first.id]: 1, [other.id]: 2 });
     });
 
-    if (!db) await t.test('a change back to MP cannot revive a stale withdrawal of an existing penalty', async () => {
+    await t.test('F3 a change back to Butler cannot revive a stale withdrawal of an existing IMP penalty', async () => {
       const { event } = await insertTestStage(repo, fixture());
-      const before = await repo.mutateEvent(event.id, penalty(event, 4));
       const change = (revision: number, pairMethod: string) => repo.mutateEvent(event.id,
         command(revision, { action: 'settings', status: 'live', pairMethod }));
-      const imp = await change(before.event.revision, 'butler');
-      const restored = await change(imp.event.revision, 'mp');
+      const initial = await change(event.revision, 'butler');
+      const before = await repo.mutateEvent(event.id, penalty(initial.event, 4));
+      const imp = await change(before.event.revision, 'crossimp');
+      const restored = await change(imp.event.revision, 'butler');
       await assert.rejects(repo.mutateEvent(event.id, penalty(before.event, 0)), conflict);
       assert.deepEqual((await snapshot(repo, event.id)).event.penalties, before.event.penalties);
       const withdrawn = await repo.mutateEvent(event.id, penalty(restored.event, 0));
@@ -754,7 +802,7 @@ for (const kind of ['local', 'normalized'] as const) {
       const { id, revision } = event;
       await repo.mutateEvent(id, penalty(event));
       const latest = await repo.mutateEvent(id, command(revision, {
-        action: 'penalty', participantId: event.participants[1].id, amount: 2,
+        action: 'penalty', pairMethod: 'mp', participantId: event.participants[1].id, amount: 2,
       }));
       await assert.rejects(repo.mutateEvent(id, penalty(event, 3)), conflict);
       const repeated = await repo.mutateEvent(id, penalty(latest.event));

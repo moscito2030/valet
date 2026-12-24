@@ -55,7 +55,7 @@ async function main() {
     await patch({ action: 'round-timing', round: 1, startAt: null, endAt: null }, 403);
     const a = staff.body.assignments[0];
     await patch({ action: 'ruling', assignmentId: a.id, board: a.boards[0], cancelled: true });
-    await patch({ action: 'penalty', participantId: 'p1', amount: 2 });
+    await patch({ action: 'penalty', pairMethod: 'butler', participantId: 'p1', amount: 2 });
     assert.equal(
       (await call(`/api/admin/events/${id}`, 'DELETE', { confirmStageName: name, revision: 1 })).status,
       403,

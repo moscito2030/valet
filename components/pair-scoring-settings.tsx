@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { pairPenaltyConflict } from '@/lib/scoring-context';
 import type { BridgeEvent, PairMethod, Trim } from '@/lib/model';
 
 const labels: Record<PairMethod, string> = { mp: 'MP 百分比', crossimp: 'CrossIMP', butler: 'ButlerIMP' };
@@ -9,7 +10,7 @@ export function PairScoringSettings({
   busy,
   save,
 }: {
-  event: Pick<BridgeEvent, 'kind' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' | 'results' | 'status'>;
+  event: Pick<BridgeEvent, 'kind' | 'pairMethod' | 'trim' | 'neuberg' | 'penalties' | 'adjustedSession' | 'results' | 'status'>;
   busy: boolean;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
@@ -17,6 +18,10 @@ export function PairScoringSettings({
   const [selected, setSelected] = useState<PairMethod>(method);
   if (event.kind !== 'pairs') return null;
   const locked = Object.keys(event.results).length > 0 || event.status === 'finished';
+  const methods = (Object.keys(labels) as PairMethod[]).map(value => ({
+    value, conflict: pairPenaltyConflict(event, value),
+  }));
+  const warning = methods.find(option => option.conflict)?.conflict;
   return (
     <form
       className="setting-row event-description-settings"
@@ -40,9 +45,9 @@ export function PairScoringSettings({
       <label className="field">
         計分模式
         <select name="pairMethod" value={selected} disabled={locked || busy} onChange={(e) => setSelected(e.target.value as PairMethod)}>
-          <option value="mp">MP 百分比</option>
-          <option value="crossimp">CrossIMP</option>
-          <option value="butler">ButlerIMP</option>
+          {methods.map(({ value, conflict }) => (
+            <option key={value} value={value} disabled={!!conflict}>{labels[value]}</option>
+          ))}
         </select>
       </label>
       <label className="field">
@@ -69,6 +74,7 @@ export function PairScoringSettings({
           <option value="false">關閉</option>
         </select>
       </label>
+      {!locked && warning && <p className="footnote">{warning}</p>}
       {locked ? <p className="footnote">已有成績，計分規則已鎖定。</p> : <button className="button subtle" disabled={busy}>儲存雙人計分</button>}
     </form>
   );

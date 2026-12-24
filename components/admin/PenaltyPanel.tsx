@@ -15,6 +15,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
         const form = new FormData(e.currentTarget);
         await save({
           action: 'penalty',
+          ...(event.kind === 'pairs' && { pairMethod: event.pairMethod ?? 'mp' }),
           participantId: form.get('participantId'),
           amount: Number(form.get('amount')),
           reason: form.get('reason'),

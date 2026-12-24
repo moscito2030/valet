@@ -491,7 +491,7 @@ for (const navigation of [
       await click('完成覆核並結束賽段');
       assert.deepEqual(writes, []);
       current = applyMutation(cached, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', pairMethod: 'mp', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       await click('確認定案');
       assert.deepEqual(writes, [7]);
@@ -551,7 +551,7 @@ for (const source of [
     const partial = source === 'partial status' || source === 'progress without standings';
     const deduct = (participantId: string) => {
       current = applyMutation(current, mutationSchema.parse({
-        action: 'penalty', participantId, amount: 1, revision: current.event.revision,
+        action: 'penalty', pairMethod: 'mp', participantId, amount: 1, revision: current.event.revision,
         requestId: randomUUID(), reason: '覆核前判罰',
       }));
     };
@@ -698,7 +698,7 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       assert.equal(reads, 3);
       assert.equal(button('操作紀錄'), undefined);
       const archived = applyMutation(stored, mutationSchema.parse({
-        action: 'penalty', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
+        action: 'penalty', pairMethod: 'mp', participantId: 'p1', amount: 1, revision: 7, requestId: randomUUID(), reason: '覆核前判罰',
       }));
       archived.event.revision = 9;
       if (denial === 'staff') archived.event.stageArchived = true;

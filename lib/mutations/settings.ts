@@ -3,6 +3,7 @@ import { assertCanFinish } from '../event-finalization';
 import { hasDirectionalAwards } from '../awards';
 import { DomainError } from '../domain-error';
 import type { Mutation } from '../model';
+import { pairPenaltyConflict } from '../scoring-context';
 import { allRoundsComplete } from '../round-progress';
 import type { MutationContext } from './context';
 
@@ -87,6 +88,9 @@ export function applySettingsCommand(
       if (Object.keys(e.results).length || e.status === 'finished')
         throw new DomainError('已有成績，不能變更計分規則');
       const method = command.pairMethod ?? e.pairMethod ?? 'mp';
+      const conflict = pairPenaltyConflict(e, method);
+      if (conflict) throw new DomainError(conflict);
+      if (method !== (e.pairMethod ?? 'mp')) e.pairMethodChangedAfter = e.revision;
       if (method !== 'mp' && (command.neuberg ?? false)) throw new DomainError('Neuberg 僅適用 MP');
       e.pairMethod = method;
       e.neuberg = method === 'mp' ? (command.neuberg ?? e.neuberg ?? false) : false;

@@ -500,14 +500,14 @@ test('per-table storage', async t => {
     }
   });
   await t.test('different penalty rows accept the same client revision and stale same-row writes conflict', async () => {
-    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', reason: '測試判罰',
+    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰',
       participantId, amount, requestId: randomUUID(), revision: initial.event.revision });
     await Promise.all([repo.mutateEvent(id, penalty(a.ns, 2)), repo.mutateEvent(id, penalty(b.ns, 3))]);
     await assert.rejects(repo.mutateEvent(id, penalty(a.ns, 4)), { status: 409 });
   });
   await t.test('director writes the changed penalty, public snapshot, audit and request', async () => {
     batches.length = 0;
-    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', reason: '測試判罰', participantId: a.ns, amount: 5,
+    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰', participantId: a.ns, amount: 5,
       requestId: randomUUID(), revision: (await repo.getEvent(id)).event.revision }));
     const writes = batches.at(-1)!.filter(q => /INSERT INTO|UPDATE bridge_|DELETE FROM/.test(q));
     assert.ok(writes.some(q => q.includes('INSERT INTO bridge_projection_cache')));
