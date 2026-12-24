@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 const holdMs = 2500;
+const blankMs = 1000;
 const pixelsPerSecond = 60;
 
 /** Scrolls a name only when it does not fit; the font itself never changes. */
@@ -24,11 +25,11 @@ export function ScrollingName({ children }: { children: ReactNode }) {
       const scrolls = natural > available && !still.matches;
       outer.toggleAttribute('data-scrolls', scrolls);
       if (!scrolls) return;
-      const travel = natural / pixelsPerSecond * 1000;
+      const travel = natural / pixelsPerSecond * 1000, duration = holdMs + travel + blankMs;
       const at = (x: number) => `translateX(${x}px)`;
       run = inner.animate(
-        [{ transform: at(0) }, { transform: at(0), offset: holdMs / (holdMs + travel) }, { transform: at(-natural) }],
-        { duration: holdMs + travel, iterations: Infinity },
+        [{ transform: at(0) }, { transform: at(0), offset: holdMs / duration }, { transform: at(-natural), offset: (holdMs + travel) / duration }, { transform: at(-natural) }],
+        { duration, iterations: Infinity },
       );
     };
     update();
