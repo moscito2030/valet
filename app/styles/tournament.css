@@ -90,6 +90,7 @@
   line-height: 1.45;
 }
 .team-ranking-table .participant-link small {
+  margin-top: 1px;
   min-height: 1.4em;
   line-height: 1.3;
   font-size: 10px;
