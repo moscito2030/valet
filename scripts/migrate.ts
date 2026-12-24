@@ -2,6 +2,10 @@ import { discussionTableSql } from '../lib/storage/discussions';
 import { neonHttp } from '../lib/storage/sql-client';
 import { loadEnvConfig } from '@next/env';
 loadEnvConfig(process.cwd());
+if (process.env.VERCEL_ENV === 'preview') {
+  console.log('Skipping database migrations on Vercel Preview.');
+  process.exit(0);
+}
 if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL before running migrations.');
 const sql = neonHttp(process.env.DATABASE_URL);
 async function main() {
