@@ -300,8 +300,7 @@ export function teamMatchScores(e: ProjectionInput) {
     if (match.split) match.ruling = ruling;
     const provisionalVp = pending?.vp;
     const partial = match.completed < match.total;
-    // An explicit blank (including a removed award) also suppresses estimates.
-    const perBoard = !pending && e.publicTiming?.vp === 'board' && match.hasComparedScore;
+    const perBoard = e.publicTiming?.vp === 'board' && match.hasComparedScore;
     if (!isImpKnockout(e) && (partial ? perBoard : cancelled < match.total)) {
       if (partial) match.provisional = true;
       match.vpA =

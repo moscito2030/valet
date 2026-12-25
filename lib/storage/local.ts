@@ -1,4 +1,3 @@
-import { assertCanFinish } from '../event-finalization';
 import { readPenalties } from './penalties';
 import { localClubStatus } from './club-status';
 import { canonical } from '../canonical-json';
@@ -289,7 +288,6 @@ export function createLocalRepository(directory: string): EventRepository & {
     });
   }
   async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
-    if (stage.status === 'finished') assertCanFinish(stage);
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = { event: child, projection: project(child), requests: [] };

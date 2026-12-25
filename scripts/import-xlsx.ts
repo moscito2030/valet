@@ -1,4 +1,3 @@
-import { assertCanFinish } from '../lib/event-finalization';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -135,15 +134,6 @@ export async function runImport(
   }
   output(JSON.stringify(importReport(data, flags.has('--show-names')), null, 2));
   if (flags.has('--dry-run')) return;
-  if (data.event.status === 'finished') {
-    try {
-      assertCanFinish(data.event);
-    } catch (error) {
-      if (error instanceof DomainError)
-        throw new ImportUsageError(error.message + '請補正來源或用 --leave-blank / --provisional-vp 指定待補登場次。');
-      throw error;
-    }
-  }
   if (
     data.differences.some((difference) => difference.category === 'scoring') &&
     !flags.has('--accept-mismatches')
