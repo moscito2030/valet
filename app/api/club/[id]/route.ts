@@ -49,7 +49,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const body = await readingBody;
     const id = (await params).id;
     if (body && typeof body === 'object' && 'seating' in body) {
-      await mutateEvent(id, { ...seatingSubmission.parse(body), action: 'club-seat', tokenHash, reason: '平板入座' }, await isDirector());
+      await mutateEvent(id, { ...seatingSubmission.parse(body), action: 'club-seat', tokenHash, reason: '收分卡入座' }, await isDirector());
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
     const { localRevision, baseVersion, ...play } = bodySchema.parse(body);

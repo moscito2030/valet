@@ -768,7 +768,8 @@ for (const mode of ['table', 'pair'] as const) {
       date: '2026-12-19', venue: '', rounds: 2, boardsPerRound: 1,
     });
     const a = event.assignments[0];
-    if (mode === 'table') a.seating = { recorderSeat: 'N', swapped: { ns: false, ew: false } };
+    a.seating = { ns: { swapped: false, revision: 1 },
+      ...(mode === 'table' && { recorderSeat: 'N', ew: { swapped: false, revision: 1 } }) };
     const device = mode === 'table' ? tableDeviceKey(event, a) : a.ns;
     event.club = { mode, enabled: true, confirmations: {}, finalized: [],
       tokens: { [device]: createHash('sha256').update(token).digest('hex') } };
@@ -2542,7 +2543,12 @@ test('tablet page shows departures and board passing together after confirmation
 
     const pairEvent = { ...s.e, assignments: assignmentsWithGap, club: { ...s.e.club!, mode: 'pair' as const } };
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
-    await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
+    const phone = clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns);
+    await poll(phone);
+    assert.equal(container.querySelectorAll('.seating-seat').length, 2);
+    assert.equal(container.querySelector('.seating-seat[aria-pressed]'), null);
+    phone.seating!.completed = true;
+    await poll({ ...phone });
     assert.equal(container.querySelector('.club-round-start'), null);
     assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
     await poll(clubView(pairEvent, a.ns));

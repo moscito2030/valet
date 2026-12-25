@@ -74,6 +74,9 @@ function trackVersions(
   command: InteractiveMutation, changes: ReturnType<typeof scoreChanges>,
 ): LocalWriteVersions {
   const { revision } = after;
+  // Like the SQL review token, a pending score approval is independent of the
+  // two phones' seating writes. The assignment stores each pair's own version.
+  if (command.action === 'club-seat' && after.club?.mode !== 'table') return { ...versions, revision };
   const tables = { ...versions.tables };
   const penalties = { ...versions.penalties };
   const tableIdentities = { ...versions.tableIdentities };

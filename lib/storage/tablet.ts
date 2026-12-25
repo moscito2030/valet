@@ -138,7 +138,9 @@ export async function pollTablet(
       ? sql`SELECT round, table_label, document -> 'boards' AS boards FROM bridge_assignments
         WHERE event_id = ${id}`
       : [],
-    settings.kind === 'pairs' && settings.club?.mode === 'table' && assignment && !assignment.seating && round > 1
+    settings.kind === 'pairs' && assignment && round > 1 &&
+      (settings.club?.mode === 'table' ? !assignment.seating?.recorderSeat
+        : !assignment.seating?.[assignment.ns === head.pair ? 'ns' : 'ew'])
       ? sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document FROM bridge_assignments
           WHERE event_id = ${id} AND round < ${round} AND document ? 'seating'
             AND (ns IN (${assignment.ns}, ${assignment.ew}) OR ew IN (${assignment.ns}, ${assignment.ew}))`

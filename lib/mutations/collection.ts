@@ -87,9 +87,9 @@ export function applyCollectionCommand(
     const confirmation = clubConfirmationKey(e, a);
     if (clubAccepted(e, a)) throw new DomainError('本桌已確認，本圈輸入已鎖定', 403);
     if (command.action === 'club-seat') {
-      if (!tableMode || command.assignmentId !== a.id || knockoutExemptAssignments(e).has(a.id))
+      if ((!tableMode && e.kind !== 'pairs') || command.assignmentId !== a.id || knockoutExemptAssignments(e).has(a.id))
         throw new DomainError('只能登記本桌當圈入座', 403);
-      seatTable(e, a, command);
+      seatTable(e, a, command, tableMode ? undefined : a.ns === pair ? 'ns' : 'ew');
       detail = a.id;
     } else if (command.confirm) {
       if (!tableMode && pair !== a.ew)

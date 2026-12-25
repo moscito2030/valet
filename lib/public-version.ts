@@ -1,5 +1,5 @@
 // Shared by stored projections, HTTP validators, immutable URLs and browser storage.
-export const publicVersion = 'v11';
+export const publicVersion = 'v12';
 export function publicTag(stage: unknown, competition: unknown = stage) {
   return `${publicVersion}.${stage}.${competition ?? stage}`;
 }

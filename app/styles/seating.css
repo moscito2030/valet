@@ -26,6 +26,8 @@
 }
 .seating-places button { padding: 0; background: transparent; border: 0; display: grid; }
 .seating-places .seating-seat {
+  display: grid;
+  text-align: center;
   grid-template-columns: minmax(0, 1fr);
   min-height: 62px;
   align-content: start;

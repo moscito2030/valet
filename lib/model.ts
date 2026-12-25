@@ -51,6 +51,7 @@ export type Board = {
   publishedContract?: boolean;
   publishedVp?: boolean;
 };
+type PairSeat = { swapped: boolean; revision?: number };
 export type Assignment = {
   id: string;
   round: number;
@@ -63,7 +64,8 @@ export type Assignment = {
   /** Results that remain settled when substituting other boards at this table. */
   lockedBoards?: number[];
   playerNames?: Partial<Record<Seat, string>>;
-  seating?: { recorderSeat?: Seat; swapped?: { ns: boolean; ew: boolean } };
+  /** Absent side = unconfirmed. A confirmed roster order has swapped: false. */
+  seating?: { recorderSeat?: Seat; ns?: PairSeat; ew?: PairSeat };
 };
 export const resultSchema = z
   .object({
@@ -290,8 +292,9 @@ export const seatingSubmission = z.strictObject({
   round: z.number().int().positive(),
   assignmentId: z.string().min(1).max(100),
   revision: z.number().int().nonnegative(),
-  recorderSeat: z.enum(seats),
+  recorderSeat: z.enum(seats).optional(),
   seating: z.union([
+    z.strictObject({ swap: z.boolean() }),
     z.strictObject({ swapped: z.strictObject({ ns: z.boolean(), ew: z.boolean() }) }),
     z.strictObject({ players: z.record(z.enum(seats), z.number().int().nonnegative().nullable()) }),
   ]),

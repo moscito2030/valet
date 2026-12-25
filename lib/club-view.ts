@@ -173,8 +173,9 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           ? ('input' as const)
           : ('confirm' as const)
       : null,
-    ...(tableMode && event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
-      ? { seating: seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0) } : {}),
+    ...(event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
+      ? { seating: seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
+          tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') } : {}),
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,

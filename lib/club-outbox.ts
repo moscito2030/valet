@@ -128,12 +128,16 @@ function reconcileSeating(box: ClubOutbox, view: ClubView, now: number): ClubOut
     return { ...box, seating: undefined, seatingDiscarded: true };
   if (!options) return view.phase === 'break' ? box : { ...box, seating: undefined, seatingDiscarded: true };
   // A reply may have been lost after commit. Only a matching card proves delivery.
-  if (options.completed && options.recorderSeat === recorderSeat && ('swapped' in seating
-    ? options.swapped?.ns === seating.swapped.ns && options.swapped.ew === seating.swapped.ew
-    : seats.every(seat => {
-        const index = seating.players[seat];
-        return (index === null ? '' : options[seatSide(seat)][index]?.name) === (a.playerNames?.[seat] ?? '');
-      }))) return { ...box, seating: undefined };
+  const matches = 'swap' in seating
+    ? options.side && options.swapped?.[options.side] === seating.swap
+    : 'swapped' in seating
+      ? options.swapped?.ns === seating.swapped.ns && options.swapped.ew === seating.swapped.ew
+      : seats.every(seat => {
+          const index = seating.players[seat];
+          return (index === null ? '' : options[seatSide(seat)][index]?.name) === (a.playerNames?.[seat] ?? '');
+        });
+  if (options.completed && options.recorderSeat === recorderSeat && matches)
+    return { ...box, seating: undefined };
   if (revision !== options.revision && !entry.conflict)
     return { ...box, seating: { ...entry, conflict: true } };
   return box;

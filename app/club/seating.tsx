@@ -5,7 +5,8 @@ import { seatNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import type { ClubView } from '@/lib/club-view';
 import type { Seat, SeatingSubmission } from '@/lib/model';
-import { directions, sides, seatSide, type Side } from '@/lib/table-seating';
+import { directions, sides } from '@/lib/table-names';
+import { seatSide, type Side } from '@/lib/table-seating';
 
 type Options = NonNullable<ClubView['seating']>;
 type Picks = Partial<Record<Seat, number | null>>;
@@ -13,15 +14,21 @@ type Recorder = { seat: Seat; index: number | null };
 type Backup = { picks: Picks; recorder?: Recorder };
 const labels = { ns: '南北', ew: '東西' };
 
+function visibleSides(options: Options) {
+  return options.side ? [options.side] : sides;
+}
+
 function initialPicks(view: ClubView, options: Options, pending?: SeatingSubmission) {
   const choice = pending?.seating;
   if (choice && 'players' in choice) return choice.players;
   const swaps = choice && 'swapped' in choice ? choice.swapped : options.swapped;
   const picks: Picks = {};
-  for (const side of sides) {
+  for (const side of visibleSides(options)) {
     directions[side].forEach((seat, position) => {
-      if (swaps) picks[seat] = swaps[side] ? 1 - position : position;
-      else {
+      if (swaps) {
+        const swapped = choice && 'swap' in choice ? choice.swap : swaps[side];
+        picks[seat] = swapped ? 1 - position : position;
+      } else {
         const index = options[side].findIndex(p => p.name === view.assignment?.playerNames?.[seat]);
         if (index >= 0) picks[seat] = index;
       }
@@ -34,7 +41,7 @@ function initialPicks(view: ClubView, options: Options, pending?: SeatingSubmiss
 // Only the shortfall is unregistered. An empty seat still needs a tap.
 function availablePicks(options: Options, picks: Picks) {
   const current = { ...picks };
-  for (const side of sides) {
+  for (const side of visibleSides(options)) {
     const roster = options[side];
     let missing = 2 - roster.filter(p => !p.occupied).length;
     for (const seat of [...directions[side]].reverse()) {
@@ -64,9 +71,11 @@ export function Seating({ view, options, pending, cancel, onDone }: {
   });
   const recorderSeat = recorder && directions[seatSide(recorder.seat)].find(seat =>
     recorder.index === null ? seat === recorder.seat && current[seat] === null : current[seat] === recorder.index);
-  const missing = sides.filter(side => directions[side].some(seat => current[seat] === undefined));
+  const axes = visibleSides(options);
+  const missing = axes.filter(side => directions[side].some(seat => current[seat] === undefined));
+  const ready = !missing.length && !!(options.side || recorderSeat);
   const prompt = missing.length ? `請選${missing.length === 2 ? '兩隊' : labels[missing[0]]}上場的人`
-    : recorderSeat ? '入座完成' : '請點選負責輸入的人';
+    : ready ? '入座完成' : '請點選負責輸入的人';
 
   function swap(side: Side) {
     const [left, right] = directions[side];
@@ -96,11 +105,12 @@ export function Seating({ view, options, pending, cancel, onDone }: {
   }
 
   function finish() {
-    if (missing.length || !recorderSeat) return;
+    if (!ready) return;
     onDone({
       requestId: crypto.randomUUID(), round: view.round, assignmentId: view.assignment!.id,
       revision: options.revision, recorderSeat,
-      seating: options.swapped ? { swapped: { ns: current.N === 1, ew: current.E === 1 } }
+      seating: options.side ? { swap: current[directions[options.side][0]] === 1 }
+        : options.swapped ? { swapped: { ns: current.N === 1, ew: current.E === 1 } }
         : { players: current as Record<Seat, number | null> },
     });
   }
@@ -111,7 +121,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
       <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · 牌號 {boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}</span>
     </div>
     <div className="seating-rows">
-      {sides.map(side => {
+      {axes.map(side => {
         const label = labels[side];
         const roster = options[side];
         const choosing = missing.includes(side);
@@ -125,14 +135,18 @@ export function Seating({ view, options, pending, cancel, onDone }: {
               const index = current[seat];
               const name = index === undefined ? '未選' : (index !== null && roster[index].name) || '未登記';
               const selected = recorderSeat === seat;
-              return <button key={seat} type="button" className="seating-seat" disabled={index === undefined}
-                aria-pressed={selected} aria-label={seatNames[seat] + '家 ' + name + (index === undefined ? '' : selected ? '，輸入者' : '，指定為輸入者')}
-                onClick={() => index !== undefined && setRecorder({ seat, index })}>
+              const content = <>
                 <span className="seating-direction">{seatNames[seat]}</span>
                 <Fragment key={index}>
                   <span className="seating-marker">{selected && <span><Check size={13} />輸入</span>}</span>
                   <span className="seating-player" title={name}>{name}</span>
                 </Fragment>
+              </>;
+              if (options.side) return <div key={seat} className="seating-seat">{content}</div>;
+              return <button key={seat} type="button" className="seating-seat" disabled={index === undefined}
+                aria-pressed={selected} aria-label={seatNames[seat] + '家 ' + name + (index === undefined ? '' : selected ? '，輸入者' : '，指定為輸入者')}
+                onClick={() => index !== undefined && setRecorder({ seat, index })}>
+                {content}
               </button>;
             })}
             {options.swapped
@@ -153,7 +167,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
         </section>;
       })}
     </div>
-    <button type="button" className="button primary full" disabled={!!missing.length || !recorderSeat} onClick={finish}>{prompt}</button>
+    <button type="button" className="button primary full" disabled={!ready} onClick={finish}>{prompt}</button>
     {cancel && <button type="button" className="button subtle full" onClick={cancel}>取消更改</button>}
   </section>;
 }

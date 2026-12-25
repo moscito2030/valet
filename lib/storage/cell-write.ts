@@ -4,6 +4,7 @@ import { DomainError } from '../domain-error';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
 import { applyMutation } from '../mutations/apply';
 import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '../scoring-context';
+import { seatingRevision } from '../table-seating';
 import { deviceAssignment } from '../table-device';
 
 export { canonical } from '../canonical-json';
@@ -47,9 +48,10 @@ function adjustedTables(event: BridgeEvent, command: Extract<Mutation, { action:
 
 function clubTable(event: BridgeEvent, command: Extract<Mutation, { action: 'club-play' | 'club-seat' }>) {
   const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === command.tokenHash)?.[0];
-  if (!device) return;
-  return event.club?.mode === 'table' ? deviceAssignment(event, device, command.round)
-    : event.assignments.find(a => a.round === command.round && (a.ns === device || a.ew === device));
+  if (!device) return {};
+  if (event.club?.mode === 'table') return { table: deviceAssignment(event, device, command.round) };
+  const table = event.assignments.find(a => a.round === command.round && (a.ns === device || a.ew === device));
+  return { table, side: table?.ns === device ? 'ns' as const : 'ew' as const };
 }
 
 // Called only for independent writes. A team adjustment affects both rooms.
@@ -57,7 +59,7 @@ export function affectedTables(event: BridgeEvent, command: InteractiveMutation)
   if (command.action === 'adjusted-score') return adjustedTables(event, command);
   if (command.action === 'results') return [command.results[0].assignmentId];
   if (command.action === 'club-play') {
-    const table = clubTable(event, command);
+    const { table } = clubTable(event, command);
     return table ? [table.id] : [];
   }
   return 'assignmentId' in command && command.assignmentId ? [command.assignmentId] : [];
@@ -101,6 +103,8 @@ export function scoreChanges(before: BridgeEvent, after: BridgeEvent, action?: M
   for (const a of after.assignments) {
     const old = previous.get(a.id);
     const identityChanged = !old || identities.has(a.ns) || identities.has(a.ew) || canonical(old) !== canonical(a);
+    // A phone changes only its pair's order, independently of score review.
+    if (action === 'club-seat' && after.club?.mode !== 'table') continue;
     if (identityChanged) tableIdentities.add(a.id);
     // Tablet seating updates the lineup for review, never the base of an offline score.
     if (action === 'club-seat') continue;
@@ -158,13 +162,13 @@ export function applyVersionedMutation(
 ) {
   if (!independentWrite(command)) return applyMutation(stored, command, durableRequests);
   if (command.action === 'club-seat') {
-    const table = clubTable(stored.event, command);
-    if (table?.id === command.assignmentId && command.revision !== (versions.tableIdentities[table.id] ?? 0))
+    const { table, side } = clubTable(stored.event, command);
+    if (table?.id === command.assignmentId && command.revision !== seatingRevision(table, versions.tableIdentities[table.id] ?? 0, side))
       throw new DomainError('本桌入座已變更，請重新核對', 409);
     return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests);
   }
   const tabletScore = command.action === 'club-play' && command.result;
-  if (tabletScore) checkScoreVersion(versions.scores, command, clubTable(stored.event, command));
+  if (tabletScore) checkScoreVersion(versions.scores, command, clubTable(stored.event, command).table);
   const tables = tabletScore ? [] : affectedTables(stored.event, command);
   const clubControl = command.action === 'club-complete-table';
   if (command.revision > stored.event.revision ||

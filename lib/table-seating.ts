@@ -2,19 +2,12 @@ import { seatNames } from './board-labels';
 import { DomainError } from './domain-error';
 import type { Assignment, BridgeEvent, Participant, Seat, SeatingSubmission } from './model';
 import { tableDeviceLabel } from './table-device';
-import { splitPairNames } from './table-names';
+import { directions, pairNames, sides } from './table-names';
 import { validateInterleavedLineups } from './team-movement';
 
-export const directions = { ns: ['N', 'S'], ew: ['E', 'W'] } as const;
-export const sides = ['ns', 'ew'] as const;
 export type Side = typeof sides[number];
 export const seatSide = (seat: Seat) => seat === 'N' || seat === 'S' ? 'ns' : 'ew';
 export type Candidate = { name: string; occupied?: string };
-
-function pairNames(p: Participant) {
-  const names = splitPairNames(p.players.trim() || p.name);
-  return names.length === 2 ? names : [p.players.trim() ? names[0] : '', ''];
-}
 
 function teamPlayers(event: BridgeEvent, a: Assignment, team: Participant): Candidate[] {
   const occupied = new Map<string, string>();
@@ -32,44 +25,72 @@ function teamPlayers(event: BridgeEvent, a: Assignment, team: Participant): Cand
     .map(name => ({ name, occupied: occupied.get(name) }));
 }
 
-export function seatingOptions(event: BridgeEvent, a: Assignment, revision: number) {
+// Pair phones share the table identity for lineup changes, but each advances
+// only its own seating revision. A tablet still edits the whole table.
+export function seatingRevision(a: Assignment, identity: number, side?: Side) {
+  return side ? Math.max(identity, a.seating?.[side]?.revision ?? 0) : identity;
+}
+
+export function seatingOptions(event: BridgeEvent, a: Assignment, identity: number, side?: Side) {
   const ns = event.participants.find(p => p.id === a.ns);
   const ew = event.participants.find(p => p.id === a.ew);
-  if (!ns || !ew || ns === ew || !a.boards.length) return;
-  const base = { revision, completed: !!a.seating, recorderSeat: a.seating?.recorderSeat };
+  if (!ns || !ew || ns === ew || !a.boards.length || (side && event.kind !== 'pairs')) return;
+  const base = {
+    side, revision: seatingRevision(a, identity, side),
+    recorderSeat: side ? undefined : a.seating?.recorderSeat,
+  };
   if (event.kind === 'teams') return {
-    ...base, swapped: undefined, ns: teamPlayers(event, a, ns), ew: teamPlayers(event, a, ew),
+    ...base, completed: !!a.seating, swapped: undefined, ns: teamPlayers(event, a, ns), ew: teamPlayers(event, a, ew),
   };
 
   const players = (p: Participant): Candidate[] => pairNames(p).map(name => ({ name }));
-  const options = { ...base, ns: players(ns), ew: players(ew), swapped: { ns: false, ew: false } };
-  if (a.seating) return { ...options, swapped: a.seating.swapped ?? options.swapped };
-
+  const options = {
+    ...base, completed: side ? !!a.seating?.[side] : !!base.recorderSeat,
+    ns: side === 'ew' ? [] : players(ns), ew: side === 'ns' ? [] : players(ew),
+    swapped: {} as Partial<Record<Side, boolean>>,
+  };
   // Left/right belongs to a pair, but the recorder follows the physical tablet.
-  const history = event.assignments.filter(row => row.round < a.round && row.seating)
-    .sort((x, y) => y.round - x.round);
-  const last = history.find(row => row.round === a.round - 1 && String(row.table) === String(a.table));
-  const seat = last?.seating?.recorderSeat;
-  for (const side of sides) {
-    const row = history.find(row => row.ns === a[side] || row.ew === a[side]);
-    if (!row) continue;
-    const oldSide = row.ns === a[side] ? 'ns' : 'ew';
-    options.swapped[side] = !!row.seating?.swapped?.[oldSide];
-    if (row === last && seat && seatSide(seat) === oldSide) {
+  // Skip rounds in which only the opponent confirmed.
+  for (const axis of side ? [side] : sides) {
+    const seated = a.seating?.[axis];
+    if (seated) {
+      options.swapped[axis] = seated.swapped;
+      continue;
+    }
+    let last: Assignment | undefined;
+    let oldSide: Side = axis;
+    for (const row of event.assignments) {
+      if (row.round >= a.round || (last && row.round <= last.round)) continue;
+      const previous = row.ns === a[axis] ? 'ns' : row.ew === a[axis] ? 'ew' : undefined;
+      if (previous && row.seating?.[previous]) {
+        last = row;
+        oldSide = previous;
+      }
+    }
+    const swapped = last?.seating?.[oldSide]?.swapped ?? false;
+    options.swapped[axis] = swapped;
+    const seat = last?.seating?.recorderSeat;
+    if (!side && last?.round === a.round - 1 && String(last.table) === String(a.table) && seat && seatSide(seat) === oldSide) {
       const position = directions[oldSide][0] === seat ? 0 : 1;
-      const index = options.swapped[side] ? 1 - position : position;
-      if (options[side][index].name) options.recorderSeat = directions[side][position];
+      const index = swapped ? 1 - position : position;
+      if (options[axis][index].name) options.recorderSeat = directions[axis][position];
     }
   }
   return options;
 }
 
-export function seatTable(event: BridgeEvent, a: Assignment, command: SeatingSubmission) {
+export function seatTable(event: BridgeEvent, a: Assignment, command: SeatingSubmission, side?: Side) {
   const { seating, recorderSeat } = command;
-  const options = seatingOptions(event, a, command.revision);
+  const options = seatingOptions(event, a, command.revision, side);
   if (!options) throw new DomainError('本桌尚無可收分安排', 409);
+  if (side) {
+    if (!('swap' in seating) || recorderSeat) throw new DomainError('只能登記本方入座', 403);
+    a.seating = { ...a.seating, [side]: { swapped: seating.swap, revision: event.revision + 1 } };
+    return;
+  }
+  if (!recorderSeat) throw new DomainError('請點選負責輸入的人');
   if ('swapped' in seating && event.kind === 'pairs') {
-    a.seating = { recorderSeat, swapped: seating.swapped };
+    a.seating = { recorderSeat, ns: { swapped: seating.swapped.ns }, ew: { swapped: seating.swapped.ew } };
     return;
   }
   if (!('players' in seating) || event.kind !== 'teams') throw new DomainError('入座資料不符');
@@ -112,7 +133,7 @@ export function recorderName(event: Pick<BridgeEvent, 'kind' | 'participants'>, 
   const participant = event.participants.find(p => p.id === a[side]);
   const first = directions[side][0] === seat;
   const name = event.kind === 'pairs' && participant
-    ? pairNames(participant)[first !== !!a.seating?.swapped?.[side] ? 0 : 1]
+    ? pairNames(participant)[first !== !!a.seating?.[side]?.swapped ? 0 : 1]
     : a.playerNames?.[seat];
   return name || `未登記（${seatNames[seat]}）`;
 }

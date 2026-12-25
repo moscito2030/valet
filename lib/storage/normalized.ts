@@ -1,3 +1,4 @@
+import { publicPlayerNames } from '../table-names';
 import { publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
@@ -361,7 +362,10 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
   const ETag = adminTag(event.revision, event.competition?.revision, director);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
-  if (!director) event.assignments = event.assignments.map(({ seating, ...table }) => table);
+  if (!director) event.assignments = event.assignments.map(a => {
+    const { seating, ...table } = a;
+    return { ...table, playerNames: publicPlayerNames(event, a) };
+  });
   const boards = director ? event.boards : staffBoards(stored.event);
   return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
 }

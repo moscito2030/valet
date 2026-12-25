@@ -622,7 +622,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   }, [dialogReviewVersion, confirmationOpen, dialogOutdated]);
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const tableRoundActive = data?.mode === 'table' && active;
-  const canSeat = tableRoundActive && data.role === 'shared' && data.seating && data.assignment && data.boards.length > 0;
+  const canSeat = active && data.seating && data.assignment && data.boards.length > 0;
   const editingSeats = !!canSeat && changingSeats === data.assignment?.id;
   const showSeats = canSeat && (editingSeats || (!data.seating?.completed && !seating &&
     !entries.length && !replays.length && !data.boards.some(row => row.result)));
@@ -662,7 +662,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   return <main className={showSeats ? 'club-page club-seating' : 'club-page'}>
     <header className="club-page-heading">
       <span className="eyebrow">{data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
-      <h1>{data?.deviceLabel ?? (data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.pairName} /></a> : '裝置收分')}</h1>
+      <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
+        data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
+          target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）">
+          <PairDisplayName name={data.pairName} />
+        </a> : '裝置收分'
+      )}</h1>
       <div className="club-heading-meta">
       <p className="club-event-name">{data?.name}</p>
       {!showSeats && <><span className="club-heading-separator" aria-hidden="true">·</span>
@@ -772,7 +777,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <h2>等待裁判公布下一圈安排</h2><p>下一圈對手或桌次尚未確定，請先等候。安排公布後，這裡會自動更新入座資訊。</p>
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
-      <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
+      <section className={data.mode === 'pair' ? 'club-section club-pair-round'
+        : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
         {canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
           onClick={() => {
             setChangingSeats(data.assignment!.id);
