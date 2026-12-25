@@ -15,7 +15,7 @@ export function useClubOutbox() {
   function publish(key: string, snapshot: ClubOutbox, dirty: boolean) {
     const previous = current.current.box;
     current.current = { key, box: snapshot, dirty };
-    if (snapshot !== previous && (snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
+    if (snapshot !== previous && (snapshot.replacedScores?.length || previous.replacedScores?.length || snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
         previous.entries.length || previous.discarded.length || previous.replays.length)) setBox(snapshot);
   }
 
@@ -88,9 +88,18 @@ export function useClubOutbox() {
     }));
   }
 
+  function dismissReplaced(assignmentId: string) {
+    const seen = new Set(box.replacedScores?.filter(s => s.result.assignmentId === assignmentId).map(s => s.result.board));
+    update(current.current.key, before => ({
+      ...before,
+      replacedScores: before.replacedScores?.filter(s =>
+        s.result.assignmentId !== assignmentId || !seen.has(s.result.board)),
+    }));
+  }
+
   function dismiss() {
     update(current.current.key, before => ({ ...before, discarded: [] }));
   }
 
-  return { box, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss, dismissChanges };
+  return { box, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss, dismissChanges, dismissReplaced };
 }

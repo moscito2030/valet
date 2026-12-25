@@ -1,22 +1,30 @@
-import type { BridgeEvent } from './model';
+import type { Assignment, BridgeEvent } from './model';
+import type { Bracket } from './knockout-schema';
 
-export function isImpKnockout(
-  event: Pick<BridgeEvent, 'teamMethod'> & Partial<Pick<BridgeEvent, 'knockout' | 'teamFormat'>>,
-) {
-  return (!!event.knockout || event.teamFormat === 'knockout') && event.teamMethod !== 'bam';
+export function isImpKnockout(event: Pick<BridgeEvent, 'teamFormat'>) {
+  return event.teamFormat === 'knockout';
 }
 
-/** A walkover settles a match, but never creates scores for unplayed boards. */
-export function knockoutExemptAssignments(
-  event: { assignments: Pick<BridgeEvent['assignments'][number], 'id' | 'matchId'>[]; knockout?: BridgeEvent['knockout'] },
-) {
+// Both rooms refer to the segment ID. Its prefix identifies the bracket match.
+export const matchOf = (segment: Pick<Assignment, 'matchId'> | string) =>
+  (typeof segment === 'string' ? segment : segment.matchId).split('-')[0];
+
+export function knockoutAssignments(event: Pick<BridgeEvent, 'assignments'>, matchId: string) {
+  return event.assignments.filter((a) => matchOf(a) === matchId);
+}
+
+export function knockoutExemptAssignments(event: {
+  assignments: Pick<Assignment, 'id' | 'matchId'>[];
+  knockout?: Bracket;
+}) {
   const ids = new Set<string>();
-  for (const [nodeId, decision] of Object.entries(event.knockout?.decisions ?? {})) {
-    if (decision.method !== 'forfeit' && decision.method !== 'withdrawal') continue;
-    const prefix = `ko-${nodeId}-r`;
-    for (const a of event.assignments)
-      if (a.matchId.startsWith(prefix) && /^\d+$/.test(a.matchId.slice(prefix.length)))
-        ids.add(a.id);
-  }
+  if (!event.knockout) return ids;
+  const exempt = new Set(
+    event.knockout.rounds
+      .flatMap((r) => r.matches)
+      .filter((m) => m.decision?.method === 'forfeit' || m.decision?.method === 'withdrawal')
+      .map((m) => m.id),
+  );
+  for (const a of event.assignments) if (exempt.has(matchOf(a))) ids.add(a.id);
   return ids;
 }

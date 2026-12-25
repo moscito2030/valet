@@ -1,8 +1,10 @@
+import { applyBoardNumber } from './board-number';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { hasDirectionalAwards } from '../awards';
 import { DomainError } from '../domain-error';
 import { resultKey, Mutation } from '../model';
 import { swissRoundComplete } from '../swiss';
+import { pairPenaltyConflict } from '../scoring-context';
 import { allRoundsComplete } from '../round-progress';
 import type { MutationContext } from './context';
 
@@ -10,7 +12,7 @@ export function applySettingsCommand(
   context: MutationContext,
   command: Extract<Mutation, { action: 'stage-archive' | 'competition-settings' | 'settings' }>,
 ) {
-  const { event: e, at, changes } = context;
+  const { event: e } = context;
   let detail: string | undefined;
   if (command.action === 'stage-archive') {
     e.stageArchived = command.archived;
@@ -28,7 +30,7 @@ export function applySettingsCommand(
     if (
       command.status === 'finished' &&
       e.knockout &&
-      e.knockout.nodes.some((n) => !e.knockout!.decisions[n.id])
+      e.knockout.rounds.some(r => r.matches.some(m => !m.decision))
     )
       throw new DomainError('淘汰賽尚有未決對局，不能結束賽事');
     if (
@@ -70,7 +72,6 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (command.maxBoardNumber !== undefined) e.maxBoardNumber = command.maxBoardNumber;
     if (
       (e.parentEventId || e.hasStages) &&
       command.name !== undefined
@@ -100,7 +101,7 @@ export function applySettingsCommand(
       if (
         Object.keys(e.results).length ||
         e.swiss?.publications.length ||
-        (e.knockout && Object.keys(e.knockout.published).length) ||
+        e.knockout ||
         e.status === 'finished'
       )
         throw new DomainError('已有成績或已公布 Swiss 對戰，不能變更計分規則');
@@ -117,6 +118,9 @@ export function applySettingsCommand(
       if (Object.keys(e.results).length || e.status === 'finished')
         throw new DomainError('已有成績，不能變更計分規則');
       const method = command.pairMethod ?? e.pairMethod ?? 'mp';
+      const conflict = pairPenaltyConflict(e, method);
+      if (conflict) throw new DomainError(conflict);
+      if (method !== (e.pairMethod ?? 'mp')) e.pairMethodChangedAfter = e.revision;
       if (method !== 'mp' && (command.neuberg ?? false)) throw new DomainError('Neuberg 僅適用 MP');
       e.pairMethod = method;
       e.neuberg = method === 'mp' ? (command.neuberg ?? e.neuberg ?? false) : false;
@@ -134,6 +138,10 @@ export function applySettingsCommand(
     if (command.awardDescription !== undefined) e.awardDescription = command.awardDescription;
     if (command.movementDescription !== undefined)
       e.movementDescription = command.movementDescription;
+    if (!e.knockout && e.teamFormat !== 'knockout' && command.maxBoardNumber !== undefined) {
+      const summary = applyBoardNumber(context, command.maxBoardNumber, command.confirmBoardNumber);
+      detail = [detail, summary].filter(Boolean).join('；');
+    }
   }
   context.detail = detail;
 }

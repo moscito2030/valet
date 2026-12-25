@@ -12,8 +12,7 @@ const submissionSchema = z.object({
   confirm: z.literal(false),
   requestId: z.string().uuid(),
   round: z.number().int().positive(),
-  localRevision: z.number().int().positive().optional(),
-  baseUpdatedAt: z.string().max(40),
+  baseVersion: z.number().int().nonnegative(),
   result: resultSchema.refine(r => !r.miniBridge ||
     (r.doubled === 1 && (r.level === 1 || r.level === miniGameLevel(r.strain)))),
 });
@@ -21,6 +20,7 @@ const entrySchema = z.object({
   submission: submissionSchema,
   createdAt: z.number().int().nonnegative(),
   roundLabel,
+  displayNumber: z.number().int().positive().optional(),
   table: publicId,
   room: z.enum(['pairs', 'open', 'closed']),
   ns: publicId,
@@ -43,6 +43,12 @@ const outboxSchema = z.object({
     new Set(rows.map(e => e.submission.requestId)).size === rows.length &&
     new Set(rows.map(e => e.submission.result.board)).size === rows.length),
   discarded: z.array(roundLabel),
+  // A substituted hand can no longer accept the queued score. Keep just the
+  // score for local director review, outside both automatic replay paths.
+  replacedScores: z.array(z.object({
+    createdAt: entrySchema.shape.createdAt, round: submissionSchema.shape.round, result: resultSchema,
+    displayNumber: entrySchema.shape.displayNumber,
+  })).optional(),
   replays: z.array(replaySchema).default([]),
 });
 export type ScoreSubmission = z.infer<typeof submissionSchema>;
@@ -76,7 +82,7 @@ export function writeOutbox(key: string, box: ClubOutbox) {
   try {
     // Serialize only the score schema, never a card, editor, or request options.
     const data = outboxSchema.parse(box);
-    if (!data.entries.length && !data.discarded.length && !data.replays.length) window.localStorage.removeItem(key);
+    if (!data.entries.length && !data.discarded.length && !data.replays.length && !data.replacedScores?.length) window.localStorage.removeItem(key);
     else {
       const value = JSON.stringify(data);
       if (privateData.test(value)) return false;
@@ -104,12 +110,13 @@ export function sameSeats(a: Assignment, b: Pick<Assignment, 'table' | 'room' | 
 export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSubmission, base: Result | null, now = Date.now()) {
   const a = view.assignment;
   if (!a || a.id !== submission.result.assignmentId || view.round !== submission.round ||
-      !a.boards.includes(submission.result.board)) return box;
+      !a.boards.includes(submission.result.board) || a.lockedBoards?.includes(submission.result.board)) return box;
   const old = box.entries.find(e => e.submission.result.board === submission.result.board);
   if (box.replays.some(r => r.board === submission.result.board && r.expected)) return box;
   if (old?.state === 'pending' || box.entries.some(e => e.submission.requestId === submission.requestId)) return box;
   const entry: OutboxEntry = {
     submission, createdAt: now, state: 'pending', roundLabel: view.roundLabel,
+    displayNumber: view.boards.find(b => b.number === submission.result.board)?.displayNumber,
     table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
     // Saving an unchanged result must not count as delivery on the next poll.
     unchangedNsScore: base && sameScore(base, submission.result) ? base.nsScore : undefined,
@@ -135,21 +142,25 @@ export function settleScore(box: ClubOutbox, requestId: string, state?: 'conflic
 
 export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(), readbacks?: ReadonlySet<string>) {
   const discarded = new Set(box.discarded);
+  const replacedScores = (box.replacedScores ?? []).filter(s => now - s.createdAt <= maxAge);
   const a = view.assignment;
   let delivered = false;
   const entries: OutboxEntry[] = [];
   for (const entry of box.entries) {
-    const { round, result, baseUpdatedAt } = entry.submission;
+    const { round, result, baseVersion } = entry.submission;
     const row = view.boards.find(b => b.number === result.board);
     if (round !== view.round || !a || a.id !== result.assignmentId || !sameSeats(a, entry) ||
         !row || !a.boards.includes(result.board)) {
-      discarded.add(entry.roundLabel);
+      const substituted = view.knockout && round === view.round && a?.id === result.assignmentId &&
+          sameSeats(a, entry) && !a.boards.includes(result.board) && now - entry.createdAt <= maxAge;
+      if (substituted) replacedScores.push({ createdAt: entry.createdAt, round, result, ...(entry.displayNumber && { displayNumber: entry.displayNumber }) });
+      if (!substituted || !entry.displayNumber) discarded.add(entry.roundLabel);
       continue;
     }
     const expired = now - entry.createdAt > maxAge;
     const latest = row.result;
     if (isPlayed(latest) && !latest.split && sameScore(latest, result) &&
-        (latest.updatedAt !== baseUpdatedAt || latest.nsScore !== entry.unchangedNsScore)) {
+        (row.scoreVersion !== baseVersion || latest.nsScore !== entry.unchangedNsScore)) {
       if (!expired) delivered = true;
       continue;
     }
@@ -162,8 +173,8 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
     if (expired) continue;
     // A pause can end without settlement. Keep the queue, but never send a
     // result for a locked table, a protected board, or the wrong input side.
-    const blocked = view.locked || view.accepted || (view.role !== 'input' && view.role !== 'shared') ||
-      (latest && (!isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
+    const blocked = row.scoreVersion !== baseVersion || view.locked || view.accepted || (view.role !== 'input' && view.role !== 'shared') ||
+      a.lockedBoards?.includes(result.board) || (latest && (!isPlayed(latest) || latest.split)) || !!result.miniBridge !== (view.gameMode === 'minibridge');
     entries.push(blocked && entry.state === 'pending' ? { ...entry, state: 'conflict' } : entry);
   }
   const replays: ClubOutbox['replays'] = [];
@@ -180,7 +191,9 @@ export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(
       replays.push({ ...receipt, expected: undefined });
     }
   }
-  const changed = entries.length !== box.entries.length || entries.some((e, i) => e !== box.entries[i]) ||
+  const changed = replacedScores.length !== (box.replacedScores?.length ?? 0) ||
+    entries.length !== box.entries.length || entries.some((e, i) => e !== box.entries[i]) ||
     replays.length !== box.replays.length || replays.some((r, i) => r !== box.replays[i]);
-  return { box: changed ? { ...box, entries, replays, discarded: [...discarded] } : box, delivered };
+  return { box: changed ? { ...box, entries, replays, discarded: [...discarded],
+    ...(box.replacedScores || replacedScores.length ? {replacedScores} : {}) } : box, delivered };
 }

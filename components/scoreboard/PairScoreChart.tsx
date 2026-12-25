@@ -5,6 +5,7 @@ import { CircleHelp } from 'lucide-react';
 import { ScoreValue } from '../score-value';
 import { formatScore } from '@/lib/score-format';
 import type { PublicEvent } from '@/lib/model';
+import { displayedBoardNumber } from '@/lib/board-navigation';
 import { boardButlerVolume, pairScoreHistory } from '@/lib/pair-score-history';
 
 export function PairScoreChart({ event, person, hoveredBoard = null }: { event: PublicEvent; person: string; hoveredBoard?: number | null }) {
@@ -64,12 +65,12 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
   return <section className="panel pair-score-chart" aria-label="逐副累積成績 K 棒">
     <div className="pair-score-chart-heading">
       <h3><button type="button" ref={notesTrigger} className="pair-chart-title-button" popoverTarget={notesId} aria-label={mp ? '累積 MP% 計分說明' : '累積 IMP 計分說明'}>累積{mp ? ' MP%' : ' IMP'}<CircleHelp size={15} aria-hidden="true" /></button></h3>
-      {latest && <div className="pair-chart-latest"><strong><ScoreValue value={latest.close} unit={unit} /></strong><span>截至牌 {latest.board}{latest.provisional ? ' · 暫計' : ''}</span></div>}
+      {latest && <div className="pair-chart-latest"><strong><ScoreValue value={latest.close} unit={unit} /></strong><span>截至牌 {displayedBoardNumber(latest.board, event)}{latest.provisional ? ' · 暫計' : ''}</span></div>}
     </div>
     {!valid.length ? <p className="empty compact">尚無可計分成績</p> : <>
       <div className={`pair-chart-detail ${tone}`} aria-live="polite">
         {active && <>
-          <div className="pair-chart-board"><strong>牌 {active.board}</strong><span>{active.cancelled ? '取消 · 不計分' : active.close === null ? '待收分' : active.provisional ? '暫計' : `第 ${active.round} 圈`}</span></div>
+          <div className="pair-chart-board"><strong>牌 {displayedBoardNumber(active.board, event)}</strong><span>{active.cancelled ? '取消 · 不計分' : active.close === null ? '待收分' : active.provisional ? '暫計' : `第 ${active.round} 圈`}</span></div>
           <dl>{([
             ['前值', active.open, mp ? '%' : ''], ['本副後', active.close, mp ? '%' : ''], ['全場起伏', activeVolume?.value ?? null, ''], ['最大分差', activeVolume?.spread ?? null, ''],
           ] as const).map(([label, value, unit]) => <div key={label}><dt>{label}</dt><dd className={label === '本副後' ? 'pair-chart-close' : undefined}><ScoreValue value={value} decimals={label === '最大分差' ? 0 : 2} unit={unit} /></dd></div>)}</dl>
@@ -93,7 +94,7 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
           {volumes.map((volume, i) => volume.value !== null && <rect key={points[i].board} x={left + step * (i + .15)} y={volumeY(volume.value)} width={step * .7} height={205 - volumeY(volume.value)} className={`pair-chart-volume${highlighted === points[i].board ? ' highlighted' : ''}`} />)}
           {points.map((p, i) => {
             const x = left + step * (i + .5);
-            const label = `牌 ${p.board}：${p.close === null ? '未有可計分成績' : `${p.cancelled ? '取消牌，不計入累積，' : ''}${format(p.open)} → ${format(p.close)}，範圍 ${format(p.low!)} 至 ${format(p.high!)}${p.provisional ? '，暫計' : ''}`}`;
+            const label = `牌 ${displayedBoardNumber(p.board, event)}：${p.close === null ? '未有可計分成績' : `${p.cancelled ? '取消牌，不計入累積，' : ''}${format(p.open)} → ${format(p.close)}，範圍 ${format(p.low!)} 至 ${format(p.high!)}${p.provisional ? '，暫計' : ''}`}`;
             return <g key={p.board} className={`pair-chart-candle ${p.close === null || p.close === p.open ? 'flat' : p.close > p.open ? 'gain' : 'loss'}${highlighted === p.board ? ' selected' : ''}`}
               role="button" tabIndex={0} aria-label={label} aria-pressed={selected === p.board}
               onClick={() => setSelected(p.board)}

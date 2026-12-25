@@ -1,3 +1,4 @@
+import { archivedWriteError } from './repository';
 import type { Sql } from './neon';
 
 // One statement the HTTP driver can send. `sql.transaction` runs the list as one
@@ -19,14 +20,31 @@ export function captureSql(): { sql: Sql; batches: SqlBatch[] } {
 export async function commitSql(sql: Sql, batches: SqlBatch[]) {
   if (!batches.length) return [];
   if (!sql.transaction) throw new Error('需要 neon() 的 sql.transaction。連線請用 HTTPS，不要用 Postgres 連線埠。');
-  return sql.transaction(batches);
+  try {
+    return await sql.transaction(batches);
+  } catch (error) {
+    if ((error as { code?: string }).code === 'VA409') throw archivedWriteError();
+    throw error;
+  }
 }
 
 // Sequence allocation must follow commit order within a stage, or a later commit
 // can change scores without advancing the maximum seen by a scoreboard reader.
-export function queueDataVersion(sql: Sql, id: string) {
-  sql`SELECT set_config('valet.data_version', nextval('bridge_data_version')::text, true) AS version
+export function queueDataVersion(sql: Sql, id: string, director = true) {
+  sql`SELECT set_config('valet.data_version', nextval('bridge_data_version')::text, true) AS version,
+      set_config('valet.stage_id', ${id}, true)
     FROM pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+  if (director) return;
+  // A separate statement sees archives committed while waiting for the stage
+  // lock. Competition archives hold this same lock for every child stage.
+  // A distinct SQLSTATE aborts the entire batch without a revision retry.
+  sql`DO $$ BEGIN
+    IF EXISTS (
+      SELECT 1 FROM bridge_stages s LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+      WHERE s.id = current_setting('valet.stage_id') AND (s.archived OR c.archived)
+    ) THEN RAISE EXCEPTION 'event-archived' USING ERRCODE = 'VA409';
+    END IF;
+  END $$`;
 }
 
 export function isConflict(error: unknown) {

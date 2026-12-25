@@ -248,15 +248,53 @@ const dealerNames: Record<string, Seat> = {
   south: 'S',
   west: 'W',
 };
+// Read a complete quoted value before interpreting any comment or tag inside it.
+// Keep source lines intact so an ambiguous deal can be fixed in the input file.
+function* pbnTags(text: string) {
+  const tag = /\[\s*(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]/y;
+  const quoted = /"(?:[^"\\]|\\.)*"/y;
+  let commentLine = 0;
+  for (const [index, source] of text.replace(/^\uFEFF/, '').split(/\r\n?|\n/).entries()) {
+    if (source.startsWith('%')) continue;
+    const line = index + 1;
+    for (let i = 0; i < source.length;) {
+      if (commentLine) {
+        const end = source.indexOf('}', i);
+        if (end < 0) break;
+        commentLine = 0;
+        i = end + 1;
+      } else if (source[i] === ';') {
+        break;
+      } else if (source[i] === '{') {
+        commentLine = line;
+        i++;
+      } else if (source[i] === '"') {
+        quoted.lastIndex = i;
+        if (!quoted.test(source)) throw new Error(`PBN 第 ${line} 行引號未結束`);
+        i = quoted.lastIndex;
+      } else if (source[i] === '[') {
+        tag.lastIndex = i;
+        const match = tag.exec(source);
+        if (!match) throw new Error(`PBN 第 ${line} 行標籤格式錯誤`);
+        yield { name: match[1], value: match[2].replace(/\\(["\\])/g, '$1'), line };
+        i = tag.lastIndex;
+      } else i++;
+    }
+  }
+  if (commentLine) throw new Error(`PBN 第 ${commentLine} 行註解未結束`);
+}
+
 export function parsePbn(text: string): Board[] {
-  const records = text
-    .replace(/\r/g, '')
-    .split(/(?=\[Board\s+")/)
-    .filter((record) => /^\[Board\s+"/.test(record))
-    .map((record) => {
-      const tag = (name: string) => record.match(new RegExp(`\\[${name}\\s+"([^"]*)"\\]`))?.[1];
-      return { number: Number(tag('Board')), tag };
-    });
+  const records: { number: number; tags: Map<string, { value: string; line: number }> }[] = [];
+  for (const tag of pbnTags(text)) {
+    if (tag.name === 'Board') records.push({ number: Number(tag.value), tags: new Map() });
+    const record = records.at(-1);
+    if (!record) continue;
+    const previous = record.tags.get(tag.name);
+    if (previous && tag.name === 'Deal')
+      throw new Error(`PBN 牌 ${record.number} 的 Deal 重複（第 ${previous.line}、${tag.line} 行）`);
+    if (!previous) record.tags.set(tag.name, tag);
+  }
   if (!records.length) throw new Error('找不到 PBN Board 標籤');
   const numbers = new Set<number>();
   const duplicates = new Set<number>();
@@ -270,7 +308,8 @@ export function parsePbn(text: string): Board[] {
     throw new Error(`PBN 牌號重複：${list}`);
   }
   if (numbers.size !== records.length) throw new Error('PBN 牌號錯誤');
-  return records.map(({ number, tag }) => {
+  return records.map(({ number, tags }) => {
+    const tag = (name: string) => tags.get(name)?.value;
     const group = tag('BridgeboardGroup'),
       dealer = dealerNames[(tag('Dealer') ?? '').trim().toLowerCase()],
       vulnerability = vulnerabilityNames[(tag('Vulnerable') ?? '').trim().toLowerCase()];
@@ -340,7 +379,7 @@ export function exportPbn(e: Pick<BridgeEvent, 'boards'>) {
     .filter((b) => b.deal.N.length === 13)
     .map(
       (b) =>
-        `[Board "${b.number}"]${b.group ? `\n[BridgeboardGroup "${b.group}"]` : ''}\n[Dealer "${b.dealer}"]\n[Vulnerable "${b.vulnerability}"]\n[Deal "N:${seats
+        `[Board "${b.displayNumber ?? b.number}"]${b.group ? `\n[BridgeboardGroup "${b.group}"]` : ''}\n[Dealer "${b.dealer}"]\n[Vulnerable "${b.vulnerability}"]\n[Deal "N:${seats
           .map((s) =>
             ['S', 'H', 'D', 'C']
               .map((suit) =>

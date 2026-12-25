@@ -1,0 +1,533 @@
+/* Keep the existing scoreboard controls and tables. Only constrain the new views. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.stat-value:has(.stat-round-title) {
+  display: flex;
+  align-items: baseline;
+  white-space: nowrap;
+}
+.stat-round-title {
+  display: flex;
+  gap: 0.25em;
+  min-width: 0;
+  font-size: 0.72em;
+}
+.stat-round-title + small:empty {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .stats-grid:has(.stat-round-title) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.tournament-name {
+  display: block;
+}
+.stat-round-title > span,
+.tournament-name,
+.team-ranking-table .participant-link small,
+.knockout-match-summary th,
+.ko-review td,
+.round-panel .interleaved-round td,
+.win-awards td:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.league-panel {
+  container-type: inline-size;
+}
+.league-panel .search:focus-within {
+  border-color: var(--focus-ring);
+}
+.league-panel > .panel-heading {
+  flex-wrap: nowrap;
+}
+.league-panel > .panel-heading > div {
+  flex-shrink: 0;
+}
+@container (max-width: 520px) {
+  .league-panel > .panel-heading {
+    gap: 10px;
+  }
+  .league-panel .panel-heading p {
+    font-size: 10px;
+  }
+}
+.ranking-table :is(th, td) {
+  padding: 16px 8px;
+  text-align: center;
+}
+.ranking-table :is(th, td):nth-child(2) {
+  text-align: left;
+}
+.ranking-table th svg {
+  vertical-align: middle;
+}
+.ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
+  text-align: right;
+}
+.ranking-table .rank {
+  justify-content: center;
+}
+.ranking-table .participant-link {
+  /* Let the score columns size to their contents, independently of name length. */
+  contain: inline-size;
+  width: 100%;
+}
+.ranking-table .participant-link > span {
+  min-width: 0;
+}
+.team-ranking-table .rank-col {
+  width: 12%;
+}
+.team-ranking-table .score-col {
+  width: 19%;
+}
+.team-ranking-table th:last-child {
+  width: 10%;
+}
+.team-ranking-table :is(.score-col, .big-score) {
+  padding-right: max(4px, 9cqw - 2rem);
+}
+.team-ranking-table .participant-link {
+  line-height: 1.45;
+}
+.team-ranking-table .participant-link small {
+  margin-top: 1px;
+  min-height: 1.4em;
+  line-height: 1.3;
+  font-size: 10px;
+}
+.pair-ranking-table th:nth-child(2) {
+  width: 40%;
+}
+.pair-ranking-table .participant-link > span {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  line-height: 1.45;
+}
+.pair-ranking-table .participant-link small {
+  margin-top: 0;
+}
+.ranking-table .penalty {
+  font-size: 1rem;
+}
+.ranking-table .penalty .compact-imp-fraction {
+  font-size: 12px;
+}
+.ranking-table .player-detail-popover {
+  text-align: left;
+}
+@media (max-width: 560px) {
+  .league-panel > .panel-heading > div {
+    display: none;
+  }
+  .league-panel > .panel-heading {
+    padding-block: 16px 15px;
+  }
+  .league-panel .search {
+    width: 100%;
+  }
+  .ranking-table :is(th, td) {
+    padding: 12px 4px;
+  }
+  .ranking-table th {
+    font-size: 9px;
+  }
+  .ranking-table .rank {
+    min-width: 0;
+    gap: 3px;
+    font-size: 12px;
+  }
+  .ranking-table .rank svg {
+    width: 11px;
+  }
+}
+@container (max-width: 640px) {
+  .pair-ranking-table .participant-link small {
+    display: none;
+  }
+}
+@container (max-width: 400px) {
+  .ranking-table .pair-progress {
+    font-size: 9px;
+  }
+}
+@container (max-width: 320px) {
+  .pair-ranking-table :is(th, td) {
+    padding-inline: 2px;
+  }
+}
+.ko-review-card .match-meta {
+  align-items: center;
+  gap: 4px;
+}
+@media (width > 560px) {
+  .ko-review-card .match-status {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+}
+.ko-review-card .match-team b,
+.ko-side {
+  white-space: nowrap;
+}
+.ko-review,
+.round-panel .interleaved-round table,
+.knockout-match-summary table,
+.win-awards table {
+  min-width: 0;
+  table-layout: fixed;
+}
+.ko-review:not(.lead-mismatch-table) tr > :first-child {
+  width: 8rem;
+}
+.ko-review.lead-mismatch-table tr > :first-child {
+  width: 22%;
+}
+.ko-review.lead-mismatch-table :is(th, td) {
+  padding-inline: 3px;
+}
+.win-awards th:first-child {
+  width: 36%;
+}
+.win-awards th:last-child {
+  width: 18%;
+}
+.win-awards .text-button {
+  max-width: 100%;
+}
+.win-awards :is(td, th),
+.round-panel .interleaved-round :is(td, th),
+.knockout-match-summary :is(th, td) {
+  padding-inline: 6px;
+}
+.knockout-match-summary :is(th, td):not(:first-child) {
+  text-align: right;
+}
+.knockout-match-summary th:first-child {
+  width: 5rem;
+}
+/* Feed each pair of matches into the midpoint of its next-round card. */
+.tree,
+.tree-podium {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 0 24px;
+  padding: 0 22px;
+}
+.tree {
+  grid-template-rows: auto repeat(var(--rows), 1fr);
+}
+.tree .knockout-stage {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.tree-node {
+  grid-row: span var(--span);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  padding-block: 8px;
+}
+.knockout-stage:not(:last-child) .tree-node::after,
+.knockout-stage:not(:first-child) .tree-node::before {
+  content: '';
+  position: absolute;
+  width: 12px;
+  border: 0 solid var(--border-control);
+  border-top-width: 1px;
+  top: 50%;
+  right: 100%;
+}
+.knockout-stage:not(:last-child) .tree-node::after {
+  left: 100%;
+  height: 50%;
+  border-right-width: 1px;
+}
+.knockout-stage:not(:last-child) .tree-node:nth-of-type(even)::after {
+  top: 0;
+  border-block-width: 0 1px;
+}
+.tree-node.with-third {
+  grid-template-rows: 1fr auto 1fr;
+  gap: 16px;
+}
+.with-third > :first-child {
+  grid-row: 2;
+}
+.with-third > :last-child {
+  grid-row: 3;
+  align-self: start;
+}
+/* With just two feeder rows the final and bronze each need one full row. */
+.knockout-stage:nth-child(2) .with-third {
+  grid-template-rows: 1fr 1fr;
+}
+.knockout-stage:nth-child(2) .with-third > .match-card {
+  grid-row: auto;
+  align-self: center;
+}
+.knockout-stage:nth-child(2) .with-third::before {
+  top: 25%;
+  height: 25%;
+  border-left-width: 1px;
+}
+.tree-podium {
+  --columns: 4;
+  grid-auto-rows: 1fr;
+  gap: 12px;
+}
+.tree-podium li {
+  padding: 12px;
+}
+/* Rounds halve, so one, two or four columns always fill the last row. */
+.knockout-grid.single {
+  container: single-round / inline-size;
+}
+.single .match-grid {
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 0;
+}
+@container single-round (min-width: 540px) {
+  .single .match-grid {
+    grid-template-columns: repeat(auto-fit, minmax(40%, 1fr));
+  }
+}
+@container single-round (min-width: 980px) {
+  .single .match-grid {
+    grid-template-columns: repeat(auto-fit, minmax(22%, 1fr));
+  }
+}
+.ko-review-card .match-team {
+  gap: 6px;
+  padding-block: 8px;
+}
+.ko-review-card .match-team strong.tree-name {
+  flex: 1;
+}
+.ko-review-card .match-meta,
+.ko-review-card .match-bottom {
+  flex-wrap: wrap;
+  padding: 10px;
+}
+
+.public-bracket .tree-node {
+  padding-block: 12px;
+}
+.public-bracket .tree-node.with-third {
+  gap: 24px;
+}
+.public-bracket .knockout-match-summary thead th[title] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.knockout-card[data-place] .match-meta {
+  align-items: center;
+}
+.knockout-card h5 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1;
+}
+/* Share the wider score column so both trophies stay aligned across digit counts. */
+.knockout-card[data-place]:has(.won) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+.knockout-card[data-place] > * {
+  grid-column: 1 / -1;
+}
+.knockout-card[data-place]:has(.won) .match-team {
+  display: grid;
+  grid-template-columns: subgrid;
+}
+.knockout-card [role="img"] {
+  display: flex;
+}
+.knockout-card .score-value {
+  margin-left: auto;
+}
+.knockout-card .match-team-link small {
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.knockout-card div.match-team-link {
+  cursor: default;
+}
+.knockout-card div.match-team-link strong {
+  text-decoration: none;
+}
+.knockout-card .match-team b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.knockout-card .match-results-link {
+  margin-left: auto;
+}
+.knockout-card .match-bottom > span {
+  font-size: 11px;
+  text-wrap: balance;
+}
+
+/* Director forms keep the normal panel, setting rows and button groups. */
+.ko-console,
+.ko-setup,
+.ko-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+.ko-console {
+  container-type: inline-size;
+}
+.ko-round .panel-heading,
+.ko-round h4,
+.ko-setup-heading,
+.ko-setup-heading .button-row,
+.ko-match-data > div,
+.seed-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ko-setup-heading > .button-row {
+  flex: 1 1 216px;
+  flex-wrap: nowrap;
+}
+.ko-setup-heading .round-picker {
+  flex: 1;
+}
+.ko-round .panel-heading {
+  flex-wrap: nowrap;
+}
+.ko-round h4 {
+  min-width: 0;
+  white-space: nowrap;
+}
+.ko-round .panel-heading .ko-actions {
+  flex: none;
+}
+.ko-match-data > div:first-child {
+  white-space: nowrap;
+}
+.ko-round h4,
+.ko-setup h4 {
+  margin: 0;
+}
+.ko-match {
+  padding-inline: 16px;
+  margin: 0;
+}
+.ko-match-data,
+.ko-actions,
+.ko-side strong,
+.seed-list select {
+  min-width: 0;
+  flex: 1;
+}
+.ko-match-data > div {
+  padding-block: 4px;
+  font-size: 12px;
+}
+.ko-side b {
+  font-size: 17px;
+  line-height: 1.2;
+}
+.ko-side b small {
+  font-size: 10px;
+  font-weight: 400;
+}
+.ko-actions .button,
+.ko-command input {
+  max-width: 100%;
+}
+.ko-tables {
+  grid-column: 1 / -1;
+}
+.seed-list,
+.ko-feeds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: 8px;
+}
+.ko-setup > button {
+  justify-self: start;
+}
+.ko-command,
+.ko-feeds,
+.board-stage,
+.modal:has(.knockout-match-summary, .ko-command) h2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .tree-podium {
+    --columns: 2;
+    padding-inline: 15px;
+  }
+}
+@container (max-width: 940px) {
+  .ko-match {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@container (max-width: 480px) {
+  .ko-match .ko-actions .button {
+    padding-inline: 5px;
+  }
+  /* Give the full name the first line and move its notes below it. */
+  .ko-match-data > .ko-side {
+    flex-wrap: wrap;
+    row-gap: 1px;
+  }
+  .ko-notes {
+    order: 1;
+    flex-basis: 100%;
+    font-size: 11px;
+  }
+}
+@container (max-width: 300px) {
+  .ko-match {
+    padding-inline: 8px;
+  }
+  .ko-match-data > div:first-child {
+    gap: 4px;
+    font-size: 11px;
+  }
+  .ko-match .ko-actions .button {
+    padding-inline: 1px;
+  }
+}
+@media print {
+  .tournament-name,
+  .win-awards td:first-child,
+  .ko-review td,
+  .knockout-match-summary th,
+  .round-panel .interleaved-round td {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}

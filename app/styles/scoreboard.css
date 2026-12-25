@@ -204,7 +204,6 @@
   padding: 9px 11px;
   color: var(--theme-muted, #a4ae9f);
   width: 226px;
-  flex-shrink: 0;
 }
 .search input {
   border: none;
@@ -247,16 +246,6 @@ tbody tr:hover {
 }
 tbody tr.followed {
   background: var(--theme-surface-muted, #f5f6eb);
-}
-.ranking-table .rank-col {
-  width: 95px;
-}
-.ranking-table .score-col {
-  text-align: right;
-}
-.ranking-table td:last-child {
-  width: 45px;
-  padding-left: 0;
 }
 .rank {
   white-space: nowrap;
@@ -309,14 +298,13 @@ tbody tr.followed {
   flex-shrink: 0;
 }
 .big-score {
-  font-size: 23px;
-  text-align: right;
+  font-size: clamp(16px, 2.2vw, 26px);
   letter-spacing: -0.6px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .big-score small {
-  font-size: 11px;
+  font-size: 10px;
   margin-left: 2px;
   color: var(--theme-muted, #a0a78e);
 }
@@ -389,27 +377,16 @@ tbody tr.followed {
   margin: 0 7px;
   color: var(--theme-muted, #b8bdad);
 }
-.app-version { color: inherit; font-size: 12px; letter-spacing: 0; white-space: nowrap; }
 .hcp-fields { grid-column: 1 / -1; min-width: 0; border: 1px solid var(--theme-border, #dce4d4); border-radius: 8px; padding: 12px; margin: 0 0 16px; }
 .hcp-cross { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; max-width: 360px; margin: auto; }
 .hcp-cross .field { text-align: center; margin: 0; }
 .hcp-cross input { text-align: center; }
 .hcp-N { grid-area: 1 / 2; } .hcp-W { grid-area: 2 / 1; } .hcp-E { grid-area: 2 / 3; } .hcp-S { grid-area: 3 / 2; }
-.page-footer .app-version { margin: 0; color: inherit; }
-a.app-version { text-decoration: none; }
-a.app-version:hover { text-decoration: underline; }
 .page-footer > span:last-child {
   letter-spacing: 1.4px;
 }
 .mobile-tabs {
   display: none;
-}
-.round-select {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
 }
 select {
   background: var(--surface-bg);
@@ -524,7 +501,5 @@ select {
   padding: 19px;
 }
 
-.ranking-group-title { text-align: left; padding: 18px 24px; font-size: 18px; font-weight: 600; color: var(--forest); background: var(--theme-surface-muted, #f4f7f1); border-bottom: 1px solid var(--line); }
-.double-winner-ranking > .panel-heading { border-bottom: 0; padding: 0 0 20px; }
 .double-winner-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); align-items: start; gap: 20px; }
 .double-winner-tables > .table-scroll { min-width: 0; }

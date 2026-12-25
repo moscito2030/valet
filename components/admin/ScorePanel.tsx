@@ -10,13 +10,17 @@ import {
   type ScoreFormState,
 } from '@/lib/contract-choice';
 import { canonical } from '@/lib/canonical-json';
+import { tableIdentityKey } from '@/lib/scoring-context';
 import { adjustedGrades, resultKey, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
 import { dealHcp } from '@/lib/recorded-hcp';
 import { participantNumber } from '@/lib/participant-number';
 import { contractScore } from '@/lib/scoring';
+import { knockoutSlots } from '@/lib/knockout-display';
+import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
+import { RoundPicker } from '../round-picker';
 import { Check } from 'lucide-react';
 import { DeclarerWarning, HcpFields } from '../hcp-fields';
 import { MiniContractFields } from '../mini-contract-fields';
@@ -45,13 +49,11 @@ type Props = {
   input: ScoreFormState;
   reason: string;
   reloadCorrection: () => Promise<void>;
-  round: number;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   setAssignment: React.Dispatch<React.SetStateAction<string>>;
   setBoard: React.Dispatch<React.SetStateAction<number>>;
   setInput: (input: ScoreFormState) => void;
   setReason: (reason: string) => void;
-  setRound: React.Dispatch<React.SetStateAction<number>>;
 };
 export function ScorePanel({
   assignment,
@@ -68,30 +70,36 @@ export function ScorePanel({
   input,
   reason,
   reloadCorrection,
-  round,
   save,
   setAssignment,
   setBoard,
   setInput,
   setReason,
-  setRound,
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
+  const round = selected?.round ?? 1;
+  const rounds = [...new Set(event.assignments.map((a) => a.round))].sort((a, b) => a - b);
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+  function selectRound(r: number) {
+    const first = event.assignments.find((a) => a.round === r)!;
+    setAssignment(first.id);
+    setBoard(first.boards[0]);
+  }
   // Auxiliary editors initialize from this result, independent of other tables' writes.
   const editorKey = canonical([correctionVersion, assignment, board, existing]);
   const otherRoom = event.kind === 'teams' && selected && event.assignments.find(a =>
     a.matchId === selected.matchId && a.room !== selected.room && a.boards.includes(board));
   const adjustmentKey = otherRoom
-    ? canonical([editorKey, otherRoom, event.results[resultKey(otherRoom.id, board)]]) : editorKey;
+    ? canonical([editorKey, tableIdentityKey(event, otherRoom), event.results[resultKey(otherRoom.id, board)]]) : editorKey;
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const adjusted = existing?.status === 'adjusted';
-  const adjustmentLocked = busy || event.status === 'finished' || !!existing?.split ||
+  const adjustmentLocked = busy || correctionPending || event.status === 'finished' || !!existing?.split ||
     (!!selected && clubAssignmentFinalized(event, selected));
   const mini = event.gameMode === 'minibridge';
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
   const fields = storedContract(form.choice, { passDefaults: form.passDefaults, miniBridge: mini });
   const scored = fields && assignment ? asResult(fields, form) : null;
-  const savable = assignment ? parsedResult(form) : null;
+  const savable = selected?.boards.includes(board) ? parsedResult(form) : null;
   const vulnerability = event.boards.find((b) => b.number === board)?.vulnerability ?? 'None';
 
   return (
@@ -108,33 +116,22 @@ export function ScorePanel({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          const result = parsedResult({ ...input, assignmentId: assignment, board, miniBridge: event.gameMode === 'minibridge' });
-          if (correctionPending || !result || adjusted || correctionConflict) return;
-          await saveResult({ action: 'results', results: [result] });
+          if (busy || correctionPending || !savable || adjusted || correctionConflict) return;
+          await saveResult({ action: 'results', results: [savable] });
         }}
       >
         <div className="form-grid">
-          <label className="field">
+          <div className="field">
             圈次
-            <select
-              value={round}
-              onChange={(e) => {
-                const r = Number(e.target.value),
-                  a = event.assignments.find((a) => a.round === r)!;
-                setRound(r);
-                setAssignment(a.id);
-                setBoard(a.boards[0]);
-              }}
-            >
-              {[...new Set(event.assignments.map((a) => a.round))]
-                .sort((a, b) => a - b)
-                .map((r) => (
-                  <option value={r} key={r}>
-                    {roundLabel(event, r)}
-                  </option>
-                ))}
-            </select>
-          </label>
+            {!rounds.length ? '尚未安排桌次' : (
+              <RoundPicker
+                unit={event.knockout ? '節' : '圈'}
+                labels={rounds.map((r) => slots[r - 1]?.label ?? roundLabel(event, r))}
+                round={rounds.indexOf(round) + 1}
+                onSelect={(index) => selectRound(rounds[index - 1])}
+              />
+            )}
+          </div>
           <label className="field">
             桌次
             <select
@@ -181,7 +178,7 @@ export function ScorePanel({
           })}
         </div>
         {event.kind === 'teams' && selected && (
-          <fieldset key={`${selected.id}-${event.revision}`}>
+          <fieldset key={tableIdentityKey(event, selected)}>
             <legend>本桌上場賽員</legend>
             <div className="form-grid">
               {(['N', 'E', 'S', 'W'] as const).map((seat) => {
@@ -229,7 +226,7 @@ export function ScorePanel({
             牌號
             <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
               {selected?.boards.map((b) => (
-                <option key={b}>{b}</option>
+                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
               ))}
             </select>
           </label>
@@ -331,7 +328,7 @@ export function ScorePanel({
               className="button danger"
               disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
-                if (!window.confirm('清除此桌第 ' + board + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
+                if (!window.confirm('清除此桌第 ' + displayedBoardNumber(board, event) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
                 void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
               }}
             >清除此副成績，回到未收分</button>
@@ -347,9 +344,10 @@ export function ScorePanel({
         )}
         </>}
       </form>
-      {!correctionPending && event.canDirect && selected?.boards.includes(board) && (
+      {event.canDirect && selected?.boards.includes(board) && (
         <form
           key={`adjusted:${adjustmentKey}`}
+          hidden={correctionPending}
           onSubmit={(e) => {
             e.preventDefault();
             const submitter = (e.nativeEvent as SubmitEvent).submitter;
@@ -381,14 +379,14 @@ export function ScorePanel({
               裁定理由
               <input name="reason" minLength={2} maxLength={200} required />
             </label>
-            <div className="button-row">
+            {!correctionPending && <div className="button-row">
               <button className="button subtle">儲存調整分</button>
               {adjusted && <button className="button danger" value="clear">撤銷調整分</button>}
-            </div>
+            </div>}
           </fieldset>
         </form>
       )}
-      {!correctionPending && event.canDirect &&
+      {event.canDirect &&
         !adjusted &&
         event.kind === 'teams' &&
         existing &&
@@ -397,6 +395,7 @@ export function ScorePanel({
         selected && (
           <SplitContractEditor
             key={`split:${editorKey}`}
+            pending={correctionPending}
             result={existing}
             names={{ ns: name(selected.ns), ew: name(selected.ew) }}
             vulnerability={event.boards.find((b) => b.number === board)?.vulnerability ?? 'None'}

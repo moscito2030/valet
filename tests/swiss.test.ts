@@ -154,7 +154,7 @@ test('current Swiss requires results, avoids rematches, preserves published pair
   assert.throws(() => swissPreview(s.e, 2, false), /未收齊/);
   assert.equal(swissPreview(s.e, 2, true).pairs.length, 0);
   fill(s.e, 1);
-  s.e.penalties = { t1: 1000 };
+  s.e.penalties = { t1: [{ id: 'fine1', round: 1, amount: 1000, reason: '測試判罰' }] };
   const p = swissPreview(s.e, 2, false);
   assert.ok(p.scores.every((s) => s.score === 10));
   const old = s.e.assignments.map((a) => ({ ...a }));

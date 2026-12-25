@@ -20,7 +20,8 @@ const schema = z.discriminatedUnion('action', [
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAdmin(request);
-    if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
+    const director = await isDirector();
+    if (!director) throw new DomainError('僅限裁判操作', 403);
     const { reviewPublication, ...payload } = reviewPublicationRequestSchema.parse(await readJson(request));
     const input = schema.parse(payload);
     const id = (await params).id;
@@ -28,18 +29,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const meta = { revision: input.revision, requestId: randomUUID(), reason: '設定收分模式', reviewPublication };
     let token: string | undefined;
     if (input.action === 'complete-table') {
-      await mutateEvent(id, { ...meta, action: 'club-complete-table', assignmentId: input.assignmentId, round: input.round, reason: '裁判取消本桌剩餘牌局並確認輸入' });
+      await mutateEvent(id, { ...meta, action: 'club-complete-table', assignmentId: input.assignmentId, round: input.round, reason: '裁判取消本桌剩餘牌局並確認輸入' }, director);
     } else if (input.action === 'finalize') {
-      await mutateEvent(id, { ...meta, action: 'club-finalize', round: input.round, force: input.force, advance: input.advance, reason: input.reason });
+      await mutateEvent(id, { ...meta, action: 'club-finalize', round: input.round, force: input.force, advance: input.advance, reason: input.reason }, director);
     } else {
       token = input.action === 'issue' || input.action === 'issue-table' ? randomBytes(32).toString('hex') : undefined;
       await mutateEvent(id, { ...meta, action: 'club-config', enabled: input.action === 'enable' ? input.enabled : !!event.club?.enabled,
-        ...(input.action === 'enable' && input.mode ? { mode: input.mode } : {}),
+        ...(input.action === 'enable' && input.enabled && input.mode ? { mode: input.mode } : {}),
         ...(input.action === 'issue-table' ? { deviceKey: input.deviceKey, tokenHash: createHash('sha256').update(token!).digest('hex') } : {}),
         ...(input.action === 'input-rule' ? { inputRule: input.inputRule } : {}),
         ...(input.action === 'input-table' ? { assignmentId: input.assignmentId, inputPair: input.inputPair } : {}),
         ...(input.action === 'issue' ? { participantId: input.pair, tokenHash: createHash('sha256').update(token!).digest('hex') } : {}),
-      });
+      }, director);
     }
     return NextResponse.json({ ok: true, ...(token ? { path: `/club?event=${encodeURIComponent(id)}#${token}` } : {}) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) { return errorResponse(e); }

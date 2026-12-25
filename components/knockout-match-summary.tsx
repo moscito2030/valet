@@ -1,49 +1,121 @@
 import type { PublicEvent } from '@/lib/model';
-import { knockoutLegs, knockoutMatchId, knockoutScore } from '@/lib/knockout';
-import { knockoutDecisionLabel } from '@/lib/knockout-report';
+import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
+import { matchOf } from '@/lib/knockout-status';
+import { teamName, matchProgress, knockoutSlots, type bracketTotals } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 
-export function KnockoutMatchSummary({ event, matchId }: { event: PublicEvent; matchId?: string }) {
+const knockoutDecisionLabel = (method?: string) =>
+  ({
+    director: '裁判決勝',
+    forfeit: '本場棄權',
+    withdrawal: '退賽',
+    bye: '輪空',
+    walkover: '免賽',
+  })[method ?? ''] ?? '裁判確認';
+
+export function KnockoutMatchSummary({
+  event,
+  matchId,
+  totals,
+  teamResults = false,
+}: {
+  event: PublicEvent;
+  matchId?: string;
+  totals?: ReturnType<typeof bracketTotals>;
+  teamResults?: boolean;
+}) {
   const ko = event.knockout;
-  const node = ko?.nodes.find((n) =>
-    knockoutLegs(event, n).some((l) => knockoutMatchId(n.id, l.round) === matchId),
+  const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
+  if (!ko || !match) return null;
+  // The team results popover keeps its pre-release, unadjusted margins.
+  const scoringMatch =
+    teamResults && !match.decision?.published
+      ? { ...match, carryover: undefined, adjustment: undefined }
+      : match;
+  const { decision, carryover, adjustment } = scoringMatch;
+  const slots = knockoutSlots(ko).flatMap((slot) =>
+    slot.items
+      .filter((s) => s.match === match)
+      .map((s) => ({
+        label: slot.part,
+        score: event.projection.matches.find((x) => x.id === s.id),
+      })),
   );
-  if (!ko || !node) return null;
-  const score = knockoutScore(event, node, event.projection),
-    decision = ko.decisions[node.id],
-    p = ko.published[node.id];
-  const name = (id?: string | null) =>
-    event.participants.find((x) => x.id === id)?.name ?? id ?? '';
-  const adjustment = ko.adjustments?.[node.id];
+  const score = knockoutScore(scoringMatch, event.projection);
+  // Team results and the director's review retain their signed-margin table.
+  const name = (id: string | null | undefined) => teamName(event, id);
+  const penalty = totals && adjustment && adjustment.a <= 0 && adjustment.b <= 0;
+  const outcome = decision?.winner
+    ? '勝方 ' +
+      name(decision.winner) +
+      (decision.method !== 'score' ? ' · ' + knockoutDecisionLabel(decision.method) : '')
+    : !totals
+      ? matchProgress(event, match).state
+      : score.complete
+        ? '已收齊'
+        : '';
+  const row = (
+    label: string,
+    a: number | null,
+    b: number | null,
+    { signed = !totals, decimals }: { signed?: boolean; decimals?: number } = {},
+  ) => (
+    <tr key={label}>
+      <th scope="row">{label}</th>
+      {[a, b].map((v, i) => (
+        <td key={i}>
+          <ScoreValue
+            value={v}
+            compact={!totals}
+            signed={signed && (v ?? 0) > 0}
+            decimals={decimals ?? (Number.isInteger(v) ? 0 : 2)}
+          />
+        </td>
+      ))}
+    </tr>
+  );
   return (
     <div className="knockout-match-summary">
-      <strong>
-        {node.name} · 累積{event.teamMethod === 'bam' ? ' BAM' : ' IMP 淨差'}
-      </strong>
-      <p>
-        {name(p?.a)}{' '}
-        <ScoreValue value={score.hasScore ? score.a : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} /> :{' '}
-        {name(p?.b)}{' '}
-        <ScoreValue value={score.hasScore ? score.b : null} unit={event.teamMethod === 'bam' ? undefined : 'IMP'} />
-      </p>
-      {adjustment && (
-        <p>
-          調整 {adjustment.a} / {adjustment.b}：{adjustment.reason}
-        </p>
-      )}
-      {decision ? (
-        <p>
-          {knockoutDecisionLabel(decision.method)}
-          {decision.winner && ` · 勝方 ${name(decision.winner)}`}：{decision.reason}
-        </p>
-      ) : (
-        <p>{score.complete ? '待裁判確認勝負' : '累積成績未收齊'}</p>
-      )}
-      {ko.extraLegs?.[node.id]?.map((leg) => (
-        <p key={leg.round}>
-          加賽：第 {leg.round} 圈，{leg.boards.length} 牌
-        </p>
-      ))}
+      <table>
+        <thead>
+          <tr>
+            <th>{totals ? 'IMP' : 'IMP 淨差'}</th>
+            {[match.a, match.b].map((source, i) => {
+              const label = name(sourceTeam(ko, source));
+              return (
+                <th key={i} title={label}>
+                  {label}
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {slots.map(({ label, score }) =>
+            row(
+              label,
+              score?.completed ? (totals ? score.impsA : score.marginA) : null,
+              score?.completed ? (totals ? score.impsB : score.marginB) : null,
+            ),
+          )}
+          {carryover &&
+            row('帶分', carryover.a, carryover.b, { signed: true, decimals: totals ? 2 : 1 })}
+          {adjustment &&
+            row(penalty ? '罰分' : '調整', adjustment.a, adjustment.b, {
+              signed: true,
+              decimals: totals ? 2 : undefined,
+            })}
+        </tbody>
+        <tfoot>
+          {row(
+            score.complete ? '合計' : '暫計',
+            totals ? totals.a.total : score.hasScore ? score.a : null,
+            totals ? totals.b.total : score.hasScore ? score.b : null,
+            { decimals: totals?.decimals },
+          )}
+        </tfoot>
+      </table>
+      {outcome && <p className="footnote">{outcome}</p>}
     </div>
   );
 }

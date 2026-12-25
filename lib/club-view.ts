@@ -1,8 +1,9 @@
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
+import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
-import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles } from './club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
@@ -52,12 +53,14 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
   passingAssignments?: BoardPassingAssignment[];
-}) {
+}, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
   const assignment = tableMode
     ? device ? device.assignment : deviceAssignment(event, pair, round)
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
+  const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
+  const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const roles = assignment ? clubRoles(event, assignment) : null;
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
   const showGuide =
@@ -123,7 +126,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
       ? device?.label ?? (tableDevices(event).find((d) => d.key === pair)?.label ?? '桌次收分')
       : null,
     tableGuide:
-      !tableMode || !showGuide
+      !tableMode || !showGuide || !!event.knockout
         ? null
         : complete
           ? { kind: 'complete' as const }
@@ -146,6 +149,15 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
     round,
+    ...(slot && segment && {
+      segmentLabel: segmentLabel(slot, segment.match),
+      knockout: {
+        round: event.knockout!.rounds.indexOf(slot.round) + 1,
+        matchId: segment.match.id,
+        segmentId: segment.id,
+        overtime: segment.overtime,
+      },
+    }),
     roundLabel: device?.roundLabel ?? roundLabel(event, round),
     phase: event.roundPhase,
     status: event.status,
@@ -160,9 +172,15 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           : ('confirm' as const)
       : null,
     roles,
-    reviewVersion: assignment ? clubReviewVersion(event, assignment) : '',
+    reviewVersion: assignment
+      ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,
-    assignment,
+    // Keep the stored lock for the next result, but let the tablet and its
+    // outbox re-enter a board the director cleared.
+    assignment: assignment?.lockedBoards ? {
+      ...assignment,
+      lockedBoards: assignment.lockedBoards.filter(n => event.results[resultKey(assignment.id, n)]),
+    } : assignment,
     names: assignment
       ? {
           ns: event.participants.find((p) => p.id === assignment.ns)?.name,
@@ -172,8 +190,11 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     boards: assignment
       ? event.boards
           .filter((b) => assignment.boards.includes(b.number))
+          .sort((a,b) => event.knockout ? assignment.boards.indexOf(a.number) - assignment.boards.indexOf(b.number) : 0)
           .map((b) => ({
             number: b.number,
+            scoreVersion: scoreVersions[resultKey(assignment.id, b.number)] ?? 0,
+            ...(b.displayNumber && {displayNumber:b.displayNumber}),
             dealer: b.dealer,
             vulnerability: b.vulnerability,
             ...(event.gameMode === 'minibridge' ? { hcp: dealHcp(b.deal) } : {}),

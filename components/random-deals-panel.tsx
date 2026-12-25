@@ -24,12 +24,13 @@ export function GeneratedDealPreview({ boards }: { boards: Board[] }) {
   );
 }
 
-export function RandomDealsPanel({ event, locked, busy, save }: {
-  event: AdminEvent; locked: boolean; busy: boolean;
+export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
+  event: AdminEvent; dealSetId?: string; locked: boolean; busy: boolean;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
-  const { boards } = event;
-  const review = usePbnImport(event);
+  const ids = dealSetId && event.knockout?.dealSets[dealSetId];
+  const boards = ids ? ids.map(n => event.boards.find(b => b.number === n)!) : event.boards;
+  const review = usePbnImport(event, dealSetId);
   const count = review.preview?.boards.length ?? 0;
   const cannotApply = locked || busy || count !== boards.length;
   const [source, setSource] = useState('');
@@ -86,11 +87,11 @@ export function RandomDealsPanel({ event, locked, busy, save }: {
         <div className="scoring-help-heading"><strong>預覽牌型</strong><button type="button" className="scoring-info-button" aria-label="關閉牌型預覽" popoverTarget={previewId} popoverTargetAction="hide"><X size={16} /></button></div>
         <GeneratedDealPreview key={review.preview.pbn} boards={review.preview.boards} />
       </div>
-      <p className="footnote">套用會替換本賽段的全部牌型；僅限尚未收分時操作。</p>
+      <p className="footnote">{dealSetId ? '套用會替換所選牌組的全部牌型。' : '套用會替換本賽段的全部牌型；僅限尚未收分時操作。'}</p>
       {count !== boards.length && <p className="footnote">目前只產生 {count} 副，套用本賽段需包含全部 {boards.length} 副。</p>}
       <button className="button subtle" disabled={cannotApply || !review.payload} onClick={async () => {
         if (review.payload && await save({ ...review.payload, reason: '套用隨機產生牌局' })) review.reset();
-      }}>確認套用到本賽段</button>
+      }}>{dealSetId ? '確認套用到所選牌組' : '確認套用到本賽段'}</button>
     </>}
   </section>;
 }

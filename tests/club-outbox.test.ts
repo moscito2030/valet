@@ -25,7 +25,7 @@ function fixture() {
   a.playerNames = { N: '範例選手' };
   const view = clubView(event, tableDeviceKey(event, a));
   const score = (board = a.boards[0]): ScoreSubmission => ({
-    confirm: false, requestId: randomUUID(), round: a.round, baseUpdatedAt: '', localRevision: 12,
+    confirm: false, requestId: randomUUID(), round: a.round, baseVersion: 0,
     result: { assignmentId: a.id, board, level: 3, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9, lead: 'S2' },
   });
   return { view, a, other, score, key: outboxKey(view) };
@@ -82,7 +82,7 @@ test('S8/S13 keep one immutable pending request per board and replace only a res
   assert.equal(queueScore(box, view, score(), null), box);
   box = settleScore(box, first.requestId, 'conflict');
   assert.equal(box.entries[0].state, 'conflict');
-  const replacement = { ...score(), baseUpdatedAt: 'corrected' };
+  const replacement = { ...score(), baseVersion: 1 };
   box = queueScore(box, view, replacement, null);
   assert.deepEqual(box.entries.map(e => e.submission), [replacement, second, third]);
   assert.equal(settleScore(box, first.requestId), box);
@@ -181,10 +181,10 @@ test('S7/S14 delivery needs a changed, played result with every input matching',
   const attempted = score();
   attempted.result = { ...attempted.result, miniBridge: true, hcp: { E: 10, W: 8 } };
   const base = { ...attempted.result, updatedAt: 'original', nsScore: 400 };
-  attempted.baseUpdatedAt = base.updatedAt;
   const box = queueScore(emptyOutbox(), view, attempted, base, now);
   const check = (result: typeof view.boards[number]['result']) => {
     view.boards[0].result = result;
+    view.boards[0].scoreVersion = result?.updatedAt === 'delivered' ? 1 : 0;
     return reconcileOutbox(box, view, now);
   };
   const changed = { ...base, updatedAt: 'delivered' };
@@ -216,4 +216,25 @@ test('S12/S14 corrupt, incompatible and inaccessible storage falls back without 
   Object.defineProperty(window, 'localStorage', { get: fail });
   assert.equal(readOutbox(key), null);
   assert.equal(writeOutbox(key, box), false);
+});
+
+test('KO replacement keeps the offline original for local review only and protects untouched settled scores', t => {
+  storage(t);
+  const { view, key, score, a } = fixture();
+  const old = score();
+  const queued = queueScore(emptyOutbox(), view, old, null, now);
+  const replacement = {
+    ...view, knockout: {round: 1, matchId: 'r1m1', segmentId: 'r1m1-s1', overtime: false},
+    assignment: {...a, boards: [10, 2, 3], lockedBoards: [2, 3]},
+    boards: view.boards.map(b => b.number === 1 ? {...b, number: 10, displayNumber: 1} : b),
+  };
+  const {box} = reconcileOutbox(queued, replacement, now + 1);
+  assert.deepEqual(box.entries, []);
+  assert.deepEqual(box.replays, []);
+  assert.deepEqual(box.discarded, [view.roundLabel]);
+  assert.ok(writeOutbox(key, box));
+  assert.deepEqual(readOutbox(key)!.replacedScores, [{createdAt: now, round: 1, result: old.result}]);
+  assert.equal(queueScore(box, replacement, score(2), {...score(2).result, nsScore: 90, updatedAt: ''}, now), box);
+  assert.equal(queueScore(box, replacement, score(10), null, now).entries.length, 1);
+  assert.deepEqual(reconcileOutbox(box, replacement, now + twoDays + 1).box.replacedScores, []);
 });

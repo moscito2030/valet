@@ -1,15 +1,22 @@
-import { KnockoutMatchSummary } from '../knockout-match-summary';
-import { boardRange } from '@/lib/board-groups';
+import { EmptyCompetition } from '../competition-widgets';
+import { tableProgress } from '@/lib/knockout-display';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import type { PublicEvent } from '@/lib/model';
-import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { displayedTeamScore, pairStandingsBeforeRound, provisionalWithoutScores, rankStandings, teamStandingsThroughRound } from '@/lib/scoring';
+import {
+  displayedTeamScore,
+  pairStandingsBeforeRound,
+  provisionalWithoutScores,
+  rankStandings,
+  teamStandingsThroughRound,
+} from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
-import { ArrowRight } from 'lucide-react';
-import { MatchVpScale } from '../match-vp-scale';
+import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './MatchCard';
+import { MatchVpScale, matchVp } from '../match-vp-scale';
+import { ScoreValue } from '../score-value';
 import { InterleavedRound } from '../interleaved-round';
-import { number, signed, Tab } from '../scoreboard-shared';
-import { RoundSelect } from '../scoreboard-widgets';
+import { number, Tab } from '../scoreboard-shared';
+import { RoundPicker } from '../round-picker';
 
 type Props = {
   event: PublicEvent;
@@ -31,6 +38,8 @@ export function RoundsView({
   setSelectedResult,
   setTab,
 }: Props) {
+  if (!event.rounds) return <EmptyCompetition title="賽程尚未公布" />;
+  const live = event.roundPhase === 'playing' ? event.currentRound : undefined;
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const pairMethod = event?.pairMethod ?? 'mp';
   const selectedRoundMatches =
@@ -39,28 +48,33 @@ export function RoundsView({
         ? event.assignments.some((a) => a.round === round && a.matchId === m.id)
         : m.round === round,
     ) ?? [];
+  const byes = event.projection.byes?.filter((b) => b.round === round) ?? [];
+  let unpaired = 0;
+  if (event.swiss) {
+    const scheduled = new Set(selectedRoundMatches.flatMap((m) => [m.a, m.b]));
+    for (const bye of byes) scheduled.add(bye.participantId);
+    unpaired = event.participants.filter((p) => !scheduled.has(p.id)).length;
+  }
   const roundPairStandings = event?.kind === 'pairs' ? pairStandingsBeforeRound(event, round) : [];
-  const roundTeamStandings = event?.kind === 'teams'
-    ? rankStandings(teamStandingsThroughRound(event, round).map(row => ({
-        ...row, score: displayedTeamScore(event, row.id, row.score, round),
-      })))
-    : [];
+  const roundTeamStandings =
+    event.kind === 'teams'
+      ? rankStandings(
+          teamStandingsThroughRound(event, round).map((row) => ({
+            ...row,
+            score: displayedTeamScore(event, row.id, row.score, round),
+          })),
+        )
+      : [];
 
   return (
-    <section className="panel">
-      <div className="panel-heading">
-        <div>
-          <h3>圈次與對戰</h3>
-          <p>
-            {event.kind === 'teams'
-              ? event.teamMethod === 'bam'
-                ? '查看各圈 BAM VP 與收分進度。'
-                : '查看各圈 IMP 比較與收分進度。'
-              : '查看桌次、南北/東西搭檔與牌組安排。'}
-          </p>
-        </div>
-        <RoundSelect event={event} count={event.rounds} round={round} setRound={setRound} />
-      </div>
+    <section className="panel round-panel">
+      <h2 className="sr-only">圈次與對戰</h2>
+      <RoundPicker
+        labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
+        round={round}
+        onSelect={setRound}
+        live={live}
+      />
       {event.teamMovement === 'interleaved' && (
         <InterleavedRound
           event={event}
@@ -72,77 +86,76 @@ export function RoundsView({
           }}
         />
       )}
-      {event.swiss && (
-        <p className="footnote team-bye-note">
-          Swiss：尚未出現在本圈對戰或輪空名單的隊伍，請等待裁判公布安排；未安排不代表輪空。
+      {unpaired > 0 && <p className="footnote team-bye-note">尚有 {unpaired} 隊未排入本圈</p>}
+      {byes.map((b) => (
+        <p key={b.participantId} className="footnote team-bye-note">
+          {name(b.participantId)}：輪空，{number(b.awarded ? b.vp : null)} VP（
+          {b.awarded ? '已計入排名' : '本圈收分完成後計入'}）。不計 IMP 或實打牌數。
         </p>
-      )}
-      {event.projection.byes
-        ?.filter((b) => b.round === round)
-        .map((b) => (
-          <p key={b.participantId} className="footnote team-bye-note">
-            {name(b.participantId)}：輪空，{number(b.awarded ? b.vp : null)} VP（
-            {b.awarded ? '已計入排名' : '本圈收分完成後計入'}）。不計 IMP 或實打牌數。
-          </p>
-        ))}
+      ))}
       {event.kind === 'teams' ? (
         <div className="match-grid">
-          {selectedRoundMatches.map((m) => (
-            <div className="match-card" key={m.id}>
-              <div className="match-meta">
-                {event.teamMovement === 'interleaved'
-                  ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
-                  : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`}{' '}
-                <span>
-                  {m.completed === m.total ? '已收齊' : `已比對 ${m.completed} / ${m.total} 副`}
-                </span>
-              </div>
-              {[m.a, m.b].map((id, index) => {
-                const standing = roundTeamStandings.find((s) => s.id === id);
-                return (
-                  <div className={`match-team ${index === 0 ? 'team-home' : 'team-away'}`} key={id}>
-                    <button
-                      className="match-team-link"
-                      onClick={() => {
-                        setPerson(id);
-                        setPlayerRound(round);
-                        setTab('players');
-                      }}
+          {!selectedRoundMatches.length && <div className="empty compact">本圈賽程尚未公布</div>}
+          {selectedRoundMatches.map((m) => {
+            const openTeam = (id: string) => {
+              setPerson(id);
+              setPlayerRound(round);
+              setTab('players');
+            };
+            // The round in play starts level at 10 : 10, unless the director is still holding its scores.
+            const started = round === live && !!m.vpLive && event.status === 'live';
+            const vps = provisionalWithoutScores(m) ? [null, null] : matchVp(event, m);
+            const level = started && !m.completed && event.teamMethod !== 'bam';
+            return (
+              <MatchCard
+                key={m.id}
+                title={
+                  event.teamMovement === 'interleaved'
+                    ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
+                    : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`
+                }
+                progress={comparedBoards(m.completed, m.total)}
+                bottom={
+                  <>
+                    <MatchVpScale event={event} match={m} started={started} />
+                    <MatchResultsLink onClick={() => openTeam(m.a)} />
+                  </>
+                }
+              >
+                {[m.a, m.b].map((id, index) => {
+                  const standing = roundTeamStandings.find((s) => s.id === id);
+                  return (
+                    <MatchTeam
+                      key={id}
+                      away={index === 1}
+                      name={name(id)}
+                      onSelect={() => openTeam(id)}
+                      score={
+                        provisionalWithoutScores(m) ? (
+                          '—'
+                        ) : event.teamMethod === 'bam' ? (
+                          `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
+                        ) : (
+                          <span className="match-vp">
+                            <ScoreValue value={level ? 10 : vps[index]} />
+                            {m.split && (
+                              <sup title="含不平衡裁定" aria-label="含不平衡裁定">
+                                *
+                              </sup>
+                            )}
+                          </span>
+                        )
+                      }
                     >
-                      <strong>{name(id)}</strong>
-                      <small>
-                        {participantNumber(id, event.kind)}{!event.knockout && ` / ${number(standing?.score ?? null)} VP`}
-                        {standing && !event.knockout && ` / #${standing.rank}`}
-                      </small>
-                    </button>
-                    <b>
-                      {provisionalWithoutScores(m) ? '—' : event.teamMethod === 'bam'
-                        ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
-                        : m.split
-                          ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
-                          : index === 0
-                            ? m.impsA
-                            : m.impsB}
-                    </b>
-                  </div>
-                );
-              })}
-              {event.knockout && <KnockoutMatchSummary event={event} matchId={m.id} />}
-              <div className="match-bottom">
-                {!event.knockout && <MatchVpScale event={event} match={m} />}
-                <button
-                  className="match-results-link"
-                  onClick={() => {
-                    setPerson(m.a);
-                    setPlayerRound(round);
-                    setTab('players');
-                  }}
-                >
-                  本場成績 <ArrowRight size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
+                      {participantNumber(id, event.kind)}
+                      {` / ${number(standing?.score ?? null)} VP`}
+                      {standing && ` / #${standing.rank}`}
+                    </MatchTeam>
+                  );
+                })}
+              </MatchCard>
+            );
+          })}
         </div>
       ) : (
         <div className="table-scroll">
@@ -161,7 +174,11 @@ export function RoundsView({
                 .filter((a) => a.round === round)
                 .map((a) => (
                   <tr key={a.id}>
-                    <td className="round-table-number"><span className="round-table-affix">第 </span>{a.table}<span className="round-table-affix"> 桌</span></td>
+                    <td className="round-table-number">
+                      <span className="round-table-affix">第 </span>
+                      {a.table}
+                      <span className="round-table-affix"> 桌</span>
+                    </td>
                     {[a.ns, a.ew].map((id) => {
                       const standing = roundPairStandings.find((s) => s.id === id);
                       const score = standing?.score;
@@ -197,11 +214,11 @@ export function RoundsView({
                           setTab('boards');
                         }}
                       >
-                        {boardRange(a.boards)}
+                        {displayedBoardRange(a.boards, event)}
                       </button>
                     </td>
                     <td>
-                      {receivedBoards(event, a)} / {a.boards.length}
+                      {tableProgress(event, [a]).received} / {a.boards.length}
                     </td>
                   </tr>
                 ))}
@@ -228,15 +245,5 @@ export function RoundsView({
         </div>
       )}
     </section>
-  );
-}
-
-// Same receipt rule as 本圈已收成績: a stored result counts, including a club
-// board the input side has sent and the other side has not confirmed. Published
-// rows are the fallback for a payload from before this field existed.
-function receivedBoards(event: PublicEvent, assignment: { id: string; boards: number[] }) {
-  return (
-    event.enteredBoards?.[assignment.id] ??
-    assignment.boards.filter((board) => event.results[resultKey(assignment.id, board)]).length
   );
 }

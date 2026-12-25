@@ -125,3 +125,13 @@ test('a catalog with only archived stages is archived, and an empty catalog is n
   assert.equal(live.status, 'live');
   assert.equal(live.boards.length, 1);
 });
+test('catalog follows explicit stage order and otherwise lists the larger same-day knockout first', () => {
+  const final = indexed('final', { kind: 'teams', teamFormat: 'knockout', currentRound: 1 });
+  const earlier = indexed('semis', { kind: 'teams', teamFormat: 'knockout', parentEventId: final.id });
+  final.participants = final.participants.slice(0, 2);
+  const catalog = () => competitionCatalog([final, earlier].map(event => eventIndex({ event, projection: { received: 0, expected: 0 } })))[0].stages;
+  assert.deepEqual(catalog().map(s => s.id), ['semis', 'final']);
+  final.stageOrder = 0;
+  earlier.stageOrder = 1;
+  assert.deepEqual(catalog().map(s => s.id), ['final', 'semis']);
+});

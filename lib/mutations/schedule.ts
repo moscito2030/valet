@@ -1,31 +1,26 @@
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
-import { makeBoard } from '../domain/board-factory';
+import { scheduleBoards } from '../domain/board-slots';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
 import { type BridgeEvent, type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
+import { participantNumber } from '../participant-number';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
 import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
 import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
-import { boardRange, legacyDefaultBoards } from '../board-groups';
+import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
 
-function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
-  const defaults = legacyDefaultBoards(event.boards, previousSize);
-  const slots = new Map(event.boards.map(board => [board.number, board]));
-  return Array.from({ length: count }, (_, i) => {
-    const board = slots.get(i + 1) ?? {
-      ...makeBoard(i + 1),
-      deal: { N: [], E: [], S: [], W: [] },
-      published: false,
-    };
-    if (event.gameMode === 'minibridge') board.vulnerability = 'None';
-    if (defaults.has(board.number)) delete board.group;
-    return board;
-  });
+function setRoundCount(event: BridgeEvent, rounds: number) {
+  for (const [id, entries] of Object.entries(event.penalties ?? {})) {
+    const penalty = entries.find(entry => entry.round > rounds);
+    if (penalty)
+      throw new DomainError(`${participantNumber(id, event.kind)} 第 ${penalty.round} 圈仍有判罰，請先撤銷該筆判罰，再將賽程縮短為 ${rounds} 圈。`);
+  }
+  event.rounds = rounds;
 }
 
 export function applyScheduleCommand(
@@ -57,7 +52,10 @@ export function applyScheduleCommand(
         if (unsettledRoundsBefore(e, command.round).length)
           throw new DomainError('尚有前圈未結算，請先處理未完成桌次並結算；不能直接開始下一圈。');
       }
-      if (command.round < current &&
+      // A substitution can reopen an earlier slot while keeping every other table locked.
+      const replay = e.knockout && e.roundPhase === 'break' && command.phase === 'playing' &&
+        unsettledRoundsBefore(e, current)[0] === command.round;
+      if (command.round < current && !replay &&
         (command.round !== previousScheduledRound(e, current) || roundHasActivity(e, current) ||
           (command.round > 0 && command.phase !== 'break')))
         throw new DomainError('本圈已有登分或處理紀錄，不能退圈；請暫停收分或由裁判更正。');
@@ -65,7 +63,7 @@ export function applyScheduleCommand(
         throw new DomainError('本圈已結算，請開始下一圈；更正成績不需要重新開圈。');
     }
     if (!knockoutRoundReady(e, command.round))
-      throw new DomainError('請先公布這一圈所有淘汰賽對局');
+      throw new DomainError('這一圈仍有對戰雙方未確定，請先確認前一輪勝負');
     if (
       e.swiss &&
       command.round > 0 &&
@@ -78,7 +76,7 @@ export function applyScheduleCommand(
       throw new DomainError('請先安排這一圈的賽程');
     detail = `${e.currentRound ?? 0} → ${command.round}；${command.phase === 'break' ? '圈間休息' : '進行中'}`;
     if (command.publishGroups?.length) {
-      if (command.round !== (e.currentRound ?? 0) + 1 || command.phase !== 'playing')
+      if (command.round !== nextScheduledRound(e, e.currentRound ?? 0) || command.phase !== 'playing')
         throw new DomainError('請在開始下一圈時確認公開牌型。');
       const eligible = readyBoardGroups(e);
       const groups = [...new Set(command.publishGroups)].map(number => eligible.find(g => g[0].number === number));
@@ -129,7 +127,7 @@ export function applyScheduleCommand(
     const maxRounds = e.participants.length % 2 ? e.participants.length : e.participants.length - 1;
     if (command.rounds > maxRounds)
       throw new DomainError(`不重複對手的 Swiss 最多 ${maxRounds} 圈`);
-    e.rounds = command.rounds;
+    setRoundCount(e, command.rounds);
     e.boardsPerRound = command.boardsPerRound;
     e.byeVp = command.byeVp;
     e.swiss = { mode: command.mode, publications: [] };
@@ -153,8 +151,8 @@ export function applyScheduleCommand(
   } else if (command.action === 'movement-plan') {
     if (e.status === 'finished' || Object.keys(e.results).length || e.club?.finalized.length)
       throw new DomainError('僅能在尚未收分且未結束的賽段套用賽程編排');
+    setRoundCount(e, command.rounds ?? e.rounds);
     try {
-      e.rounds = command.rounds ?? e.rounds;
       e.boardsPerRound = command.boardsPerRound ?? e.boardsPerRound;
       if (
         command.byeVp !== undefined &&

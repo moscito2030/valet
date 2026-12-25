@@ -1,6 +1,6 @@
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
-import { knockoutLegs, knockoutMatchId } from '../knockout';
-import { resultUpdatedAt, staleClubResult } from '../club-submit';
+import { matchOf } from '../knockout-status';
+import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
 import { clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
 import {
@@ -40,7 +40,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
   assertNormalizedMode(row);
   if (!row.id || (row.archived && !director)) throw new DomainError('找不到賽事', 404);
   if (!row.club_enabled || !row.device_key)
-    throw new DomainError('連結已失效或收分模式未開啟', 403);
+    throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
   return {
     size: Number(row.movement_size) as InterleavedSize,
     label: String(row.device_label ?? '桌次收分'),
@@ -109,19 +109,17 @@ export async function pollTablet(
   const head = await tabletHead(sql, id, hash, director);
   if (v === head.v) return { unchanged: true };
   const [[stage], people] = await Promise.all([
-    sql`SELECT settings, (SELECT min(round) FROM bridge_assignments WHERE event_id = s.id
-      AND round > s.current_round) AS next_scheduled FROM bridge_stages s WHERE id = ${id}`,
-    sql`SELECT document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
+    sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
+    sql`SELECT document - 'identityVersion' AS document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
   ]);
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
   const round = settings.currentRound ?? 0;
-  const nextRound = Math.min(
-    nextScheduledRound({ ...settings, assignments: [] }, round),
-    settings.knockout && stage.next_scheduled !== null ? Number(stage.next_scheduled) : Infinity,
-  );
+  const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
   const rows =
-    await sql`SELECT document, confirmation, input_pair, device_key FROM bridge_assignments
+    await sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
+      document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
+      confirmation, input_pair, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
   const mine = (r: number) => {
     const seats = rows.filter((row) => {
@@ -170,7 +168,8 @@ export async function pollTablet(
         table: String(row.table_label),
         boards: row.boards as number[],
       })),
-    }),
+    }, (current?.score_versions as ResultWrites) ?? {},
+      assignment ? { [assignment.id]: Number(current?.identity_version ?? 0) } : {}),
     v: head.v,
   };
 }
@@ -190,6 +189,7 @@ async function settleTabletRound(
   id: string,
   round: number,
   settings: BridgeEvent,
+  director: boolean,
   committedReceipts?: Record<string, unknown>[][],
 ) {
   if (settings.club?.finalized.includes(round)) return;
@@ -203,8 +203,9 @@ async function settleTabletRound(
     const [roundRows, roundScores, roster] = receipts;
     const event = tabletEvent(settings, roundRows, roundScores);
     if (roster) event.participants.length = Number(roster[0].n);
-    if (clubRoundReady(event, round)) await settleRound(sql, id, round);
+    if (clubRoundReady(event, round)) await settleRound(sql, id, round, director);
   } catch (error) {
+    if (error instanceof DomainError && error.code === 'event-archived') throw error;
     const message = redactLogMessage(error instanceof Error ? error.message : 'Unknown error');
     console.error(`Club settlement failed eventId=${id} round=${round} ${message}`);
     throw new DomainError('本桌已確認，但本圈結算失敗。請按重試；仍失敗請通知裁判補結算。', 503, 'club-settle-failed');
@@ -216,14 +217,14 @@ export async function submitTablet(
   id: string,
   command: ClubPlay,
   director: boolean,
-  baseUpdatedAt?: string,
 ) {
-  let base = baseUpdatedAt;
   for (let attempt = 0; attempt < 6; attempt++) {
     const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined);
     const [[stage], rows, requests] = await Promise.all([
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
-      sql`SELECT document, confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
+      sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
+        document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
+        confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
     if (requests.length && !command.confirm) return;
@@ -234,36 +235,29 @@ export async function submitTablet(
     const event = tabletEvent(settings, rows, scores);
     event.boards = boards;
     event.club!.tokens[head.pair] = command.tokenHash;
+    // Recheck the original dialog on every retry after the guarded UPDATE.
+    const play = unwrapTabletReview(command, Number(rows[0]?.identity_version ?? 0));
     if (command.confirm && assignment && (requests.length || clubAccepted(event, assignment))) {
       if (command.result) throw new DomainError('確認不可同時提交成績');
-      if (command.reviewVersion !== clubReviewVersion(event, assignment))
+      if (play.reviewVersion !== clubReviewVersion(event, assignment))
         throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
       if (event.club!.mode !== 'table' && head.pair !== clubRoles(event, assignment).confirmPair)
         throw new DomainError('輸入方不可確認，請由對方確認', 403);
       // The confirmation is already committed. Only the settlement may still need a write.
-      await settleTabletRound(sql, id, command.round, settings);
+      await settleTabletRound(sql, id, command.round, settings, director);
       return;
     }
     if (requests.length) return;
-    const current = resultUpdatedAt(event, command.result);
-    if (staleClubResult(current, base))
-      throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
-    base ??= current;
+    // The guarded assignment UPDATE below binds this check to the same row
+    // version. A concurrent change retries with the original card revision.
+    checkScoreVersion((rows[0]?.score_versions as ResultWrites) ?? {}, command, assignment);
     const context: MutationContext = { event, at: new Date().toISOString(), changes: [] };
-    applyCollectionCommand(context, command, assignment);
-    if (
-      command.result &&
-      event.knockout?.nodes.some(
-        (node) =>
-          event.knockout!.decisions[node.id]?.basis !== undefined &&
-          knockoutLegs(event, node).some(
-            (leg) => assignment?.matchId === knockoutMatchId(node.id, leg.round),
-          ),
-      )
-    )
+    applyCollectionCommand(context, play, assignment);
+    if (command.result && assignment && event.knockout?.rounds.some(r =>
+      r.matches.some(m => m.id === matchOf(assignment) && m.decision)))
       throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');
     const cap = captureSql();
-    queueDataVersion(cap.sql, id);
+    queueDataVersion(cap.sql, id, director);
     const confirmation = event.club!.confirmations[clubConfirmationKey(event, assignment!)];
     if (command.confirm)
       cap.sql`WITH upd AS (UPDATE bridge_assignments SET confirmation = ${JSON.stringify(confirmation)}::jsonb, accepted = true,
@@ -271,11 +265,15 @@ export async function submitTablet(
         AND version = ${head.version} AND (SELECT revision FROM bridge_stages WHERE id = ${id}) = ${head.revision}
         RETURNING 1) SELECT 1 / (SELECT count(*)::int FROM upd)`;
     else {
-      cap.sql`WITH upd AS (UPDATE bridge_assignments SET accepted = false, version = current_setting('valet.data_version')::bigint
+      const result = context.changes[0].after!;
+      const key = resultKey(result.assignmentId, result.board);
+      cap.sql`WITH upd AS (UPDATE bridge_assignments SET accepted = false,
+        document = jsonb_set(document, '{scoreVersions}', coalesce(document->'scoreVersions', '{}'::jsonb) ||
+          jsonb_build_object(${key}::text, current_setting('valet.data_version')::bigint)),
+        version = current_setting('valet.data_version')::bigint
         WHERE event_id = ${id} AND assignment_id = ${head.assignmentId} AND version = ${head.version}
         AND (SELECT revision FROM bridge_stages WHERE id = ${id}) = ${head.revision}
         RETURNING 1) SELECT 1 / (SELECT count(*)::int FROM upd)`;
-      const result = context.changes[0].after!;
       cap.sql`INSERT INTO bridge_results(event_id, assignment_id, board, revision, written_at_event_revision, document)
         VALUES (${id}, ${result.assignmentId}, ${result.board}, 1, currval('bridge_data_version'), ${JSON.stringify(result)}::jsonb)
         ON CONFLICT(event_id, assignment_id, board) DO UPDATE SET revision = bridge_results.revision + 1,
@@ -304,12 +302,12 @@ export async function submitTablet(
       if (attempt === 5) throw new DomainError('本桌成績已更新，請重新檢查後再提交', 409);
       continue;
     }
-    if (command.confirm) await settleTabletRound(sql, id, command.round, settings, batches.slice(writeCount));
+    if (command.confirm) await settleTabletRound(sql, id, command.round, settings, director, batches.slice(writeCount));
     return;
   }
 }
 
-async function settleRound(sql: Sql, id: string, round: number) {
+async function settleRound(sql: Sql, id: string, round: number, director: boolean) {
   for (;;) {
     const prior = await loadStage(sql, id, false);
     const event = prior?.stored.event;
@@ -323,7 +321,7 @@ async function settleRound(sql: Sql, id: string, round: number) {
     settled.audit.push({ at, revision: settled.revision, action: '圈次結算', reason: '全桌確認',
       detail: `第 ${round} 圈全桌確認完成，自動結算並發布成績` });
     const cap = captureSql();
-    queueStage(cap.sql, storedWithProjection(settled, []), {}, prior);
+    queueStage(cap.sql, storedWithProjection(settled, []), {}, prior, undefined, { director });
     try {
       await commitSql(sql, cap.batches);
       return;

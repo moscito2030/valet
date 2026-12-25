@@ -64,7 +64,10 @@ export function competitionCatalog(data: EventIndex[], records: StoredCompetitio
     const family = data.filter(s => (s.event.parentEventId ?? s.event.id) === root.id);
     const ordered = family.some(s => typeof s.event.stageOrder === 'number')
       ? [...family].sort((a, b) => (a.event.stageOrder ?? 1e9) - (b.event.stageOrder ?? 1e9) || a.event.date.localeCompare(b.event.date) || a.event.id.localeCompare(b.event.id))
-      : family;
+      : family.every(s => s.event.teamFormat === 'knockout')
+        ? [...family].sort(({ event: a }, { event: b }) =>
+            a.date.localeCompare(b.date) || b.participants.length - a.participants.length)
+        : family;
     const allStages = ordered.map(({ event }) => ({
       ...stageSummary(event), venueOverride: event.venueOverride, venue: stageVenue(root.venue, event.venueOverride),
     }));

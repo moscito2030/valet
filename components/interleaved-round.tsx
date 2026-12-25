@@ -1,6 +1,6 @@
 import { isPlayed } from '@/lib/result-status';
-import { TeamImpColumns } from './team-imp-columns';
-import { boardRange } from '@/lib/board-groups';
+import { TeamImpColumns, teamImpSides } from './team-imp-columns';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
@@ -47,9 +47,9 @@ export function InterleavedRound({
             {tables.map((a) => (
               <tr key={a.id}>
                 <td>{a.table}</td>
-                <td>{name(a.ns)}</td>
-                <td>{name(a.ew)}</td>
-                <td>{boardRange(a.boards)}</td>
+                <td title={name(a.ns)}>{name(a.ns)}</td>
+                <td title={name(a.ew)}>{name(a.ew)}</td>
+                <td title={displayedBoardRange(a.boards, event)}>{displayedBoardRange(a.boards, event)}</td>
               </tr>
             ))}
           </tbody>
@@ -96,14 +96,9 @@ export function InterleavedRound({
                       );
                       const points = event.teamMethod === 'bam'
                         ? m.bamBoards?.[board]
-                        : x && y && !cancelled ? teamBoardImps(x, y) : undefined;
-                      const ownIndex = teamId === m.a ? 0 : 1;
-                      const awarded: [number, number] | undefined =
-                        points && (x?.status === 'adjusted' || y?.status === 'adjusted')
-                          ? [points[ownIndex], points[1 - ownIndex]]
-                          : undefined;
-                      const imp =
-                        points?.[ownIndex] ?? null;
+                        : x && y && !cancelled ? teamBoardImps(x, y, event) : undefined;
+                      const sides = teamImpSides(points, teamId === m.a);
+                      const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (
                         <tr key={board}>
                           <td>{board}</td>
@@ -129,7 +124,7 @@ export function InterleavedRound({
                               </td>
                             );
                           })}
-                          <td>{event.teamMethod === 'bam' ? (imp === null ? '—' : imp) : <TeamImpColumns value={imp} awarded={awarded} />}</td>
+                          <td>{event.teamMethod === 'bam' ? (sides?.[0] ?? '—') : <TeamImpColumns scores={sides} awarded={awarded} />}</td>
                         </tr>
                       );
                     })}

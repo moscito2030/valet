@@ -1,3 +1,4 @@
+import { penaltyTotal } from '../../penalties';
 import type { ImportData } from './import';
 
 export function importReport(data: ImportData, showNames: boolean) {
@@ -25,7 +26,7 @@ export function importReport(data: ImportData, showNames: boolean) {
     ];
     return {
       team,
-      name: standing.name,
+      ...(showNames ? { name: standing.name } : {}),
       valetRank: standing.rank,
       valetVp: standing.score == null ? null : Number(standing.score.toFixed(2)),
       includesProvisional: !!standing.provisional,
@@ -143,9 +144,9 @@ export function importReport(data: ImportData, showNames: boolean) {
           (team.fileRank !== team.valetRank && team.reasons.includes('expected-by-decision')),
       ),
     })),
-    penalties: Object.entries(event.penalties ?? {}).map(([team, vp]) => ({
+    penalties: Object.entries(event.penalties ?? {}).map(([team, entries]) => ({
       team: Number(team.slice(1)),
-      vp,
+      vp: penaltyTotal(entries),
     })),
     ...(data.decisionValues.length
       ? { decision: 'expected-by-decision 來自 Edgar 對指定場次的決定' }

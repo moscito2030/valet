@@ -1,4 +1,5 @@
-import { completedTeamBoards, type TeamPlayEvent } from './board-in-play';
+import { knockoutDealOwners } from './knockout';
+import { boardsStillInPlay, completedTeamBoards, type TeamPlayEvent } from './board-in-play';
 import type { Board, BridgeEvent, StoredEvent } from './model';
 
 export const boardPublicationFlag = {
@@ -30,9 +31,28 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
     return timing[item] === 'manual' || lastRoundBoards.has(number);
   }
 
+  let sharedInPlay: Set<number> | undefined;
+  function sharedAfterReplacement() {
+    const blocked = new Set<number>();
+    if (!event.knockout) return blocked;
+    const uses = knockoutDealOwners(event.knockout);
+    const split = new Set(event.knockout.rounds.filter(r => r.splitDealSet));
+    if (!split.size) return blocked;
+    const waiting = boardsStillInPlay(event);
+    for (const [number, owners] of uses) {
+      if (owners.length > 1 && split.has(owners[0].round) && waiting.has(number))
+        blocked.add(number);
+    }
+    return blocked;
+  }
+
   function eligible(number: number, item: PublicationItem) {
     const mode = timing[item];
-    if (mode === 'manual') return true;
+    if (mode === 'manual') {
+      if (item !== 'hands' || !event.knockout) return true;
+      sharedInPlay ??= sharedAfterReplacement();
+      return !sharedInPlay.has(number);
+    }
     const ready = readiness();
     // A cancellation or an awarded score can count towards the match, but
     // alone cannot release an unplayed hand or a cancelled contract.
@@ -48,7 +68,7 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   // A cancelled or still-pending board must not prevent confirming (or
   // withdrawing) the comparable part of an automatically timed final group.
   function flagGroups<T extends Pick<Board, 'number'>>(group: T[], item: PublicationItem) {
-    if (timing[item] === 'manual') return [group];
+    if (timing[item] === 'manual' && !(item === 'hands' && event.knockout)) return [group];
     const ready: T[] = [], pending: T[] = [];
     for (const board of group) {
       if (!requiresFlag(board.number, item)) continue;

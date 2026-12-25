@@ -2,7 +2,7 @@ import { addStage } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
-import { readFile } from 'node:fs/promises';
+import { finalAdjustments, result } from '../helpers/knockout';
 
 const origin = 'http://127.0.0.1:3117';
 async function get(request: APIRequestContext, id: string): Promise<BridgeEvent> {
@@ -35,7 +35,11 @@ async function openKo(page: Page, id: string) {
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
 }
 test.beforeEach(async ({ page }) => {
-  await page.route('https://**/*', (route) => route.abort());
+  await page.route('https://**/*', (route) =>
+    route.request().resourceType() === 'stylesheet'
+      ? route.fulfill({ contentType: 'text/css', body: '' })
+      : route.abort(),
+  );
   const response = await page.request.get('/api/session');
   expect((await response.json()).storage).toBe('local');
   const login = await page.request.post('/api/session', {
@@ -45,7 +49,7 @@ test.beforeEach(async ({ page }) => {
   expect(login.ok(), await login.text()).toBeTruthy();
 });
 
-test('director configures a pure IMP final, adds overtime, applies a deciding penalty and exports results', async ({
+test('director configures a pure IMP final, adds overtime and applies a deciding penalty', async ({
   page,
 }, info) => {
   const errors: string[] = [];
@@ -60,18 +64,12 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
     venue: '',
   });
   await openAdmin(page, id);
-  await page.getByRole('button', { name: '賽程與牌局管理', exact: true }).click();
   await page.getByLabel('隊伍名稱', { exact: false }).fill('Alpha\nBeta');
   await page.getByRole('button', { name: '儲存參賽名單', exact: true }).click();
   await expect.poll(async () => (await get(page.request, id)).participants.length).toBe(2);
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
-  await page.getByLabel('預設每圈牌數', { exact: true }).fill('2');
-  await page.getByRole('button', { name: '產生種子對戰表草稿', exact: true }).click();
-  await page.getByRole('button', { name: '儲存完整對戰表', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: '公布已確定雙方的對局', exact: true }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: '公布已確定雙方的對局', exact: true }).click();
+  await page.getByLabel('決賽副數或分節').fill('2');
+  await page.getByRole('button', { name: '建立 1 輪對戰表' }).click();
   await expect.poll(async () => (await get(page.request, id)).assignments.length).toBe(2);
   let event = await get(page.request, id);
   const passRows = event.assignments.flatMap((a) =>
@@ -88,16 +86,15 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   );
   await mutate(page.request, id, { action: 'results', results: passRows });
   await openKo(page, id);
-  const overtime = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '平手加賽', exact: true }) });
-  await overtime.getByLabel('原因', { exact: true }).fill('平手追加一牌');
-  await overtime.getByRole('button', { name: '追加加賽', exact: true }).click();
+  await page.getByRole('button', { name: '加賽', exact: true }).click();
+  await page.getByRole('button', { name: '確認加賽' }).click();
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.extraLegs?.s1m1?.length)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].overtime.length)
     .toBe(1);
   event = await get(page.request, id);
-  const extra = event.knockout!.extraLegs!.s1m1[0];
+  const extra = event.assignments.find(
+    (a) => a.matchId === event.knockout!.rounds[0].overtime[0].dealSet,
+  )!;
   const rows = event.assignments
     .filter((a) => a.round === extra.round)
     .flatMap((a) =>
@@ -113,43 +110,40 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
       })),
     );
   await mutate(page.request, id, { action: 'results', results: rows });
+  await mutate(page.request, id, {
+    action: 'knockout-adjust',
+    matchId: 'r1m1',
+    a: -20,
+    b: 0,
+    reason: '遲到扣二十 IMP',
+  });
   await openKo(page, id);
-  const adjustment = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '對局 IMP 調整' }) });
-  await adjustment.getByLabel('Alpha 調整 IMP').fill('-20');
-  await adjustment.getByLabel('原因', { exact: true }).fill('遲到扣二十 IMP');
-  await adjustment.getByRole('button', { name: '儲存 IMP 調整' }).click();
+  await page.getByRole('button', { name: '確認勝方 · Beta', exact: true }).click();
+  await page.getByRole('button', { name: '暫不公開', exact: true }).click();
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.adjustments?.s1m1?.a)
-    .toBe(-20);
-  await page.getByRole('button', { name: '確認勝負', exact: true }).click();
-  await expect
-    .poll(async () => (await get(page.request, id)).knockout?.decisions.s1m1?.winner)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.winner)
     .toBe('t2');
-  await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
-  await expect(page.locator('.knockout-grid')).toContainText('勝方：Beta');
+  const hidden = await page.request.get(`/api/events/${id}`);
+  const publicMatch = (await hidden.json()).knockout.rounds[0].matches[0];
+  expect(publicMatch.decision).toBeUndefined();
+  expect(publicMatch.adjustment).toEqual({ a: -20, b: 0 });
+  expect(await hidden.text()).not.toContain('遲到扣二十 IMP');
+  await mutate(page.request, id, { action: 'knockout-release', matchId: 'r1m1', published: true });
+  await page.reload();
+  await page.getByRole('button', { name: '對戰表', exact: true }).filter({ visible: true }).click();
+  await expect(page.locator('.knockout-grid .tree-name')).toHaveText(['Beta', 'Alpha']);
+  await expect(page.getByRole('img', { name: '冠軍' })).toBeVisible();
+  await expect(page.getByRole('img', { name: '亞軍' })).toBeVisible();
+  await expect(page.locator('[data-place="3"], .winner-tick')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
-  const popupPromise = page.waitForEvent('popup');
-  await page.getByRole('button', { name: '列印淘汰賽成績' }).click();
-  const popup = await popupPromise;
-  await expect(popup.locator('table')).toContainText('加賽節');
-  await expect(popup.locator('body')).not.toContainText(/\bVP\b/);
-  await popup.close();
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: '匯出淘汰賽成績 CSV' }).click();
-  const download = await downloadPromise;
-  const target = info.outputPath('knockout.csv');
-  await download.saveAs(target);
-  const csv = await readFile(target, 'utf8');
-  expect(csv).toContain('加賽節');
-  expect(csv).toContain('遲到扣二十 IMP');
-  expect(csv).toContain('Beta');
-  expect(csv).not.toMatch(/\bVP\b/);
-  await page
-    .getByRole('button', { name: '圈次與對戰', exact: true })
-    .filter({ visible: true })
-    .click();
+  await expect(page.getByRole('button', { name: '圈次與對戰', exact: true })).toHaveCount(0);
+  await page.goto(`/?event=${id}&view=standings&round=${extra.round}`);
+  await expect(page.locator('.knockout-card .match-meta')).toHaveText('冠軍賽 已結束');
+  await expect(page.locator('.knockout-card .match-bottom')).toContainText('加賽 1');
+  await page.getByRole('button', { name: /分節明細/ }).click();
+  await expect(page.locator('dialog tbody th')).toHaveText(['第 1 節', '加賽 1', '罰分']);
+  await expect(page.locator('dialog tfoot td')).toHaveCount(2);
+  await page.keyboard.press('Escape');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
   await page
     .getByRole('button', { name: '隊伍成績', exact: true })
@@ -162,12 +156,14 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
   ).toBeTruthy();
   await page.getByLabel('選擇成績圈次').selectOption(String(extra.round));
   await page.locator('.match-context-trigger').click();
-  await expect(page.locator('#player-preround-summary')).toContainText('遲到扣二十 IMP');
+  await expect(
+    page.locator('#player-preround-summary tr').filter({ hasText: '調整' }).locator('td'),
+  ).toHaveText(['-20', '0']);
   await page.screenshot({ path: info.outputPath('pure-imp-player.png'), fullPage: true });
   expect(errors).toEqual([]);
 });
 
-test('unfinished match can forfeit through UI without fabricated scores and staff cannot decide', async ({
+test('unfinished match can forfeit through the API without fabricated scores and staff cannot decide', async ({
   page,
 }) => {
   const id = await addStage(page.request, origin, {
@@ -177,19 +173,20 @@ test('unfinished match can forfeit through UI without fabricated scores and staf
     names: ['甲', '乙'],
     date: '2026-10-28',
     venue: '',
-    rounds: 2,
-    boardsPerRound: 2,
   });
-  await mutate(page.request, id, { action: 'knockout-publish' });
-  await openKo(page, id);
-  const forfeit = page
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '棄權/退賽決勝' }) });
-  await forfeit.getByLabel('棄權隊伍').selectOption('t1');
-  await forfeit.getByLabel('原因', { exact: true }).fill('傷病無法繼續');
-  await forfeit.getByRole('button', { name: '確認棄權決勝' }).click();
+  await mutate(page.request, id, {
+    action: 'knockout-config',
+    seeds: ['t1', 't2'],
+    rounds: [{ segments: [2, 2] }],
+  });
+  await mutate(page.request, id, {
+    action: 'knockout-forfeit',
+    matchId: 'r1m1',
+    loser: 't1',
+    withdraw: false,
+  });
   await expect
-    .poll(async () => (await get(page.request, id)).knockout?.decisions.s1m1?.method)
+    .poll(async () => (await get(page.request, id)).knockout?.rounds[0].matches[0].decision?.method)
     .toBe('forfeit');
   expect((await get(page.request, id)).results).toEqual({});
   const finished = await mutate(page.request, id, { action: 'settings', status: 'finished' });
@@ -202,11 +199,488 @@ test('unfinished match can forfeit through UI without fabricated scores and staf
     headers: { origin },
     data: {
       action: 'knockout-reopen',
-      nodeId: 's1m1',
+      matchId: 'r1m1',
       revision: finished.revision,
       requestId: randomUUID(),
       reason: '賽務不可決勝',
     },
   });
   expect(denied.status()).toBe(403);
+});
+
+test('league round picker starts on the live round and supports the keyboard and endpoints', async ({
+  page,
+}, info) => {
+  const id = await addStage(page.request, origin, {
+    name: `星橋循環賽 ${info.project.name}`,
+    kind: 'teams',
+    teamMethod: 'imp',
+    names: Array.from({ length: 20 }, (_, i) => `星橋第${i + 1}隊`),
+    date: '2026-10-28',
+    venue: '',
+    rounds: 19,
+    boardsPerRound: 2,
+  });
+  await mutate(page.request, id, { action: 'round-control', round: 15, phase: 'playing' });
+  await page.goto(`/?event=${id}&view=rounds`);
+  const picker = page.getByRole('group', { name: '切換圈次' });
+  const trigger = picker.locator('[aria-controls]');
+  const grid = picker.getByRole('group', { name: '選擇圈次' });
+  await expect(page.locator('.round-panel select, .round-strip')).toHaveCount(0);
+  await expect(trigger).toHaveText('第 15 圈');
+  await trigger.press('ArrowRight');
+  await expect(trigger).toHaveText('第 16 圈');
+  await trigger.press('ArrowLeft');
+  await trigger.press('Enter');
+  await expect(grid.getByRole('button', { name: '第 15 圈' })).toBeFocused();
+  expect(
+    await picker.getByRole('button').evaluateAll((buttons) =>
+      buttons.every((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return width >= 44 && height >= 44;
+      }),
+    ),
+  ).toBe(true);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Space');
+  await expect(grid).toBeHidden();
+  await expect(trigger).toHaveText('第 14 圈');
+  await trigger.press('Space');
+  await expect(grid).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(grid).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await grid.getByRole('button').first().click();
+  await expect(picker.getByLabel('上一圈')).toBeDisabled();
+  await trigger.click();
+  await grid.getByRole('button').last().click();
+  await expect(picker.getByLabel('下一圈')).toBeDisabled();
+  await expect(trigger).toHaveText('第 19 圈');
+});
+
+test('pairs switch rounds from the grid and keep refresh information free of revisions', async ({
+  page,
+}) => {
+  const id = await addStage(page.request, origin, {
+    name: '星橋雙人賽',
+    kind: 'pairs',
+    names: ['甲', '乙', '丙', '丁'],
+    date: '2026-10-28',
+    venue: '',
+    rounds: 3,
+    boardsPerRound: 2,
+  });
+  await mutate(page.request, id, { action: 'round-control', round: 2, phase: 'playing' });
+  await page.goto(`/?event=${id}&view=rounds`);
+  const trigger = page.locator('.round-panel .round-picker-trigger');
+  await expect(trigger).toHaveText('第 2 圈');
+  await expect(page.locator('.round-panel select, .round-strip')).toHaveCount(0);
+  await expect(page.locator('.round-pairs-table th')).toHaveText([
+    '桌號',
+    '南北 NS',
+    '東西 EW',
+    '牌號',
+    '完成',
+  ]);
+  await trigger.click();
+  await page.getByRole('button', { name: '第 3 圈', exact: true }).click();
+  await expect(page.locator('.round-picker-grid')).toBeHidden();
+  await expect(trigger).toHaveText('第 3 圈');
+  await expect(page.getByRole('button', { name: '下一圈' })).toBeDisabled();
+  await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
+  await expect(page.locator('.table-footer > span').first()).toHaveText('手動更新');
+  await expect(page.locator('.app-version')).toHaveCount(0);
+});
+
+async function expectFits(page: Page) {
+  const wide = await page.evaluate(() =>
+    [
+      document.documentElement,
+      ...document.querySelectorAll(
+        'main, .panel, .table-scroll, .knockout-grid, .round-picker, .match-card, .stat-card',
+      ),
+    ]
+      .filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => el.className || el.tagName),
+  );
+  expect(wide).toEqual([]);
+}
+
+async function playFinals(page: Page) {
+  const names = ['城市橋牌研習社'.repeat(8), '飛魚', '夏日', '春風'];
+  const id = await addStage(page.request, origin, {
+    name: '山海盃決賽',
+    kind: 'teams',
+    teamFormat: 'knockout',
+    names,
+    date: '2026-10-28',
+    venue: '',
+  });
+  const update = (command: object) => mutate(page.request, id, command);
+  await update({
+    action: 'knockout-config',
+    seeds: ['t1', 't2', 't3', 't4'],
+    rounds: [{ segments: [1] }, { segments: [12] }],
+    thirdPlace: true,
+  });
+  for (const round of [1, 2]) {
+    const event = await update({ action: 'round-control', round, phase: 'playing' });
+    const tables = event.assignments.filter((a) => a.round === round);
+    await update({
+      action: 'results',
+      results: tables.flatMap((a) =>
+        a.boards.map((n, i) => {
+          const awayWins = round === 2 && a.table === 1 && i > 0;
+          return result(a.id, n, a.room === (awayWins ? 'closed' : 'open'));
+        }),
+      ),
+    });
+    await update({
+      action: 'board-publication',
+      board: tables[0].boards[0],
+      item: 'vp',
+      published: true,
+    });
+    if (round === 2) {
+      for (const command of finalAdjustments) await update(command);
+    }
+    for (const { id: matchId } of event.knockout!.rounds[round - 1].matches) {
+      await update({ action: 'knockout-decide', matchId });
+      if (round === 1) await update({ action: 'knockout-release', matchId, published: true });
+    }
+  }
+  const release = (matchId: string) =>
+    update({ action: 'knockout-release', matchId, published: true });
+  return { id, names, release };
+}
+
+test('completed matches keep home first until each result is published', async ({ page }) => {
+  const { id, names, release } = await playFinals(page);
+  await page.goto(`/?event=${id}&view=standings`);
+  const finals = page.locator('.knockout-card[data-place]');
+  await expect(finals.locator('.match-meta span')).toHaveText(['已收齊', '已收齊']);
+  await expect(finals.locator('.tree-name')).toHaveText([names[0], names[1], names[3], names[2]]);
+  await expect(finals.locator('.won, .winner-tick, .lucide-trophy')).toHaveCount(0);
+  await release('r2m1');
+  await page.reload();
+  await expect(finals.locator('.tree-name')).toHaveText([names[1], names[0], names[3], names[2]]);
+  await expect(finals.locator('.match-meta span')).toHaveText(['已結束', '已收齊']);
+  await expect(finals.locator('.lucide-trophy')).toHaveCount(2);
+  await expect(page.locator('[data-place="3"] .lucide-trophy')).toHaveCount(0);
+  await expect(page.locator('.public-bracket :is(table, .tree-podium)')).toHaveCount(0);
+});
+
+test('finals align awards and three-digit totals and keep the original team links', async ({
+  page,
+}) => {
+  const { id, names, release } = await playFinals(page);
+  await release('r2m1');
+  await release('r2m2');
+  await mutate(page.request, id, { action: 'settings', status: 'finished' });
+  const url = `/?event=${id}&view=standings`;
+  await page.goto(url);
+  const finals = page.locator('.knockout-card[data-place]');
+  const rows = finals.locator('.match-team');
+  await expect(finals.locator('.match-meta h5')).toHaveText(['冠軍賽', '季軍賽']);
+  await expect(page.locator('.public-bracket :is(table, .tree-podium)')).toHaveCount(0);
+  await expect(rows.locator('small')).toHaveText([
+    'T2 / 調整 +1.50 IMP',
+    'T1 / 調整 -0.25 IMP',
+    'T4 / 調整 +0.50 IMP',
+    'T3 / 調整 -1.25 IMP',
+  ]);
+  await expect(rows.first().locator('b')).toHaveText(/^\d{3}\.50$/);
+  await expect(rows.nth(1).locator('b')).toHaveText(/^\d{1,2}\.75$/);
+  await expect(rows.locator('.winner-tick')).toHaveCount(0);
+  for (const [index, name] of ['冠軍', '亞軍', '季軍'].entries()) {
+    await expect(rows.nth(index).getByRole('img', { name })).toHaveAttribute('title', name);
+  }
+  await expect(rows.last().locator('svg')).toHaveCount(0);
+  const long = rows.nth(1).locator('.tree-name');
+  await expect(long).toHaveAttribute('title', names[0]);
+  await expect(long).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(long).toHaveCSS('white-space', 'nowrap');
+  const viewport = page.viewportSize()!;
+  for (const width of [320, 390, 560, 990, 1440]) {
+    await page.setViewportSize({ width, height: viewport.height });
+    await expect(
+      page.locator(width <= 560 ? '.knockout-grid.single' : '.knockout-grid.tree'),
+    ).toBeVisible();
+    await expectFits(page);
+    expect(await long.evaluate((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(
+      true,
+    );
+    const positions = await rows.evaluateAll((teams) =>
+      teams.map((team) => {
+        const score = team.querySelector('.score-value')!.getBoundingClientRect();
+        const cup = team.querySelector('svg')?.getBoundingClientRect();
+        const link = team.querySelector('.match-team-link')!.getBoundingClientRect();
+        return {
+          right: score.right,
+          trophy: cup?.left,
+          fits:
+            link.right < (cup?.left ?? score.left) &&
+            score.right < team.getBoundingClientRect().right,
+        };
+      }),
+    );
+    expect(positions.every((row) => row.fits)).toBe(true);
+    expect(positions[0].trophy).toEqual(positions[1].trophy);
+    for (const i of [0, 2]) expect(positions[i].right).toEqual(positions[i + 1].right);
+  }
+  await page.setViewportSize(viewport);
+  const final = finals.first();
+  await expect(rows).toHaveClass([/team-away/, /team-home/, /team-home/, /team-away/]);
+  await final.locator('.match-results-link').click();
+  const headers = page.locator('dialog thead th[title]');
+  await expect(headers).toHaveText(names.slice(0, 2));
+  await expect(page.locator('dialog tfoot td')).toHaveText(
+    (await final.locator('b').allTextContents()).reverse(),
+  );
+  await page.keyboard.press('Escape');
+  for (const [index, team] of ['T2', 'T1', 'T4', 'T3'].entries()) {
+    await rows.nth(index).locator('.match-team-link').click();
+    await expect(page.locator('.participant-picker-trigger .participant-picker-number')).toHaveText(
+      team,
+    );
+    await expect(page.getByLabel('選擇成績圈次')).toHaveValue('2');
+    await page.goto(url);
+  }
+});
+
+for (const size of [4, 8, 32]) {
+  test(`${size} teams use only the bracket, open the requested bracket segment and fit the available width`, async ({
+    page,
+  }) => {
+    const mobile = page.viewportSize()!.width === 390;
+    const depth = Math.log2(size);
+    const custom = '校際橋藝大賽' + 'A'.repeat(68);
+    const names = Array.from({ length: size }, (_, i) => '城市橋牌研習社'.repeat(7) + (i + 1));
+    const id = await addStage(page.request, origin, {
+      name: '山海淘汰賽',
+      kind: 'teams',
+      teamFormat: 'knockout',
+      names,
+      date: '2026-10-28',
+      venue: '',
+    });
+    await mutate(page.request, id, {
+      action: 'knockout-config',
+      seeds: (await get(page.request, id)).participants.map((p) => p.id),
+      rounds: Array.from({ length: depth }, (_, i) => ({
+        segments: [2, 2],
+        name: i === 0 ? custom : i === depth - 1 ? '冠軍決戰' : undefined,
+      })),
+      thirdPlace: true,
+    });
+    await mutate(page.request, id, { action: 'round-control', round: 1, phase: 'playing' });
+    await page.goto(`/?event=${id}&view=standings&round=${depth * 2}`);
+    await expect(page).toHaveURL(new RegExp('view=standings&round=' + depth * 2 + '$'));
+    await expect(page.locator('.mobile-tabs button')).toHaveText([
+      '對戰表',
+      '逐副成績',
+      '隊伍成績',
+    ]);
+    const bronze = page.locator('.knockout-card[data-place="3"]');
+    await expect(bronze).toContainText('季軍賽');
+    await expect(bronze).not.toContainText(/第 2 節|牌號|進行中/);
+    await expect(bronze).not.toContainText('冠軍決戰');
+    await expectFits(page);
+    await page.goto(`/?event=${id}&view=standings`);
+    const trigger = page.locator('.bracket-panel .round-picker-trigger');
+    await expect(page.locator('.stat-round-title')).toContainText('第 1 節');
+    const title = page.locator('.stat-round-title > span');
+    await expect(title).toHaveText(custom);
+    expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await title.click();
+    await expect(page.locator('#current-round-information')).toContainText(custom + ' · 第 1 節');
+    await page.keyboard.press('Escape');
+    const stages = page.locator('.knockout-stage');
+    if (!mobile && size !== 32) {
+      await expect(stages).toHaveCount(depth);
+      await expect(trigger).toHaveCount(0);
+      expect(
+        await page
+          .locator('.tree-node')
+          .first()
+          .evaluate((el) => getComputedStyle(el, '::after').content),
+      ).not.toBe('none');
+      await expectFits(page);
+      await page.setViewportSize({ width: size === 8 ? 960 : 520, height: 900 });
+    }
+    await expect(trigger).toHaveText(custom);
+    await expect(stages).toHaveCount(1);
+    await expect(page.locator('.tree-node')).toHaveCount(0);
+    await expect(page.locator('.tree-name').first()).toHaveAttribute('title', names[0]);
+    for (const label of [trigger.locator('span'), page.locator('.tree-name').first()]) {
+      expect(
+        await label.evaluate(
+          (el) =>
+            getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth,
+        ),
+      ).toBe(true);
+    }
+    await trigger.click();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    const buttons = page.locator('.round-picker-grid button');
+    await expect(buttons).toHaveCount(depth);
+    await expect(page.locator('.round-picker-grid')).not.toContainText('第 1 節');
+    await buttons.last().click();
+    await expect(trigger).toHaveText('冠軍決戰');
+    await expectFits(page);
+    await page.getByLabel('上一輪').click();
+    await expect(trigger).not.toHaveText('冠軍決戰');
+  });
+}
+
+for (const kind of ['teams', 'pairs'] as const) {
+  test(`${kind} standings and pairings fit long names and a cumulative deduction`, async ({
+    page,
+  }) => {
+    const names = ['城市橋牌交流聯隊'.repeat(7), '飛魚', '夏日', '春風'];
+    const id = await addStage(page.request, origin, {
+      kind,
+      name: '青山盃',
+      names,
+      date: '2026-10-28',
+      venue: '',
+      rounds: 3,
+      boardsPerRound: 2,
+    });
+    const team = kind === 'teams';
+    const participantId = team ? 't1' : 'p1';
+    await page.goto(`/?event=${id}&view=standings`);
+    const table = page.locator('.ranking-table');
+    await expect(table).toBeVisible();
+    await expect(table.locator('.penalty')).toHaveCount(0);
+    const event = await mutate(page.request, id, { action: 'penalty', round: 1, ...(!team && { pairMethod: 'mp' }), participantId, amount: 2 });
+    await page.reload();
+    await expect(table).toBeVisible();
+    await expect(table.locator('.penalty')).toHaveCount(team ? 0 : 4);
+    await expect(table.locator('.penalty').filter({ hasText: '−2' })).toHaveCount(team ? 0 : 1);
+    const label = table.locator('.tournament-name').filter({ hasText: names[0] });
+    await expect(label).toHaveAttribute('title', names[0]);
+    await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(label).toHaveCSS('white-space', 'nowrap');
+    const checkRows = async () => {
+      await expectFits(page);
+      const panel = await page.locator('.league-panel').boundingBox();
+      expect(panel!.width).toBe((await page.locator('#event-dashboard').boundingBox())!.width);
+      expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+      expect(
+        await page
+          .locator('tbody tr')
+          .evaluateAll((rows) => new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height))).size),
+      ).toBe(1);
+    };
+    const search = page.locator('.league-panel > .panel-heading .search');
+    const input = search.getByLabel('搜尋參賽者');
+    await expect(input).toHaveAttribute('placeholder', team ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…');
+    await expect(table.locator('thead :is(button, input)')).toHaveCount(0);
+    const box = await search.boundingBox();
+    const header = await table.locator('thead').boundingBox();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(header!.y);
+    const viewport = page.viewportSize()!;
+    for (const width of [viewport.width, 768, 561, 560]) {
+      await page.setViewportSize({ ...viewport, width });
+      await checkRows();
+      const title = page.locator('.league-panel > .panel-heading h3');
+      await expect(title).toBeVisible({ visible: width > 560 });
+      const [left, right] = await search.evaluate((el) => {
+        const parent = el.parentElement!;
+        const style = getComputedStyle(parent);
+        const card = parent.getBoundingClientRect();
+        const field = el.getBoundingClientRect();
+        return [
+          field.left - card.left - parseFloat(style.paddingLeft),
+          card.right - field.right - parseFloat(style.paddingRight),
+        ];
+      });
+      expect(right).toBe(0);
+      expect(left > 0).toBe(width > 560);
+      if (team) {
+        const number = table.getByText('T1', { exact: true });
+        await expect(number).toBeVisible();
+        const name = (await label.boundingBox())!;
+        expect((await number.boundingBox())!.y).toBeGreaterThanOrEqual(name.y + name.height);
+      }
+    }
+    await page.setViewportSize(viewport);
+    await input.fill(participantId.toUpperCase());
+    await expect(table.locator('tbody tr')).toHaveCount(1);
+    await expect(table.locator('thead')).toBeVisible();
+    await input.clear();
+    await expect(table.locator('tbody tr')).toHaveCount(4);
+    await checkRows();
+    if (team) {
+      const row = table.locator('tbody tr').filter({ hasText: names[0] });
+      const caption = row.locator('.participant-link small');
+      await expect(caption).toHaveText('T1');
+      const tables = event.assignments.filter((a) => a.round === 1);
+      await mutate(page.request, id, {
+        action: 'results',
+        results: tables.flatMap((a) => a.boards.map((n) => result(a.id, n))),
+      });
+      await mutate(page.request, id, {
+        action: 'board-publication',
+        board: tables[0].boards[0],
+        item: 'vp',
+        published: true,
+      });
+      await page.reload();
+      await expect(caption).toHaveText('T1 判罰 −2.00');
+      await expect(caption).toHaveCSS('white-space', 'nowrap');
+      await checkRows();
+      await row.locator('.contract-link').click();
+      await expect(row.locator('.player-detail-popover')).toContainText('判罰 −2.00 VP');
+      await expect(caption).toHaveText('T1 判罰 −2.00', { useInnerText: true });
+      await page.keyboard.press('Escape');
+    }
+    await page
+      .getByRole('button', { name: '圈次與對戰', exact: true })
+      .filter({ visible: true })
+      .click();
+    if (team) {
+      const link = page.locator('.match-team-link').filter({ hasText: names[0] });
+      await expect(link.locator('strong')).toHaveText(names[0]);
+      await expect(link.locator('small')).toHaveText('T1 / 8.00 VP / #4');
+      await expect(link.locator('small')).toHaveCSS('display', 'block');
+    } else {
+      await expect(page.locator('.round-pair-summary').first()).toBeVisible();
+    }
+    await expectFits(page);
+  });
+}
+
+test('director adds two penalties for one round and revokes only the chosen entry', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', name: '逐筆判罰', names: ['城市橋牌交流聯隊'.repeat(7), '飛魚', '夏日', '春風'],
+    date: '2026-10-28', venue: '', rounds: 3, boardsPerRound: 1,
+  });
+  await openAdmin(page, id);
+  await page.getByRole('button', { name: '判罰調整' }).click();
+  const form = page.locator('.penalty-form');
+  const rows = page.locator('.penalty-list li');
+  await expect(form.locator('[name=round]')).toHaveValue('1');
+  for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
+    await form.locator('[name=round]').selectOption('2');
+    await form.locator('[name=amount]').fill(amount);
+    await form.locator('[name=reason]').fill(reason);
+    await form.getByRole('button', { name: '新增判罰' }).click();
+    await expect(rows).toHaveCount(count);
+  }
+  await expectFits(page);
+  const first = rows.filter({ hasText: '程序違規' });
+  await expect(first).toContainText('第 2 圈');
+  await expect(first).toContainText('−3.00');
+  expect(await first.locator('[title]').first().evaluate(el =>
+    el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis')).toBe(true);
+  await first.getByRole('button', { name: '撤銷' }).click();
+  await page.getByLabel('撤銷原因').fill('重複登記');
+  await page.getByRole('button', { name: '確認撤銷' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('−0.25');
+  await expect(rows).toContainText('遲到');
+  await expectFits(page);
 });

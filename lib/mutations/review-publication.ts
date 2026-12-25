@@ -1,3 +1,4 @@
+import { reviewKnockoutOutcomes } from '../knockout-display';
 import { boardRange } from '../board-groups';
 import { reviewBoardGroups } from '../board-publication-ready';
 import { boardPublicationFlag, boardPublicationItems, teamBoardPublication } from '../board-publication';
@@ -6,7 +7,7 @@ import type { BridgeEvent, InteractiveMutation } from '../model';
 import { isInReview } from '../round-progress';
 
 export class ReviewPublicationRequired extends DomainError {
-  constructor(public groups: number[][]) {
+  constructor(public groups: number[][], public reviewKnockout?: string[]) {
     super('請確認是否公開已完成的牌組。', 409, 'review-publication-required');
   }
 }
@@ -30,7 +31,11 @@ export function applyReviewPublication(
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   if (standalone) return publishReviewGroups(event, groups, command.publishGroups);
   if (choice === 'prompt')
-    throw new ReviewPublicationRequired(groups.map((group) => group.map((board) => board.number)));
+    // The last decision has only been applied to this detached copy.
+    throw new ReviewPublicationRequired(
+      groups.map((group) => group.map((board) => board.number)),
+      reviewKnockoutOutcomes(event),
+    );
   if (choice?.publishGroups.length) return publishReviewGroups(event, groups, choice.publishGroups);
 }
 
@@ -42,6 +47,8 @@ function publishReviewGroups(
   const selected = new Set(publishGroups);
   if (selected.size !== groups.length || groups.some((group) => !selected.has(group[0].number)))
     throw new DomainError('可公開牌組已變更，請重新載入後核對。', 409, 'review-publication-changed');
+  if (event.knockout) for (const round of event.knockout.rounds)
+    for (const match of round.matches) if (match.decision) match.decision.published = true;
   const boards = groups.flat();
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   for (const board of boards) {

@@ -1,6 +1,6 @@
 import { publicVersion } from '../public-version';
 import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
-import type { Assignment, Board, BridgeEvent, Participant, Result } from '../model';
+import type { Assignment, Board, BridgeEvent, Participant, Penalty, Result } from '../model';
 import { normalizeResults } from '../result-status';
 import { resultKey } from '../model';
 import { knockoutExemptAssignments } from '../knockout-status';
@@ -68,7 +68,7 @@ export async function migratePerTable(sql: Sql, apply: boolean) {
         return [resultKey(r.assignmentId, r.board), r];
       }));
       backfillAccepted(cap.sql, event);
-      event.penalties = Object.fromEntries(penalties.map(r => [String(r.participant_id), Number(r.amount)]));
+      event.penalties = Object.fromEntries(penalties.map(r => [String(r.participant_id), r.amount as Penalty[]]));
       cap.sql`UPDATE bridge_stages SET public_version = nextval('bridge_data_version') WHERE id = ${stage.id}`;
       const snapshot = publicSnapshot(materializeBoardPublication(event));
       cap.sql`INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection)

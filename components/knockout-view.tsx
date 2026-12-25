@@ -1,112 +1,391 @@
 'use client';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Check, Trophy } from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
-import type { KnockoutSource } from '@/lib/knockout-schema';
-import { knockoutDecisionLabel, exportKnockoutCsv, knockoutPrintHtml } from '@/lib/knockout-report';
-import { knockoutScore, knockoutSource } from '@/lib/knockout';
-export function KnockoutView({ event }: { event: PublicEvent }) {
-  const ko = event.knockout;
-  if (!ko) return null;
-  const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
-  const sourceLabel = (s: KnockoutSource) => {
-    const id = knockoutSource(s, ko);
-    return id
-      ? name(id)
-      : s.kind === 'bye'
-        ? '輪空'
-        : s.kind === 'team'
-          ? name(s.id)
-          : `${ko.nodes.find((n) => n.id === s.id)?.name ?? s.id} ${s.kind === 'winner' ? '勝方' : '敗方'}`;
+import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
+import type { Match, Round } from '@/lib/knockout-schema';
+import {
+  bracketTotals,
+  displayRange,
+  knockoutSlots,
+  matchProgress,
+  matchTitle,
+  placeLabel,
+  roundTitle,
+  tableProgress,
+  teamName,
+} from '@/lib/knockout-display';
+import { formatImp } from '@/lib/score-format';
+import { participantNumber } from '@/lib/participant-number';
+import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './scoreboard/MatchCard';
+import { publicBracket } from '@/lib/read-models/public-bracket';
+import { scoreboardRound } from '@/lib/scoreboard-round';
+import { Modal } from './event-dialogs';
+import { EmptyCompetition, MatchStatus } from './competition-widgets';
+import { ScoreValue } from './score-value';
+import { RoundPicker } from './round-picker';
+import { KnockoutMatchSummary } from './knockout-match-summary';
+
+type OpenTeam = (id: string, slot: number) => void;
+type Slot = ReturnType<typeof knockoutSlots>[number];
+
+type CardProps = {
+  event: PublicEvent;
+  match: Match;
+  round: Round;
+  slot: Slot;
+  onSelect: () => void;
+};
+
+function BracketCard({
+  event,
+  match,
+  round,
+  slot,
+  onSelect,
+  onTeam,
+}: CardProps & { onTeam?: OpenTeam }) {
+  const { decision, place } = match;
+  const teams = {
+    a: sourceTeam(event.knockout!, match.a),
+    b: sourceTeam(event.knockout!, match.b),
   };
-  const placements = ko.nodes
-    .flatMap((n) => {
-      const d = ko.decisions[n.id];
-      return d
-        ? [
-            ...(n.winnerPlace && d.winner ? [{ place: n.winnerPlace, id: d.winner }] : []),
-            ...(n.loserPlace && d.loser ? [{ place: n.loserPlace, id: d.loser }] : []),
-          ]
-        : [];
-    })
-    .sort((a, b) => a.place - b.place);
+  // Only publicBracket's released decision can change the display order.
+  const order: ('a' | 'b')[] =
+    place && decision?.winner && decision.winner === teams.b ? ['b', 'a'] : ['a', 'b'];
+  const bye = decision?.method === 'bye' || decision?.method === 'walkover';
+  const ended = !!decision || event.status === 'finished';
+  const score = bracketTotals(match, event.projection, slot.slot);
+  const progress = bye
+    ? decision.method === 'bye'
+      ? '輪空'
+      : '免賽'
+    : ended
+      ? '已結束'
+      : score.current
+        ? comparedBoards(score.current.completed, score.current.total)
+        : '待排桌';
+  const extra = round.overtime.filter((s) => s.matchId === match.id).length;
+  const notes = [
+    extra && `加賽 ${extra}`,
+    decision?.method === 'director' && (match.place ? '裁判決勝' : '裁決晉級'),
+    decision?.loser &&
+      (decision.method === 'forfeit' || decision.method === 'withdrawal') &&
+      participantNumber(decision.loser, event.kind) +
+        (decision.method === 'forfeit' ? ' 棄權' : ' 退賽'),
+  ].filter(Boolean);
+  const title = place === 1 ? '冠軍賽' : place === 3 ? '季軍賽' : `第 ${match.table} 桌`;
   return (
-    <section className="panel">
-      <div className="panel-heading">
-        <div>
-          <h2>淘汰賽對戰表</h2>
-          <p>{event.teamMethod === 'bam' ? 'BAM 累計決勝' : '純 IMP 累計淨差決勝'}；勝負與最終名次由裁判確認後公布。</p>
-        </div>
-      </div>
-      <div className="button-row">
-        <button className="button subtle" onClick={() => { const url = URL.createObjectURL(new Blob([exportKnockoutCsv(event)], { type: 'text/csv;charset=utf-8' })); const a = document.createElement('a'); a.href = url; a.download = `${event.id}-knockout.csv`; a.click(); URL.revokeObjectURL(url); }}>匯出淘汰賽成績 CSV</button>
-        <button className="button subtle" onClick={() => { const page = window.open('', '_blank'); if (!page) return; page.opener = null; page.document.write(knockoutPrintHtml(event)); page.document.close(); page.focus(); page.print(); }}>列印淘汰賽成績</button>
-      </div>
-      {!!placements.length && (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>名次</th>
-                <th>隊伍</th>
-              </tr>
-            </thead>
-            <tbody>
-              {placements.map((p) => (
-                <tr key={p.place}>
-                  <td>{p.place}</td>
-                  <td>{name(p.id)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <MatchCard
+      className="knockout-card"
+      data-place={place}
+      data-state={bye ? progress : undefined}
+      title={place ? <h5>{title}</h5> : title}
+      progress={progress}
+      bottom={
+        !bye && (
+          <>
+            {!!notes.length && <span>{notes.join(' · ')}</span>}
+            <MatchResultsLink dialog={title + ' · 分節明細'} onClick={onSelect} />
+          </>
+        )
+      }
+    >
+      {order.map((key) => {
+        const id = teams[key];
+        if (bye && !id) return null;
+        const { before, adjustment, total } = score[key];
+        const won = !!id && decision?.winner === id;
+        const rank = place && won ? place : place === 1 && id && decision?.loser === id ? 2 : null;
+        return (
+          <MatchTeam
+            key={key}
+            away={key === 'b'}
+            name={teamName(event, id)}
+            nameClass="tree-name tournament-name"
+            onSelect={id && onTeam && !bye ? () => onTeam(id, slot.slot) : undefined}
+            won={won && !bye}
+            award={
+              rank && (
+                <span
+                  className={`rank-${rank}`}
+                  role="img"
+                  aria-label={placeLabel(rank)}
+                  title={placeLabel(rank)}
+                >
+                  <Trophy size={18} aria-hidden />
+                </span>
+              )
+            }
+            score={!bye && <ScoreValue value={total} />}
+          >
+            {id && (
+              <>
+                {participantNumber(id, event.kind)}
+                {!ended && before !== null && ` / 本節之前 ${before} IMP`}
+                {!!adjustment && ` / 調整 ${formatImp(adjustment, 2)} IMP`}
+              </>
+            )}
+          </MatchTeam>
+        );
+      })}
+    </MatchCard>
+  );
+}
+
+// The director's final review also shows seeds, receipts and the current lead.
+function DirectorBracketCard({
+  event,
+  match,
+  seeds,
+  round,
+  slot,
+  onSelect,
+}: CardProps & { seeds: Map<string, number> }) {
+  const { state } = matchProgress(event, match);
+  const bye = state === '輪空' || state === '免賽';
+  const segment = slot.items.find((s) => s.match === match);
+  const tables = event.assignments.filter((a) => a.matchId === segment?.id);
+  const { received, expected } = tableProgress(event, tables);
+  const score = knockoutScore(match, event.projection);
+  const totals = bracketTotals(match, event.projection, slot.slot);
+  const title = matchTitle(round, match);
+  return (
+    <article className="match-card ko-review-card" data-state={state} data-place={match.place}>
+      <header className="match-meta">
+        {match.place === 3 && <strong>{title}</strong>}
+        {!bye && segment && (
+          <>
+            <span>第 {match.table} 桌</span>
+            <span>{slot.part}</span>
+            <span>牌號 {displayRange(event, segment.boards)}</span>
+          </>
+        )}
+        <MatchStatus state={state} badge />
+      </header>
+      {[match.a, match.b].map((source, i) => {
+        const id = sourceTeam(event.knockout!, source);
+        const won = !!id && id === match.decision?.winner && !bye;
+        const name = teamName(event, id);
+        const lead = (i ? score.b - score.a : score.a - score.b) / 2;
+        return (
+          <div
+            key={i}
+            className={`match-team ${i ? 'team-away' : 'team-home'}${won ? ' won' : ''}`}
+          >
+            <small
+              className="tree-seed muted"
+              aria-label={id ? '第 ' + seeds.get(id) + ' 種子' : undefined}
+            >
+              {id ? seeds.get(id) : '–'}
+            </small>
+            <strong className="tree-name tournament-name" title={name}>
+              {name}
+            </strong>
+            {won && <Check className="winner-tick" size={14} aria-label={'勝方 ' + name} />}
+            {!bye && score.hasScore && lead > 0 && (
+              <small className="muted">領先 {lead.toFixed(2)}</small>
+            )}
+            <b>
+              <ScoreValue value={bye ? null : totals[i ? 'b' : 'a'].total} />
+            </b>
+          </div>
+        );
+      })}
+      {!bye && (
+        <div className="match-bottom">
+          <small>{expected ? `已收 ${received} / ${expected} 筆` : '待排桌'}</small>
+          <small>
+            {score.hasScore
+              ? score.complete
+                ? '合計'
+                : `暫計 ${score.counted} 副`
+              : received
+                ? '未公開'
+                : ''}{' '}
+            IMP
+          </small>
+          <MatchResultsLink dialog={title + ' · 分節明細'} onClick={onSelect} />
         </div>
       )}
-      <div className="knockout-grid">
-        {[...new Set(ko.nodes.map((n) => n.startRound))]
-          .sort((a, b) => a - b)
-          .map((round) => (
-            <section key={round} className="knockout-stage">
-              <h3>第 {round} 圈起</h3>
-              {ko.nodes
-                .filter((n) => n.startRound === round)
-                .map((n) => {
-                  const p = ko.published[n.id],
-                    d = ko.decisions[n.id],
-                    s = knockoutScore(event, n, event.projection);
-                  return (
-                    <article className="knockout-card" key={n.id}>
-                      <h4>{n.name}</h4>
-                      <p>
-                        {sourceLabel(n.a)}
-                        <br />對 {sourceLabel(n.b)}
-                      </p>
-                      <small>
-                        第 {n.startRound}–{n.startRound + n.rounds - 1} 圈 · 每圈 {n.boardsPerRound}{' '}
-                        牌 · 第 {n.table} 桌
-                      </small>
-                      <p>
-                        {!p
-                          ? '待公布'
-                          : p.b === null
-                            ? d?.method === 'withdrawal' ? (p.a ? '對手退賽，免賽晉級' : '雙方退賽，無勝方') : '輪空晉級'
-                            : !s.hasScore ? '— : —' : `${s.a.toFixed(2)} : ${s.b.toFixed(2)} ${event.teamMethod === 'bam' ? 'VP' : 'IMP'}${s.complete ? '' : '（未收齊）'}`}
-                      </p>
-                      {d?.winner && <strong>勝方：{name(d.winner)}</strong>}
-                      {d && <p>{knockoutDecisionLabel(d.method)}：{d.reason}</p>}
-                      {ko.adjustments?.[n.id] && <p>IMP 調整 {ko.adjustments[n.id].a} / {ko.adjustments[n.id].b}：{ko.adjustments[n.id].reason}</p>}
-                      {ko.extraLegs?.[n.id]?.map((leg) => <p key={leg.round}>加賽：第 {leg.round} 圈，{leg.boards.length} 牌</p>)}
-                      {n.winnerPlace && (
-                        <p className="footnote">
-                          勝方第 {n.winnerPlace} 名
-                          {n.loserPlace ? ` / 敗方第 ${n.loserPlace} 名` : ''}
-                        </p>
-                      )}
-                    </article>
-                  );
-                })}
+    </article>
+  );
+}
+
+function DirectorPlaces({ event }: { event: PublicEvent }) {
+  const podium = matches(event.knockout!).flatMap(({ place, decision }) => {
+    if (!place || !decision) return [];
+    return [decision.winner, decision.loser].flatMap((id, i) =>
+      id ? [{ id, place: place + i }] : [],
+    );
+  });
+  if (!podium.length) return null;
+  return (
+    <ol className="tree-podium" aria-label="裁判名次">
+      {podium.map(({ id, place }) => (
+        <li className="match-card" key={place}>
+          <span className={`rank rank-${place}`}>{placeLabel(place)}</span>
+          <strong className="tournament-name" title={teamName(event, id)}>
+            {teamName(event, id)}
+          </strong>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// Measure the actual panel, which may also be inside the director's dialog.
+function useSingleRound(columns: number, director: boolean) {
+  const panel = useRef<HTMLElement>(null);
+  const [single, setSingle] = useState(false);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    // Include the panel padding and the same gutters used by the feeder lines.
+    const measure = () => {
+      const minimum = columns * (director ? 244 : 264) + (columns - 1) * 24 + 44;
+      setSingle(el.clientWidth < Math.max(560, minimum));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [columns, director]);
+  return { panel, single };
+}
+
+export function KnockoutView({
+  event: input,
+  director = false,
+  selectedRound,
+  setRound,
+  onTeam,
+}: {
+  event: PublicEvent;
+  director?: boolean;
+  selectedRound?: number | null;
+  setRound?: (slot: number) => void;
+  onTeam?: OpenTeam;
+}) {
+  const [detail, setDetail] = useState('');
+  const [localRound, setLocalRound] = useState<number | null>(null);
+  const { panel, single } = useSingleRound(input.knockout?.rounds.length ?? 0, director);
+  if (!input.knockout) return <EmptyCompetition title="待設定淘汰賽對戰表" />;
+  const ko = director ? input.knockout : publicBracket(input.knockout).knockout;
+  const event = { ...input, knockout: ko };
+  const slots = knockoutSlots(ko);
+  const live = scoreboardRound(event, null);
+  const selected = scoreboardRound(event, selectedRound ?? localRound);
+  const active = slots.find((s) => s.slot === selected)?.round ?? ko.rounds[0];
+  const detailRound = ko.rounds.find((r) => r.matches.some((m) => m.id === detail));
+  const detailMatch = detailRound?.matches.find((m) => m.id === detail);
+  const seeds = new Map<string, number>();
+  if (director)
+    for (const match of ko.rounds[0].matches)
+      for (const s of [match.a, match.b]) if (s.kind === 'team') seeds.set(s.id, s.seed);
+  // A round selector moves between elimination rounds. A shared round URL
+  // can still select an exact section, including a single match's overtime.
+  function currentSlot(round: Round, match?: Match, target = live) {
+    const options = slots.filter(
+      (s) => s.round === round && (!match || s.items.some((i) => i.match === match)),
+    );
+    return options.findLast((s) => s.slot <= target) ?? options[0];
+  }
+  return (
+    <section
+      className={director ? 'panel bracket-panel' : 'panel bracket-panel public-bracket'}
+      ref={panel}
+    >
+      <h2 className="sr-only">{director ? '對戰表' : '對戰表，累積 IMP'}</h2>
+      {director && <DirectorPlaces event={event} />}
+      {single && (
+        <RoundPicker
+          unit="輪"
+          labels={ko.rounds.map(roundTitle)}
+          round={ko.rounds.indexOf(active) + 1}
+          live={
+            event.roundPhase === 'playing'
+              ? ko.rounds.indexOf(slots[live - 1]?.round) + 1
+              : undefined
+          }
+          onSelect={(index) => {
+            const slot = currentSlot(ko.rounds[index - 1]);
+            if (slot) (setRound ?? setLocalRound)(slot.slot);
+          }}
+        />
+      )}
+      <div
+        className={single ? 'knockout-grid single' : 'knockout-grid tree'}
+        style={
+          { '--columns': ko.rounds.length, '--rows': ko.rounds[0].matches.length } as CSSProperties
+        }
+      >
+        {(single ? [active] : ko.rounds).map((round, i) => {
+          const card = (match: Match) => {
+            const props = {
+              event,
+              match,
+              round,
+              onSelect: () => setDetail(match.id),
+              slot: currentSlot(round, match) ?? currentSlot(round),
+            };
+            if (director) return <DirectorBracketCard key={match.id} {...props} seeds={seeds} />;
+            // A bookmarked segment affects navigation, never the live progress
+            // or the subtotal shown beside the cumulative score.
+            const linked =
+              round === active && selected !== live
+                ? currentSlot(round, match, selected)
+                : undefined;
+            return (
+              <BracketCard
+                key={match.id}
+                {...props}
+                onTeam={linked && onTeam ? (id) => onTeam(id, linked.slot) : onTeam}
+              />
+            );
+          };
+          const bronze = round.matches.find((m) => m.place === 3);
+          return (
+            <section
+              key={round.size}
+              className={single ? 'knockout-stage match-grid' : 'knockout-stage'}
+              style={{ '--span': 2 ** i } as CSSProperties}
+            >
+              {single ? (
+                round.matches.map(card)
+              ) : (
+                <>
+                  <h4>
+                    <span className="tournament-name" title={roundTitle(round)}>
+                      {roundTitle(round)}
+                    </span>
+                  </h4>
+                  {round.matches
+                    .filter((m) => m.place !== 3)
+                    .map((match) => (
+                      <div key={match.id} className={'tree-node' + (bronze ? ' with-third' : '')}>
+                        {card(match)}
+                        {bronze && card(bronze)}
+                      </div>
+                    ))}
+                </>
+              )}
             </section>
-          ))}
+          );
+        })}
       </div>
-      <p className="footnote">未顯示名次的隊伍，尚未經指定順位對局確認最終名次。</p>
+      {detailMatch && detailRound && (
+        <Modal
+          title={matchTitle(detailRound, detailMatch) + ' · 分節明細'}
+          onClose={() => setDetail('')}
+        >
+          <KnockoutMatchSummary
+            event={event}
+            matchId={detailMatch.id}
+            totals={director ? undefined : bracketTotals(detailMatch, event.projection, live)}
+          />
+        </Modal>
+      )}
     </section>
   );
 }

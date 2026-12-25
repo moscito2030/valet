@@ -99,7 +99,7 @@ export function applyCollectionCommand(
     const pair = Object.entries(club?.tokens ?? {}).find(
       ([, hash]) => hash === command.tokenHash,
     )?.[0];
-    if (!club?.enabled || !pair) throw new DomainError('連結無效或收分模式未開啟', 403);
+    if (!club?.enabled || !pair) throw new DomainError('連結無效或收分模式未開啟', 403, 'club-link-invalid');
     if (
       e.status !== 'live' ||
       command.round !== e.currentRound ||
@@ -140,6 +140,8 @@ export function applyCollectionCommand(
         throw new DomainError('只能輸入本收分卡當圈成績', 403);
       const b = e.boards.find((b) => b.number === r.board)!;
       const key = resultKey(a.id, b.number);
+      if (a.lockedBoards?.includes(b.number) && e.results[key])
+        throw new DomainError('本副已結算，只開放替補牌重打', 409);
       if (e.results[key]?.split)
         throw new DomainError('請先由裁判撤銷不平衡合約，再更正原始成績', 403);
       if (e.results[key]?.status === 'adjusted') throw new DomainError('請先由裁判撤銷調整分', 403);
@@ -200,7 +202,7 @@ export function applyCollectionCommand(
         throw new DomainError('尚有更早圈次未結算，請先補結算。');
     }
     if (!knockoutRoundReady(e, command.round))
-      throw new DomainError('請先公布這一圈所有淘汰賽對局');
+      throw new DomainError('這一圈仍有對戰雙方未確定，請先確認前一輪勝負');
     const club = e.club;
     if (
       !club?.enabled ||

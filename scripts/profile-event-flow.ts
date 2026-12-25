@@ -62,6 +62,8 @@ for (const [kind, participants, rounds, boardsPerRound] of [
     stored = { event: e, projection, requests: [] };
   const command = {
     action: 'penalty' as const,
+    pairMethod: kind === 'pairs' ? e.pairMethod : undefined,
+    round: 1,
     participantId: e.participants[0].id,
     amount: 1,
     reason: 'Synthetic profile',

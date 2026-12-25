@@ -3,8 +3,9 @@ import { DiscussionProvider } from '../board-discussion-context';
 import { PairScoreValue } from '../score-value';
 import { BoardDanmaku } from '../board-danmaku';
 import { BoardDiscussion } from '../board-discussion';
+import { knockoutBoardGroups } from '@/lib/knockout-display';
 import { displayedBoardNumber, neighboringBoard, boardRounds as getBoardRounds } from '@/lib/board-navigation';
-import { directionalDatum } from '@/lib/datum';
+import { getBoardDatums } from '@/lib/datum';
 
 import type { Assignment, Board, PublicEvent, Result } from '@/lib/model';
 import { resultKey } from '@/lib/model';
@@ -94,18 +95,22 @@ export function BoardsView({
     );
   }
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
-  const selectedBoard = event?.boards.find((b) => b.number === board) ?? event?.boards[0];
+  const boardRounds = event.knockout ? knockoutBoardGroups(event.knockout) : getBoardRounds(event).map(r => ({ ...r, label: '第 ' + roundLabel(event, r.round) + ' 圈' }));
+  const schedule = boardRounds.flatMap(r => r.boards);
+  const selectedBoard = event.boards.find(b => b.number === board) ?? event.boards[0];
   const displayBoard =
     director &&
     privateDeal &&
     privateDeal.eventId === event?.id &&
-    privateDeal.board.number === selectedBoard?.number
+    privateDeal.board.number === selectedBoard?.number &&
+    privateDeal.board.dealer === selectedBoard.dealer &&
+    privateDeal.board.vulnerability === selectedBoard.vulnerability
       ? privateDeal.board
       : selectedBoard;
   const privatePreview = displayBoard !== selectedBoard ? privateDeal : null;
   const boardResults = privatePreview?.results ?? event?.results ?? {};
   const boardPairScores = privatePreview?.pairScores ?? event?.projection.pairScores ?? {};
-  const boardRounds = event ? getBoardRounds(event) : [];
+  const neighbor = (id: number, step: 1 | -1) => event.knockout ? schedule[schedule.indexOf(id) + step] : neighboringBoard(event.boards.map(b => b.number), id, step);
   const boardRound =
     boardRounds.find((r) => r.boards.includes(selectedBoard?.number ?? 0)) ?? boardRounds[0];
   const completedBoardScores =
@@ -123,10 +128,7 @@ export function BoardsView({
           .map((a) => boardResults[resultKey(a.id, selectedBoard.number)])
           .filter(isPlayed)
       : [];
-  const boardDatums = directionalDatum(
-    completedBoardScores,
-    event?.kind === 'pairs' && event.pairMethod === 'butler' ? event.trim : 'none',
-  );
+  const boardDatums = getBoardDatums(event, completedBoardScores);
   const pairMethod = event?.pairMethod ?? 'mp';
   const displayBoardNumber = (n: number) => displayedBoardNumber(n, event ?? undefined);
   const butlerHint = (r: Result | undefined, side: 'ns' | 'ew') =>
@@ -207,9 +209,9 @@ export function BoardsView({
         <button
           className="icon-button"
           aria-label="上一副"
-          disabled={neighboringBoard(event.boards.map((board) => board.number), selectedBoard.number, -1) === undefined}
+          disabled={neighbor(selectedBoard.number, -1) === undefined}
           onClick={() => {
-            const previous = neighboringBoard(event.boards.map((board) => board.number), selectedBoard.number, -1);
+            const previous = neighbor(selectedBoard.number, -1);
             if (previous !== undefined) browseBoard(previous);
           }}
         >
@@ -227,19 +229,19 @@ export function BoardsView({
             {event.kind === 'teams'
               ? boardRounds.map((round) => (
                   <optgroup
-                    key={round.round}
-                    label={'第 ' + roundLabel(event, round.round) + ' 圈'}
+                    key={round.label + '-' + round.boards[0]}
+                    label={round.label}
                   >
                     {round.boards.map((number, index) => (
                       <option key={index} value={number}>
-                        牌號 {displayBoardNumber(number)}（圈內第 {index + 1} 牌）
+                        牌號 {displayBoardNumber(number)}{!event.knockout && `（圈內第 ${index + 1} 牌）`}
                       </option>
                     ))}
                   </optgroup>
                 ))
               : event.boards.map((board) => (
                   <option key={board.number} value={board.number}>
-                    牌號 {displayBoardNumber(board.number)}
+                    牌號 {displayBoardNumber(board.number)}{board.number !== displayBoardNumber(board.number) && `（流水 ${board.number}）`}
                   </option>
                 ))}
           </select>
@@ -247,9 +249,9 @@ export function BoardsView({
         <button
           className="icon-button"
           aria-label="下一副"
-          disabled={neighboringBoard(event.boards.map((board) => board.number), selectedBoard.number, 1) === undefined}
+          disabled={neighbor(selectedBoard.number, 1) === undefined}
           onClick={() => {
-            const next = neighboringBoard(event.boards.map((board) => board.number), selectedBoard.number, 1);
+            const next = neighbor(selectedBoard.number, 1);
             if (next !== undefined) browseBoard(next);
           }}
         >
@@ -261,6 +263,7 @@ export function BoardsView({
   return (
     <DiscussionProvider key={`${event.id}:${selectedBoard?.number}:${selectedBoard?.published}`} eventId={event.id} board={selectedBoard?.number ?? board} defaultEnabled={event.danmakuDefaultEnabled}>
       <div className="board-view">
+      {event.knockout && <h3 className="board-stage">{boardRound?.label} · 牌號 {displayBoardNumber(selectedBoard.number)}</h3>}
       <div className={`board-layout board-detail-layout${activeResult?.split ? ' has-split-result' : ''}`}>
         {activeResult?.split && (
           <section className="panel board-split-result">
@@ -306,7 +309,7 @@ export function BoardsView({
           {displayBoard && hasDeal(displayBoard) && displayBoard.deal.N.length === 13 ? (
             <DealExplorer
               key={`${event.id}:${selectedBoard.number}`}
-              board={displayBoard}
+              board={{ ...displayBoard, number: displayBoardNumber(displayBoard.number) }}
               miniBridge={event.gameMode === 'minibridge'}
               result={activeResult?.status === 'adjusted' ? undefined : activeResult}
               playerNames={activeNames}
@@ -326,7 +329,7 @@ export function BoardsView({
           ) : (
             <div className="unpublished-board">
               <BoardInformation
-                number={selectedBoard.number}
+                number={displayBoardNumber(selectedBoard.number)}
                 averageScore={boardDatums[scoreSide].datum}
                 scoreSide={sideLabel}
                 datumDetails={{

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { PublicEvent } from '@/lib/model';
 import { winAwardStats } from '@/lib/win-awards';
+import { matchTitle } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { Modal } from '../event-dialogs';
 export function WinAwards({
@@ -16,13 +17,14 @@ export function WinAwards({
   const rows = winAwardStats(event),
     selectedRow = rows.find((r) => r.id === selected);
   const labels = { win: '勝', loss: '負', draw: '和', pending: '待定', excluded: '不計' };
+  const matchLabels = new Map(event.knockout?.rounds.flatMap(r => r.matches.map(m => [m.id, matchTitle(r, m)] as const)));
   const scoreLabel = event.kind === 'pairs' && (event.pairMethod ?? 'mp') === 'mp' ? '%' : event.teamMethod === 'bam' ? ' VP 差' : ' IMP';
   return (
     <div className="win-awards">
       <h3>勝場獎統計</h3>
       <p className="footnote">
         勝/和/負：{event.winAward.win} / {event.winAward.draw} / {event.winAward.loss}{' '}
-        倍。{event.knockout ? '依裁判確認的完整對局勝負（含調整、加賽與棄權），不含輪空；點按名稱查看對局明細。' : '獨立於總排名，不含判罰與輪空。點按名稱查看逐圈明細。'}
+        倍。{event.knockout ? '不含輪空。' : '獨立於總排名，不含判罰與輪空。點按名稱查看逐圈明細。'}
       </p>
       <div className="table-scroll">
         <table>
@@ -45,11 +47,11 @@ export function WinAwards({
                   <td>
                     <button
                       type="button"
-                      className="text-button"
+                      className="text-button tournament-name" title={r.name}
                       aria-haspopup="dialog"
                       onClick={() => setSelected(r.id)}
                     >
-                      {r.group && r.group + ' · '}
+                      {r.group && (r.group === 'NS' ? '南北 · ' : '東西 · ')}
                       {r.name}
                     </button>
                   </td>
@@ -64,24 +66,24 @@ export function WinAwards({
           </tbody>
         </table>
       </div>
-      <p className="footnote">
+      {!event.knockout && <p className="footnote">
         未收齊或比較成績尚未齊全列為待定；全圈取消或無有效比較成績列為不計。交錯循環按完整對戰統計，歸於較後圈次。
-      </p>
+      </p>}
       {selectedRow && (
         <Modal title={selectedRow.name + ' · 勝場獎'} onClose={() => setSelected(null)}>
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>圈次</th>
-                  <th>本圈成績</th>
+                  <th>{event.knockout ? '對戰' : '圈次'}</th>
+                  <th>{event.knockout ? '累計 IMP' : '本圈成績'}</th>
                   <th>勝負</th>
                 </tr>
               </thead>
               <tbody>
                 {selectedRow.entries.map((entry) => (
                   <tr key={entry.key}>
-                    <td>{roundLabel(event, entry.round)}</td>
+                    <td title={matchLabels.get(entry.key)}>{matchLabels.get(entry.key) ?? roundLabel(event, entry.round)}</td>
                     <td>
                       {entry.score === null ? '—' : Number(entry.score.toFixed(4)) + scoreLabel}
                     </td>

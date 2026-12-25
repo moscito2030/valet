@@ -116,7 +116,7 @@ test('mutation policy denies anonymous, club bypass and staff imports while pres
     assert.equal(canMutate('admin', command(action)), false);
     assert.equal(canMutate('director', command(action)), true);
   }
-  for (const action of ['results', 'ruling', 'penalty', 'table-lineup'])
+  for (const action of ['results', 'ruling', 'penalty', 'revoke-penalty', 'table-lineup'])
     assert.equal(canMutate('admin', command(action)), true);
   for (const role of ['admin', 'director'] as const)
     assert.equal(canMutate(role, command('club-play')), false);

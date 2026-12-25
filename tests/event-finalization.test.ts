@@ -41,8 +41,9 @@ test('last round enters review, allows corrections, and only director finalizati
     { action: 'results', results: f.rows },
     { action: 'results-import', csv: '' },
     { action: 'clear-result', assignmentId: f.rows[0].assignmentId, board: f.rows[0].board },
-    { action: 'penalty', participantId: 'p1', amount: 3 },
-    { action: 'knockout-reopen', nodeId: 'any' },
+    { action: 'penalty', pairMethod: 'mp', round: 1, participantId: 'p1', amount: 3 },
+    { action: 'revoke-penalty', pairMethod: 'mp', participantId: 'p1', penaltyId: 'any' },
+    { action: 'knockout-reopen', matchId: 'any' },
     { action: 'round-control', round: 1, phase: 'playing' },
   ]) assert.throws(() => f.apply(command), /已定案/);
   assert.deepEqual(f.state, before);

@@ -39,7 +39,7 @@ VALET_IMPORT_XLSX=1 npm run import:xlsx -- /path/to/scores.xlsx --dry-run --date
 | `Players` | B1 賽事名稱，資料列 B–J 的隊號、隊名、隊長與賽員。場館留空。 |
 | `R1` 起的連續圈次表 | 按 Swiss 的對陣定位每桌兩個隊伍視角。兩個視角會交換兩室欄位。以隊伍的 NS 開室表頭辨認實際開室，閉室換邊。每對依來源順序填 N/S 或 E/W。逐副讀取發牌人、身價、合約、分數與 IMP。 |
 | `Hands` | 每圈左右並排的牌型。轉換 Symbol 花色記號與數字牌點，驗證四家各 13 張、共 52 張不重複。依圈次重編賽段唯一牌號。報告保留重編牌號 → 顯示牌號 → 原牌號。賽段賽程說明保留原牌號與重編牌號。VALET 的 Board.group 可用來標記牌組，成績鍵及儲存主鍵仍使用數字牌號。 |
-| `RoundRobin` | 可選交叉驗證表。核對單次相遇場次的雙方 VP、贏輸 IMP，及每隊總 VP、名次、贏輸 IMP。負 COP 假設為 VP 罰分，例如 −10 記為罰 10 VP。 |
+| `RoundRobin` | 可選交叉驗證表。核對單次相遇場次的雙方 VP、贏輸 IMP，及每隊總 VP、名次、贏輸 IMP。負 COP 視為整場 VP 罰分，記在最後一圈，例如 −10 記為罰 10 VP。 |
 | `Swiss R`、`Swiss T` | 每輪對手與桌次為編排來源。核對每場贏 IMP、VP、逐輪累計 VP 與名次，以及有提供的最終總 VP、名次與贏輸 IMP。 |
 | `D*`、各隊明細、`ButlerP`、`ButlerI`、`Freq`、`FreqD` | 保留在來源工作簿。 |
 

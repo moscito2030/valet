@@ -19,6 +19,8 @@ const trimChars = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u
 export type ClubStatus = {
   revision: number;
   stageRevision: number;
+  // A table lineup can change without advancing the stage settings revision.
+  identityVersion: number;
   status: BridgeEvent['status'];
   currentRound: number;
   finalized: number[];
@@ -36,7 +38,7 @@ export type ClubStatus = {
 
 export function localClubStatus(
   event: BridgeEvent, correctionId: string | null = null, reviewId: string | null = null,
-  stageRevision = event.revision, tableVersions: Record<string, number> = {},
+  stageRevision = event.revision, tableVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {},
 ): ClubStatus {
   const currentRound = event.currentRound ?? 0, finalized = event.club?.finalized ?? [];
   // Local score writes record the changed cells, including deletions.
@@ -48,6 +50,7 @@ export function localClubStatus(
     }
   }
   return {
+    identityVersion: Math.max(0, ...Object.values(tableIdentities)),
     revision: event.revision, stageRevision, status: event.status, currentRound, finalized,
     ...(Object.keys(event.club?.inputOverrides ?? {}).length && { inputOverrides: event.club?.inputOverrides }),
     leadMismatches: compactLeadMismatches(event),
@@ -106,6 +109,8 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
           'deal', b.deal)) FROM complete b WHERE b.board_number IN (SELECT board FROM leads)), '[]'::jsonb),
         'results', coalesce((SELECT jsonb_object_agg(assignment_id || ':' || board, document)
           FROM leads), '{}'::jsonb)), 'revision', head.version, 'stageRevision', s.revision,
+        'identityVersion', coalesce((SELECT max((a.document->>'identityVersion')::bigint)
+          FROM bridge_assignments a WHERE a.event_id = head.id), 0),
         'status', s.settings->>'status', 'currentRound', s.current_round,
         'finalized', s.finalized_rounds, 'assignments', coalesce((
           SELECT jsonb_object_agg(a.assignment_id, jsonb_build_object('version', a.version,
