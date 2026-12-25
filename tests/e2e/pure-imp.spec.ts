@@ -336,7 +336,7 @@ async function playFinals(page: Page) {
         }),
       ),
     });
-    await update({
+    if (round === 2) await update({
       action: 'board-publication',
       board: tables[0].boards[0],
       item: 'vp',
@@ -621,12 +621,6 @@ for (const kind of ['teams', 'pairs'] as const) {
       await mutate(page.request, id, {
         action: 'results',
         results: tables.flatMap((a) => a.boards.map((n) => result(a.id, n))),
-      });
-      await mutate(page.request, id, {
-        action: 'board-publication',
-        board: tables[0].boards[0],
-        item: 'vp',
-        published: true,
       });
       await page.reload();
       await expect(caption).toHaveText('T1 判罰 −2.00');

@@ -54,9 +54,10 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
       continue;
     }
     (existing.has(n) ? replaced : added).push(n);
-    if (old.originalBox) {
+    if (old.originalBox || old.publishedEarly) {
       old = { ...old };
       delete old.originalBox;
+      delete old.publishedEarly;
     }
     changes.set(n, ko ? {
       ...board, number:n, displayNumber:old.displayNumber, group,

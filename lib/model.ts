@@ -47,6 +47,7 @@ export type Board = {
   vulnerability: Vulnerability;
   deal: Record<Seat, string[]>;
   published?: boolean;
+  publishedEarly?: true;
   publishedContract?: boolean;
   publishedVp?: boolean;
 };
@@ -144,8 +145,6 @@ export type BridgeEvent = {
     finalized: number[];
     /** Tables that remain public when another table reopens a previously settled KO round. */
     publishedAssignments?: string[];
-    inputRule?: 'ns' | 'ew' | 'lower' | 'higher';
-    inputOverrides?: Record<string, string>;
   };
   id: string;
   /** Set when the event is assigned to an organizer. Absent until that migration. */
@@ -355,6 +354,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .max(200)
         .optional()
         .transform((value) => value || '匯入入座名單'),
+      confirmAdditions: z.boolean().optional(),
       csv: z.string().min(1).max(200000),
     })
     .strict(),
@@ -378,6 +378,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .max(200)
         .optional()
         .transform((value) => value || '匯入成績'),
+      confirmOverwrite: z.string().length(64).optional(),
       csv: z.string().min(1).max(200000),
     })
     .strict(),
@@ -468,9 +469,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       enabled: z.boolean(),
       mode: z.enum(['pair', 'table']).optional(),
       deviceKey: z.string().max(300).optional(),
-      inputRule: z.enum(['ns', 'ew', 'lower', 'higher']).optional(),
-      assignmentId: z.string().optional(),
-      inputPair: z.string().nullable().optional(),
       participantId: z.string().optional(),
       tokenHash: z
         .string()
@@ -543,6 +541,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
       board: z.number().int().min(1),
       published: z.boolean(),
       item: z.enum(['vp', 'contract', 'hands']).optional(),
+      confirmEarly: z.boolean().optional(),
     })
     .strict(),
   z

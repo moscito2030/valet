@@ -145,7 +145,7 @@ test('PBN automatically groups unlabelled boards and publication is atomic for e
       [5, 6],
     ],
   );
-  s.apply({ action: 'board-publication', board: 1, published: true });
+  s.apply({ action: 'board-publication', board: 1, published: true, confirmEarly: true });
   assert.deepEqual(
     publicBoards(s.stored.event).map((b) => 'deal' in b),
     [true, true, false, false, false, false],
@@ -163,7 +163,7 @@ test('explicit PBN groups can span nonconsecutive boards and stay separate from 
   s.stored.event.boards[0].group = 'Auto-1';
   s.stored.event.boards[3].group = 'Auto-1';
   s.apply({ action: 'pbn', pbn: exportPbn(s.stored.event) });
-  s.apply({ action: 'board-publication', board: 4, published: true });
+  s.apply({ action: 'board-publication', board: 4, published: true, confirmEarly: true });
   assert.deepEqual(
     publicBoards(s.stored.event).map((b) => 'deal' in b),
     [true, false, false, true, false, false],

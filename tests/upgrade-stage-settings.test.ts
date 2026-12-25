@@ -35,7 +35,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   // The old reader rebuilt unversioned public snapshots using the embedded
   // timestamp, even across seconds and independently of projection.revision.
   await db.exec(`UPDATE bridge_stages SET updated_at = '2026-10-01T01:05:00Z', settings = (settings - 'rankingMode') ||
-    '{"prefix":"","revision":7,"status":"finished","updatedAt":"2026-10-01T01:02:03.789Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
+    '{"prefix":"","revision":7,"status":"finished","updatedAt":"2026-10-01T01:02:03.789Z","club":{"tokens":{},"inputOverrides":{},"inputRule":"ew","confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
     UPDATE bridge_projection_cache SET projection = (projection - 'publicVersion') || '{"revision":7}' WHERE audience = 'public';
     INSERT INTO bridge_events(id,revision,document) VALUES ('target',1,'{"event":{"prefix":"past"}}');`);
   const tables = [
@@ -44,6 +44,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
     'bridge_events',
     'bridge_stages',
     'bridge_boards',
+    'bridge_assignments',
     'bridge_results',
     'bridge_participants',
     'bridge_projection_cache',
@@ -56,6 +57,14 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
       ).rows;
     return JSON.parse(JSON.stringify(result)) as typeof result;
   }
+  const [a] = (await db.query<{ event_id: string; assignment_id: string; ns: string; ew: string }>(
+    `SELECT event_id, assignment_id, ns, ew FROM bridge_assignments a JOIN bridge_stages s ON s.id=a.event_id
+      WHERE s.competition_id='target' LIMIT 1`,
+  )).rows;
+  const scores = [[1, 3, 'NT', 'S', 1, 9, '', 'played', 400, '2026-10-01T00:00:00Z']];
+  const reviewVersion = JSON.stringify([a.assignment_id, { inputPair: a.ew, confirmPair: a.ns }, scores]);
+  await db.query('UPDATE bridge_assignments SET accepted=true, confirmation=$3 WHERE event_id=$1 AND assignment_id=$2',
+    [a.event_id, a.assignment_id, JSON.stringify({ reviewVersion })]);
   const before = await capture();
   assert.equal(before.bridge_boards.length, 30);
   const source = JSON.stringify({
@@ -89,6 +98,9 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   assert.equal(upgradeExport(file.output, 'target').output, file.output);
   assert.throws(() => upgradeExport(source, 'other'));
   const offline = JSON.parse(file.output).tables;
+  assert.equal(dry['bridge_assignments.confirmation.reviewVersion'], 1);
+  const converted = offline.bridge_assignments.find((r: { accepted: boolean }) => r.accepted);
+  assert.deepEqual(JSON.parse(converted.confirmation.reviewVersion), [a.assignment_id, a.ns, a.ew, scores]);
   assert.deepEqual(offline.bridge_boards, before.bridge_boards);
   assert.deepEqual(offline.bridge_events, before.bridge_events);
   const row = (r: typeof before, id: string) => r.bridge_stages.find((s) => s.competition_id === id)!;
@@ -124,7 +136,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   assert.deepEqual(await upgradeDatabase(db, 'target', true), dry);
   const after = await capture();
   for (const table of tables.filter((t) => t !== 'bridge_stages'))
-    assert.deepEqual(after[table], before[table]);
+    assert.deepEqual(after[table], offline[table]);
   assert.deepEqual(row(after, 'other'), row(before, 'other'));
   const stage = row(after, 'target');
   assert.deepEqual(stage.settings, row(offline, 'target').settings);

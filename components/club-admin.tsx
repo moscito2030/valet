@@ -2,12 +2,11 @@
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import { boardRange } from '@/lib/board-groups';
-import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
@@ -16,7 +15,7 @@ import { resultKey, type Assignment } from '@/lib/model';
 import { enteredBoardCounts } from '@/lib/round-progress';
 import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
-import { clubRoles, clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
+import { clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
@@ -45,7 +44,7 @@ export function ClubAdmin({
   stageRefresh?: ReactNode;
   status?: ClubStatus | null;
   reload: Reload;
-  writeFailed?: (error: unknown, tableEdit: boolean) => Promise<void>;
+  writeFailed?: (error: unknown) => Promise<void>;
   writeError?: string;
   disabled?: boolean;
   onOpenReviewPublication?: () => void;
@@ -57,9 +56,6 @@ export function ClubAdmin({
   const reviewAssignment = event.assignments.find((a) => a.id === reviewId);
   const stageRevision = event.stageRevision ?? event.revision;
   const live = status && status.stageRevision === stageRevision && status.revision > event.revision ? status : null;
-  const roleSource = live && event.club ? { club: { ...event.club, inputOverrides: live.inputOverrides } } : event;
-  const roleRevision = live?.revision ?? event.revision;
-  const editingInput = useRef<{ id: string; revision: number } | null>(null);
   const snapshotCounts = enteredBoardCounts(event);
   const entered = { ...snapshotCounts };
   for (const [id, table] of Object.entries(live?.assignments ?? {})) entered[id] = table.boards.length;
@@ -83,7 +79,6 @@ export function ClubAdmin({
     setForce(round === null ? null : { round, revision: event.revision, acknowledged });
   }
   const [base, setBase] = useState('');
-  const [settingsRound, setSettingsRound] = useState(event.currentRound || 1);
   const reviewPublication = useReviewPublication(event, !!stageRefresh);
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
@@ -163,8 +158,8 @@ export function ClubAdmin({
     } catch (e) {
       if (isWriteConflict(e)) {
         setForceRound(null);
-        if (writeFailed) await writeFailed(e, body.action === 'input-table');
-        else await reportWriteError(e, reload, setError, body.action === 'input-table');
+        if (writeFailed) await writeFailed(e);
+        else await reportWriteError(e, reload, setError);
       } else {
         setError((e as Error).message);
         await reload().catch(() => {});
@@ -402,7 +397,6 @@ export function ClubAdmin({
                 {(pending.length ? pending : assignments).map((a) => {
                   const accepted = isAccepted(a);
                   const received = entered[a.id] ?? 0;
-                  const roles = clubRoles(roleSource, a);
                   return (
                     <div key={a.id} className="club-progress-row">
                       <button
@@ -438,10 +432,6 @@ export function ClubAdmin({
                               {a.boards.filter((b) => !hasBoard(a, b)).map(n => displayedBoardNumber(n, event)).join(', ')}
                             </span>
                           )}
-                          <span>
-                            輸入 {roles.inputPair.toUpperCase()} / 確認{' '}
-                            {roles.confirmPair.toUpperCase()}
-                          </span>
                         </div>
                       </button>
                       {!accepted && !finalized && event.status === 'live' && (
@@ -577,8 +567,8 @@ export function ClubAdmin({
             </label>
             <p>
               {tableMode
-                ? '每個桌次共用一個連結，裝置留在桌上；一般隊制賽的開室、閉室各有獨立連結。換圈後自動載入該桌對戰。成績填齊後自動進入核對，由確認方鎖定。'
-                : '一對搭檔共用一個連結。每桌由指定方輸入，另一方確認全部成績。'}
+                ? '每個桌次共用一個連結，裝置留在桌上；一般隊制賽的開室、閉室各有獨立連結。換圈後自動載入該桌對戰。成績填齊後由對方核對並鎖定。'
+                : '一對搭檔共用一個連結。南北輸入，東西確認。'}
               全桌確認完成後自動結算並發布排名，由裁判開始下一圈。
             </p>
             <p className="footnote">切換模式須先停用，且尚未收分；切換後舊連結失效，須重新簽發。</p></>}
@@ -710,79 +700,6 @@ export function ClubAdmin({
                 </small>
               </section>
             )}
-            <h4>輸入方設定</h4>
-            <label className="field">
-              全局規則
-              <select
-                value={event.club?.inputRule ?? 'ns'}
-                disabled={busy || !event.club?.enabled || event.status === 'finished'}
-                onChange={(e) => void act({ action: 'input-rule', inputRule: e.target.value })}
-              >
-                <option value="ns">總是南北輸入</option>
-                <option value="ew">總是東西輸入</option>
-                <option value="lower">參賽編號較小者輸入</option>
-                <option value="higher">參賽編號較大者輸入</option>
-              </select>
-            </label>
-            <p className="footnote">
-              個別桌次指定優先；改變分工會保留已輸入成績，並請新的確認方重新確認。
-            </p>
-            <div className="field">
-              個別桌次 · 圈次
-              {event.knockout ? (
-                <RoundPicker unit="節" labels={slots.map((s) => s.label)} round={settingsRound} onSelect={setSettingsRound} />
-              ) : (
-                <RoundPicker
-                  labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
-                  round={settingsRound}
-                  onSelect={setSettingsRound}
-                />
-              )}
-            </div>
-            {event.assignments
-              .filter((a) => a.round === settingsRound)
-              .map((a) => {
-                const roles = clubRoles(roleSource, a);
-                const beginEdit = () => { editingInput.current = { id: a.id, revision: roleRevision }; };
-                const label = (pair: string) =>
-                  `${pair.toUpperCase()} ${event.participants.find((p) => p.id === pair)?.name ?? ''}`;
-                return (
-                  <label key={a.id} className="field">
-                    {tableDeviceLabel(event, a)} · 輸入方
-                    <select
-                      value={roleSource.club?.inputOverrides?.[a.id] ?? ''}
-                      onPointerDown={beginEdit}
-                      onFocus={beginEdit}
-                      onBlur={() => { editingInput.current = null; }}
-                      disabled={
-                        busy ||
-                        !event.club?.enabled ||
-                        event.status === 'finished' ||
-                        event.club?.finalized.includes(a.round)
-                      }
-                      onChange={(e) => {
-                        // A native menu can stay open across polls. Keep the revision
-                        // the director saw when starting this edit.
-                        const edit = editingInput.current;
-                        editingInput.current = null;
-                        void act({
-                          action: 'input-table',
-                          assignmentId: a.id,
-                          inputPair: e.target.value || null,
-                        }, edit?.id === a.id ? edit.revision : event.revision);
-                      }}
-                    >
-                      <option value="">依全局規則</option>
-                      <option value={a.ns}>南北 · {label(a.ns)}</option>
-                      <option value={a.ew}>東西 · {label(a.ew)}</option>
-                    </select>
-                    <small>
-                      輸入：{label(roles.inputPair)} / 確認：{label(roles.confirmPair)}
-                    </small>
-                  </label>
-                );
-              })}
-            {!event.assignments.some((a) => a.round === settingsRound) && <p>此圈尚未安排桌次。</p>}
           </Modal>
         )}
       </>

@@ -48,11 +48,12 @@ async function main() {
       action: 'pbn',
       pbn: exportPbn({ boards: [1, 2].map((n) => ({ ...makeBoard(n), group: `Board-${n}` })) }),
     });
-    await patch({ action: 'board-publication', board: 1, published: true });
+    await patch({ action: 'board-publication', board: 1, published: true }, 400);
+    await patch({ action: 'board-publication', board: 1, published: true, confirmEarly: true });
     const publicData = (await call(`/api/events/${id}`)).body;
     assert.equal(publicData.pairMethod, pairMethod);
     assert.equal(publicData.trim, 'one');
-    assert.ok(!('deal' in publicData.boards[0]));
+    assert.ok('deal' in publicData.boards[0]);
     assert.ok(!('deal' in publicData.boards[1]));
     const assignments = publicData.assignments;
     const results = assignments.flatMap((a: { id: string; boards: number[] }, i: number) =>

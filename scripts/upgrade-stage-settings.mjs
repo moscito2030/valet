@@ -23,6 +23,24 @@ function parse(text) {
   return JSON.parse(text, (_, v, ctx) => (typeof v === 'number' ? JSON.rawJSON(ctx.source) : v));
 }
 
+// Convert approved tables only. Keep the reviewed scores and their timestamps
+// so a correction can never be mistaken for the approved result.
+function upgradeReviews(assignments) {
+  const changes = [];
+  for (const row of assignments) {
+    if (!row.accepted || !row.confirmation?.reviewVersion) continue;
+    const version = parse(row.confirmation.reviewVersion);
+    if (version.length !== 3) continue;
+    const [id, roles, scores] = version;
+    const { ns, ew } = row.document;
+    check(id === row.assignment_id && Array.isArray(scores) && ns && ew &&
+      ((roles.inputPair === ns && roles.confirmPair === ew) || (roles.inputPair === ew && roles.confirmPair === ns)));
+    row.confirmation.reviewVersion = JSON.stringify([id, ns, ew, scores]);
+    changes.push(row);
+  }
+  return changes;
+}
+
 function upgrade(rows, people, id, legacyPublic) {
   check(validId(id) && rows.length);
   const counts = {
@@ -35,6 +53,8 @@ function upgrade(rows, people, id, legacyPublic) {
     'bridge_stages.settings.club.tokens': 0,
     'bridge_stages.settings.club.confirmations': 0,
     'bridge_stages.settings.club.inputOverrides': 0,
+    'bridge_stages.settings.club.inputRule': 0,
+    'bridge_assignments.confirmation.reviewVersion': 0,
     'bridge_stages.settings.rankingMode': 0,
   };
   const changes = [];
@@ -59,8 +79,8 @@ function upgrade(rows, people, id, legacyPublic) {
       delete s[key];
       counts['bridge_stages.settings.' + key]++;
     }
-    // In per-table mode these three fields are read solely from the child tables.
-    for (const key of ['tokens', 'confirmations', 'inputOverrides']) {
+    // Tokens and confirmations live in child tables. Input rules are obsolete.
+    for (const key of ['tokens', 'confirmations', 'inputOverrides', 'inputRule']) {
       if (!s.club || !has(s.club, key)) continue;
       delete s.club[key];
       counts['bridge_stages.settings.club.' + key]++;
@@ -122,7 +142,21 @@ export async function upgradeDatabase(client, id, write = false, { checkAllResul
       id,
       new Set(stages.filter((s) => s.legacy_public).map((s) => s.id)),
     );
+    const reviews = upgradeReviews(await query(
+      `SELECT a.event_id,a.assignment_id,a.document,a.accepted,a.confirmation
+       FROM public.bridge_assignments a JOIN public.bridge_stages s ON s.id=a.event_id
+       WHERE s.competition_id=$1 AND a.accepted AND a.confirmation IS NOT NULL` + (write ? ' FOR UPDATE OF a' : ''),
+    ));
+    counts['bridge_assignments.confirmation.reviewVersion'] = reviews.length;
     if (write) {
+      for (const row of reviews) {
+        const updated = await client.query(
+          `UPDATE public.bridge_assignments SET confirmation=jsonb_set(confirmation,'{reviewVersion}',to_jsonb($3::text))
+           WHERE event_id=$1 AND assignment_id=$2 RETURNING assignment_id`,
+          [row.event_id, row.assignment_id, row.confirmation.reviewVersion],
+        );
+        check(updated.rows.length === 1);
+      }
       for (const row of changes) {
         const updated = await client.query(
           `UPDATE public.bridge_stages
@@ -169,7 +203,9 @@ export function upgradeExport(source, id) {
     id,
     new Set(legacyPublic.map((s) => s.id)),
   );
-  const output = counts.bridge_stages ? JSON.stringify(doc) + '\n' : source;
+  const reviews = upgradeReviews((t.bridge_assignments ?? []).filter((a) => stageIds.has(a.event_id)));
+  counts['bridge_assignments.confirmation.reviewVersion'] = reviews.length;
+  const output = counts.bridge_stages || reviews.length ? JSON.stringify(doc) + '\n' : source;
   check(JSON.stringify(parse(output).tables.bridge_boards) === boards);
   return { counts, output };
 }

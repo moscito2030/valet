@@ -227,6 +227,53 @@ test('agent storage errors fail closed and leave scores and audit unchanged', as
   expectError(await f.call('preview', { body }), 503, 'AGENT_SCHEMA_MISSING');
 });
 
+test('CSV overwrite compares the whole batch, refreshes stale consent and commits once', async t => {
+  const f = await fixture();
+  t.after(f.close);
+  const [a, b] = f.event.assignments;
+  const header = 'assignmentId,board,level,strain,doubled,declarer,tricks,lead\n';
+  const row = (id: string, tricks: number) => `${id},1,1,NT,1,N,${tricks},`;
+  const submit = (revision: number, csv: string, requestId = randomUUID(), confirmOverwrite?: string) => ({
+    requestId, command: { action: 'results-import', requestId, revision, csv: header + csv, confirmOverwrite },
+  });
+  const read = async () => (await f.repo.getEvent(f.event.id)).event;
+  const first = await f.call('mutations', { body: submit((await read()).revision, row(a.id, 7)), key: 'new' });
+  assert.equal(first.status, 200);
+  const stored = await read();
+  const key = 'replace', requestId = randomUUID();
+  const csv = row(a.id, 8) + '\n' + row(b.id, 7);
+  const body = submit(stored.revision, csv, requestId);
+  assert.equal((await f.call('preview', {body})).data.changes.length, 2);
+  const pending = await f.call('mutations', {body, key});
+  expectError(pending, 409, 'RESULT_OVERWRITE_REQUIRED');
+  const changes = (data: typeof pending.data) => data.overwrites.map(
+    (c: {target: string; before: {tricks: number}; after: {tricks: number}}) => [c.target, c.before.tricks, c.after.tricks]);
+  assert.deepEqual(changes(pending.data), [[a.id + ':1', 7, 8]]);
+  assert.deepEqual(await read(), stored);
+  const confirm = (revision: number, token: string, rows = csv) =>
+    f.call('mutations', { key, body: submit(revision, rows, requestId, token) });
+  expectError(await confirm(stored.revision, pending.data.confirmation, row(a.id, 9)), 409, 'RESULT_OVERWRITE_REQUIRED');
+  const edit = f.score(stored.revision);
+  edit.command.results[0].tricks = 6;
+  edit.command.results.push({...edit.command.results[0], assignmentId:b.id});
+  assert.equal((await f.call('mutations', { body: edit, key: 'concurrent' })).status, 200);
+  const latest = await read();
+  const stale = await confirm(stored.revision, pending.data.confirmation);
+  expectError(stale, 409, 'RESULT_OVERWRITE_REQUIRED');
+  assert.equal(stale.data.revision, latest.revision);
+  assert.notEqual(stale.data.confirmation, pending.data.confirmation);
+  assert.deepEqual(changes(stale.data), [[a.id + ':1', 6, 8], [b.id + ':1', 6, 7]]);
+  expectError(await confirm(latest.revision, pending.data.confirmation), 409, 'RESULT_OVERWRITE_REQUIRED');
+  assert.deepEqual(await read(), latest);
+  const saved = await confirm(latest.revision, stale.data.confirmation);
+  assert.equal(saved.status, 200);
+  assert.deepEqual((await confirm(latest.revision, stale.data.confirmation)).data, saved.data);
+  const done = await read();
+  assert.equal(done.results[a.id + ':1'].tricks, 8);
+  assert.equal(done.results[b.id + ':1'].tricks, 7);
+  assert.equal(done.audit.length, latest.audit.length + 1);
+});
+
 test('agent OpenAPI paths, methods and response statuses match the route exports and observed responses', () => {
   assert.deepEqual(Object.keys(spec.paths).sort(), valetMcpTools.map(({ path }) => path).sort());
   for (const { path, method } of valetMcpTools) {

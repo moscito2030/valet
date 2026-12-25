@@ -3,6 +3,7 @@ import { teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, Mutation, Result, StoredEvent } from '../model';
 import { resultKey } from '../model';
+import { importConfirmation } from '../mutations/scores';
 import { applyMutation } from '../mutations/apply';
 import { accessError } from '../access/codes';
 import { recordAudit, type AccessAudit } from '../access/audit';
@@ -41,7 +42,11 @@ export function resultChanges(before: Record<string, Result>, after: Record<stri
 
 export function previewMutation(stored: StoredEvent, command: Mutation) {
   if (stored.requests.includes(command.requestId)) return { alreadyApplied: true, changes: [] as { target: string; before: Result | null; after: Result | null }[] };
-  const next = applyMutation(structuredClone(stored), command);
+  // Preview runs against a detached copy, never authorizes a write.
+  const next = applyMutation(stored, command.action === 'results-import'
+    ? { ...command, confirmOverwrite: command.revision === stored.event.revision
+        ? importConfirmation(stored.event, command.csv) : undefined }
+    : command);
   return { alreadyApplied: false, changes: resultChanges(stored.event.results, next.event.results) };
 }
 

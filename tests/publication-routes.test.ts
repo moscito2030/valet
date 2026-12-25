@@ -273,6 +273,7 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
     if (status === 200) revision = data.revision;
     return data;
   }
+  await patch({ action: 'public-timing', vp: 'manual', hands: 'manual', contract: 'manual' });
   async function check(released: boolean) {
     for (const normalized of [true, false]) {
       session.normalized = normalized;

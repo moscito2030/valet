@@ -76,6 +76,7 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
 
   await t.test('F1/F2 manual release keeps a tablet score through a concurrent penalty', async () => {
     const { a, event, mutate, read, post, prepare } = await fixture();
+    await mutate({ action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'manual' });
     const released = await mutate({ action: 'board-publication', board: 1, item: 'contract', published: true });
     const first = prepare(await read());
     assert.equal(await post({ ...first, result: { ...first.result, tricks: 9 } }), 200);

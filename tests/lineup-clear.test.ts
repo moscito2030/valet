@@ -66,7 +66,9 @@ test('lineup import adds new names to the correct roster atomically without dupl
   const before = structuredClone(stored);
   parseLineups(csv, stored.event);
   assert.deepEqual(stored, before);
-  const imported = applyMutation(stored, command('lineups-import', { csv }));
+  assert.throws(() => applyMutation(stored, command('lineups-import', { csv })), /新北家.*新東家/);
+  assert.deepEqual(stored, before);
+  const imported = applyMutation(stored, command('lineups-import', { csv, confirmAdditions: true }));
   assert.ok(imported.event.participants.find((p) => p.id === a.ns)!.players.endsWith('、新北家'));
   assert.ok(imported.event.participants.find((p) => p.id === a.ew)!.players.endsWith('、新東家'));
   assert.match(imported.event.audit.at(-1)!.detail!, /新增隊員/);

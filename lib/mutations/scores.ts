@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonical } from '../canonical-json';
 import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { participantNumber } from '../participant-number';
@@ -7,7 +9,26 @@ import { Assignment, Board, BridgeEvent, Mutation, type Penalty, Result, ResultI
 import { isCancelled, isPlayed } from '../result-status';
 import { isImpKnockout } from '../knockout-status';
 import type { MutationContext } from './context';
+import { acceptCompleteTables } from './knockout';
 import { rescoreResult, scoredInput } from './scored-input';
+
+export function importConfirmation(event: BridgeEvent, csv: string) {
+  return createHash('sha256').update(JSON.stringify([event.id, event.revision, csv])).digest('hex');
+}
+
+export class ResultOverwriteRequired extends DomainError {
+  constructor(public preview: {
+    revision: number;
+    confirmation: string;
+    overwrites: { target: string; before: Result; after: Result }[];
+  }) {
+    super('請核對成績覆寫清單後再匯入。', 409, 'RESULT_OVERWRITE_REQUIRED');
+  }
+}
+
+function comparisonValue(result: Result) {
+  return canonical({ ...result, updatedAt: undefined, status: result.status ?? 'played', miniBridge: !!result.miniBridge });
+}
 
 function otherRoom(event: BridgeEvent, selected: Assignment, board: number) {
   if (event.kind !== 'teams') return;
@@ -118,8 +139,22 @@ export function applyScoresCommand(
         r.status === 'cancelled'
           ? { ...r, status: 'cancelled', nsScore: 0, updatedAt: at }
           : { ...scoredInput(r, e, b), updatedAt: at };
-      changes.push({ key, before: e.results[key] ?? null, after });
+      const before = e.results[key] ?? null;
+      if (command.action === 'results-import' && before && comparisonValue(before) === comparisonValue(after)) continue;
+      changes.push({ key, before, after });
       e.results[key] = after;
+    }
+    if (command.action === 'results-import') {
+      const overwrites = changes.flatMap(({ key, before, after }) =>
+        before && after ? [{ target: key, before, after }] : []);
+      const confirmation = importConfirmation(e, command.csv);
+      if (command.revision !== e.revision ||
+          ((overwrites.length || command.confirmOverwrite) && command.confirmOverwrite !== confirmation))
+        throw new ResultOverwriteRequired({ revision: e.revision, confirmation, overwrites });
+      if (e.knockout) {
+        const imported = new Set(rows.map(r => r.assignmentId));
+        acceptCompleteTables(context, e.assignments.filter(a => imported.has(a.id)));
+      }
     }
   } else if (command.action === 'penalty' || command.action === 'revoke-penalty') {
     if (isImpKnockout(e)) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');

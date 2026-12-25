@@ -52,6 +52,15 @@ export function boardsStillInPlay(event: InPlayEvent) {
   return waiting;
 }
 
+// Only an explicit manual decision may expose these deals while play continues.
+export function unfinishedHands(event: InPlayEvent & Pick<BridgeEvent, 'status'>) {
+  if (event.status !== 'live') return new Set<number>();
+  const waiting = boardsStillInPlay(event);
+  for (const group of duplicateDeals(event.boards))
+    if (group.some(n => waiting.has(n))) for (const n of group) waiting.add(n);
+  return new Set(event.boards.filter(b => waiting.has(b.number) && b.deal?.N.length).map(b => b.number));
+}
+
 // A complete set of results at the tables known so far is insufficient when
 // another match can still be added to this round.
 function fullyPaired(event: TeamPlayEvent, round: number, rows: Assignment[], interleaved: boolean) {

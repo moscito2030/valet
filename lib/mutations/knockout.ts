@@ -56,8 +56,6 @@ function withdraw(event: BridgeEvent, match: Match) {
     delete next.carryover;
     delete next.adjustment;
     reopenTables(event, rows);
-    for (const row of rows)
-      if (event.club?.inputOverrides) delete event.club.inputOverrides[row.id];
   }
   // Only an exemption can leave missing results behind. A scored decision
   // may be corrected by the director without unlocking any tablet.
@@ -69,7 +67,7 @@ function withdraw(event: BridgeEvent, match: Match) {
 }
 
 // Director imports and a director's decision can attest complete tables. Never synthesize missing rows.
-function acceptCompleteTables(context: MutationContext, tables: Assignment[]) {
+export function acceptCompleteTables(context: MutationContext, tables: Assignment[]) {
   const { event, at } = context;
   const club = event.club;
   if (!club?.enabled) return;
@@ -111,7 +109,6 @@ export function checkKnockoutWrite(context: MutationContext, action: string) {
     )
       m.started = true;
   }
-  if (action === 'results-import') acceptCompleteTables(context, rows);
 }
 
 export function applyKnockoutCommand(context: MutationContext, command: KnockoutCommand) {

@@ -6,9 +6,9 @@ import type { ResultInput } from '@/lib/model';
 import { contractScore, miniGameLevel } from '@/lib/scoring';
 
 const suits = [['C', '♣'], ['D', '♦'], ['H', '♥'], ['S', '♠'], ['NT', 'NT']] as const;
-export function MiniScoreReference({ value, inline = false }: { value?: ResultInput | null; inline?: boolean }) {
+export function MiniScoreReference({ value, scorecard = false }: { value?: ResultInput | null; scorecard?: boolean }) {
   const id = useId();
-  return <><button type="button" className={inline ? 'mini-score-inline-trigger' : 'button subtle mini-score-trigger'} popoverTarget={id}>{!inline && <Table2 size={16} />}合約分數表</button>
+  return <><button type="button" className={scorecard ? 'mini-score-inline-trigger' : 'button subtle mini-score-trigger'} popoverTarget={id}>{!scorecard && <Table2 size={16} />}合約分數表</button>
   <section id={id} popover="auto" role="dialog" className="mini-score-reference mini-score-popover" aria-label="迷你橋牌合約分數表">
     <button type="button" className="icon-button mini-score-close" aria-label="關閉合約分數表" popoverTarget={id} popoverTargetAction="hide"><X size={18} /></button>
     <div className="mini-score-heading"><div><span className="eyebrow">MINIBRIDGE</span><h3>合約分數表</h3></div><span className="mini-score-badge">無身價 · 不加倍</span></div>
@@ -24,6 +24,6 @@ export function MiniScoreReference({ value, inline = false }: { value?: ResultIn
       </tr>)}</tbody>
     </table>
     <div className="mini-score-note"><strong>未完成合約</strong><span aria-hidden="true">·</span><span>每少一墩 <span className="mini-score-penalty">−50 分</span></span></div>
-    <p className="mini-score-footnote">一線合約即使取得成局墩數，仍按一線計分。NS/EW 的正負號依莊家方向換算。</p>
+    <p className="mini-score-footnote">一線合約即使取得成局墩數，仍按一線計分。{scorecard ? '南北/東西的' : 'NS/EW 的'}正負號依莊家方向換算。</p>
   </section></>;
 }

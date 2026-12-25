@@ -10,7 +10,7 @@ export const boardPublicationFlag = {
 
 export const boardPublicationItems = ['vp', 'contract', 'hands'] as const;
 type PublicationItem = typeof boardPublicationItems[number];
-type PublicationBoard = Pick<Board, 'number' | typeof boardPublicationFlag[PublicationItem]>;
+type PublicationBoard = Pick<Board, 'number' | 'publishedEarly' | typeof boardPublicationFlag[PublicationItem]>;
 
 export function effectivePublicTiming(event: Pick<BridgeEvent, 'publicTiming'>): NonNullable<BridgeEvent['publicTiming']> {
   return { vp: 'manual', contract: 'manual', hands: 'manual', ...event.publicTiming };
@@ -60,6 +60,7 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   }
 
   function isPublic(board: PublicationBoard, item: PublicationItem) {
+    if (item === 'hands' && timing.hands === 'manual' && board.publishedEarly) return !!board.published;
     // A flag left over from manual timing cannot bypass automatic readiness.
     return eligible(board.number, item) &&
       (!requiresFlag(board.number, item) || board[boardPublicationFlag[item]] === true);

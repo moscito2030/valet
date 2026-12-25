@@ -8,7 +8,7 @@ test('opening lead fits a landscape tablet and wraps on a phone', async ({ page 
     id: 'lead-fixture', mode: 'table', role: 'shared', pair: 't1', deviceLabel: '第 1 桌',
     name: '收分測試', round: 1, roundLabel: '1', reviewVersion: '1', status: 'live', phase: 'playing',
     assignment: { id: 'a1', room: 'pairs', round: 1, table: 1, ns: 'p1', ew: 'p2', boards: [1, 2], matchId: 'm1' },
-    names: { ns: '甲 / 乙', ew: '丙 / 丁' }, roles: { inputPair: 'p1', confirmPair: 'p2' },
+    names: { ns: '甲 / 乙', ew: '丙 / 丁' },
     boards: [1, 2].map(number => ({ number, dealer: 'N', vulnerability: 'None', result: null })),
   } }));
   await page.goto('/club?event=lead-fixture');

@@ -1,3 +1,4 @@
+import { sideCodes } from './board-labels';
 import type { AdjustedGrade, Result } from './model';
 
 const impAwards: Record<AdjustedGrade, number> = { 'A+': 3, A: 0, 'A−': -3 };
@@ -25,9 +26,9 @@ export function neubergMatchpoints(mp: number, playedTables: number, targetTable
   return ((mp + 1) * targetTables) / playedTables - 1;
 }
 
-export function adjustedLabel(result?: Pick<Result, 'status' | 'adjusted'>) {
+export function adjustedLabel(result?: Pick<Result, 'status' | 'adjusted'>, labels = sideCodes) {
   const award = result?.status === 'adjusted' && result.adjusted;
-  return award ? `調整分 NS ${award.ns} / EW ${award.ew}` : undefined;
+  return award ? `調整分 ${labels.NS} ${award.ns} / ${labels.EW} ${award.ew}` : undefined;
 }
 
 // Return the awards in open-room team order, even if entered from the closed room.

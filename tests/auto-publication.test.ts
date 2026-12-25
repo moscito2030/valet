@@ -52,6 +52,27 @@ function score(e: BridgeEvent, round: number, status: Result['status'] = 'played
   }
 }
 
+test('new team stages release comparable VP first and keep the last round manual', () => {
+  let e = fixture();
+  assert.deepEqual(e.publicTiming, { vp: 'board', contract: 'round', hands: 'round' });
+  score(e, 1, 'played', 1);
+  const first = publicSnapshot(e);
+  assert.ok(first.projection.matches.some(m => m.vpA !== null));
+  assert.deepEqual(first.results, {});
+  assert.ok(!('deal' in first.boards[0]));
+  score(e, 1);
+  score(e, 2);
+  score(e, 3);
+  checkVisibility(e, [1, 2, 3, 4]);
+  e = update(e, { action: 'board-publication', item: 'hands', board: 5, published: true });
+  const last = publicSnapshot(e);
+  assert.ok('deal' in last.boards[4]);
+  assert.ok(Object.values(last.results).every(r => r.board < 5));
+  delete e.publicTiming;
+  assert.deepEqual(teamBoardPublication(e).timing, { vp: 'manual', contract: 'manual', hands: 'manual' });
+  assert.ok(!('deal' in publicSnapshot(e).boards[0]));
+});
+
 function checkVisibility(e: BridgeEvent, expected: number[]) {
   const snapshot = publicSnapshot(e);
   for (const boards of [snapshot.boards, audienceEvent(e).boards, publicBoards(e), presentBoards(e)]) {
@@ -317,8 +338,9 @@ test('director round timing waits for the whole round while board timing needs e
 
 test('manual flags can release a future deal early without releasing contracts or VP, even without pairings', () => {
   let e = update(fixture(), {action: 'swiss-config', rounds: 3, boardsPerRound: 2, mode: 'current', byeVp: 12});
+  delete e.publicTiming;
   assert.deepEqual(teamBoardPublication(e).timing, {vp: 'manual', contract: 'manual', hands: 'manual'});
-  e = update(e, {action: 'board-publication', board: 5, item: 'hands', published: true});
+  e = update(e, {action: 'board-publication', board: 5, item: 'hands', published: true, confirmEarly: true});
   const manual = publicSnapshot(e);
   assert.deepEqual(manual.boards.filter(b => 'deal' in b).map(b => b.number), [5, 6]);
   assert.ok(e.boards.every(b => !b.publishedVp && !b.publishedContract));

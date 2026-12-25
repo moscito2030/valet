@@ -1,3 +1,5 @@
+import { Modal } from '../event-dialogs';
+import { unfinishedHands } from '@/lib/board-in-play';
 import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
@@ -62,6 +64,8 @@ export function PublicationPanel({
   event,
   save,
 }: Props) {
+  const [warning, setWarning] = useState<{ label: string; payload: Record<string, unknown> }>();
+  const waiting = section !== 'information' && event.canDirect ? unfinishedHands(event) : undefined;
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
   const groups = publicationGroups(event);
@@ -176,7 +180,7 @@ export function PublicationPanel({
           {event.kind === 'pairs' && <>
             <h4>依牌組公開牌型</h4>
             <p>
-              每個按鈕一次公開或隱藏所列牌號的手牌與各桌成績。公開後這些牌計入排名。牌組由 PBN
+              按牌號公開或隱藏整組牌型。這副牌打完並公開牌型後，各桌成績才會顯示並計入排名。牌組由 PBN
               指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
             </p>
           </>}
@@ -184,6 +188,18 @@ export function PublicationPanel({
             key={`${event.id}:${Object.values(publication.timing).join(':')}`}
             timing={publication.timing} busy={busy} save={save}
           />}
+          {warning && (
+            <Modal title="確定提前公開牌型？" onClose={() => setWarning(undefined)}>
+              <p>牌號 {warning.label} 還沒打完，現在公開會洩題。已下載的牌型無法收回。</p>
+              <div className="button-row">
+                <button className="button subtle" onClick={() => setWarning(undefined)}>取消</button>
+                <button className="button primary" disabled={busy} onClick={() => {
+                  setWarning(undefined);
+                  void save({ ...warning.payload, confirmEarly: true });
+                }}>確認公開</button>
+              </div>
+            </Modal>
+          )}
           {grids.map(({ item, label: itemLabel, groups }) => (
             <Fragment key={item}>
               {itemLabel && <h4>{itemLabel}</h4>}
@@ -192,25 +208,31 @@ export function PublicationPanel({
                   const b = group[0];
                   const selected = group.some(board => board[boardPublicationFlag[item]] === true);
                   const mixed = selected && group.some(board => board[boardPublicationFlag[item]] !== true);
-                  const ready = !publication || publication.eligible(b.number, item);
+                  const manual = item === 'hands' && (!publication || publication.timing.hands === 'manual');
+                  const unfinished = manual ? group.filter(board => waiting?.has(board.number)) : [];
+                  const ready = !publication || publication.eligible(b.number, item) || publication.isPublic(b, item);
                   const state = !ready && publication?.timing[item] === 'manual' ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
                   const prefix = schedule.find(g => g.boards.includes(b.number))?.label;
                   const label = (prefix ? prefix + ' · ' : '') + displayedBoardRange(group.map(board => board.number), event, !event.knockout);
                   return (
                     <button
                       key={b.number}
-                      disabled={busy || (!ready && !selected)}
+                      disabled={busy || (!ready && !selected && !unfinished.length)}
                       aria-pressed={mixed ? 'mixed' : selected}
                       className={`button ${selected && ready ? 'primary' : 'subtle'}`}
-                      onClick={() =>
-                        save({
+                      onClick={() => {
+                        const payload = {
                           action: 'board-publication',
                           ...(event.kind === 'teams' ? { item } : {}),
                           board: b.number,
                           published: !selected,
                           reason: `牌 ${label} ${selected ? '隱藏' : '公開'}${itemLabel || '成績與牌型'}`,
-                        })
-                      }
+                        };
+                        if (!selected && unfinished.length) {
+                          const range = displayedBoardRange(unfinished.map(board => board.number), event, !event.knockout);
+                          setWarning({ label: prefix ? `${prefix} · ${range}` : range, payload });
+                        } else void save(payload);
+                      }}
                     >
                       {label} · {state}
                     </button>

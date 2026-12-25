@@ -204,12 +204,11 @@ for (const kind of ['pairs', 'teams'] as const)
     assert.throws(() => s.enter(next), /無效/);
   });
 
-test('team rooms with the same confirmation team do not approve each other', () => {
+test('shared tablets in different rooms do not approve each other', () => {
   const s = setup('teams');
   s.apply({ action: 'round-control', round: 1, phase: 'playing' });
   const a = s.e.assignments[0],
     b = s.e.assignments.find((x) => x.matchId === a.matchId && x.id !== a.id)!;
-  s.apply({ action: 'club-config', enabled: true, assignmentId: b.id, inputPair: a.ns });
   s.enter(a);
   s.enter(b);
   s.confirm(a);
@@ -494,7 +493,7 @@ test('failed tablet confirmations reach the admin audit without changing polling
 
   const failures = (await readAdminAudit(sql, id) as Audit[]).filter((entry) => entry.action === '收分卡確認失敗');
   assert.deepEqual(failures.map(({ detail, reason }) => [detail, reason]), [
-    ['第 1 圈 · 第 1 桌', '本桌成績或分工已更新，請重新檢查後確認'],
+    ['第 1 圈 · 第 1 桌', '本桌成績或座位已更新，請重新檢查後確認'],
     ['第 1 圈 · 第 1 桌', '目前不開放此圈輸入'],
     ['第 1 圈 · 第 1 桌', '尚有未輸入的牌，請完成後確認'],
   ]);
@@ -620,6 +619,24 @@ function queuedTablet(t: TestContext) {
   };
   return { ...page, key, box, online, row, save, accept };
 }
+
+test('scorecard uses Chinese directions for vulnerability, raw scores and director rulings', async t => {
+  const { card, render, click, editor, container, tick } = scoreTablet(t);
+  card.boards[1].vulnerability = 'EW';
+  await render();
+  await click('輸入');
+  assert.match(editor()!.querySelector('h2')!.textContent, /東西有身價/);
+  assert.match(editor()!.querySelector('.score-preview-value')!.textContent, /南北原始分/);
+  await click('關閉');
+
+  const result = card.boards[0].result!;
+  card.boards[0].result = { ...result, split: { ns: result, ew: { ...result, tricks: 8, nsScore: -50 } } };
+  card.boards[1].result = { ...result, board: card.boards[1].number, status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
+  await tick();
+  const rows = container.querySelectorAll('.club-board-result');
+  assert.match(rows[0].textContent, /裁判不平衡合約：南北 .* \/ 東西 /);
+  assert.match(rows[1].textContent, /調整分 南北 A\+ \/ 東西 A−/);
+});
 
 test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {
   const { render, click, editor, button, preview, posts, first, tick, card } = scoreTablet(t);
@@ -1870,11 +1887,11 @@ test('A06/S3/S4 retain unresolved 409 and 403 errors, discard rejected IDs and h
   await click(saveScore);
   assert.notEqual(posts[2].requestId, posts[1].requestId);
   assert.equal(alert(), '本圈已結算');
-  server.save = () => Response.json({ error: '輸入方不可確認' }, { status: 403 });
+  server.save = () => Response.json({ error: '請由東西確認' }, { status: 403 });
   await click(saveScore);
   server.read = () => Response.json({ unchanged: true });
   await tick();
-  assert.equal(alert(), '輸入方不可確認');
+  assert.equal(alert(), '請由東西確認');
   server.save = () => new Response('<h1>Unavailable</h1>', { status: 503 });
   await click(saveScore);
   assert.equal(alert(), '成績儲存失敗，請重試。（HTTP 503）');
@@ -1947,7 +1964,7 @@ test('S6 changing the input pair alone does not announce settlement', async t =>
   await click('+1');
   card.role = 'confirm';
   await tick();
-  assert.equal(notice(), '輸入方已變更，這副未送出的成績已作廢');
+  assert.equal(notice(), '座位已變更，這副未送出的成績已作廢');
   assert.ok(!editor());
 });
 
@@ -2111,8 +2128,8 @@ test('the shared scorecard opens review after the last save and keeps it after a
       await reload();
     });
     await t.test('shared entry instructions give way to review instructions after the last save', async () => {
-      const inputHint = /請由指定方輸入本圈成績/;
-      const oldHandoff = /交給對方(?:核對|確認)|請由確認方核對上方全部成績/;
+      const inputHint = /請輸入本圈成績/;
+      const oldHandoff = /請由確認方核對上方全部成績/;
       const boardList = container.querySelector('.club-round-start .club-board-list');
       assert.ok(boardList);
       const hint = boardList.nextElementSibling;
@@ -2128,7 +2145,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.equal(container.querySelector('.club-entry-hint'), null);
       assert.doesNotMatch(container.textContent!, inputHint);
       assert.doesNotMatch(container.textContent!, oldHandoff);
-      assert.match(container.querySelector('[aria-label="本圈確認"]')?.textContent ?? '', /請交給 .+ 核對上方全部成績。/);
+      assert.match(container.querySelector('[aria-label="本圈確認"]')?.textContent ?? '', /請交給對方核對上方全部成績。/);
       assert.ok(button('更正')?.closest('.club-round-start .club-board-result'));
     });
 
@@ -2200,7 +2217,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
 
     await openConfirmation();
     const versionBeforePoll = view().reviewVersion;
-    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
+    s.apply({ action: 'results', results: [s.result(a)] });
     await act(async () => { t.mock.timers.tick(10_000); });
     const versionBeforeConflict = view().reviewVersion;
     assert.notEqual(versionBeforeConflict, versionBeforePoll);
@@ -2485,8 +2502,9 @@ test('tablet page shows departures and board passing together after confirmation
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
     await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
     assert.equal(container.querySelector('.club-round-start'), null);
-    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['NS', 'EW']);
+    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
     await poll(clubView(pairEvent, a.ns));
+    assert.equal(pairGuide()?.querySelector('strong')?.textContent, '你的方向：南北');
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
     await poll(clubView(pairEvent, fourth.ns));
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：1, 2');

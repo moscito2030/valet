@@ -27,6 +27,7 @@ const manual = { vp: 'manual', contract: 'manual', hands: 'manual' } as const;
 function fixture(kind: BridgeEvent['kind'] = 'teams', rounds = 1) {
   const event = createEvent({ name: 'Public timing', kind, names: ['A', 'B', 'C', 'D'],
     date: '2026-01-02', venue: '', rounds, boardsPerRound: 2 });
+  delete event.publicTiming; // Legacy stage without explicit switches.
   event.currentRound = 1;
   event.roundPhase = 'playing';
   event.boards = event.boards.map(board => makeBoard(board.number));
@@ -644,7 +645,7 @@ test('team manual publication switches stay independent when toggled in differen
     ['vp', false], ['contract', false]] as const;
   const expected = { vp: false, contract: false, hands: false };
   for (const [item, published] of order) {
-    state = applyMutation(state, mutationSchema.parse({ action: 'board-publication', board: 1, item, published,
+    state = applyMutation(state, mutationSchema.parse({ action: 'board-publication', board: 1, item, published, confirmEarly: true,
       revision: state.event.revision, requestId: randomUUID(), reason: '三開關獨立測試' }) as InteractiveMutation);
     expected[item] = published;
     const snapshot = publicSnapshot(state.event);
