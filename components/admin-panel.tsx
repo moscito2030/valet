@@ -95,7 +95,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
     [board, setBoard] = useState(1);
   const [draft, setDraft] = useState(() => newCorrectionDraft('', emptyScoreForm('', 1), canonical(undefined), 0));
   const [correctionReset, setCorrectionReset] = useState<CorrectionReset | null>(null);
-  const [importType, setImportType] = useState('results'),
+  const [importType, setImportType] = useState('pbn'),
     [importReason, setImportReason] = useState(''),
     [text, setText] = useState('');
   const [conflicts, setConflicts] = useState(0);
@@ -408,7 +408,6 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             {(
               [
                 ['pbn', '備牌與 PBN'],
-                ['results', '成績 CSV'],
                 ['rosters', '賽員名單'],
               ] as const
             ).map(([key, label]) => (

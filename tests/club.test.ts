@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView, guideCardNote } from '../lib/club-view';
-import { clubRoles } from '../lib/club-confirmation';
+import { mutationSchema } from '../lib/model';
 import type { Mutation, StoredEvent } from '../lib/model';
 function setup(count = 4) {
   const event = createEvent({ name: 'Club QA', kind: 'pairs', pairMethod: 'crossimp', trim: 'none', date: '2026-10-14', venue: '', names: Array.from({ length: count }, (_, i) => `Pair ${i}`), rounds: 2, boardsPerRound: 2 });
@@ -26,8 +26,8 @@ test('club confines tokens to own current table, shares latest result and locks 
   assert.throws(() => s.apply({ action: 'club-play', round: 2, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, a.boards[0]) }), /不開放/);
   assert.throws(() => s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(a.ew) }), /未輸入/);
   a.boards.forEach(b => play(a.ns, b));
-  assert.throws(() => s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(a.ns) }), /輸入方不可確認/);
-  assert.throws(() => play(a.ew, a.boards[0]), /指定輸入方/);
+  assert.throws(() => s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(a.ns) }), /請由東西確認/);
+  assert.throws(() => play(a.ew, a.boards[0]), /南北輸入/);
   s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(a.ew), reviewVersion: clubView(s.state.event, a.ew).reviewVersion });
   assert.throws(() => play(a.ns, a.boards[0]), /鎖定/);
   assert.throws(() => play(a.ew, a.boards[0], 10), /鎖定/);
@@ -191,22 +191,18 @@ test('bye pair cannot submit and completed round does not expose a reused board 
   assert.equal(audienceEvent(s.state.event).boards.find(b => b.number === number)!.published, false);
 });
 
-test('rules use numeric pair order; table override wins and can be removed', () => {
+test('only the current seats determine pair roles, even with obsolete settings in storage', () => {
   const s = setup(), a = s.state.event.assignments[0];
-  s.apply({ action: 'club-config', enabled: true, inputRule: 'lower' });
-  assert.equal(clubRoles(s.state.event, { ...a, ns: 'p10', ew: 'p2' }).inputPair, 'p2');
-  s.apply({ action: 'club-config', enabled: true, inputRule: 'higher' });
-  assert.equal(clubRoles(s.state.event, { ...a, ns: 'p10', ew: 'p2' }).inputPair, 'p10');
-  s.apply({ action: 'club-config', enabled: true, inputRule: 'ns', assignmentId: a.id, inputPair: a.ew });
-  assert.equal(clubView(s.state.event, a.ew).role, 'input');
-  assert.throws(() => s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: 'p99' }), /該桌/);
-  s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: null });
-  assert.equal(clubView(s.state.event, a.ns).role, 'input');
-  s.apply({ action: 'club-config', enabled: true, inputRule: 'ew' });
-  assert.equal(clubView(s.state.event, a.ew).role, 'input');
+  Object.assign(s.state.event.club!, { inputRule: 'ew', inputOverrides: { [a.id]: a.ew } });
+  assert.equal(clubView(s.state.event,a.ns).role, 'input');
+  assert.equal(clubView(s.state.event,a.ew).role, 'confirm');
+  assert.ok(!('roles' in clubView(s.state.event,a.ew)));
+  for (const fields of [{inputRule:'ew'},{assignmentId:a.id,inputPair:a.ew}])
+    assert.equal(mutationSchema.safeParse({action:'club-config', enabled:true, revision:1,
+      requestId:crypto.randomUUID(), reason:'設定收分', ...fields}).success, false);
 });
 
-test('approval rejects stale results, survives other table writes, and resets on reassignment or director correction', () => {
+test('approval rejects stale results, survives other table writes, and resets on director correction', () => {
   const s = setup(), a = s.state.event.assignments[0];
   const confirm = (reviewVersion: string, pair = a.ew) => s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(pair), reviewVersion });
   for (const b of a.boards) s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, b) });
@@ -222,26 +218,17 @@ test('approval rejects stale results, survives other table writes, and resets on
   assert.equal(clubView(s.state.event, a.ns).accepted, false);
   assert.throws(() => confirm(current), /重新檢查/);
   confirm(clubView(s.state.event, a.ew).reviewVersion);
-  s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
-  assert.equal(clubView(s.state.event, a.ns).accepted, false);
-  assert.equal(clubView(s.state.event, a.ns).role, 'confirm');
-  assert.throws(() => confirm(current), /輸入方不可確認/);
-  confirm(clubView(s.state.event, a.ns).reviewVersion, a.ns);
   assert.equal(clubView(s.state.event, a.ew).locked, true);
 });
 
-test('legacy confirmations cannot approve new workflow and finalized tables cannot be reassigned', () => {
+test('legacy confirmations cannot approve new workflow', () => {
   const s = setup(), a = s.state.event.assignments[0];
   for (const b of a.boards) s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, b) });
   s.state.event.club!.confirmations[`1:${a.ew}`] = { at: 'old', forced: false };
   assert.equal(clubView(s.state.event, a.ew).accepted, false);
   assert.throws(() => s.apply({ action: 'club-finalize', round: 1, force: false }), /未確認/);
   s.apply({ action: 'club-finalize', round: 1, force: true });
-  assert.throws(() => s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew }), /已結算/);
-  s.apply({ action: 'club-config', enabled: true, inputRule: 'ew' });
-  assert.equal(clubRoles(s.state.event, a).inputPair, a.ns);
-  assert.equal(clubRoles(s.state.event, s.state.event.assignments.find(a => a.round === 2)!).inputPair,
-    s.state.event.assignments.find(a => a.round === 2)!.ew);
+  assert.ok(s.state.event.club!.finalized.includes(1));
 });
 
 test('guide card appears for both sides after acceptance and follows actual next-round seats', () => {

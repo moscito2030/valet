@@ -15,8 +15,8 @@ export function publicBoards(
 export function presentBoards(event: BridgeEvent) {
   if (event.kind === 'teams') return publicBoards(event);
   const waiting = boardsStillInPlay(event);
-  return publicBoards(event).map((board) => {
-    if (!waiting.has(board.number)) return board;
+  return publicBoards(event).map((board, i) => {
+    if (event.boards[i].publishedEarly || !waiting.has(board.number)) return board;
     const { deal, ...rest } = { ...board, deal: undefined };
     return { ...rest, published: false };
   });

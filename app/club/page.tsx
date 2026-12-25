@@ -320,7 +320,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       setNotice({ message: `第 ${editor.roundLabel} 圈已結算，這副未送出的成績已作廢` });
     } else if (data.role !== 'input' && data.role !== 'shared') {
       setEditor(null);
-      setNotice({ message: '輸入方已變更，這副未送出的成績已作廢' });
+      setNotice({ message: '座位已變更，這副未送出的成績已作廢' });
     } else if (checkScore || blocked) {
       setEditor(blocked ? null : { ...openEditor(data, row), resolving: editor.resolving });
       setNotice(updatedScore(data, form.board));
@@ -584,8 +584,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
   const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
   const savable = draft && completeLead ? parsedResult(draft) : null;
-  const scoreSide = data ? collectionScoreSide(data, reviewing) : 'NS';
-  const inputIsEW = !!data?.assignment && data.roles?.inputPair === data.assignment.ew;
+  const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const departures = data?.departures;
   const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
   const departureNote = allDeparturesPending
@@ -595,9 +594,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     : data?.finalized
       ? '本圈已結束，請依上面的指示移動。'
       : '本圈尚未結束，請等待裁判指示後再移動。';
-  const roleName = (id?: string) => id === data?.assignment?.ns
-    ? data?.names?.ns || id
-    : id === data?.assignment?.ew ? data?.names?.ew || id : id ?? '—';
   const entryHint = data && !reviewing && <p className="club-entry-hint">
     {data.status === 'finished' ? '賽段已結束，成績已定案。'
       : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
@@ -605,9 +601,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       : retry?.confirmed ? '本桌已確認'
       : accepted ? '本桌成績已認可。若需更正，請聯絡裁判。'
       : data.phase === 'break' ? '圈間休息，暫停輸入與確認'
-      : data.role === 'shared' ? '請由指定方輸入本圈成績。'
-      : data.role === 'input' ? '你是輸入方，請輸入全部成績，再由對方確認。'
-      : '你是確認方，請核對全部成績；有誤請告知輸入方更正。'}
+      : data.role === 'shared' ? '請輸入本圈成績。'
+      : data.role === 'input' ? '請由南北輸入全部成績，再由東西確認。'
+      : '請由東西核對全部成績，有誤請告知南北更正。'}
   </p>;
   return <main className="club-page">
     <header className="club-page-heading">
@@ -731,7 +727,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
                 <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
                 {data.kind === 'teams' ? <ScrollingName>{resultsLink(side)}</ScrollingName> : <strong>{resultsLink(side)}</strong>}
               </div>
-              <small>{data.assignment![side].toUpperCase()} · {data.roles?.inputPair === data.assignment![side] ? '輸入方' : '確認方'}</small>
+              <small>{data.assignment![side].toUpperCase()}{data.mode === 'pair' && (side === 'ns' ? ' · 輸入' : ' · 確認')}</small>
             </div>)}
           </ScrollingNames>
           {!tableRoundActive && entryHint}
@@ -773,7 +769,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           })}</div>
           {tableRoundActive && entryHint}
           <p>
-            {!data.knockout && <>輸入：<PairDisplayName name={roleName(data.roles?.inputPair)} /> / 確認：<PairDisplayName name={roleName(data.roles?.confirmPair)} /> · </>}
             {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
           </p>
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
@@ -786,14 +781,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">{inputIsEW ? 'EW' : 'NS'} 原始分 <b>{scored && board ? (inputIsEW ? -1 : 1) * contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
+        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">NS 原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
         {showConfirmation && (reviewing
-          ? <p>請交給 <PairDisplayName name={roleName(data.roles?.confirmPair)} /> 核對上方全部成績。</p>
+          ? <p>請交給對方核對上方全部成績。</p>
           : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
-        {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，等待輸入方補齊；未完成的牌請裁判處理。</p>}
+        {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，請先補齊；未完成的牌請裁判處理。</p>}
         {confirmationError && <div className="alert error"><span ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</span></div>}
         {showConfirmation && <div className="button-row">
           <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {

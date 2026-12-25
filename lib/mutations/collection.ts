@@ -5,7 +5,6 @@ import {
   clubAssignmentFinalized,
   clubConfirmationKey,
   clubReviewVersion,
-  clubRoles,
 } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { Mutation, Result, resultKey } from '../model';
@@ -45,38 +44,6 @@ export function applyCollectionCommand(
     }
     e.club.mode = mode;
     e.club.enabled = command.enabled;
-    if (command.inputRule !== undefined || command.assignmentId !== undefined) {
-      if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
-      const previous = new Map(e.assignments.map((a) => [a.id, clubRoles(e, a).inputPair]));
-      if (command.inputRule !== undefined) {
-        // Keep settled tables' historical roles when changing future input rules.
-        e.club.inputOverrides ??= {};
-        for (const a of e.assignments) {
-          if (clubAssignmentFinalized(e, a)) e.club.inputOverrides[a.id] = previous.get(a.id)!;
-        }
-        e.club.inputRule = command.inputRule;
-      }
-      if (command.assignmentId !== undefined) {
-        const a = e.assignments.find((a) => a.id === command.assignmentId);
-        if (!a || clubAssignmentFinalized(e, a)) throw new DomainError('桌次不存在或已結算');
-        if (command.inputPair !== null && command.inputPair !== a.ns && command.inputPair !== a.ew)
-          throw new DomainError('輸入方必須是該桌搭檔');
-        e.club.inputOverrides ??= {};
-        if (command.inputPair === null) delete e.club.inputOverrides[a.id];
-        else e.club.inputOverrides[a.id] = command.inputPair;
-      }
-      for (const a of e.assignments) {
-        if (e.club.finalized.includes(a.round)) continue;
-        if (previous.get(a.id) !== clubRoles(e, a).inputPair) {
-          delete e.club.confirmations[clubConfirmationKey(e, a)];
-          delete e.club.confirmations[`${a.round}:${a.ns}`];
-          delete e.club.confirmations[`${a.round}:${a.ew}`];
-        }
-      }
-      detail = command.assignmentId
-        ? `設定桌次 ${command.assignmentId} 輸入方：${command.inputPair ?? '依全局規則'}`
-        : `設定輸入規則：${command.inputRule}`;
-    }
     if (command.participantId) {
       if (mode !== 'pair') throw new DomainError('大賽模式請簽發桌次連結');
       if (!e.participants.some((p) => p.id === command.participantId) || !command.tokenHash)
@@ -116,17 +83,16 @@ export function applyCollectionCommand(
         tableMode ? '本圈尚無可收分安排，請等待裁判' : '本圈輪空或尚未安排，無需提交',
       );
     if (clubAssignmentFinalized(e, a)) throw new DomainError('本桌已結算，不開放裝置輸入', 409);
-    const { inputPair, confirmPair } = clubRoles(e, a);
     const confirmation = clubConfirmationKey(e, a);
     if (clubAccepted(e, a)) throw new DomainError('本桌已確認，本圈輸入已鎖定', 403);
     if (command.confirm) {
-      if (!tableMode && pair !== confirmPair)
-        throw new DomainError('輸入方不可確認，請由對方確認', 403);
+      if (!tableMode && pair !== a.ew)
+        throw new DomainError('請由東西確認', 403);
       if (command.result) throw new DomainError('確認不可同時提交成績');
       if (a.boards.some((b) => !e.results[resultKey(a.id, b)]))
         throw new DomainError('尚有未輸入的牌，請完成後確認');
       if (command.reviewVersion !== clubReviewVersion(e, a))
-        throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
+        throw new DomainError('本桌成績或座位已更新，請重新檢查後確認', 409, 'club-review-version');
       club.confirmations[confirmation] = {
         at,
         forced: false,
@@ -134,7 +100,7 @@ export function applyCollectionCommand(
       };
       detail = pair + ' 確認第 ' + command.round + ' 圈';
     } else {
-      if (!tableMode && pair !== inputPair) throw new DomainError('只能由指定輸入方輸入成績', 403);
+      if (!tableMode && pair !== a.ns) throw new DomainError('只能由南北輸入成績', 403);
       const r = command.result;
       if (!r || r.assignmentId !== a.id || !a.boards.includes(r.board))
         throw new DomainError('只能輸入本收分卡當圈成績', 403);

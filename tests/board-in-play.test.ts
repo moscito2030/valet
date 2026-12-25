@@ -5,6 +5,9 @@ import { readyBoardGroups } from '../lib/board-publication-ready';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { buildMovement } from '../lib/movement-plans';
+import { applyMutation } from '../lib/mutations/apply';
+import { storedWithProjection } from '../lib/scoring';
+import { exportPublicPbn } from '../lib/public-pbn';
 import { resultKey, type BridgeEvent, type Result } from '../lib/model';
 import { audienceEvent } from '../lib/read-models/public-event';
 
@@ -44,6 +47,26 @@ function score(event: BridgeEvent, assignmentId: string, board: number): Result 
   event.results[resultKey(assignmentId, board)] = result;
   return result;
 }
+
+test('early pair publication needs consent and shows only hands while scores are incomplete', () => {
+  const e = howell();
+  assert.equal(e.publicTiming, undefined);
+  score(e, e.assignments.find(a => a.boards.includes(1))!.id, 1);
+  const publish = (event: BridgeEvent, published: boolean, confirmEarly = false) =>
+    applyMutation(storedWithProjection(event, []), {
+      action: 'board-publication', board: 1, published, confirmEarly,
+      reason: '公開測試', revision: event.revision, requestId: crypto.randomUUID(),
+    }).event;
+  assert.throws(() => publish(e, true), /洩題/);
+  assert.ok(!('deal' in audienceEvent(e).boards[0]));
+  const open = publish(e, true, true);
+  assert.ok('deal' in audienceEvent(open).boards[0]);
+  assert.deepEqual(audienceEvent(open).results, {});
+  assert.ok(!exportPublicPbn(open));
+  const hidden = publish(open, false);
+  assert.ok(!('deal' in audienceEvent(hidden).boards[0]));
+  assert.throws(() => publish(hidden, true), /洩題/);
+});
 
 function fill(event: BridgeEvent) {
   for (const assignment of event.assignments)

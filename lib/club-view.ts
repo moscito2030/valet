@@ -3,7 +3,7 @@ import { boardPassingGuides, type BoardPassingAssignment } from './board-passing
 import { knockoutExemptAssignments } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
-import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, clubRoles, tabletReviewPrefix } from './club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
@@ -61,7 +61,6 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
   const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
   const segment = slot?.items.find(s => s.id === assignment?.matchId);
-  const roles = assignment ? clubRoles(event, assignment) : null;
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
   const showGuide =
     accepted ||
@@ -164,14 +163,13 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     guide,
     locked: accepted,
     accepted,
-    role: roles
+    role: assignment
       ? tableMode
         ? ('shared' as const)
-        : roles.inputPair === pair
+        : assignment.ns === pair
           ? ('input' as const)
           : ('confirm' as const)
       : null,
-    roles,
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,

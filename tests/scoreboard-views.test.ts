@@ -56,6 +56,7 @@ function fixture() {
     rounds: 1,
     boardsPerRound: 2,
   });
+  delete event.publicTiming;
   event.parentEventId = event.id;
   event.participants[0].captain = '隊長甲';
   event.participants[0].players = '賽員一;賽員二';
@@ -1537,6 +1538,7 @@ test('team board comparison orders contracts by the first team’s seating direc
     name: '隊制逐副測試', kind: 'teams', names: ['甲隊', '乙隊'],
     date: '2026-10-18', venue: '', rounds: 1, boardsPerRound: 2,
   });
+  delete raw.publicTiming;
   const open = raw.assignments.find((a) => a.room === 'open')!;
   const closed = raw.assignments.find((a) => a.room === 'closed')!;
   Object.assign(raw.boards[0], { published: true, publishedContract: true });
@@ -1653,6 +1655,7 @@ test('team board Butler brackets use the datum in each displayed score’s direc
     names: ['甲隊', '乙隊', '丙隊', '丁隊', '戊隊', '己隊', '庚隊', '辛隊', '壬隊', '癸隊'],
     date: '2026-10-18', venue: '', rounds: 1, boardsPerRound: 2,
   });
+  delete raw.publicTiming;
   const openScores = [-120, -120, -120, -600, -600];
   const closedScores = [100, -120, -150, 100, -170];
   const openNsImps = [+2, +2, +2, -9, -9];
@@ -2211,6 +2214,7 @@ test('ongoing team matches show provisional VP without changing official standin
 
 test('league cards start the round in play at 10 : 10, hold back unreleased scores and set uneven rulings apart', () => {
   const raw = createEvent({name:'裁定測試',kind:'teams',date:'2026-10-20',venue:'',names:['甲','乙','丙','丁'],rounds:2,boardsPerRound:2});
+  delete raw.publicTiming;
   raw.currentRound = 1;
   raw.roundPhase = 'playing';
   const rows = raw.assignments.filter(a => a.matchId === raw.assignments[0].matchId);
@@ -2371,6 +2375,7 @@ test('IMP cumulative VP distinguishes unpublished scores from a shutout and awar
 function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names = ['A', 'B', 'C', 'D']) {
   let event = createEvent({ kind, boardsPerRound, rounds: 1, names, pairMethod: 'butler',
     date: '2026-12-01', venue: '', name: '公開成績' });
+  delete event.publicTiming;
   const change = (body: object) => {
     event = applyMutation({ event, requests: [], projection: project(event) }, mutationSchema.parse({
       revision: event.revision, requestId: randomUUID(), reason: '合成測試', ...body,

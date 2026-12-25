@@ -115,6 +115,8 @@ VALET_ACCESS_CODES=1 npm run db:migrate-access
 2. 呼叫 `POST /api/agent/events/{eventId}/preview` 試算輸入成績（`results`）、匯入 CSV（`results-import`）或清除單筆成績（`clear-result`）。這些操作只處理成績。牌組、牌型公開設定、賽程和其他指令皆禁止。
 3. 將相同 JSON 送到 `POST /api/agent/events/{eventId}/mutations`，並以 `Idempotency-Key` 標頭傳送此次操作的唯一鍵。外層與 `command` 內的 `requestId` 須使用同一個 UUID，例如 `{"requestId":"00000000-0000-4000-8000-000000000001","command":{"action":"clear-result","requestId":"00000000-0000-4000-8000-000000000001","revision":1,"assignmentId":"桌次 ID","board":1}}`。
 
+成績 CSV 匯入僅限裁判。`results-import` 新增成績直接寫入，相同成績保留原紀錄。若會覆寫，整批暫停並回傳 409 `RESULT_OVERWRITE_REQUIRED`。逐筆核對 `overwrites` 內的 `target`（`assignmentId:board`）、`before` 和 `after` 後，將回應的 `revision` 和 `confirmation` 填入 `command.revision` 和 `command.confirmOverwrite`，重送相同 CSV。成功前可沿用原 UUID 與冪等鍵。若賽段或檔案有變動，會收到更新的清單，須重新核對。後台 `PATCH /api/events/{id}` 使用同樣的指令欄位與回應，直接送出指令，不加外層 `command`。
+
 提交成功後會回傳新版本。相同賽段、通行碼及冪等鍵的重試會回傳原版本結果，即使之後有其他分數寫入。相同鍵搭配不同 JSON，或相同 `requestId` 搭配新鍵均回傳 409。物件欄位順序與 JSON 空白不影響內容比對。遇到版本衝突時，重新取得狀態、試算，並使用新的 UUID 與冪等鍵提交。成功的提交才會儲存冪等結果與 `viaAgent` 稽核，並與成績寫入共用一個交易。
 
 代理 API 使用 Neon 儲存模式及 `SESSION_SECRET`。先用 `npm run db:migrate` 建立 `bridge_agent_mutations` 等附加表，狀態查詢及預覽支援舊文件模式及正規化模式。寫入只支援正規化模式，未啟用時回傳 503（`AGENT_NORMALIZED_STORAGE_REQUIRED`）。缺少必要資料表時回傳 503。代理 API 與既有登入共用每個來源 IP 的十分鐘失敗計數。被限制時回傳 429，`Retry-After` 標頭提供等待秒數。

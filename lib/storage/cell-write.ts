@@ -1,4 +1,4 @@
-import { clubAssignmentFinalized, clubConfirmationKey, clubRoles, tabletReviewPrefix } from '../club-confirmation';
+import { clubAssignmentFinalized, clubConfirmationKey, tabletReviewPrefix } from '../club-confirmation';
 import { canonical } from '../canonical-json';
 import { DomainError } from '../domain-error';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
@@ -17,15 +17,11 @@ export type ResultWrites = Record<string, number>;
 // Only these writes can be applied to a newer snapshot. In particular an explicit
 // review decision (including "skip") is about the entire inspected stage. A
 // 'prompt' by itself is sent with ordinary director corrections too.
-export function independentWrite(event: BridgeEvent, command: InteractiveMutation) {
+export function independentWrite(command: InteractiveMutation) {
   if (typeof command.reviewPublication === 'object') return false;
   switch (command.action) {
     case 'results':
       return command.results.every(row => row.assignmentId === command.results[0].assignmentId);
-    case 'club-config':
-      return !!command.assignmentId && command.enabled === !!event.club?.enabled &&
-        command.mode === undefined && command.inputRule === undefined &&
-        command.participantId === undefined && command.deviceKey === undefined;
     case 'club-play':
     case 'club-complete-table':
     case 'table-lineup':
@@ -74,7 +70,7 @@ function collectionKey(event: BridgeEvent, table: Assignment) {
   const { club } = event;
   if (!club?.enabled) return '';
   return canonical([
-    club.mode ?? 'pair', clubRoles(event, table), club.inputOverrides?.[table.id],
+    club.mode ?? 'pair',
     clubAssignmentFinalized(event, table), club.confirmations[clubConfirmationKey(event, table)],
     event.currentRound === table.round && event.roundPhase !== 'break',
   ]);
@@ -157,11 +153,11 @@ export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIden
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
 ) {
-  if (!independentWrite(stored.event, command)) return applyMutation(stored, command, durableRequests);
+  if (!independentWrite(command)) return applyMutation(stored, command, durableRequests);
   const tabletScore = command.action === 'club-play' && command.result;
   if (tabletScore) checkScoreVersion(versions.scores, command, clubTable(stored.event, command));
   const tables = tabletScore ? [] : affectedTables(stored.event, command);
-  const clubControl = command.action === 'club-complete-table' || command.action === 'club-config';
+  const clubControl = command.action === 'club-complete-table';
   if (command.revision > stored.event.revision ||
       (clubControl && versions.stage > command.revision) ||
       tables.some(id => versions.tables[id] > command.revision) ||

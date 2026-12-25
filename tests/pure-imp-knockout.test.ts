@@ -75,7 +75,7 @@ test('each deal set imports by display number, honors local dealer cycle, resets
   );
   assert.throws(() => apply(e, { action: 'pbn', pbn: pbn([1, 10]) }), /牌組/);
   for (const item of boardPublicationItems)
-    e = apply(e, { action: 'board-publication', board: 4, item, published: true });
+    e = apply(e, { action: 'board-publication', board: 4, item, published: true, confirmEarly: true });
   const load = { action: 'pbn', dealSetId: 'r2', pbn: pbn([1, 30], [2, 31]) };
   assert.throws(() => apply(e, { ...load, dealSetId: 'toString' }), /牌組/);
   assert.throws(() => apply(e, { ...load, pbn: pbn([3, 32]) }), /賽段外/);
@@ -91,7 +91,7 @@ test('each deal set imports by display number, honors local dealer cycle, resets
     boardPublicationItems.every((item) => !teamBoardPublication(e).isPublic(e.boards[3], item)),
   );
   for (const item of boardPublicationItems)
-    e = apply(e, { action: 'board-publication', board: 4, item, published: true });
+    e = apply(e, { action: 'board-publication', board: 4, item, published: true, confirmEarly: true });
   assert.deepEqual(apply(e, load).boards, e.boards);
   assert.throws(() => apply(e, { ...load, dealSetId: 'r1' }), /重複/);
   const edit = { ...load, pbn: pbn([1, 33]) };
@@ -113,7 +113,7 @@ test('overtime follows only the match, preserves every reserved final and peer I
     const cards = e.knockout!.dealSets[id].map((n) => [e.boards[n - 1].displayNumber!, 100 + n]);
     e = apply(e, { action: 'pbn', dealSetId: id, pbn: pbn(...cards) });
   }
-  e = apply(e, { action: 'board-publication', board: 11, published: true });
+  e = apply(e, { action: 'board-publication', board: 11, published: true, confirmEarly: true });
   e = apply(e, {
     action: 'round-timing',
     round: 3,
@@ -201,7 +201,7 @@ test('ordinary PBN never replaces scored deals, single-match replay archives bot
     /replacements|私人原因|updatedAt.*nsScore/,
   );
   for (const item of boardPublicationItems)
-    e = apply(e, { action: 'board-publication', board: 4, item, published: true });
+    e = apply(e, { action: 'board-publication', board: 4, item, published: true, confirmEarly: true });
   assert.ok('deal' in publicSnapshot(e).boards.at(-1)!);
   e = apply(e, { ...replacement, sets: [{ dealSetId: matchId, pbn: pbn([1, 43]) }] });
   const next = e.boards.at(-1)!;
@@ -491,7 +491,7 @@ test('retired hands cannot be re-imported and a substitute is a separate publica
     () => apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 22]), confirmOverwrite: true }),
     /洩題/,
   );
-  e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true });
+  e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true, confirmEarly: true });
   assert.equal(teamBoardPublication(e).isPublic(e.boards.at(-1)!, 'hands'), false);
 });
 
@@ -521,25 +521,25 @@ test('M1 locked shared hands stay public during a single-match tablet replay', (
 
   // A lock without its saved result no longer prevents tablet input.
   const cleared = apply(e, { action: 'clear-result', assignmentId: e.assignments[0].id, board: 2 });
-  assert.throws(() => apply(cleared, publish), /共用/);
+  assert.throws(() => apply(cleared, publish), /洩題/);
   assert.ok(!publicSnapshot(cleared).boards[1].published);
   delete e.assignments[1].lockedBoards;
-  assert.throws(() => apply(e, publish), /共用/);
+  assert.throws(() => apply(e, publish), /洩題/);
 });
 
-test('B2 the three remaining quarterfinals must finish their original hand before publication', () => {
+test('B2 the three remaining quarterfinals require early consent until all finish', () => {
   let e = fixture(8, [[2], [1], [1]]);
   e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31]) });
   e = play(apply(e, replace(32)), 'r1m2');
   const publish = { action: 'board-publication', item: 'hands', board: 1, published: true };
-  assert.throws(() => apply(e, publish), /共用/);
+  assert.throws(() => apply(e, publish), /洩題/);
   e = play(play(e, 'r1m3'), 'r1m4');
   e = apply(e, publish);
   const view = publicSnapshot(e);
   assert.ok('deal' in view.boards[0]);
   assert.equal(view.boards[0].deal.N.length, 13);
   assert.ok(!('deal' in view.boards[1]));
-  assert.throws(() => apply(e, { ...publish, board: 2 }), /共用/);
+  assert.throws(() => apply(e, { ...publish, board: 2 }), /洩題/);
   e = apply(play(e, 'r1m1'), { ...publish, board: 2 });
   assert.ok('deal' in publicSnapshot(e).boards[1]);
 });
@@ -550,7 +550,7 @@ test('B2 replacing every board for one match still protects the remaining shared
   e = play(apply(e, replace(32)), 'r1m2');
   assert.throws(() => apply(e, {
     action: 'board-publication', item: 'hands', board: 1, published: true,
-  }), /共用/);
+  }), /洩題/);
   e.boards[0].published = true;
   assert.ok(!('deal' in publicSnapshot(e).boards[0]));
 });
@@ -577,7 +577,7 @@ test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', 
   await submit({ action: 'results-import', csv: exportResultsCsv(scores) });
   const publish = { action: 'board-publication', board: 1, item: 'hands', published: true };
   await submit(publish);
-  await assert.rejects(submit({ ...publish, board: 2 }), /共用/);
+  await assert.rejects(submit({ ...publish, board: 2 }), /洩題/);
   const view = await (await readScoreboard(db.sql, e.id, null, false)).json();
   assert.equal(view.boards[0].deal.N.length, 13);
   assert.equal(view.boards[1].deal, undefined);
@@ -603,7 +603,7 @@ test('clearing a locked shared deal reopens just that score and invalidates publ
       action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 30], [2, 31]),
     }));
     e = apply(e, csv(e, 1));
-    e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true });
+    e = apply(e, { action: 'board-publication', item: 'hands', board: 2, published: true, confirmEarly: true });
     e = apply(apply(e, replace(34)), { action: 'round-control', round: 1, phase: 'playing' });
     const { event } = await insertTestStage(repo, e);
     const { id } = event;

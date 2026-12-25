@@ -18,7 +18,9 @@ export function applyMutation(
   clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
-  if (command.revision !== stored.event.revision)
+  // A stale confirmation needs a fresh comparison. The import handler rejects
+  // the old revision even when no rows would now be overwritten.
+  if (command.revision !== stored.event.revision && !(command.action === 'results-import' && command.confirmOverwrite))
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   // Independent writes can be rebased. Check the form's original revision too
   // so switching away and back cannot revive an old deduction or withdrawal.

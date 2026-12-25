@@ -25,7 +25,7 @@ export function selectDealSheetBoards(event: DealSheetEvent) {
       ...board,
       boxNumber: displayedBoardNumber(board.number, event),
       unpublished: publication ? !publication.isPublic(board, 'hands')
-        : board.published !== true || !!waiting?.has(board.number),
+        : board.published !== true || (!board.publishedEarly && !!waiting?.has(board.number)),
     }));
   const groups = event.knockout ? boardGroups(boards, 1) : [boards];
   const pages = groups.flatMap(group => Array.from({ length: Math.ceil(group.length / DEALS_PER_PAGE) }, (_, index) => {

@@ -16,6 +16,7 @@ export function seedEvents(): StoredEvent[] {
     },
     'autumn-teams',
   );
+  team.publicTiming = { vp: 'manual', contract: 'manual', hands: 'manual' };
   const pairs = createEvent(
     {
       name: '週末雙人積分賽',

@@ -1,5 +1,7 @@
 'use client';
 import { MAX_PLAYER_BOARDS, playerBoardError, playerBoardWarning } from '@/lib/schedule-limits';
+import { boardRange } from '@/lib/board-groups';
+import { importedNumbers } from '@/lib/pbn-import';
 import { displayedBoardRange } from '@/lib/board-navigation';
 
 import { useState } from 'react';
@@ -18,6 +20,11 @@ export function MovementPanel({
     BridgeEvent,
     | 'kind'
     | 'participants'
+    | 'assignments'
+    | 'roundTimes'
+    | 'movementDescription'
+    | 'currentRound'
+    | 'club'
     | 'rounds'
     | 'boardsPerRound'
     | 'maxBoardNumber'
@@ -38,6 +45,7 @@ export function MovementPanel({
   const [phantom, setPhantom] = useState<number | undefined>();
   const [pairOrder, setPairOrder] = useState<string[] | undefined>();
   const [groupOrderText, setGroupOrderText] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState(false);
   const [rounds, setRounds] = useState(event.rounds || 3);
   const [boardsPerRound, setBoardsPerRound] = useState(
@@ -108,7 +116,28 @@ export function MovementPanel({
     setCustomGroups({ key: groupKey, groups: next });
     setPreview(false);
   }
-  const locked = event.status === 'finished' || Object.keys(event.results).length > 0;
+  const removed = plan ? event.boards.filter(b => b.number > plan.boardCount) : [];
+  const blocked = importedNumbers(removed);
+  const lineups = event.assignments.filter(a => Object.values(a.playerNames ?? {}).some(Boolean)).length;
+  const times = Object.keys(event.roundTimes ?? {}).length;
+  const confirmations = Object.keys(event.club?.confirmations ?? {}).length;
+  const published = event.club?.publishedAssignments?.length;
+  const locked = event.status === 'finished' || Object.keys(event.results).length > 0 || !!event.club?.finalized.length;
+  async function applyPlan() {
+    if (!plan) return;
+    setConfirming(false);
+    if (await save({
+      action: 'movement-plan',
+      ...(switchable ? { arrowSwitchRound } : {}),
+      plan: choice,
+      ...(pairMovement ? { pairMovement } : {}),
+      rounds,
+      boardsPerRound,
+      ...(groups ? { interleavedGroups: groups } : {}),
+      ...(plan.byes.length ? { byeVp } : {}),
+      reason: `指定 ${plan.option.label}`,
+    })) setPreview(false);
+  }
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   return (
     <section className="import-export-section">
@@ -412,7 +441,9 @@ export function MovementPanel({
                   .join('、')}${plan.setCopies.some((set) => set.copies === 1) ? '，其餘各 1 份' : ''}。`}
             {plan.shared ? '各套相同牌號的牌型須一致；也可安排共牌。' : ''}
           </p>
-          {plan.boardCount !== event.boards.length && (
+          {blocked.length ? (
+            <p role="alert">牌號 {boardRange(blocked)} 已有牌型，超出新賽程的範圍。請增加牌數，原賽程和牌型會保留。</p>
+          ) : plan.boardCount !== event.boards.length && (
             <p className="footnote">
               套用後牌數將由 {event.boards.length} 改為 {plan.boardCount}
               ；保留相同牌號的牌型，移除範圍外的牌號。
@@ -461,31 +492,40 @@ export function MovementPanel({
                   ))}
                 </ul>
               )}
-              <p className="footnote">
-                確認後將替換本賽段賽程、清除原圈次時間，並重設為尚未開始。已有成績時不能套用。
-              </p>
               <button
                 className="button subtle"
-                disabled={busy || locked}
-                onClick={async () => {
-                  if (
-                    await save({
-                      action: 'movement-plan',
-                      ...(switchable ? { arrowSwitchRound } : {}),
-                      plan: choice,
-                      ...(pairMovement ? { pairMovement } : {}),
-                      rounds,
-                      boardsPerRound,
-                      ...(groups ? { interleavedGroups: groups } : {}),
-                      ...(plan.byes.length ? { byeVp } : {}),
-                      reason: `指定 ${plan.option.label}`,
-                    })
-                  )
-                    setPreview(false);
-                }}
+                disabled={busy || locked || !!blocked.length}
+                onClick={event.rounds ? () => setConfirming(true) : applyPlan}
               >
-                確認套用賽程編排
+                {event.rounds ? '重新套用編排' : '確認套用賽程編排'}
               </button>
+              {confirming && (
+                <Modal title="重新套用編排？" onClose={() => setConfirming(false)}>
+                  <p>{plan.option.label} · {rounds} 圈，每圈 {boardsPerRound} 副</p>
+                  <ul>
+                    <li>重新安排桌次、對戰和牌號{event.movementDescription && '，取代原有賽程說明'}。</li>
+                    {event.kind === 'pairs' && event.participants.some((p, i) => p.group !== plan.participants[i]?.group) &&
+                      <li>依新編排重新分組與排名。</li>}
+                    {!!lineups && <li>清除 {lineups} 筆入座名單。</li>}
+                    {!!times && <li>清除 {times} 圈的起訖時間。</li>}
+                    {!!confirmations && <li>清除 {confirmations} 桌的確認紀錄。</li>}
+                    {!!published && <li>清除 {published} 桌的個別公開紀錄。</li>}
+                    {!!removed.length && (
+                      <li>
+                        移除範圍外的空白牌號 {boardRange(removed.map(b => b.number))}
+                        {removed.some(b => b.published || b.publishedContract || b.publishedVp) && ' 和這些牌的公開設定'}。
+                      </li>
+                    )}
+                    {!!event.currentRound && <li>圈次進度回到尚未開始。</li>}
+                  </ul>
+                  <div className="button-row">
+                    <button className="button subtle" onClick={() => setConfirming(false)}>取消</button>
+                    <button className="button primary" disabled={busy || locked} onClick={applyPlan}>
+                      確認套用賽程編排
+                    </button>
+                  </div>
+                </Modal>
+              )}
             </>
           )}
           {plan.option.source && (

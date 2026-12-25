@@ -9,7 +9,6 @@ import {
   exportResultsCsv,
   parseByeVp,
   parseMovement,
-  parseResultsCsv,
 } from '@/lib/imports';
 import { exportLineups, lineupRosterAdditions, parseLineups } from '@/lib/lineup-import';
 import type { BridgeEvent } from '@/lib/model';
@@ -18,10 +17,11 @@ import { exportRoundTimes, parseRoundTimes } from '@/lib/round-times-import';
 import { isInterleaved, roundLabel, teamByes } from '@/lib/team-movement';
 import { ArrowDownToLine } from 'lucide-react';
 import { useRef, useState } from 'react';
+import { Modal } from '../event-dialogs';
 import { MovementPanel } from '../movement-panel';
 import { PbnImportReview, usePbnImport } from '../pbn-import-review';
 import { RandomDealsPanel } from '../random-deals-panel';
-import { AdminEvent, displayContract, download, resultText } from '../scoreboard-shared';
+import { AdminEvent, download } from '../scoreboard-shared';
 import { SwissPanel } from '../swiss-panel';
 import { DirectorDealSheetDownload } from './DirectorDealSheetDownload';
 
@@ -52,6 +52,8 @@ export function ImportPanel({
   setText,
   text,
 }: Props) {
+  const [additions, setAdditions] = useState<ReturnType<typeof lineupRosterAdditions>>([]);
+  const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState('');
   const sets = event.knockout ? dealSetOptions(event.knockout) : [];
   const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
@@ -63,6 +65,7 @@ export function ImportPanel({
   function changeText(value: string) {
     pendingFile.current = null;
     setText(value);
+    setAdditions([]);
     setPreview('');
     pbn.reset();
   }
@@ -72,23 +75,7 @@ export function ImportPanel({
     setError('');
     setPreview('');
     try {
-      if (importType === 'results') {
-        const rows = parseResultsCsv(text);
-        for (const r of rows) {
-          const a = event.assignments.find((a) => a.id === r.assignmentId);
-          if (!a?.boards.includes(r.board))
-            throw new Error(`桌次 ${r.assignmentId} / 牌 ${r.board} 不在賽程內`);
-        }
-        setPreview(
-          `共 ${rows.length} 筆成績，將新增或覆寫相同桌次/牌號。前 5 筆：\n${rows
-            .slice(0, 5)
-            .map(
-              (r) =>
-                `${r.assignmentId} · ${event.knockout ? `牌號 ${event.boards.find(b => b.number === r.board)?.displayNumber ?? r.board}` : `B${r.board}`} · ${r.status === 'cancelled' ? 'Cancelled（取消，不計分）' : `${displayContract(r)} ${r.declarer} ${resultText(r)}`}`,
-            )
-            .join('\n')}`,
-        );
-      } else if (importType === 'rosters') {
+      if (importType === 'rosters') {
         const rows = parseRosters(text, event);
         setPreview(
           '更新 ' +
@@ -107,9 +94,9 @@ export function ImportPanel({
         );
       } else if (importType === 'lineups') {
         const rows = parseLineups(text, event);
-        const additions = lineupRosterAdditions(rows, event);
+        setAdditions(lineupRosterAdditions(rows, event));
         setPreview(
-          `共 ${rows.length} 組入座名單；僅更新所列桌次。\n${rows.map((r) => `${r.assignmentId}：${(['N', 'E', 'S', 'W'] as const).map((s) => `${s} ${r.playerNames[s] || '未指定'}`).join(' / ')}`).join('\n')}${additions.length ? '\n將新增隊員：\n' + additions.map((a) => `${a.teamName}：${a.names.join('、')}`).join('\n') : ''}`,
+          `共 ${rows.length} 組入座名單；僅更新所列桌次。\n${rows.map((r) => `${r.assignmentId}：${(['N', 'E', 'S', 'W'] as const).map((s) => `${s} ${r.playerNames[s] || '未指定'}`).join(' / ')}`).join('\n')}`,
         );
       } else if (importType === 'round-times') {
         const rows = parseRoundTimes(text, event);
@@ -132,6 +119,28 @@ export function ImportPanel({
         setPreview(
           `共 ${rows.length} 組桌次安排。${isInterleaved(rows) ? '交錯循環須完整匯入，已有成績後禁止重匯；每場依同一對戰的兩桌實際圈次比較。' : event.kind === 'teams' ? '僅更新所列圈次，未列出的圈次保持不變，已收分圈次不得改動。' : '首次匯入會取代尚未收分的預設賽程。'}${byes.length ? '\n輪空：' + byes.map((b) => `第 ${b.round} 圈 ${event.participants.find((p) => p.id === b.participantId)?.name}，${b.vp} VP`).join('；') : ''}`,
         );
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function submitImport() {
+    setConfirming(false);
+    try {
+      const payload =
+        importType === 'rosters'
+          ? { action: 'rosters-import', csv: text }
+          : importType === 'lineups'
+            ? { action: 'lineups-import', csv: text, confirmAdditions: !!additions.length }
+            : importType === 'pbn'
+              ? pbn.payload
+              : importType === 'round-times'
+                ? { action: 'round-times-import', csv: text }
+                : { action: 'movement', csv: text };
+      if (payload && await save({ ...payload, reason: importReason })) {
+        changeText('');
+        setImportReason('');
       }
     } catch (e) {
       setError((e as Error).message);
@@ -248,7 +257,6 @@ export function ImportPanel({
               changeText('');
             }}
           >
-            <option value="results">成績 CSV</option>
             <option value="pbn">牌型 PBN</option>
             <option value="round-times">各圈時間區間 CSV</option>
             {!event.swiss && event.teamFormat !== 'knockout' && <option value="movement">賽程編排 CSV</option>}
@@ -299,19 +307,17 @@ export function ImportPanel({
             value={text}
             onChange={(e) => changeText(e.target.value)}
             placeholder={
-              importType === 'results'
-                ? 'assignmentId,board,level,strain,doubled,declarer,tricks,lead\nr1m1o,1,3,NT,1,N,9,SA'
-                : importType === 'rosters'
-                  ? `teamId,teamName,captain,players\n${event.participants[0]?.id ?? 't1'},隊伍名稱,隊長姓名,賽員甲;賽員乙`
-                  : importType === 'lineups'
-                    ? 'assignmentId,N,E,S,W\nr1m1o,北家姓名,東家姓名,南家姓名,西家姓名'
-                    : importType === 'movement'
-                      ? event.kind === 'teams'
-                        ? 'round,table,room,ns,ew,boards\n1,1,open,p1,p2,1;2\n1,1,closed,p2,p1,1;2'
-                        : 'round,table,ns,ew,boards\n1,1,p1,p2,1;2'
-                      : importType === 'round-times'
-                        ? 'round,startAt,endAt\n1,09:00,09:30\n2,09:35,10:05'
-                        : '[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "N:..."]'
+              importType === 'rosters'
+                ? `teamId,teamName,captain,players\n${event.participants[0]?.id ?? 't1'},隊伍名稱,隊長姓名,賽員甲;賽員乙`
+                : importType === 'lineups'
+                  ? 'assignmentId,N,E,S,W\nr1m1o,北家姓名,東家姓名,南家姓名,西家姓名'
+                  : importType === 'movement'
+                    ? event.kind === 'teams'
+                      ? 'round,table,room,ns,ew,boards\n1,1,open,p1,p2,1;2\n1,1,closed,p2,p1,1;2'
+                      : 'round,table,ns,ew,boards\n1,1,p1,p2,1;2'
+                    : importType === 'round-times'
+                      ? 'round,startAt,endAt\n1,09:00,09:30\n2,09:35,10:05'
+                      : '[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "N:..."]'
             }
           />
         </label>
@@ -331,43 +337,31 @@ export function ImportPanel({
           <button
             className="button primary"
             disabled={busy || (importType === 'pbn' ? !pbn.payload : !preview)}
-            onClick={async () => {
-              try {
-                const payload =
-                  importType === 'results'
-                    ? { action: 'results-import', csv: text }
-                    : importType === 'rosters'
-                      ? { action: 'rosters-import', csv: text }
-                      : importType === 'lineups'
-                        ? { action: 'lineups-import', csv: text }
-                        : importType === 'pbn'
-                          ? pbn.payload
-                          : importType === 'round-times'
-                            ? { action: 'round-times-import', csv: text }
-                            : { action: 'movement', csv: text };
-                if (payload && await save({ ...payload, reason: importReason })) {
-                  changeText('');
-                  setImportReason('');
-                }
-              } catch (e) {
-                setError((e as Error).message);
-              }
-            }}
+            onClick={() => additions.length ? setConfirming(true) : void submitImport()}
           >
             {busy ? '匯入中…' : '確認匯入'}
           </button>
         </div>
+        {confirming && (
+          <Modal title="加入名單外的隊員？" onClose={() => setConfirming(false)}>
+            {additions.map(({ teamId, teamName, names }) => (
+              <p key={teamId}><strong>{teamName}</strong>　{names.join('、')}</p>
+            ))}
+            <div className="button-row">
+              <button className="button subtle" onClick={() => setConfirming(false)}>取消</button>
+              <button className="button primary" disabled={busy} onClick={submitImport}>加入並匯入</button>
+            </div>
+          </Modal>
+        )}
         {preview && <pre className="import-preview">{preview}</pre>}
         {importType !== 'pbn' && <p className="footnote">
-          {importType === 'results'
-            ? event.knockout ? '沿用匯出檔的 assignmentId 與 board 內部編號。可只匯入缺漏桌次，全桌收齊後自動結算。' : '可下載成績 CSV 修改後匯入；保留 assignmentId 與 board。status 可填 played 或 cancelled；取消牌不計分，合約欄可全部留空。匯入 played 會恢復該筆取消成績，請先核對預覽。調整分請至裁判更正成績操作。'
-            : importType === 'rosters'
-              ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
-              : importType === 'lineups'
-                ? '欄位：assignmentId,N,E,S,W。新姓名會自動加入該座位所屬隊伍，預覽會列出新增隊員。空白座位表示清除，未列出的桌次保持不變。'
-                : importType === 'round-times'
-                    ? '欄位：round,startAt,endAt。時間使用 HH:mm（賽段開始日期）或 YYYY-MM-DD HH:mm，皆為臺灣時間。只更新所列圈次；開始與結束皆留空可清除該圈時間。時間不會自動切換圈次。'
-                    : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已收分的圈次不可更改，已結束賽段不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須在收分前一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
+          {importType === 'rosters'
+            ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
+            : importType === 'lineups'
+              ? '欄位：assignmentId,N,E,S,W。名單外的姓名經確認後加入所屬隊伍。空白座位表示清除，未列出的桌次保持不變。'
+              : importType === 'round-times'
+                ? '欄位：round,startAt,endAt。時間使用 HH:mm（賽段開始日期）或 YYYY-MM-DD HH:mm，皆為臺灣時間。只更新所列圈次；開始與結束皆留空可清除該圈時間。時間不會自動切換圈次。'
+                : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已收分的圈次不可更改，已結束賽段不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須在收分前一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
         </p>}
       </section>
       <section className="import-export-section">

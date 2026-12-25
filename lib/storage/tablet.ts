@@ -1,4 +1,4 @@
-import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion, clubRoles } from '../club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
 import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
 import { clubView, type ClubView } from '../club-view';
@@ -70,12 +70,6 @@ function tabletEvent(
       }),
     ),
   };
-  delete event.club!.inputOverrides;
-  for (const row of rows)
-    if (row.input_pair) {
-      event.club!.inputOverrides ??= {};
-      event.club!.inputOverrides[(row.document as Assignment).id] = String(row.input_pair);
-    }
   for (const row of rows)
     if (row.confirmation) {
       const key = clubConfirmationKey(event, row.document as Assignment);
@@ -116,7 +110,7 @@ export async function pollTablet(
   const rows =
     await sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
       document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
-      confirmation, input_pair, device_key FROM bridge_assignments
+      confirmation, device_key FROM bridge_assignments
     WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
   const mine = (r: number) => {
     const seats = rows.filter((row) => {
@@ -174,7 +168,7 @@ export async function pollTablet(
 type ClubPlay = Extract<Mutation, { action: 'club-play' }>;
 
 function queueRoundReceipts(sql: Sql, id: string, round: number, settings: BridgeEvent) {
-  sql`SELECT document, confirmation, input_pair FROM bridge_assignments
+  sql`SELECT document, confirmation FROM bridge_assignments
     WHERE event_id = ${id} AND round = ${round} ORDER BY ordinal`;
   sql`SELECT r.document FROM bridge_results r JOIN bridge_assignments a USING(event_id, assignment_id)
     WHERE a.event_id = ${id} AND a.round = ${round}`;
@@ -221,7 +215,7 @@ export async function submitTablet(
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
       sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
         document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
-        confirmation, input_pair FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
+        confirmation FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
     if (requests.length && !command.confirm) return;
@@ -237,9 +231,9 @@ export async function submitTablet(
     if (command.confirm && assignment && (requests.length || clubAccepted(event, assignment))) {
       if (command.result) throw new DomainError('確認不可同時提交成績');
       if (play.reviewVersion !== clubReviewVersion(event, assignment))
-        throw new DomainError('本桌成績或分工已更新，請重新檢查後確認', 409, 'club-review-version');
-      if (event.club!.mode !== 'table' && head.pair !== clubRoles(event, assignment).confirmPair)
-        throw new DomainError('輸入方不可確認，請由對方確認', 403);
+        throw new DomainError('本桌成績或座位已更新，請重新檢查後確認', 409, 'club-review-version');
+      if (event.club!.mode !== 'table' && head.pair !== assignment.ew)
+        throw new DomainError('請由東西確認', 403);
       // The confirmation is already committed. Only the settlement may still need a write.
       await settleTabletRound(sql, id, command.round, settings, director);
       return;

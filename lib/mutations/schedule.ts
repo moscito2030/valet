@@ -134,7 +134,6 @@ export function applyScheduleCommand(
     e.assignments = [];
     if (e.club) {
       e.club.confirmations = {};
-      e.club.inputOverrides = {};
       e.club.finalized = [];
       delete e.club.publishedAssignments;
     }
@@ -183,7 +182,6 @@ export function applyScheduleCommand(
       e.roundPhase = 'break';
       if (e.club) {
         e.club.confirmations = {};
-        e.club.inputOverrides = {};
         delete e.club.publishedAssignments;
       }
       detail = e.movementDescription;

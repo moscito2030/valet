@@ -5,7 +5,7 @@ import { duplicateDeals } from '../deal-identity';
 import { audienceScoring } from '../read-models/public-event';
 import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
-import { clubAccepted, clubConfirmationKey, clubRoles } from '../club-confirmation';
+import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
 import { interleavedSize } from '../team-movement';
 import { tableDeviceKey, tableDevices } from '../table-device';
 import { stageCompetitionId, type StageVersion, type StoredCompetition } from '../competition-record';
@@ -77,7 +77,7 @@ export function queueStage(
       VALUES (${event.id}, current_setting('valet.data_version')::int, ${stageCompetitionId(event)}, ${JSON.stringify(settings)}::jsonb, '{}'::jsonb, ${event.updatedAt})`;
   } else {
     const settingsChanged = canonical(settings) !== canonical(stageSettings(prior.stored.event));
-    const tableCommand = command && independentWrite(prior.stored.event, command);
+    const tableCommand = command && independentWrite(command);
     stageChanged = !tableCommand || settingsChanged ||
       canonical(before!.participants) !== canonical(event.participants) ||
       canonical(before!.boards) !== canonical(event.boards) ||
@@ -179,12 +179,10 @@ export function queueStage(
     const device = tableDeviceKey(event, row);
     const confirmation = event.club?.confirmations[clubConfirmationKey(event, row)];
     const old = before?.assignments[ordinal];
-    const override = event.club?.inputOverrides?.[row.id];
     const unchanged = old && before && canonical(row) === canonical(old) &&
-      override === before.club?.inputOverrides?.[row.id] && device === tableDeviceKey(before, old) &&
+      device === tableDeviceKey(before, old) &&
       exempt.has(row.id) === oldExempt!.has(row.id) &&
       !!event.provisionalVp?.[row.matchId] === !!before.provisionalVp?.[row.matchId] &&
-      (!confirmation || clubRoles(event, row).inputPair === clubRoles(before, old).inputPair) &&
       canonical(confirmation) === canonical(before.club?.confirmations[clubConfirmationKey(before, old)]);
     const changed = changes?.tables.get(row.id);
     if (unchanged && !changed && !changedTables.has(row.id) && !(ordinal === 0 && progressChanged)) continue;
@@ -211,12 +209,12 @@ export function queueStage(
         WHERE event_id = ${event.id} AND assignment_id = ${row.id}`;
       continue;
     }
-    sql`INSERT INTO bridge_assignments(event_id, assignment_id, ordinal, document, round, table_label, room, ns, ew, device_key, input_pair, exempt, provisional, version, confirmation, accepted)
+    sql`INSERT INTO bridge_assignments(event_id, assignment_id, ordinal, document, round, table_label, room, ns, ew, device_key, exempt, provisional, version, confirmation, accepted)
       VALUES (${event.id}, ${row.id}, ${ordinal}, ${JSON.stringify(document)}::jsonb, ${row.round}, ${String(row.table)},
-        ${row.room}, ${row.ns}, ${row.ew}, ${device}, ${override ?? null}, ${exempt.has(row.id)}, ${!!event.provisionalVp?.[row.matchId]}, current_setting('valet.data_version')::bigint, ${confirmation ? JSON.stringify(confirmation) : null}::jsonb, ${accepted})
+        ${row.room}, ${row.ns}, ${row.ew}, ${device}, ${exempt.has(row.id)}, ${!!event.provisionalVp?.[row.matchId]}, current_setting('valet.data_version')::bigint, ${confirmation ? JSON.stringify(confirmation) : null}::jsonb, ${accepted})
       ON CONFLICT(event_id, assignment_id) DO UPDATE SET ordinal = excluded.ordinal, document = excluded.document,
         round = excluded.round, table_label = excluded.table_label, room = excluded.room, ns = excluded.ns, ew = excluded.ew,
-        device_key = excluded.device_key, input_pair = excluded.input_pair, exempt = excluded.exempt, provisional = excluded.provisional, version = excluded.version, confirmation = excluded.confirmation, accepted = excluded.accepted`;
+        device_key = excluded.device_key, exempt = excluded.exempt, provisional = excluded.provisional, version = excluded.version, confirmation = excluded.confirmation, accepted = excluded.accepted`;
   }
   for (const row of before?.boards ?? [])
     if (!event.boards.some(b => b.number === row.number))
@@ -317,7 +315,7 @@ function stageSettings(event: BridgeEvent) {
   delete settings.revision;
   delete settings.updatedAt;
   if (!club) return settings;
-  const { confirmations: _confirmations, tokens: _tokens, inputOverrides: _overrides, ...collection } = club;
+  const { confirmations: _confirmations, tokens: _tokens, ...collection } = club;
   return { ...settings, club: collection };
 }
 
@@ -347,7 +345,7 @@ function queueChildren(sql: Sql, ids: string, history: boolean) {
       WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, ordinal, document - 'scoreVersions' - 'identityVersion' AS document,
       document -> 'scoreVersions' AS score_versions, document -> 'identityVersion' AS identity_version,
-      confirmation, input_pair, assignment_id, version FROM bridge_assignments WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
+      confirmation, assignment_id, version FROM bridge_assignments WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, ordinal, document_json FROM bridge_boards WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, ordinal`;
     sql`SELECT event_id, document FROM bridge_results WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, assignment_id, board`;
     sql`SELECT event_id, participant_id, amount, version FROM bridge_penalties WHERE event_id IN (SELECT value FROM jsonb_array_elements_text(${ids}::jsonb)) ORDER BY event_id, participant_id`;
@@ -402,9 +400,6 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
       audit: (auditRows.get(id) ?? []).map((row) => (row as unknown as { document: Audit }).document),
     };
     if (event.club) {
-      const overrides = assignments.filter(row => row.event_id === id && row.input_pair);
-      delete event.club.inputOverrides;
-      if (overrides.length) event.club.inputOverrides = Object.fromEntries(overrides.map(r => [String(r.assignment_id), String(r.input_pair)]));
       const confirmations: typeof event.club.confirmations = {};
       for (const row of assignments.filter(row => row.event_id === id && row.confirmation)) {
         confirmations[clubConfirmationKey(event, row.document as Assignment)] =

@@ -177,7 +177,7 @@ export function buildImport(zip: Buffer, options: ImportOptions, identity: Ident
     );
   }
   const unmapped: string[] = [
-    'Datum、Butler、頻率、雙明手及衍生欄位由來源保留或由 VALET 另算',
+    'Datum、Butler、頻率、雙夢家及衍生欄位由來源保留或由 VALET 另算',
   ];
   const rosterNames = new Set(
     roster.flatMap(({ names, participant }) => [

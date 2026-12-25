@@ -4,6 +4,7 @@ import { DomainError } from './domain-error';
 import { isAdmin } from './auth';
 import { LoginRateLimitError } from './storage/login-limit';
 import { BoardNumberConfirmationRequired } from './mutations/board-number';
+import { ResultOverwriteRequired } from './mutations/scores';
 import { ReviewPublicationRequired } from './mutations/review-publication';
 export async function requireAdmin(request: Request) {
   checkOrigin(request);
@@ -36,6 +37,7 @@ export function errorResponse(error: unknown) {
       {
         error: error.message,
         ...(error.code ? { code: error.code } : {}),
+        ...(error instanceof ResultOverwriteRequired ? error.preview : {}),
         ...(error instanceof BoardNumberConfirmationRequired ? { boardNumberChange: error.preview } : {}),
         ...(error instanceof ReviewPublicationRequired ? { reviewPublicationGroups: error.groups, reviewKnockout: error.reviewKnockout } : {}),
       },

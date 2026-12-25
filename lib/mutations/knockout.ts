@@ -56,8 +56,6 @@ function withdraw(event: BridgeEvent, match: Match) {
     delete next.carryover;
     delete next.adjustment;
     reopenTables(event, rows);
-    for (const row of rows)
-      if (event.club?.inputOverrides) delete event.club.inputOverrides[row.id];
   }
   // Only an exemption can leave missing results behind. A scored decision
   // may be corrected by the director without unlocking any tablet.

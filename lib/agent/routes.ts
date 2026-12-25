@@ -3,6 +3,7 @@ import { accessError, hashSecret, verifyAccessCode, type AccessCode } from '../a
 import { DomainError } from '../domain-error';
 import { mutationSchema, type StoredEvent } from '../model';
 import { canMutate } from '../mutation-permissions';
+import { ResultOverwriteRequired } from '../mutations/scores';
 import { readJson } from '../read-json';
 import { loadAccessCode } from '../storage/access-records';
 import { canonical } from '../storage/cell-write';
@@ -138,7 +139,7 @@ export async function agentRoute(
         validate(current) {
           assertEventAccess(current, actor);
           if (current.requests.includes(scopedCommand.requestId)) throw reusedRequest();
-          if (current.event.revision !== command.revision) throw revisionConflict();
+          if (command.action !== 'results-import' && current.event.revision !== command.revision) throw revisionConflict();
         },
         queue(batch, before, after) {
           if (canonical(before.event.boards) !== canonical(after.event.boards))
@@ -166,6 +167,8 @@ export async function agentRoute(
     if (error instanceof LoginRateLimitError) headers.set('Retry-After', String(error.retryAfter));
     if (isUndefinedTable(error))
       return respond({ error: '代理 API 缺少資料表，請先執行資料庫結構遷移', code: 'AGENT_SCHEMA_MISSING' }, 503);
+    if (error instanceof ResultOverwriteRequired)
+      return respond({ error: error.message, code: error.code, ...error.preview }, error.status);
     if (error instanceof DomainError) {
       const { message, code, status } = agentError(error);
       if (status === 400 || status === 413 || status === 422)

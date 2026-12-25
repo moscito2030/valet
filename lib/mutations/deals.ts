@@ -1,3 +1,4 @@
+import { unfinishedHands } from '../board-in-play';
 import { publicationGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '../board-publication';
@@ -31,13 +32,21 @@ export function applyDealsCommand(
     const targets = publication ? publication.flagGroups(group, item).find(part => part.includes(b)) : group;
     if (!targets) throw new DomainError('此牌號依設定自動公開，請先切換為手動公開。');
     const ready = !publication || publication.eligible(b.number, item);
-    if (command.published && !ready && publication?.timing[item] === 'manual')
-      throw new DomainError('其他場次仍在使用共用牌，請等各桌完成後再公開牌型。');
-    if (command.published && !ready) throw new DomainError('尚未符合自動公開條件，請先切換為手動公開。');
+    const manualHands = item === 'hands' && (!publication || publication.timing.hands === 'manual');
+    const waiting = command.published && manualHands ? unfinishedHands(e) : undefined;
+    const early = targets.filter(board => waiting?.has(board.number));
+    if (early.length && !command.confirmEarly)
+      throw new DomainError('還有牌沒打完，現在公開牌型會洩題，請先確認。');
+    if (command.published && !ready && !early.length)
+      throw new DomainError('尚未符合自動公開條件，請先切換為手動公開。');
     const previous = !targets.some(board => board[flag]) ? '隱藏'
       : !ready ? '待公開' : targets.every(board => board[flag]) ? '公開' : '部分公開';
     detail = `${targets.map((board) => `B${board.number}`).join('、')}: ${previous} → ${command.published ? '公開' : '隱藏'}`;
-    for (const target of targets) target[flag] = command.published;
+    for (const target of targets) {
+      target[flag] = command.published;
+      if (item === 'hands') delete target.publishedEarly;
+    }
+    for (const board of early) board.publishedEarly = true;
   } else if (command.action === 'pbn') {
     let preview;
     try {

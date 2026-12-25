@@ -556,6 +556,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     boardsPerRound: 2,
     names: Array.from({ length: 20 }, (_, i) => (i ? '隊伍 ' + i : longName)),
   });
+  delete e.publicTiming;
   assert.equal(standings(e).querySelector('.rank'), null);
   const picker = rounds(e, 15);
   assert.equal(picker.querySelector('.round-strip, select'), null);
@@ -781,6 +782,7 @@ test('team results retain open then closed order for both teams and a native rou
     boardsPerRound: 1,
     names: ['甲隊', '乙隊', '丙隊', '丁隊'],
   });
+  delete e.publicTiming;
   const open = e.assignments.find((a) => a.round === 1 && a.room === 'open')!;
   const closed = e.assignments.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
   e = apply(e, { action: 'results', results: [result(open.id, 1, true), result(closed.id, 1)] });
@@ -1107,10 +1109,10 @@ test('director uses the same panel for scoped PBN import, tablet settings, mixed
     assert.equal(e.boards[0].deal.N.length, 0);
     const csvEvent = play(play(e, 'r1m1'), 'r1m2');
     delete csvEvent.results[a.id + ':1'];
-    await click('成績 CSV');
-    await change('textarea', exportResultsCsv(csvEvent));
-    await click('驗證並預覽');
-    await click('確認匯入');
+    assert.ok(!document.querySelector('option[value="results"]'));
+    assert.ok(button('成績 CSV'));
+    e = apply(e, { action: 'results-import', csv: exportResultsCsv(csvEvent) });
+    await render(createElement(AdminPanel, { key: 'after-import', eventId: e.id, onSaved: noop }));
     assert.equal(Object.keys(e.results).length, 40);
     assert.ok(e.club?.finalized.includes(1));
     assert.equal(
@@ -1123,7 +1125,6 @@ test('director uses the same panel for scoped PBN import, tablet settings, mixed
     await click('確認勝方 · Team 2');
     assert.deepEqual(actions, [
       'pbn',
-      'results-import',
       'knockout-decide',
       'knockout-release',
       'knockout-decide',
@@ -1302,10 +1303,16 @@ test('B2 manual hands separate private boards from shared boards still in play',
     const shared = [...grid().querySelectorAll('button')].find((b) =>
       b.textContent?.includes('共用'),
     )!;
-    assert.ok(shared.disabled);
+    await act(async () => shared.click());
+    assert.equal(cards(2), 0);
+    await click('取消', document.querySelector('dialog')!);
+    assert.equal(cards(2), 0);
     const publish = { action: 'board-publication', board: 2, item: 'hands', published: true };
-    assert.throws(() => apply(read(), publish), /共用/);
+    assert.throws(() => apply(read(), publish), /洩題/);
     assert.ok(apply(play(read(), 'r1m1'), publish).boards.find((b) => b.number === 2)!.published);
+    await act(async () => shared.click());
+    await click('確認公開');
+    assert.equal(cards(2), 52);
   });
 });
 

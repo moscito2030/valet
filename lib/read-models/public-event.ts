@@ -39,7 +39,6 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
 }
 
 export function publicBoardsForExport(event: BridgeEvent) {
-  if (event.kind !== 'teams') return presentBoards(event);
   // A team board can be comparable before collection is complete.
   const waiting = boardsStillInPlay(event);
   return publicBoards(event).filter(board => !waiting.has(board.number));

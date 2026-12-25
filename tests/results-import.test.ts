@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createEvent, applyMutation } from '../lib/events';
 import { exportResultsCsv, parseResultsCsv } from '../lib/imports';
 import { mutationSchema } from '../lib/model';
+import { ResultOverwriteRequired } from '../lib/mutations/scores';
 import { project } from '../lib/scoring';
 const header = 'assignmentId,board,level,strain,doubled,declarer,tricks,lead,status\n';
 for (const kind of ['pairs', 'teams'] as const) test(`${kind}: mixed cancelled CSV imports are atomic, audited and round-trip`, () => {
@@ -20,7 +21,21 @@ for (const kind of ['pairs', 'teams'] as const) test(`${kind}: mixed cancelled C
   if (kind === 'pairs') assert.equal(imported.projection.pairScores[`${id}:2`].ns, null);
   const copy = applyMutation(stored, command(exportResultsCsv(imported.event)));
   assert.equal(copy.event.results[`${id}:2`].status, 'cancelled');
-  const restored = applyMutation(imported, command(header + `${id},2,3,NT,1,N,9,,played`, 2));
+  const same = applyMutation(imported, command(csv, 2));
+  assert.deepEqual(same.event.results, imported.event.results);
+  const overwrite = command(header + `${id},2,3,NT,1,N,9,,played`, 2);
+  assert.ok(overwrite.action === 'results-import');
+  let confirmOverwrite = '';
+  assert.throws(() => applyMutation(imported, overwrite), error => {
+    assert.ok(error instanceof ResultOverwriteRequired);
+    confirmOverwrite = error.preview.confirmation;
+    assert.equal(error.preview.overwrites[0].before.status, 'cancelled');
+    return true;
+  });
+  const restored = applyMutation(imported, { ...overwrite, confirmOverwrite });
+  assert.equal(applyMutation(restored, { ...overwrite, confirmOverwrite }), restored);
+  assert.throws(() => applyMutation(restored, { ...overwrite, requestId: randomUUID(), confirmOverwrite }),
+    error => error instanceof ResultOverwriteRequired && error.preview.overwrites.length === 0);
   assert.equal(restored.event.results[`${id}:2`].status ?? 'played', 'played');
   assert.equal(restored.event.results[`${id}:2`].nsScore, 600);
   for (const bad of [csv + `\n${id},2,,,,,,,cancelled`, csv + '\nmissing,1,,,,,,,cancelled', header + `${id},1,,,,,,,unknown`]) {

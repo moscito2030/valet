@@ -43,6 +43,8 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     try {
       const updates = parseLineups(command.csv, e);
       const additions = lineupRosterAdditions(updates, e);
+      if (additions.length && !command.confirmAdditions)
+        throw new Error('請先確認新增隊員：' + additions.map(a => `${a.teamName}（${a.names.join('、')}）`).join('、'));
       for (const addition of additions) {
         const team = e.participants.find((p) => p.id === addition.teamId)!;
         team.players = [...team.players.split('、').filter(Boolean), ...addition.names].join('、');

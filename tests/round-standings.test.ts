@@ -60,6 +60,7 @@ test('a hidden team total cannot outrank a published negative VP after a penalty
     name: '部分公開', kind: 'teams', names: ['甲', '乙', '丙', '丁'],
     rounds: 1, boardsPerRound: 1, date: '2026-12-25', venue: '',
   });
+  delete event.publicTiming;
   event.boards[0].publishedVp = true;
   for (const a of event.assignments.filter(a => a.table === 1)) {
     event.results[resultKey(a.id, 1)] = {

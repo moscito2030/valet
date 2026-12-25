@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { clubView } from '../lib/club-view';
-import { clubReviewVersion, clubRoles } from '../lib/club-confirmation';
+import { clubReviewVersion } from '../lib/club-confirmation';
 import { createCompetition } from '../lib/competition-record';
 import { makeBoard, standardBoardMetadata } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
@@ -208,7 +208,7 @@ for (const kind of ['local', 'normalized'] as const) {
     await t.test('staff GET and score PATCH cannot read a preloaded knockout final', async t => {
       let e = apply(knockout(4), { action: 'pbn', dealSetId: 'r2', pbn: pbn([1, 73]) });
       e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 71]) });
-      e = apply(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
+      e = apply(e, { action: 'board-publication', board: 1, item: 'hands', published: true, confirmEarly: true });
       const { event } = await insertTestStage(repo, e);
       const { id } = event;
       const director = await send('admin', id, {});
@@ -735,7 +735,7 @@ for (const kind of ['local', 'normalized'] as const) {
           const results = event.assignments.filter(a => a.round === round).map(a => score(a));
           await save({ action: 'results', results });
         }
-        await save({ action: 'review-publication', publishGroups: [1, 2] });
+        await save({ action: 'review-publication', publishGroups: [2] });
         await save(finish);
         const view: PublicEvent = await (await send('public', id, {})).json();
         assert.deepEqual(view.penalties, { t2: [{ round: 2, amount: 1 }] });
@@ -982,7 +982,7 @@ for (const kind of ['local', 'normalized'] as const) {
         const participantId = first.ns;
         const update = action === 'team-roster' ? { participantId, players: ['甲'], captain: '甲' }
           : action === 'rosters-import' ? { csv: 'teamId,captain,players\n' + participantId + ',甲,甲' }
-          : { csv: 'assignmentId,N,E,S,W\n' + first.id + ',甲,,,' }; // Also adds the player to the roster.
+          : { confirmAdditions: true, csv: 'assignmentId,N,E,S,W\n' + first.id + ',甲,,,' }; // Also adds the player to the roster.
         await repo.mutateEvent(id, command(revision, { action, ...update }));
         const changed = await snapshot(repo, id);
         const related = assignments.filter(a => a.ns === participantId || a.ew === participantId);
@@ -1004,18 +1004,16 @@ for (const kind of ['local', 'normalized'] as const) {
       });
     }
 
-    if (!db) await t.test('tablet edits cannot cross a pause, role change or collection toggle even if collection resumes unchanged', async () => {
+    if (!db) await t.test('tablet edits cannot cross a pause or collection toggle even if collection resumes unchanged', async () => {
       const { event } = await insertTestStage(repo, club());
       const { id, assignments: [a] } = event;
       const play = (revision: number) => command(revision, {
         action: 'club-play', round: a.round, confirm: false, tokenHash: event.club!.tokens[a.ns], result: score(a),
       });
       const phase = (phase: string) => ({ action: 'round-control', round: 1, phase });
-      const rule = (inputRule: string) => ({ action: 'club-config', enabled: true, inputRule });
       let current = event;
       for (const steps of [
         [phase('break'), phase('playing')],
-        [rule('ew'), rule('ns')],
         [{ action: 'club-config', enabled: false }, { action: 'club-config', enabled: true }],
       ]) {
         const pending = play((await repo.getEvent(id)).scoreVersions?.[resultKey(a.id, 1)] ?? 0);
@@ -1053,8 +1051,7 @@ for (const kind of ['local', 'normalized'] as const) {
           action: 'results', results: [first, other].flatMap(a => a.boards.map(b => score(a, 7, b))),
         }));
         const play = (a: Assignment, confirm: boolean, revision = event.revision) => {
-          const roles = clubRoles(event, a);
-          const device = mode === 'table' ? tableDeviceKey(event, a) : confirm ? roles.confirmPair : roles.inputPair;
+          const device = mode === 'table' ? tableDeviceKey(event, a) : confirm ? a.ew : a.ns;
           return command(revision, {
             action: 'club-play', round: a.round, confirm, tokenHash: event.club!.tokens[device],
             ...(confirm ? { reviewVersion: clubReviewVersion(event, a) } : { result: score(a) }),
@@ -1063,7 +1060,7 @@ for (const kind of ['local', 'normalized'] as const) {
         const renamed = await repo.mutateEvent(id, command(event.revision, {
           action: 'pair-name', participantId: first.ew, name: '重新核對姓名',
         }));
-        // Existing review signatures contain roles and scores, but no names.
+        // Existing review signatures contain seats and scores, but no names.
         assert.equal(clubReviewVersion(event, first), clubReviewVersion(renamed.event, first));
         await assert.rejects(repo.mutateEvent(id, play(first, true)), conflict);
         await assert.rejects(repo.mutateEvent(id, play(first, false)), conflict);
@@ -1072,7 +1069,7 @@ for (const kind of ['local', 'normalized'] as const) {
         const stale = play(first, true, renamed.event.revision);
         await assert.rejects(repo.mutateEvent(id, stale), { status: 409, code: 'club-review-version' });
         const fresh = await repo.getEvent(id);
-        const device = mode === 'table' ? tableDeviceKey(event, first) : clubRoles(event, first).confirmPair;
+        const device = mode === 'table' ? tableDeviceKey(event, first) : first.ew;
         const card = clubView(fresh.event, device, undefined, fresh.scoreVersions, fresh.tableIdentities);
         await repo.mutateEvent(id, command(fresh.event.revision, {
           action: 'club-play', round: first.round, confirm: true, tokenHash: event.club!.tokens[device],
@@ -1120,7 +1117,7 @@ for (const kind of ['local', 'normalized'] as const) {
         assert.equal((await response.json()).code, 'stage-revision', action.action);
       }
       for (const action of [
-        { action: 'enable', enabled: false }, { action: 'input-rule', inputRule: 'ew' },
+        { action: 'enable', enabled: false },
         { action: 'issue', pair: a.ns }, { action: 'issue-table', deviceKey: 'table' },
         ...[true, false].map(force => ({ action: 'finalize', round: 1, force, reason: '結算本圈' })),
       ]) {

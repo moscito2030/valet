@@ -41,7 +41,8 @@ test('160-board interleaved event supports deals, scoring, CSV, publication and 
   assert.equal(parsePbn(pbn).length, 160);
   apply({ action: 'pbn', pbn });
   assert.equal(stored.event.boards[159].deal.N.length, 13);
-  apply({ action: 'board-publication', board: 160, published: true });
+  apply({ action: 'public-timing', hands: 'manual', vp: 'board', contract: 'round' });
+  apply({ action: 'board-publication', board: 160, published: true, confirmEarly: true });
   assert.equal(stored.event.boards[159].published, true);
   const table = stored.event.assignments.find(a => a.boards.includes(160))!;
   const result = { assignmentId: table.id, board: 160, level: 4, strain: 'H', doubled: 1, declarer: 'N', tricks: 10, lead: '' };

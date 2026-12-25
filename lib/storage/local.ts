@@ -60,7 +60,7 @@ function archived(data: StoredDocument[], event: BridgeEvent) {
 
 function stageContents(event: BridgeEvent) {
   const { revision, updatedAt, audit, results, club, ...stage } = event;
-  return JSON.stringify({ ...stage, club: club && { ...club, confirmations: undefined, inputOverrides: undefined } });
+  return JSON.stringify({ ...stage, club: club && { ...club, confirmations: undefined } });
 }
 
 // The status tag is for equality only. Writes use the last change revisions,
@@ -81,7 +81,7 @@ function trackVersions(
   for (const id of changes.tables.keys()) tables[id] = revision;
   for (const id of changes.identities) penalties[id] = revision;
   if (isPenaltyWrite(command)) penalties[command.participantId] = revision;
-  if (independentWrite(before, command)) {
+  if (independentWrite(command)) {
     for (const id of affectedTables(before, command)) tables[id] = revision;
     // A last score can also settle the round. A deduction or a lineup edit
     // remains local even though it appears in the status poll's settings tag.

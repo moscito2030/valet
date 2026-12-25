@@ -31,6 +31,7 @@ export function fixture(
   thirdPlace = false,
 ) {
   const e = pending(count);
+  delete e.publicTiming; // Existing manual knockout stage.
   return apply(e, {
     action: 'knockout-config',
     seeds: e.participants.map((p) => p.id),

@@ -10,8 +10,6 @@ import { reviewPublicationRequestSchema } from '@/lib/model';
 export const dynamic = 'force-dynamic';
 const schema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('complete-table'), assignmentId: z.string().min(1), round: z.number().int().min(1), revision: z.number().int() }).strict(),
-  z.object({ action: z.literal('input-rule'), inputRule: z.enum(['ns', 'ew', 'lower', 'higher']), revision: z.number().int() }).strict(),
-  z.object({ action: z.literal('input-table'), assignmentId: z.string().min(1), inputPair: z.string().min(1).nullable(), revision: z.number().int() }).strict(),
   z.object({ action: z.literal('enable'), enabled: z.boolean(), mode: z.enum(['pair','table']).optional(), revision: z.number().int() }).strict(),
   z.object({ action: z.literal('issue'), pair: z.string().min(1), revision: z.number().int() }).strict(),
   z.object({ action: z.literal('issue-table'), deviceKey: z.string().min(1).max(300), revision: z.number().int() }).strict(),
@@ -37,8 +35,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       await mutateEvent(id, { ...meta, action: 'club-config', enabled: input.action === 'enable' ? input.enabled : !!event.club?.enabled,
         ...(input.action === 'enable' && input.enabled && input.mode ? { mode: input.mode } : {}),
         ...(input.action === 'issue-table' ? { deviceKey: input.deviceKey, tokenHash: createHash('sha256').update(token!).digest('hex') } : {}),
-        ...(input.action === 'input-rule' ? { inputRule: input.inputRule } : {}),
-        ...(input.action === 'input-table' ? { assignmentId: input.assignmentId, inputPair: input.inputPair } : {}),
         ...(input.action === 'issue' ? { participantId: input.pair, tokenHash: createHash('sha256').update(token!).digest('hex') } : {}),
       }, director);
     }

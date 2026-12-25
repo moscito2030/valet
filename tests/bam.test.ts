@@ -104,6 +104,8 @@ test('BAM pending/cancelled results and zero awards do not invent draws or score
   const a = e.assignments[0],
     key = resultKey(a.id, 1);
   delete e.results[key];
+  assert.equal(project(e).matches[0].provisional, true);
+  delete e.publicTiming;
   assert.equal(project(e).matches[0].vpA, null);
   fill(e);
   e.results[key].status = 'cancelled';

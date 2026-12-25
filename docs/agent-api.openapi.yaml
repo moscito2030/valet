@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "VALET agent API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "使用指定賽段的賽事通行碼。唯讀碼只能查狀態。收分碼與裁判碼可試算與提交成績。代理 API 禁止變更牌組、牌型公開設定、賽程及其他非成績指令。每個來源 IP 共用十分鐘登入失敗計數，十次後再失敗會封鎖後續驗證至視窗結束。"
   },
   "security": [{"accessCode": []}],
@@ -65,7 +65,7 @@
     "/api/agent/events/{eventId}/mutations": {
       "post": {
         "operationId": "applyMutation",
-        "description": "寫入需要啟用正規化儲存。使用其他儲存模式時回傳 503（AGENT_NORMALIZED_STORAGE_REQUIRED）。",
+        "description": "成績 CSV 僅限裁判。新增直接寫入，相同成績保留原紀錄。若有覆寫，整批暫停，回傳 409 及逐筆前後值。核對後用相同 CSV 重送，將回應的 revision 和 confirmation 分別填入 command.revision 和 command.confirmOverwrite。檔案或資料變動時須重新核對，即使新的清單為空。成功前可沿用原 requestId 和冪等鍵。寫入需要啟用正規化儲存。使用其他儲存模式時回傳 503（AGENT_NORMALIZED_STORAGE_REQUIRED）。",
         "parameters": [
           {"name": "eventId", "in": "path", "required": true, "schema": {"type": "string"}},
           {
@@ -85,17 +85,16 @@
           "403": {"$ref": "#/components/responses/403"},
           "404": {"$ref": "#/components/responses/404"},
           "409": {
-            "description": "版本衝突、冪等鍵已用於其他內容，或 requestId 已搭配其他冪等鍵。",
+            "description": "CSV 需要確認覆寫、版本衝突、冪等鍵已用於其他內容，或 requestId 已搭配其他冪等鍵。",
             "content": {
               "application/json": {
                 "schema": {
-                  "allOf": [
-                    {"$ref": "#/components/schemas/Error"},
-                    {
-                      "properties": {
-                        "code": {"enum": ["REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "REQUEST_ID_CONFLICT"]}
-                      }
-                    }
+                  "oneOf": [
+                    {"$ref": "#/components/schemas/OverwriteRequired"},
+                    {"allOf": [
+                      {"$ref": "#/components/schemas/Error"},
+                      {"properties": {"code": {"enum": ["REVISION_CONFLICT", "IDEMPOTENCY_CONFLICT", "REQUEST_ID_CONFLICT"]}}}
+                    ]}
                   ]
                 }
               }
@@ -137,7 +136,8 @@
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "reason": {"type": "string", "maxLength": 200},
-                  "csv": {"type": "string", "minLength": 1, "maxLength": 200000}
+                  "csv": {"type": "string", "minLength": 1, "maxLength": 200000},
+                  "confirmOverwrite": {"type": "string", "minLength": 64, "maxLength": 64, "description": "核對覆寫清單後回傳 confirmation。首次提交省略。"}
                 },
                 "required": ["action", "revision", "requestId", "csv"],
                 "additionalProperties": false
@@ -389,6 +389,30 @@
                 "target": {"type": "string"},
                 "before": {"anyOf": [{"$ref": "#/components/schemas/Result"}, {"type": "null"}]},
                 "after": {"anyOf": [{"$ref": "#/components/schemas/Result"}, {"type": "null"}]}
+              }
+            }
+          }
+        }
+      },
+      "OverwriteRequired": {
+        "type": "object",
+        "required": ["code", "error", "revision", "confirmation", "overwrites"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {"const": "RESULT_OVERWRITE_REQUIRED"},
+          "error": {"type": "string"},
+          "revision": {"type": "integer", "minimum": 1},
+          "confirmation": {"type": "string", "minLength": 64, "maxLength": 64},
+          "overwrites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["target", "before", "after"],
+              "additionalProperties": false,
+              "properties": {
+                "target": {"type": "string", "description": "assignmentId:board"},
+                "before": {"$ref": "#/components/schemas/Result"},
+                "after": {"$ref": "#/components/schemas/Result", "description": "預計寫入的成績。updatedAt 以實際寫入時間為準。"}
               }
             }
           }

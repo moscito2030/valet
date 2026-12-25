@@ -30,6 +30,7 @@ function setup(mode: 'pair' | 'table' = 'pair', kind: BridgeEvent['kind'] = 'pai
     rounds: 3,
     boardsPerRound: 2,
   });
+  delete event.publicTiming; // Exercise existing manual stages.
   event.boards = event.boards.map((b) => ({
     ...b,
     deal: makeBoard(b.number).deal,
@@ -277,7 +278,7 @@ test('skipping publication enters review with the existing flags; no eligible gr
   assert.equal(s.state.event.status, 'review');
   assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
   const allPublished = beforeFinalSettlement();
-  for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true });
+  for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true, confirmEarly: true });
   allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
   assert.equal(allPublished.state.event.status, 'review');
   assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
@@ -363,9 +364,7 @@ async function withReviewAdmin(
       assert.equal(url, `/api/admin/club/${eventId}`);
       const { action, ...payload } = JSON.parse(String(options.body));
       try {
-        s.apply(action === 'input-table'
-          ? { ...payload, action: 'club-config', enabled: true }
-          : { ...payload, action: `club-${action}` });
+        s.apply({ ...payload, action: `club-${action}` });
       } catch (error) {
         if (error instanceof ReviewPublicationRequired)
           return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
@@ -460,38 +459,6 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
     assert.equal(s.state.event.roundPhase, 'break');
     assert.equal(button('補結算'), undefined);
   }, before);
-});
-
-test('polling updates roles and settings while an open input menu keeps its original revision', async t => {
-  const s = setup();
-  s.start(1);
-  const snapshot = s.state.event.revision;
-  const [a] = s.state.event.assignments;
-  await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
-    await click('圈次與裝置收分');
-    await click('待處理 2');
-    await click('收分詳細設定');
-    const select = [...container.querySelectorAll('select')].find(el => el.options[0]?.text === '依全局規則')!;
-    select.focus();
-    const roles = () => container.querySelector('.club-progress-details span:last-child')?.textContent;
-    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: a.ew });
-    await poll();
-    assert.equal(select.value, a.ew);
-    assert.equal(roles(), `輸入 ${a.ew.toUpperCase()} / 確認 ${a.ns.toUpperCase()}`);
-    assert.ok(select.parentElement?.querySelector('small')?.textContent?.startsWith(`輸入：${a.ew.toUpperCase()}`));
-    await act(async () => {
-      select.value = a.ns;
-      select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    });
-    assert.equal(writes[0].revision, snapshot);
-    assert.equal(writes[0].assignmentId, a.id);
-    assert.equal(select.value, a.ew);
-    assert.match(container.textContent!, /賽段版本已更新/);
-    s.apply({ action: 'club-config', enabled: true, assignmentId: a.id, inputPair: null });
-    await poll();
-    assert.equal(select.value, '');
-    assert.equal(roles(), `輸入 ${a.ns.toUpperCase()} / 確認 ${a.ew.toUpperCase()}`);
-  }, snapshot);
 });
 
 test('a late correction cannot expose stale editors or replace the selection after A → B → A', async t => {
@@ -621,7 +588,7 @@ for (const modal of ['提前結束本圈', '待處理 2', '收分詳細設定'])
       await click('圈次與裝置收分');
       await click(modal);
       const control = () => modal === '收分詳細設定'
-        ? [...dialog()!.querySelectorAll('select')].find(el => el.options[0]?.text === '依全局規則')!
+        ? button('停用裝置收分', dialog()!)!
         : dialog()!.querySelector<HTMLButtonElement>(modal === '待處理 2' ? '.club-progress-action' : '.button.primary')!;
       assert.equal(control().disabled, false);
       s.apply({ action: 'round-control', round: 1, phase: 'break' });
@@ -630,12 +597,7 @@ for (const modal of ['提前結束本圈', '待處理 2', '收分詳細設定'])
         assert.equal(button('暫停收分')?.disabled, true);
         const item = control();
         assert.equal(item.disabled, true);
-        await act(async () => {
-          if (item instanceof window.HTMLSelectElement) {
-            item.selectedIndex = 1;
-            item.dispatchEvent(new window.Event('change', { bubbles: true }));
-          } else item.click();
-        });
+        await act(async () => item.click());
         assert.deepEqual(writes, []);
       }
       await blocked();
@@ -1293,6 +1255,40 @@ async function editField(field: HTMLInputElement | HTMLTextAreaElement, value: s
   });
 }
 
+test('reapplying a movement confirms actual losses and keeps deals and roster', async t => {
+  const s = setup('table', 'teams');
+  const first = s.state.event.assignments[0].id;
+  for (const b of s.state.event.boards.slice(4)) b.deal = { N: [], E: [], S: [], W: [] };
+  s.apply({ action: 'lineups-import', csv: `assignmentId,N,E,S,W\n${first},小青,,,`, confirmAdditions: true });
+  s.apply({ action: 'round-times-import', csv: 'round,startAt,endAt\n1,09:00,10:00' });
+  s.start(1);
+  const before = s.state.event;
+  await withReviewAdmin(t, s, true, async ({ click, dialog, container, writes }) => {
+    await click('賽程與牌局管理');
+    const select = container.querySelector('option[value="team-round-robin"]')!.closest('select')!;
+    await editField(select.closest('section')!.querySelector('input')!, '2');
+    await act(async () => {
+      select.value = 'team-round-robin';
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await click('預覽完整賽程');
+    await click('重新套用編排');
+    assert.match(dialog()!.textContent!, /1 筆入座名單.*1 圈的起訖時間.*5, 6.*尚未開始/);
+    assert.doesNotMatch(dialog()!.textContent!, /確認紀錄|個別公開/);
+    await click('取消', dialog()!);
+    assert.deepEqual(writes, []);
+    assert.equal(s.state.event, before);
+    await click('重新套用編排');
+    await click('確認套用賽程編排', dialog()!);
+    const after = s.state.event;
+    assert.equal(after.currentRound, 0);
+    assert.deepEqual(after.roundTimes, {});
+    assert.ok(after.assignments.every(a => !a.playerNames));
+    assert.deepEqual(after.boards, before.boards.slice(0, 4));
+    assert.deepEqual(after.participants, before.participants);
+  });
+});
+
 for (const action of ['complete-table', 'ruling'] as const) {
   for (const publish of [true, false]) {
     test(`last ${action} cannot ${publish ? 'publish' : 'skip publication'} with a penalty revision from a partial poll`, async t => {
@@ -1347,30 +1343,38 @@ for (const action of ['complete-table', 'ruling'] as const) {
   }
 }
 
-test('background reload invalidates CSV preview while keeping CSV text for a new preview', async t => {
-  const s = setup();
-  s.start(1);
+test('lineup additions require a new preview after the roster changes', async t => {
+  const s = setup('table', 'teams');
   const [a] = s.state.event.assignments;
-  const csv = (tricks: number) => `assignmentId,board,level,strain,doubled,declarer,tricks,lead\n${a.id},1,1,NT,1,N,${tricks},`;
-  await withReviewAdmin(t, s, true, async ({ container, click, poll, button, writes }) => {
+  const csv = `assignmentId,N,E,S,W\n${a.id},小青,阿紅,,`;
+  await withReviewAdmin(t, s, true, async ({ container, click, poll, dialog, button, writes }) => {
     await click('賽程與牌局管理');
-    const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="assignmentId,board"]')!;
-    await editField(text(), csv(7));
+    const type = container.querySelector('option[value="lineups"]')!.closest('select')!;
+    assert.equal(type.querySelector('option[value="results"]'), null);
+    assert.ok(button('成績 CSV'));
+    await act(async () => {
+      type.value = 'lineups';
+      type.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    const text = () => container.querySelector<HTMLTextAreaElement>('textarea[placeholder^="assignmentId,N"]')!;
+    await editField(text(), csv);
     await click('驗證並預覽');
-    assert.equal(button('確認匯入')?.disabled, false);
-    s.apply({ action: 'results-import', csv: csv(10) });
+    await click('確認匯入');
+    assert.match(dialog()!.textContent!, /小青.*阿紅/);
+    await click('取消', dialog()!);
+    assert.deepEqual(writes, []);
+    s.apply({ action: 'team-roster', participantId: a.ns, players: ['小青'], captain: '' });
     await poll();
     assert.equal(button('確認匯入')?.disabled, true);
-    await click('確認匯入');
-    assert.equal(text().value, csv(7));
-    assert.equal(container.querySelector('pre.import-preview'), null);
-    assert.equal(s.state.event.results[a.id + ':1'].tricks, 10);
-    assert.equal(writes.length, 0);
-    const revision = s.state.event.revision;
+    assert.equal(text().value, csv);
     await click('驗證並預覽');
     await click('確認匯入');
-    assert.deepEqual(writes.map(w => w.revision), [revision]);
-    assert.equal(s.state.event.results[a.id + ':1'].tricks, 7);
+    assert.doesNotMatch(dialog()!.textContent!, /小青/);
+    assert.match(dialog()!.textContent!, /阿紅/);
+    await click('加入並匯入', dialog()!);
+    assert.equal(writes.length, 1);
+    assert.equal(s.state.event.assignments[0].playerNames?.E, '阿紅');
+    assert.equal(s.state.event.participants.find(p => p.id === a.ew)?.players, '阿紅');
   });
 });
 
@@ -1381,7 +1385,7 @@ test('a late full reload also invalidates a round-time preview made while switch
   await withReviewAdmin(t, s, true, async ({ container, click, button, writes }) => {
     s.apply({ action: 'penalty', pairMethod: 'mp', round: 1, participantId: 'p1', amount: 2 });
     await click('賽程與牌局管理');
-    const type = container.querySelector('input[accept=".csv"]')!.closest('section')!.querySelector('select')!;
+    const type = container.querySelector('input[type="file"][accept=".pbn"]')!.closest('section')!.querySelector('select')!;
     await act(async () => {
       type.value = 'round-times';
       type.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1402,7 +1406,7 @@ test('refreshing the stage invalidates the PBN preview, overwrite and nonstandar
   const s = setup();
   await withReviewAdmin(t, s, true, async ({ container, click, button, poll, writes }) => {
     await click('賽程與牌局管理');
-    const type = container.querySelector('input[accept=".csv"]')!.closest('section')!.querySelector('select')!;
+    const type = container.querySelector('input[type="file"][accept=".pbn"]')!.closest('section')!.querySelector('select')!;
     await act(async () => {
       type.value = 'pbn';
       type.dispatchEvent(new window.Event('change', { bubbles: true }));

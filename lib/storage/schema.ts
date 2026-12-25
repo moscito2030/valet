@@ -174,7 +174,6 @@ export const perTableSchemaStatements = [
     ADD COLUMN IF NOT EXISTS ew text,
     ADD COLUMN IF NOT EXISTS device_key text,
     ADD COLUMN IF NOT EXISTS version bigint,
-    ADD COLUMN IF NOT EXISTS input_pair text,
     ADD COLUMN IF NOT EXISTS boards jsonb GENERATED ALWAYS AS (document->'boards') STORED,
     ADD COLUMN IF NOT EXISTS match_id text GENERATED ALWAYS AS (document->>'matchId') STORED,
     ADD COLUMN IF NOT EXISTS exempt boolean,
