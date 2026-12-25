@@ -389,7 +389,7 @@ test('validates decks, renumbers original boards and checks IMP and VP', () => {
       [2, 6],
     ],
   );
-  assert.deepEqual(data.event.penalties, { t1: [{ id: 'cop-t1', round: null, amount: 2, reason: '匯入 COP' }] });
+  assert.deepEqual(data.event.penalties, { t1: [{ id: 'cop-t1', round: 3, amount: 2, reason: '匯入 COP' }] });
   assert.deepEqual(importReport(data, false).penalties, [{ team: 1, vp: 2 }]);
   assert.throws(() => buildImport(fixture('cop'), {}, identity), /COP.*兩位小數/);
   assert.equal(data.event.organizerId, 'organizer');

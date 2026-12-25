@@ -628,7 +628,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(audienceEvent(e).projection.standings[0].score, 10);
 });
 
-test('round cards and team results deduct once, with undated entries only in the last scheduled round', () => {
+test('round cards and team results deduct each penalty once through the selected round', () => {
   const e = createEvent({
     kind: 'teams', name: '逐圈判罰', venue: '', date: '2026-12-24',
     rounds: 16, boardsPerRound: 1, names: ['甲', '乙', '丙', '丁'],
@@ -641,7 +641,6 @@ test('round cards and team results deduct once, with undated entries only in the
   e.penalties = { t1: [
     { id: 'one', round: 7, amount: 0.25, reason: '遲到' },
     { id: 'two', round: 15, amount: 3, reason: '程序違規' },
-    { id: 'old', round: null, amount: 1, reason: '舊扣分' },
   ] };
   const card = (round: number) => texts(rounds(e, round), '.match-team-link small').find(s => s.startsWith('T1 '));
   const player = (playerRound: number) => dom(createElement(PlayersView, {
@@ -650,9 +649,9 @@ test('round cards and team results deduct once, with undated entries only in the
   assert.equal(card(14), 'T1 / 139.75 VP / #4');
   assert.equal(card(15), 'T1 / 146.75 VP / #4');
   assert.equal(player(15), '139.75 → 146.75 VP');
-  assert.equal(player(16), '146.75 → 155.75 VP');
+  assert.equal(player(16), '146.75 → 156.75 VP');
   const row = audienceEvent(e).projection.standings.find(row => row.id === 't1')!;
-  assert.equal(row.score, 155.75);
+  assert.equal(row.score, 156.75);
   assert.equal(card(16), `T1 / ${row.score} VP / #${row.rank}`);
 });
 

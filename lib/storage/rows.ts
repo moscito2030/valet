@@ -3,7 +3,6 @@ import { boardPublicationItems, materializeBoardPublication, teamBoardPublicatio
 import { boardsStillInPlay } from '../board-in-play';
 import { duplicateDeals } from '../deal-identity';
 import { audienceScoring } from '../read-models/public-event';
-import { readPenalties } from './penalties';
 import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
 import { normalizeResults } from '../result-status';
@@ -371,7 +370,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
   const assignmentRows = group(assignments as { event_id: unknown; score_versions: ResultWrites | null }[]);
   const boardRows = group(boards as { event_id: unknown }[]);
   const resultRows = group(results as { event_id: unknown }[]);
-  const penaltyRows = group(penalties as { event_id: unknown; participant_id: string; amount: number | Penalty[] }[]);
+  const penaltyRows = group(penalties as { event_id: unknown; participant_id: string; amount: Penalty[] }[]);
   const auditRows = group(audits as { event_id: unknown }[]);
   const requestRows = group(requests as { event_id: unknown }[]);
   return stages.map((stage) => {
@@ -397,7 +396,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
           return [resultKey(result.assignmentId, result.board), result];
         }),
       ),
-      penalties: readPenalties((penaltyRows.get(id) ?? []).map(row => [row.participant_id, row.amount])),
+      penalties: Object.fromEntries((penaltyRows.get(id) ?? []).map(row => [row.participant_id, row.amount])),
       audit: (auditRows.get(id) ?? []).map((row) => (row as unknown as { document: Audit }).document),
     };
     if (event.club) {

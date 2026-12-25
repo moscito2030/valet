@@ -1270,26 +1270,6 @@ for (const kind of ['local', 'normalized'] as const) {
   });
 }
 
-test('legacy local totals become stable undated entries and zero is empty', async t => {
-  const event = fixture();
-  const projection = project({ ...event, penalties: { p1: [{ round: null, amount: 2.5 }] } });
-  const repo = await localFile(t, [{
-    event: { ...event, penalties: { p1: 2.5, p2: 0 } }, projection, requests: [],
-  }]);
-  const loaded = await repo.getEvent(event.id);
-  const old = loaded.event.penalties!.p1[0];
-  assert.equal(old.round, null);
-  assert.equal(old.amount, 2.5);
-  assert.deepEqual(publicSnapshot(loaded.event).penalties, { p1: [{ round: null, amount: 2.5 }] });
-  assert.deepEqual(loaded.event.penalties!.p2, []);
-  const added = await repo.mutateEvent(event.id, penalty(loaded.event, 1));
-  assert.equal(added.projection.standings.at(-1)!.penalty, 3.5);
-  assert.equal(added.event.penalties!.p1[0].id, old.id);
-  const removed = await repo.mutateEvent(event.id, revoke(added.event));
-  assert.match(removed.event.audit.at(-1)!.detail!, /未記圈次.*2.5/);
-  assert.equal(removed.projection.standings.at(-1)!.penalty, 1);
-});
-
 test('penalties require a scheduled integer round and a positive amount with at most two decimals', () => {
   const event = fixture();
   const old = { action: 'penalty', participantId: 'p1', amount: 1, reason: '遲到', revision: 1, requestId: randomUUID() };

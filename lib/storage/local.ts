@@ -1,4 +1,3 @@
-import { readPenalties } from './penalties';
 import { localClubStatus } from './club-status';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
@@ -125,10 +124,7 @@ export function createLocalRepository(directory: string): EventRepository & {
   }
   async function localRead(): Promise<StoredDocument[]> {
     try {
-      const data: StoredDocument[] = JSON.parse(await readFile(file, 'utf8'));
-      for (const { event } of data.filter(isStage))
-        if (event.penalties) event.penalties = readPenalties(Object.entries(event.penalties));
-      return data;
+      return JSON.parse(await readFile(file, 'utf8'));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return seedEvents();
       throw e;

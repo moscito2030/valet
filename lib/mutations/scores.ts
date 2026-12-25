@@ -122,13 +122,13 @@ export function applyScoresCommand(
       e.results[key] = after;
     }
   } else if (command.action === 'penalty' || command.action === 'revoke-penalty') {
+    if (isImpKnockout(e)) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');
     const participant = e.participants.find(p => p.id === command.participantId);
     if (!participant) throw new DomainError('找不到參賽者');
     e.penalties ??= {};
     const entries = e.penalties[participant.id] ??= [];
     let entry: Penalty;
     if (command.action === 'penalty') {
-      if (isImpKnockout(e)) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');
       if (!Number.isInteger(command.round) || command.round < 1 || command.round > e.rounds)
         throw new DomainError('判罰圈次不在賽程內');
       entry = { id: command.requestId, round: command.round, amount: command.amount, reason: command.reason };

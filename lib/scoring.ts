@@ -84,7 +84,7 @@ export function displayedTeamScore(
 }
 
 export function teamStandingsThroughRound(
-  event: Pick<PublicEvent, 'participants' | 'penalties' | 'rounds'> & { projection: Projection },
+  event: Pick<PublicEvent, 'participants' | 'penalties'> & { projection: Projection },
   round: number,
 ) {
   const rows = event.participants.map((p) => ({ ...p, score: 0, rank: 0 }));
@@ -99,9 +99,7 @@ export function teamStandingsThroughRound(
   // A hidden total must not outrank a visible negative score.
   const hidden = new Set(event.projection.standings.filter(row => row.score === null).map(row => row.id));
   return rankStandings(rows.map(row => {
-    const entries = event.penalties?.[row.id]?.filter(entry =>
-      entry.round === null ? round === event.rounds : entry.round <= round,
-    );
+    const entries = event.penalties?.[row.id]?.filter(entry => entry.round <= round);
     return { ...row, score: hidden.has(row.id) ? null : row.score - penaltyTotal(entries) };
   }));
 }

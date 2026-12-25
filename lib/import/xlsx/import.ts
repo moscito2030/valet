@@ -514,7 +514,7 @@ export function buildImport(zip: Buffer, options: ImportOptions, identity: Ident
       if (!penaltyAmountSchema.safeParse(-cop).success)
         throw new Error(`RoundRobin 隊 ${team} 的 COP 扣分須介於 0.01 到 10000，最多兩位小數`);
       const id = teamId(team);
-      event.penalties![id] = [{ id: `cop-${id}`, round: null, amount: -cop, reason: '匯入 COP' }];
+      event.penalties![id] = [{ id: `cop-${id}`, round: event.rounds, amount: -cop, reason: '匯入 COP' }];
     }
     if (
       !skippedCop.has(team) &&

@@ -484,7 +484,7 @@ test('normalized merge retires the competition, keeps the stage, and resolves th
       name: '11月社內賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-11-17', venue: '704室', rounds: 1, boardsPerRound: 1,
     }, stageMerge.retiredId));
     november.penalties = { p1: [
-      { id: 'old', round: null, amount: 1, reason: '原扣分' },
+      { id: 'first', round: 1, amount: 1, reason: '遲到' },
       { id: 'new', round: 1, amount: 2, reason: '程序違規' },
     ] };
     const deals = canonical(november.boards.map((board) => board.deal));

@@ -30,7 +30,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
     (event.penalties?.[id] ?? []).map(entry => ({
       ...entry, participantId: id, name: `${participantNumber(id, event.kind)} ${name}`,
     })),
-  ).sort((a, b) => (b.round ?? 0) - (a.round ?? 0));
+  ).sort((a, b) => b.round - a.round);
   const target = rows.find(row => canonical([row.id, draftKey(row.participantId)]) === selected);
   return (
     <div className="penalty-panel">

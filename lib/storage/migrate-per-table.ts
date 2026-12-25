@@ -1,4 +1,3 @@
-import { readPenalties } from './penalties';
 import { publicVersion } from '../public-version';
 import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
 import type { Assignment, Board, BridgeEvent, Participant, Penalty, Result } from '../model';
@@ -69,7 +68,7 @@ export async function migratePerTable(sql: Sql, apply: boolean) {
         return [resultKey(r.assignmentId, r.board), r];
       }));
       backfillAccepted(cap.sql, event);
-      event.penalties = readPenalties(penalties.map(r => [String(r.participant_id), r.amount as number | Penalty[]]));
+      event.penalties = Object.fromEntries(penalties.map(r => [String(r.participant_id), r.amount as Penalty[]]));
       cap.sql`UPDATE bridge_stages SET public_version = nextval('bridge_data_version') WHERE id = ${stage.id}`;
       const snapshot = publicSnapshot(materializeBoardPublication(event));
       cap.sql`INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection)

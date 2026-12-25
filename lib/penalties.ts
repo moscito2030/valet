@@ -8,6 +8,6 @@ export function penaltyUnit(event: Pick<BridgeEvent, 'kind' | 'pairMethod'>) {
   return event.kind === 'teams' ? 'VP' : (event.pairMethod ?? 'mp') === 'mp' ? '百分點' : 'IMP';
 }
 
-export function penaltyRound(round: number | null) {
-  return round === null ? '未記圈次' : `第 ${round} 圈`;
+export function penaltyRound(round: number) {
+  return `第 ${round} 圈`;
 }

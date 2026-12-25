@@ -52,7 +52,7 @@ test('legacy orphan or mismatched results cannot freeze a non-KO stage', () => {
   assert.throws(() => apply(e, { action: 'settings', status: 'finished' }), /不在現有賽程/);
 });
 
-test('pending pure IMP stage has no VP table or penalty path and can clear legacy VP metadata', () => {
+test('pending pure IMP stage has no VP table or penalty path', () => {
   let e = createEvent({
     name: '尚未編排',
     kind: 'teams',
@@ -63,9 +63,6 @@ test('pending pure IMP stage has no VP table or penalty path and can clear legac
   });
   e = apply(e, { action: 'participants-setup', names: ['A', 'B'] });
   assert.throws(() => apply(e, { action: 'penalty', round: 1, participantId: 't1', amount: 1 }), /對局 IMP/);
-  e.penalties = { t1: [{ id: 'old', round: null, amount: 1, reason: '原扣分' }] };
-  e = apply(e, { action: 'revoke-penalty', participantId: 't1', penaltyId: 'old' });
-  assert.deepEqual(e.penalties!.t1, []);
   const event = audienceEvent(e),
     noop = () => {};
   const html =

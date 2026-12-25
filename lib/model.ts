@@ -122,7 +122,7 @@ type PublicTiming = z.infer<typeof publicTimingSchema>;
 export const penaltyAmountSchema = z.number().positive().max(10000).multipleOf(0.01);
 export type Penalty = {
   id: string;
-  round: number | null;
+  round: number;
   amount: number;
   reason: string;
 };
