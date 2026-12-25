@@ -180,6 +180,8 @@ export type BridgeEvent = {
   swiss?: SwissConfig;
   knockout?: Bracket;
   currentRound?: number;
+  /** Rounds with deleted results, retained for reads that omit the audit log. */
+  clearedScoreRounds?: number[];
   roundPhase?: 'playing' | 'break';
   roundTimes?: Record<number, { startAt: string; endAt: string }>;
   status: 'live' | 'review' | 'finished';
@@ -786,7 +788,8 @@ export type Projection = {
   received: number;
   expected: number;
 };
-export type PublicEvent = Omit<BridgeEvent, 'audit' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+export type PublicEvent = Omit<BridgeEvent, 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+  hasStarted?: boolean;
   penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
   clubEnabled?: boolean;
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club

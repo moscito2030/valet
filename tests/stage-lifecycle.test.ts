@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { competitionStatusLabel } from '../lib/competitions';
 import { createEvent, makeBoard } from '../lib/events';
 import { eventIndex } from '../lib/event-index';
 import { exportMovement, exportResultsCsv } from '../lib/imports';
-import type { BridgeEvent } from '../lib/model';
+import { resultKey, type BridgeEvent } from '../lib/model';
 import { planMovementImport } from '../lib/movement-import';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { project } from '../lib/scoring';
 import { stagePhase, stageRules, stageStatusLabel } from '../lib/stage-lifecycle';
-import { createNormalizedRepository } from '../lib/storage/normalized';
+import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
+import { pollTablet, submitTablet } from '../lib/storage/tablet';
+import { tableDeviceKey } from '../lib/table-device';
 import { insertTestStage } from './helpers/insert-stage';
 import { apply, command, fixture as bracket, result } from './helpers/knockout';
 import { createTestDb } from './helpers/sql';
@@ -99,6 +102,71 @@ test('a started team event protects BAM and bye points even via CSV, while prese
   const playing = apply(cycle, { action: 'results', results: rows(cycle, 1) });
   assert.throws(() => apply(playing, move(playing, 1, true)), /第 1 圈已開始/);
   assert.deepEqual(apply(playing, move(playing, 3, true)).results, playing.results);
+});
+
+test('revoking a cross-round adjustment keeps both rounds locked but lets tablets start and score round one', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const cycle = apply(fixture('teams', 3), { ...plan, plan: 'team-interleaved-3', rounds: 4 });
+  const first = cycle.assignments.find(a => a.round === 1)!;
+  const other = cycle.assignments.find(a => a.matchId === first.matchId && a.id !== first.id)!;
+  assert.equal(other.round, 2);
+  const tokenHash = 'a'.repeat(64);
+  const { event } = await insertTestStage(repo, apply(cycle, {
+    action: 'club-config', enabled: true, mode: 'table', deviceKey: tableDeviceKey(cycle, first), tokenHash,
+  }));
+  const board = first.boards[0];
+  const edit = { action: 'adjusted-score', assignmentId: first.id, board };
+  const { event: awarded } = await repo.mutateEvent(event.id, command(event, { ...edit, award: { ns: 'A+', ew: 'A−' } }));
+  assert.equal(awarded.currentRound, 0);
+  assert.equal(awarded.results[resultKey(other.id, board)].status, 'adjusted');
+  const { event: cleared } = await repo.mutateEvent(event.id, command(awarded, { ...edit, award: null }));
+  assert.deepEqual(cleared.results, {});
+  assert.equal(cleared.currentRound, 0);
+  assert.equal(cleared.roundPhase, event.roundPhase);
+  assert.equal(stagePhase(cleared), 'playing');
+  assert.equal(stagePhase({ ...cleared, clearedScoreRounds: undefined }), 'playing');
+  assert.throws(() => apply(cleared, { ...settings, teamMethod: 'bam' }), /計分規則已鎖定/);
+  assert.throws(() => apply(cleared, plan), /開賽前/);
+  assert.throws(() => apply(cleared, control(0)), /不能退圈/);
+  assert.throws(() => apply(cleared, control(2)), /不可跳圈/);
+  assert.equal((await repo.listEventIndex())[0].event.phase, 'playing');
+  const visible = await (await readScoreboard(db.sql, event.id, null, false)).json();
+  assert.equal(stagePhase(visible), 'playing');
+  assert.ok(!('clearedScoreRounds' in visible));
+  const admin = await (await readAdmin(db.sql, event.id, null, true)).json();
+  assert.ok(!('audit' in admin));
+  assert.equal(stagePhase(admin), 'playing');
+  for (const round of [1, 2]) {
+    const changed = move(cleared, round, true);
+    assert.throws(() => planMovementImport(admin, changed.csv), /已開始/);
+    assert.throws(() => apply(cleared, changed), /已開始/);
+  }
+  assert.doesNotThrow(() => planMovementImport(admin, move(cleared, 3, true).csv));
+
+  const { event: started } = await repo.mutateEvent(event.id, command(cleared, control(1)));
+  assert.throws(() => apply(started, control(0)), /不能退圈/);
+  const card = await pollTablet(db.sql, event.id, tokenHash, null, false);
+  assert.ok('boards' in card);
+  assert.equal(card.round, 1);
+  assert.equal(card.phase, 'playing');
+  await submitTablet(db.sql, event.id, {
+    action: 'club-play', requestId: randomUUID(), reason: '平板輸入', round: 1, confirm: false, tokenHash,
+    revision: card.boards[0].scoreVersion, result: result(first.id, board),
+  }, false);
+  assert.equal((await repo.getEvent(event.id)).event.results[resultKey(first.id, board)].status, 'played');
+});
+
+test('enabling table collection after revoking an interleaved award also starts at round one', () => {
+  const cycle = apply(fixture('teams', 3), { ...plan, plan: 'team-interleaved-3', rounds: 4 });
+  const { id: assignmentId, boards: [board] } = cycle.assignments[0];
+  const edit = { action: 'adjusted-score', assignmentId, board };
+  const awarded = apply(cycle, { ...edit, award: { ns: 'A+', ew: 'A−' } });
+  const cleared = apply(awarded, { ...edit, award: null });
+  const enabled = apply(cleared, { action: 'club-config', enabled: true, mode: 'table' });
+  assert.equal(enabled.currentRound, 0);
+  assert.equal(apply(enabled, control(1)).currentRound, 1);
 });
 
 test('direct results, import or a ruling start play and clearing the last entry cannot unlock it', () => {

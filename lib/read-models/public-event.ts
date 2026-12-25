@@ -107,6 +107,7 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
 
 export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
   const original = event;
+  const phase = stagePhase(original);
   if (event.knockout) {
     const {knockout,visible} = publicBracket(event.knockout);
     event = {...event,knockout,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
@@ -166,7 +167,8 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     currentRound: event.currentRound,
     roundPhase: event.roundPhase,
     roundTimes: event.roundTimes,
-    status: stagePhase(original) === 'review' ? 'review' as const : event.status,
+    status: phase === 'review' ? 'review' as const : event.status,
+    ...(!event.currentRound && phase === 'playing' && { hasStarted: true }),
     pairMethod: event.pairMethod,
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,

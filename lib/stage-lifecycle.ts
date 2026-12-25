@@ -3,13 +3,14 @@ import type { BridgeEvent, Mutation } from './model';
 import { allRoundsComplete } from './round-progress';
 
 export type StagePhase = 'preparing' | 'playing' | 'review' | 'finished';
-type Stage = Pick<BridgeEvent, 'status' | 'rounds' | 'currentRound' | 'club' | 'assignments' |
-  'results' | 'participants' | 'swiss' | 'knockout' | 'teamFormat'>;
+type RoundHistory = Pick<BridgeEvent, 'assignments' | 'results' | 'club' | 'clearedScoreRounds'> & Partial<Pick<BridgeEvent, 'audit'>>;
+type Stage = RoundHistory & Pick<BridgeEvent, 'status' | 'rounds' | 'currentRound' |
+  'participants' | 'swiss' | 'knockout' | 'teamFormat'>;
 
 // "live" covers both setup and play. The catalog has receipt counts even when
 // individual scores are omitted. Public pages only have the public progress.
 export function stagePhase(
-  event: Stage & { collectionProgress?: { round: number }; clubEnabled?: boolean },
+  event: Stage & { collectionProgress?: { round: number }; clubEnabled?: boolean; hasStarted?: boolean },
   { entered, received, expected }: { entered?: Record<string, number>; received?: number; expected?: number } = {},
 ): StagePhase {
   if (event.status !== 'live') return event.status;
@@ -20,8 +21,8 @@ export function stagePhase(
   // assignments but keeps the settlement list and the full receipt counts.
   if (!event.assignments.length && !event.knockout && received && received === expected &&
     event.rounds && event.club?.finalized.length === event.rounds) return 'review';
-  const started = event.currentRound || event.collectionProgress?.round || event.club?.finalized.length ||
-    received || Object.keys(event.results).length;
+  const started = event.currentRound || event.collectionProgress?.round || event.hasStarted ||
+    received || Object.keys(event.results).length || roundsWithActivity(event).size;
   return started ? 'playing' : 'preparing';
 }
 
@@ -71,11 +72,10 @@ export function changesScoring(command: Extract<Mutation, { action: 'settings' }
     command.neuberg !== undefined || command.adjustedSession !== undefined;
 }
 
-type RoundHistory = Pick<BridgeEvent, 'assignments' | 'results' | 'club'> & Partial<Pick<BridgeEvent, 'audit'>>;
-
 // Clearing a result does not undo the start of its round.
 export function roundsWithActivity(event: RoundHistory) {
-  const rounds = new Set(event.club?.finalized);
+  const rounds = new Set(event.clearedScoreRounds);
+  for (const round of event.club?.finalized ?? []) rounds.add(round);
   const scored = new Set(Object.values(event.results).map(row => row.assignmentId));
   for (const entry of event.audit ?? []) {
     for (const change of entry.changes ?? []) {

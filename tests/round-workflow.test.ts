@@ -16,6 +16,7 @@ import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
 import { localClubStatus } from '../lib/storage/club-status';
+import { adminResponse } from '../lib/storage/normalized';
 import { AdminPanel } from '../components/admin-panel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
@@ -108,6 +109,26 @@ test('linear controls cannot skip unsettled rounds, pause preserves scores, and 
   s.apply({ action: 'clear-result', assignmentId: a.id, board: a.boards[0] });
   assert.ok(roundHasActivity(s.state.event, 1));
   assert.throws(() => s.apply({ action: 'round-control', round: 0, phase: 'playing' }), /不能退圈/);
+});
+
+test('cleared scores still disable withdrawal in the admin snapshot and after an empty receipt poll', async () => {
+  const s = setup();
+  s.start(1);
+  const { id: assignmentId, boards: [board] } = s.state.event.assignments[0];
+  s.apply({ action: 'results', results: [
+    { assignmentId, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
+  ] });
+  s.apply({ action: 'clear-result', assignmentId, board });
+  const event = await adminResponse(s.state, true, null).json();
+  assert.ok(!('audit' in event));
+  const receipt = localClubStatus(s.state.event);
+  for (const status of [null, { ...receipt, revision: receipt.revision + 1 }]) {
+    const html = renderToStaticMarkup(createElement(ClubAdmin, {
+      event, status, reload: async () => event, save: async () => true,
+    }));
+    const buttons = JSDOM.fragment(html).querySelectorAll('button');
+    assert.equal([...buttons].find(button => button.textContent === '撤回')?.disabled, true);
+  }
 });
 
 test('director confirms last table once, publishes cancelled outcomes, pauses, and last round enters review', () => {

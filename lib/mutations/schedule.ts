@@ -1,4 +1,3 @@
-import { roundProgress } from '../round-progress';
 import { stageRules } from '../stage-lifecycle';
 import { planMovementImport } from '../movement-import';
 import { knockoutRoundReady } from '../knockout';
@@ -50,8 +49,12 @@ export function applyScheduleCommand(
   let detail: string | undefined;
   if (e.teamFormat === 'knockout' && ['swiss-config', 'movement', 'movement-plan'].includes(command.action)) throw new DomainError('純 IMP 淘汰賽請至「淘汰賽」設定對戰表');
   if (command.action === 'round-control') {
-    if (!stageRules(e).canControlRounds) throw new DomainError('賽段已進入覆核或結束，請直接由裁判更正成績，不能調整圈次。');
-    const current = e.currentRound || (command.round === 0 ? roundProgress(e).round : 0);
+    const rules = stageRules(e);
+    if (!rules.canControlRounds) throw new DomainError('賽段已進入覆核或結束，請直接由裁判更正成績，不能調整圈次。');
+    // A ruling can start play in multiple rounds before collection opens.
+    const current = e.currentRound ?? 0;
+    if (!current && !command.round && rules.phase === 'playing')
+      throw new DomainError('已有登分或處理紀錄，不能退圈。');
     if (e.club?.enabled && command.round > current) {
       if (command.round !== nextScheduledRound(e, current)) throw new DomainError('請依序開始下一圈，不可跳圈。');
       if (unsettledRoundsBefore(e, command.round).length)

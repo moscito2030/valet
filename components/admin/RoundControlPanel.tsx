@@ -52,7 +52,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const canFinish = !finished && reviewing && event.canDirect && allRoundsComplete(event);
   const change = (target: number, phase: 'playing' | 'break', reason: string) =>
     save({ action: 'round-control', round: target, phase, reason });
-  const canWithdraw = round > 0 && !settled && !(roundActive ?? roundHasActivity(event, round));
+  const canWithdraw = round > 0 && !settled && !roundActive && !roundHasActivity(event, round);
   return (
     <section className="round-workflow" aria-label="圈次進度">
       <div className="round-workflow-heading">

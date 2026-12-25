@@ -73,10 +73,12 @@ export function applyMutation(
   dispatchMutation(context, command);
   checkKnockoutWrite(context,command.action);
   detail = context.detail;
-  // Rulings count as play without moving the current collection window.
-  // If the last such entry is cleared, retain the round it already started.
-  if (e.status === 'live' && !e.currentRound && !Object.keys(e.results).length && changes.some(c => c.before && !c.after)) {
-    e.currentRound = roundProgress(stored.event).round;
+  if (e.status === 'live' && changes.some(c => c.before && !c.after)) {
+    // Compact reads omit the audit. A team adjustment can clear two different rounds.
+    const cleared = new Set(changes.filter(c => !c.after).map(c => c.before?.assignmentId));
+    const rounds = new Set(e.clearedScoreRounds);
+    for (const a of e.assignments) if (cleared.has(a.id)) rounds.add(a.round);
+    e.clearedScoreRounds = [...rounds];
   }
   // Check only on writes that can complete a table, never on reads or a polling job.
   // Settlement and the final confirmation share one revision, projection and storage transaction.
