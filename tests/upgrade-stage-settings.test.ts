@@ -32,9 +32,11 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
       .reverse();
     await saveStage(sql, storedWithProjection(event, []), {});
   }
-  await db.exec(`UPDATE bridge_stages SET updated_at = '2026-09-30T23:59:59Z', settings = (settings - 'rankingMode') ||
+  // The old reader rebuilt unversioned public snapshots using the embedded
+  // timestamp, even across seconds and independently of projection.revision.
+  await db.exec(`UPDATE bridge_stages SET updated_at = '2026-10-01T01:05:00Z', settings = (settings - 'rankingMode') ||
     '{"prefix":"","revision":7,"status":"finished","updatedAt":"2026-10-01T01:02:03.789Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
-    UPDATE bridge_projection_cache SET projection = projection - 'publicVersion' WHERE audience = 'public';
+    UPDATE bridge_projection_cache SET projection = (projection - 'publicVersion') || '{"revision":7}' WHERE audience = 'public';
     INSERT INTO bridge_events(id,revision,document) VALUES ('target',1,'{"event":{"prefix":"past"}}');`);
   const tables = [
     'bridge_storage_switch',
@@ -90,6 +92,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   assert.deepEqual(offline.bridge_boards, before.bridge_boards);
   assert.deepEqual(offline.bridge_events, before.bridge_events);
   const row = (r: typeof before, id: string) => r.bridge_stages.find((s) => s.competition_id === id)!;
+  assert.equal(row(offline, 'target').updated_at, '2026-10-01T01:02:03.789Z');
   assert.deepEqual(row(offline, 'other'), row(before, 'other'));
   const mixed = JSON.parse(source);
   const target = row(before, 'target').id;
@@ -154,6 +157,45 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   }
 });
 
+test('only a matching unversioned public snapshot can move the SQL timestamp backwards', async (t) => {
+  const { db, close } = await createTestDb();
+  t.after(close);
+  const embedded = '2026-10-01T01:02:03.789Z';
+  const later = '2026-10-01T01:05:00.000Z';
+  // These adjacent versions would be indistinguishable as JS numbers.
+  await db.exec(`
+    INSERT INTO bridge_competitions(id, revision, document) VALUES ('target',1,'{}');
+    INSERT INTO bridge_stages(id, competition_id, revision, public_version, settings, projection, updated_at)
+      SELECT id, 'target', 1, 9007199254740993,
+        '{"parentEventId":"target","stageName":"Fixture","updatedAt":"${embedded}"}', '{}',
+        CASE WHEN id='earlier' THEN '2026-09-30' ELSE '${later}' END::timestamptz
+      FROM (VALUES ('match'), ('stale'), ('missing'), ('earlier')) AS stages(id);
+    INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection) VALUES
+      ('match', 'public', 9007199254740993, '{}'),
+      ('stale', 'public', 9007199254740992, '{}'),
+      ('missing', 'full', 9007199254740993, '{}');
+  `);
+  // Keep the same numeric tokens as the private export.
+  const { rows: [file] } = await db.query<{ source: string }>(`
+    SELECT json_build_object('format','valet-rows-1','competitionId','target','tables',
+      json_build_object('bridge_storage_switch',(SELECT json_agg(sw) FROM bridge_storage_switch sw),
+        'bridge_competitions',(SELECT json_agg(c) FROM bridge_competitions c),
+        'bridge_stages',(SELECT json_agg(s) FROM bridge_stages s),
+        'bridge_projection_cache',(SELECT json_agg(p) FROM bridge_projection_cache p),
+        'bridge_results','[]'::json,'bridge_boards','[]'::json,'bridge_participants','[]'::json))::text AS source
+  `);
+  const offline = upgradeExport(file.source, 'target');
+  const expected = { match: embedded, stale: later, missing: later, earlier: embedded };
+  const times = (rows: { id: string; updated_at: string | Date }[]) =>
+    Object.fromEntries(rows.map(s => [s.id, new Date(s.updated_at).toISOString()]));
+  assert.deepEqual(times(JSON.parse(offline.output).tables.bridge_stages), expected);
+  assert.equal(offline.counts['bridge_stages.updated_at'], 2);
+  assert.deepEqual(await upgradeDatabase(db, 'target'), offline.counts);
+  assert.deepEqual(await upgradeDatabase(db, 'target', true), offline.counts);
+  const { rows } = await db.query<{ id: string; updated_at: Date }>('SELECT id, updated_at FROM bridge_stages');
+  assert.deepEqual(times(rows), expected);
+});
+
 test('a publication after deployment keeps its newer timestamp and cache through conversion', async (t) => {
   const { db, sql, close } = await createTestDb();
   t.after(close);
@@ -167,13 +209,19 @@ test('a publication after deployment keeps its newer timestamp and cache through
   event.updatedAt = '2001-01-01T00:00:00.000Z';
   await saveCompetition(sql, createCompetition({ name: 'Fixture' }, 'target'));
   await saveStage(sql, storedWithProjection(event, []), {});
-  await sql`UPDATE bridge_stages SET settings = settings || jsonb_build_object('updatedAt', ${event.updatedAt}::text)`;
+  await sql`UPDATE bridge_stages SET settings = settings ||
+    jsonb_build_object('updatedAt', ${event.updatedAt}::text, 'revision', revision)`;
+  await sql`UPDATE bridge_projection_cache SET projection = projection - 'publicVersion' WHERE audience = 'public'`;
   const initial = await repo.getEvent(event.id);
   const { event: published } = await repo.mutateEvent(event.id, mutationSchema.parse({
     action: 'board-publication', board: 1, published: true, revision: initial.event.revision,
     requestId: randomUUID(), reason: '公開測試',
   }), true);
-  const [stage] = await sql`SELECT id, competition_id, settings, updated_at FROM bridge_stages`;
+  const [stage] = await sql`SELECT * FROM bridge_stages`;
+  const cache = await sql`SELECT * FROM bridge_projection_cache`;
+  const snapshotRow = cache.find(r => r.audience === 'public')!;
+  assert.equal(snapshotRow.data_version, stage.public_version);
+  assert.ok((snapshotRow.projection as { publicVersion?: string }).publicVersion);
   assert.equal((stage.settings as typeof event).updatedAt, event.updatedAt);
   assert.ok(Date.parse(published.updatedAt) > Date.parse(event.updatedAt));
   assert.equal((stage.updated_at as Date).toISOString(), published.updatedAt);
@@ -182,6 +230,7 @@ test('a publication after deployment keeps its newer timestamp and cache through
       bridge_storage_switch: await sql`SELECT * FROM bridge_storage_switch`,
       bridge_competitions: await sql`SELECT * FROM bridge_competitions`,
       bridge_stages: [stage],
+      bridge_projection_cache: cache,
       bridge_boards: await sql`SELECT * FROM bridge_boards`,
       bridge_participants: await sql`SELECT * FROM bridge_participants`,
       bridge_results: [],

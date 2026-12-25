@@ -23,7 +23,7 @@ function parse(text) {
   return JSON.parse(text, (_, v, ctx) => (typeof v === 'number' ? JSON.rawJSON(ctx.source) : v));
 }
 
-function upgrade(rows, people, id) {
+function upgrade(rows, people, id, legacyPublic) {
   check(validId(id) && rows.length);
   const counts = {
     [averageField]: 0,
@@ -43,11 +43,13 @@ function upgrade(rows, people, id) {
     check(row.competition_id === id && s.parentEventId === id && s.stageName && !has(s, 'publishBoards'));
     const before = JSON.stringify(s);
     if (has(s, 'updatedAt')) {
-      // Publication can advance the SQL clock without rewriting settings.
+      // dbc2e41 rebuilt unversioned public snapshots using settings.updatedAt.
+      // A new publication advances updated_at and replaces that snapshot with
+      // a versioned one atomically, even when settings remain untouched.
       const stored = Date.parse(row.updated_at);
       const embedded = Date.parse(s.updatedAt);
       check(typeof s.updatedAt === 'string' && Number.isFinite(embedded) && Number.isFinite(stored));
-      if (embedded > stored) {
+      if (embedded > stored || (embedded < stored && legacyPublic.has(row.id))) {
         row.updated_at = s.updatedAt;
         counts['bridge_stages.updated_at']++;
       }
@@ -89,8 +91,11 @@ export async function upgradeDatabase(client, id, write = false, { checkAllResul
     );
     check(root.length === 1);
     const stages = await query(
-      `SELECT id,competition_id,settings::text AS settings,updated_at::text AS updated_at
-      FROM public.bridge_stages WHERE competition_id=$1 ORDER BY id` + (write ? ' FOR UPDATE' : ''),
+      `SELECT s.id,s.competition_id,s.settings::text AS settings,s.updated_at::text AS updated_at,
+        EXISTS (SELECT 1 FROM public.bridge_projection_cache p
+          WHERE p.event_id=s.id AND p.audience='public' AND p.data_version=s.public_version
+            AND p.projection->>'publicVersion' IS NULL) AS legacy_public
+      FROM public.bridge_stages s WHERE s.competition_id=$1 ORDER BY s.id` + (write ? ' FOR UPDATE OF s' : ''),
     );
     // The old XLSX importer creates a separate competition. Only this
     // count can be expanded beyond the target, never the conversion.
@@ -115,12 +120,13 @@ export async function upgradeDatabase(client, id, write = false, { checkAllResul
       stages.map((r) => ({ ...r, settings: parse(r.settings) })),
       people,
       id,
+      new Set(stages.filter((s) => s.legacy_public).map((s) => s.id)),
     );
     if (write) {
       for (const row of changes) {
         const updated = await client.query(
           `UPDATE public.bridge_stages
-          SET settings=$3::jsonb, updated_at=greatest(updated_at, $4::timestamptz)
+          SET settings=$3::jsonb, updated_at=$4::timestamptz
           WHERE competition_id=$1 AND id=$2 RETURNING id`,
           [id, row.id, JSON.stringify(row.settings), row.updated_at],
         );
@@ -148,10 +154,20 @@ export function upgradeExport(source, id) {
   rejectAverage(t.bridge_results.filter((r) => stageIds.has(r.event_id) && r.document.status === 'average').length);
   const boards = JSON.stringify(t.bridge_boards);
   check(Array.isArray(t.bridge_boards));
+  // Compare the original bigint tokens without rounding them through Number.
+  const legacyVersions = new Map(
+    (t.bridge_projection_cache ?? [])
+      .filter((p) => p.audience === 'public' && p.projection.publicVersion == null)
+      .map((p) => [p.event_id, JSON.stringify(p.data_version)]),
+  );
+  const legacyPublic = stages.filter(
+    (s) => s.public_version != null && JSON.stringify(s.public_version) === legacyVersions.get(s.id),
+  );
   const { counts } = upgrade(
     stages,
     t.bridge_participants.map((p) => ({ event_id: p.event_id, group: p.document.group })),
     id,
+    new Set(legacyPublic.map((s) => s.id)),
   );
   const output = counts.bridge_stages ? JSON.stringify(doc) + '\n' : source;
   check(JSON.stringify(parse(output).tables.bridge_boards) === boards);
