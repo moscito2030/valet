@@ -4,18 +4,20 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { clubReviewVersion } from '../lib/club-confirmation';
 import { emptyOutbox, queueSeating, reconcileOutbox } from '../lib/club-outbox';
 import { audienceEvent, clubView, type ClubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
-import { type Assignment, type BridgeEvent, type Kind, type SeatingSubmission } from '../lib/model';
+import { resultKey, type Assignment, type BridgeEvent, type Kind, type SeatingSubmission } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
+import { project } from '../lib/scoring';
 import { tableDeviceKey } from '../lib/table-device';
 import { recorderName, seatTable, updateLineup } from '../lib/table-seating';
 import { createLocalRepository } from '../lib/storage/local';
 import { adminResponse, createNormalizedRepository } from '../lib/storage/normalized';
 import { loadRoute } from './helpers/club-route';
 import { insertTestStage } from './helpers/insert-stage';
-import { apply, fixture as knockout } from './helpers/knockout';
+import { apply, fixture as knockout, result } from './helpers/knockout';
 import { exportMovement } from '../lib/imports';
 import { createTestDb } from './helpers/sql';
 
@@ -85,6 +87,39 @@ test('an identical schedule import preserves seating before the first score, a r
   const changed = structuredClone(e);
   [changed.assignments[0].ns, changed.assignments[1].ns] = [e.assignments[1].ns, a.ns];
   assert.equal(apply(e, { action: 'movement', csv: exportMovement(changed) }).assignments[0].seating, undefined);
+});
+
+for (const room of ['open', 'closed']) test(`both matches settle after reimport with only the ${room} room seated`, () => {
+  const event = createEvent({ kind: 'teams', name: '星河盃', date: '2026-12-25', venue: '',
+    names: ['甲', '乙', '丙', '丁'], rounds: 3, boardsPerRound: 1 });
+  for (const team of event.participants) team.players = '一、二、三、四';
+  let e = apply(event, { action: 'movement-plan', plan: 'team-round-robin' });
+  e.club = { mode: 'table', enabled: true, confirmations: {}, finalized: [], tokens: {} };
+  e = apply(e, { action: 'round-control', round: 1, phase: 'playing' });
+  const seated = e.assignments.find(a => a.round === 1 && a.table === 1 && a.room === room)!;
+  seatTable(e, seated, seat(seated, teams));
+
+  const assignments = e.assignments.map(a => a.round === 2 ? { ...a, table: a.table === 1 ? 2 : 1 } : a);
+  e = apply(e, { action: 'movement', csv: exportMovement({ ...e, assignments }) });
+  const round = e.assignments.filter(a => a.round === 1);
+  assert.deepEqual(round.filter(a => a.seating).map(a => a.id), [seated.id]);
+  const other = round.find(a => a.table === 1 && a.room !== room)!;
+  const adjusted = apply(e, { action: 'adjusted-score', assignmentId: seated.id, board: 1, award: { ns: 'A+', ew: 'A−' } });
+  assert.deepEqual(adjusted.results[resultKey(other.id, 1)].adjusted, { ns: 'A−', ew: 'A+' });
+
+  for (const [i, a] of round.entries()) {
+    if (!a.seating) seatTable(e, a, seat(a, a.room === room ? teams : { players: { N: 2, S: 3, E: 2, W: 3 } }));
+    e.club!.tokens[tableDeviceKey(e, a)] = String(i + 1).repeat(64);
+  }
+  for (const a of round) {
+    const play = { action: 'club-play', round: 1, tokenHash: e.club!.tokens[tableDeviceKey(e, a)] };
+    e = apply(e, { ...play, confirm: false, result: result(a.id, 1, a.table === 1 && a.room === 'open') });
+    e = apply(e, { ...play, confirm: true, reviewVersion: clubReviewVersion(e, a) });
+  }
+  assert.deepEqual(e.club!.finalized, [1]);
+  for (const projection of [project(e), audienceEvent(e).projection]) {
+    assert.deepEqual(projection.standings.map(row => row.score), [17.59, 10, 10, 2.41]);
+  }
 });
 
 test('knockout segments use separate seating for the same physical room', () => {

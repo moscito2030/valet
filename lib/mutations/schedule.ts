@@ -227,7 +227,8 @@ export function applyScheduleCommand(
           continue;
         }
         a.id = old.id;
-        a.matchId = old.matchId;
+        // Keep the CSV pairing for both rooms until the round has scores, even if only one room is seated.
+        if (scored || a.room === 'pairs') a.matchId = old.matchId;
         a.playerNames = old.playerNames;
         if (old.seating) a.seating = old.seating;
       }
