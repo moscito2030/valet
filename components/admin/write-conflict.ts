@@ -1,6 +1,7 @@
 export function isWriteConflict(error: unknown) {
   const response = error as { status?: number; code?: string };
-  return response.status === 409 && response.code !== 'review-publication-required';
+  return response.status === 409 && response.code !== 'review-publication-required' &&
+    response.code !== 'board-number-confirmation-required';
 }
 
 // Never replay the action. Only announce a successful reload after it completes.

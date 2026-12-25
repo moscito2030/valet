@@ -209,6 +209,42 @@
 .modal-heading h2 {
   font-size: 21px;
 }
+.board-number-changes {
+  max-height: 52vh;
+  overflow: auto;
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.board-number-changes section + section {
+  border-top: 1px solid var(--border-default);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.board-number-actions.button-row .button {
+  padding: 10px 16px;
+  font-size: 14px;
+}
+.board-number-changes .contract small {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.board-number-changes .footnote {
+  font-size: 13px;
+  color: var(--text-primary);
+  margin: 4px 0;
+}
+.board-score-change {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.board-score-change strong {
+  margin-left: auto;
+  white-space: nowrap;
+}
 .modal > p {
   font-size: 12px;
   line-height: 1.8;

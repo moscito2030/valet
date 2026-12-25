@@ -3,6 +3,7 @@
 import { knockoutBoardGroups, displayRange, reviewKnockoutOutcomes } from '@/lib/knockout-display';
 import type { AdminEvent } from '../scoreboard-shared';
 import { boardRange } from '@/lib/board-groups';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import { Modal } from '../event-dialogs';
 
 export function BoardPublicationDialog({
@@ -34,7 +35,7 @@ export function BoardPublicationDialog({
       {nextRound && <p>以下牌群的預定對局已全部完成，是否同時公開？</p>}
       <ul className="club-force-list">
         {groups.map((group) => (
-          <li key={group[0]}>{event?.knockout ? (schedule.find(s => s.boards.includes(group[0]))?.label ?? '') + ' · 牌號 ' + displayRange(event, group) : '牌 ' + boardRange(group)}</li>
+          <li key={group[0]}>{event?.knockout ? (schedule.find(s => s.boards.includes(group[0]))?.label ?? '') + ' · 牌號 ' + displayRange(event, group) : '牌 ' + (event ? displayedBoardRange(group, event, true) : boardRange(group))}</li>
         ))}
       </ul>
       {review && (

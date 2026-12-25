@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { fixture as knockout, apply as applyCommand } from './helpers/knockout';
 import { clubView } from '../lib/club-view';
 import { makeBoard } from '../lib/domain/board-factory';
 import { applyMutation, createEvent } from '../lib/events';
 import { exportPbn, parsePbn } from '../lib/imports';
+import { BoardNumberConfirmationRequired } from '../lib/mutations/board-number';
 import { mutationSchema, resultKey } from '../lib/model';
 import { project } from '../lib/scoring';
 import { tableDeviceKey } from '../lib/table-device';
@@ -37,15 +39,128 @@ test('B2 board 13 wraps to 1 and scores 420', () => {
   assert.equal(fixture().apply(limit(11)).boards[11].dealer, 'N');
 });
 
-for (const existing of ['deal', 'result']) test('B2 protects existing ' + existing, () => {
+for (const existing of ['deal', 'result']) test('B2 confirms before changing an existing ' + existing, () => {
   const { event, apply } = fixture();
   const a = event.assignments.find(row => row.round === 3)!;
   const before = apply(existing === 'deal'
     ? { action: 'pbn', pbn: exportPbn({ boards: [makeBoard(13)] }) }
     : { action: 'results', results: [contract(a.id, 13)] });
   const original = structuredClone(before);
-  assert.throws(() => apply(limit(12)), /13/);
+  assert.throws(() => apply(limit(12)), error => {
+    assert.ok(error instanceof BoardNumberConfirmationRequired);
+    assert.equal(error.preview.boards.length, 1);
+    const [change] = error.preview.boards;
+    assert.equal(change.number, 13);
+    assert.equal(change.received, existing === 'deal' ? 0 : 1);
+    return true;
+  });
   assert.deepEqual(before, original);
+  const saved = apply({ ...limit(12), confirmBoardNumber: { revision: before.revision, maxBoardNumber: 12 } });
+  assert.equal(saved.boards[12].vulnerability, 'None');
+  assert.deepEqual(saved.boards[12].deal, before.boards[12].deal);
+  if (existing === 'result') assert.equal(saved.results[resultKey(a.id, 13)].nsScore, 420);
+});
+
+const confirmedLimit = (revision: number, maxBoardNumber: number) => ({
+  ...limit(maxBoardNumber), confirmBoardNumber: { revision, maxBoardNumber },
+});
+
+test('B2 skips knockout, rejects a different target and protects finalized scores', () => {
+  const ko = knockout(2, [[2]]);
+  const unchanged = applyCommand(ko, limit(1));
+  assert.equal(unchanged.maxBoardNumber, ko.maxBoardNumber);
+  assert.deepEqual(unchanged.boards, ko.boards);
+  const event = createEvent({ name: '已定案賽段', kind: 'pairs', names: ['甲', '乙', '丙', '丁'],
+    date: '2026-12-25', rounds: 1, boardsPerRound: 3, venue: '' });
+  const review = applyCommand(event, {
+    action: 'results', results: event.assignments.flatMap(a => a.boards.map(n => contract(a.id, n))),
+  });
+  const change = { ...confirmedLimit(review.revision, 1), status: 'review' };
+  assert.throws(() => applyCommand(review, { ...change, maxBoardNumber: 2 }), BoardNumberConfirmationRequired);
+  assert.equal(applyCommand(review, change).results[resultKey(event.assignments[0].id, 2)].nsScore, 420);
+  const finished = applyCommand(review, { action: 'settings', status: 'finished' });
+  assert.throws(() => applyCommand(finished, { ...confirmedLimit(finished.revision, 1), status: 'finished' }), /定案/);
+});
+
+test('B2 preserves fixed scores, deductions and grades while recomputing MP and restored results', () => {
+  const { event, apply } = fixture('pairs');
+  const [a, b] = event.assignments.filter(row => row.round === 3);
+  const key = resultKey(a.id, 13), fixed = resultKey(b.id, 13);
+  const award = { assignmentId: a.id, board: 14, action: 'adjusted-score', award: { ns: 'A+', ew: 'A−' } };
+  const cancel = { assignmentId: a.id, board: 15, action: 'ruling', cancelled: true };
+  apply({ action: 'penalty', participantId: a.ns, amount: 2, pairMethod: 'mp' });
+  apply({ action: 'results', results: [
+    contract(a.id, 13), contract(b.id, 13), contract(a.id, 14), contract(a.id, 15),
+  ] });
+  apply(award);
+  const before = apply(cancel);
+  before.results[fixed].nsScore = 500;
+  assert.equal(project(before).pairScores[key].ns, 2);
+  const next = apply(confirmedLimit(before.revision, 12));
+  assert.equal(project(next).pairScores[key].ns, 0);
+  assert.deepEqual(next.results[fixed], before.results[fixed]);
+  assert.deepEqual(next.penalties, before.penalties);
+  for (const n of [14, 15])
+    assert.deepEqual(next.results[resultKey(a.id, n)], before.results[resultKey(a.id, n)]);
+  assert.equal(apply({ ...award, award: null }).results[resultKey(a.id, 14)].nsScore, 620);
+  assert.equal(apply({ ...cancel, cancelled: false }).results[resultKey(a.id, 15)].nsScore, 420);
+});
+
+test('B2 restores an adjusted or cancelled contract at the current vulnerability', () => {
+  const { event, apply } = fixture('pairs');
+  const [a, b] = event.assignments.filter(row => row.round === 3);
+  apply({ action: 'results', results: [contract(a.id, 13), contract(b.id, 13)] });
+  const award = { action: 'adjusted-score', assignmentId: a.id, board: 13 };
+  const cancel = { action: 'ruling', assignmentId: b.id, board: 13 };
+  apply({ ...award, award: { ns: 'A+', ew: 'A−' } });
+  const before = apply({ ...cancel, cancelled: true });
+  const next = apply(confirmedLimit(before.revision, 12));
+  assert.deepEqual(next.results, before.results);
+  apply({ ...award, award: null });
+  const restored = apply({ ...cancel, cancelled: false });
+  for (const row of [a, b]) assert.equal(restored.results[resultKey(row.id, 13)].nsScore, 420);
+  assert.equal(before.audit.find(entry => entry.changes)?.changes?.[0].after?.nsScore, 620);
+});
+
+test('B2 rescores both sides of a split and retains the recalculated original and fixed VP', () => {
+  const { event, apply } = fixture();
+  const a = event.assignments.find(row => row.round === 3)!;
+  const key = resultKey(a.id, 13), played = contract(a.id, 13);
+  event.provisionalVp = { [a.matchId]: { vp: [14, 6] } };
+  apply({ action: 'results', results: [played] });
+  const ruling = { action: 'split-contract', assignmentId: a.id, board: 13 };
+  const before = apply({ ...ruling, contracts: {
+    ns: { ...played, level: 3, strain: 'NT', tricks: 9 },
+    ew: { ...played, declarer: 'E', strain: 'H' },
+  } });
+  assert.throws(() => apply(limit(12)), error => {
+    assert.ok(error instanceof BoardNumberConfirmationRequired);
+    assert.deepEqual(error.preview.boards[0].scores.map(s => [s.side, s.before, s.after]), [
+      [undefined, 620, 420], ['ns', 600, 400], ['ew', -620, -420],
+    ]);
+    return true;
+  });
+  const changed = apply(confirmedLimit(before.revision, 12));
+  assert.deepEqual(changed.provisionalVp, before.provisionalVp);
+  assert.equal(changed.results[key].split?.ns.nsScore, 400);
+  assert.equal(changed.results[key].split?.ew.nsScore, -420);
+  assert.equal(apply({ ...ruling, contracts: null }).results[key].nsScore, 420);
+});
+
+test('B2 changing back restores nonstandard deal metadata and protects fixed scores equal to the new value', () => {
+  const { event, apply } = fixture('pairs');
+  const a = event.assignments.find(row => row.round === 3)!;
+  const key = resultKey(a.id, 13);
+  apply({ action: 'pbn', confirmNonstandard: true,
+    pbn: exportPbn({ boards: [{ ...makeBoard(13), dealer: 'W', vulnerability: 'NS' }] }) });
+  const before = apply({ action: 'results', results: [contract(a.id, 13)] });
+  before.results[key].nsScore = 420;
+  const changed = apply(confirmedLimit(before.revision, 12));
+  assert.equal(changed.boards[12].dealer, 'N');
+  assert.equal(changed.results[key].nsScore, 420);
+  const restored = apply(confirmedLimit(changed.revision, 0));
+  assert.deepEqual(restored.boards, before.boards);
+  assert.equal(restored.results[key].nsScore, 420);
 });
 
 for (const plan of [

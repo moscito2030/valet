@@ -6,5 +6,6 @@ export type MutationContext = {
   at: string;
   changes: { key: string; before: Result | null; after: Result | null }[];
   detail?: string;
+  boardNumberChanges?: Audit['boardNumberChanges'];
   replacements?: Audit['replacements'];
 };

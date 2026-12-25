@@ -32,10 +32,14 @@ export type CompetitionInfo = {
   hasStages: boolean;
   revision: number;
 };
+export type BoardBox = { number: number; dealer: Seat; vulnerability: Vulnerability };
+export type BoardNumberChange = { number: number; before: BoardBox; after: BoardBox };
 export type Board = {
   number: number;
   /** Stable internal number above. Only knockout deals have a local display number. */
   displayNumber?: number;
+  /** Restore an approved nonstandard deal if its original box is used again. */
+  originalBox?: BoardBox;
   group?: string;
   /** Explicit PBN group tag. Legacy defaults had no source marker. */
   explicitGroup?: true;
@@ -84,6 +88,8 @@ export type AdjustedAward = Record<'ns' | 'ew', AdjustedGrade>;
 export type Result = ResultInput & {
   split?: { ns: ResultInput & { nsScore: number }; ew: ResultInput & { nsScore: number } };
   nsScore: number;
+  /** A fixed raw score can coincide with the contract score after renumbering. */
+  fixedScore?: true;
   updatedAt: string;
   status?: 'played' | 'cancelled' | 'average' | 'adjusted';
   adjusted?: AdjustedAward;
@@ -94,6 +100,7 @@ export type Audit = {
   reason: string;
   revision: number;
   detail?: string;
+  boardNumberChanges?: BoardNumberChange[];
   replacements?: { matchIds: string[]; before: Board; after: number }[];
   changes?: { key: string; before: Result | null; after: Result | null }[];
 };
@@ -643,6 +650,10 @@ export const mutationSchema = z.discriminatedUnion('action', [
       adjustedSession: z.boolean().optional(),
       trim: z.enum(['none', 'one', 'ten-percent']).optional(),
       maxBoardNumber: z.number().int().min(0).optional(),
+      confirmBoardNumber: z.object({
+        revision: z.number().int().positive(),
+        maxBoardNumber: z.number().int().nonnegative(),
+      }).strict().optional(),
       removeProvisionalVp: z.string().min(1).max(100).optional(),
       awardPlacesNS: z.number().int().min(0).max(32).optional(),
       awardPlacesEW: z.number().int().min(0).max(32).optional(),

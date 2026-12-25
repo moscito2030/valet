@@ -102,7 +102,9 @@ export function BoardsView({
     director &&
     privateDeal &&
     privateDeal.eventId === event?.id &&
-    privateDeal.board.number === selectedBoard?.number
+    privateDeal.board.number === selectedBoard?.number &&
+    privateDeal.board.dealer === selectedBoard.dealer &&
+    privateDeal.board.vulnerability === selectedBoard.vulnerability
       ? privateDeal.board
       : selectedBoard;
   const privatePreview = displayBoard !== selectedBoard ? privateDeal : null;
@@ -239,7 +241,7 @@ export function BoardsView({
                 ))
               : event.boards.map((board) => (
                   <option key={board.number} value={board.number}>
-                    牌號 {displayBoardNumber(board.number)}
+                    牌號 {displayBoardNumber(board.number)}{board.number !== displayBoardNumber(board.number) && `（流水 ${board.number}）`}
                   </option>
                 ))}
           </select>
@@ -307,7 +309,7 @@ export function BoardsView({
           {displayBoard && hasDeal(displayBoard) && displayBoard.deal.N.length === 13 ? (
             <DealExplorer
               key={`${event.id}:${selectedBoard.number}`}
-              board={event.knockout ? { ...displayBoard, number: displayBoardNumber(displayBoard.number) } : displayBoard}
+              board={{ ...displayBoard, number: displayBoardNumber(displayBoard.number) }}
               miniBridge={event.gameMode === 'minibridge'}
               result={activeResult?.status === 'adjusted' ? undefined : activeResult}
               playerNames={activeNames}
@@ -327,7 +329,7 @@ export function BoardsView({
           ) : (
             <div className="unpublished-board">
               <BoardInformation
-                number={event.knockout ? displayBoardNumber(selectedBoard.number) : selectedBoard.number}
+                number={displayBoardNumber(selectedBoard.number)}
                 averageScore={boardDatums[scoreSide].datum}
                 scoreSide={sideLabel}
                 datumDetails={{

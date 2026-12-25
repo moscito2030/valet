@@ -1,6 +1,6 @@
 'use client';
 import { MAX_PLAYER_BOARDS, playerBoardError, playerBoardWarning } from '@/lib/schedule-limits';
-import { boardRange } from '@/lib/board-groups';
+import { displayedBoardRange } from '@/lib/board-navigation';
 
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
@@ -20,6 +20,7 @@ export function MovementPanel({
     | 'participants'
     | 'rounds'
     | 'boardsPerRound'
+    | 'maxBoardNumber'
     | 'boards'
     | 'results'
     | 'status'
@@ -445,7 +446,7 @@ export function MovementPanel({
                         </td>
                         <td>{name(a.ns)}</td>
                         <td>{name(a.ew)}</td>
-                        <td>{boardRange(a.boards)}</td>
+                        <td>{displayedBoardRange(a.boards, event)}</td>
                       </tr>
                     ))}
                   </tbody>

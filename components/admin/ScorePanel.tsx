@@ -227,7 +227,7 @@ export function ScorePanel({
             牌號
             <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
               {selected?.boards.map((b) => (
-                <option key={b} value={b}>{event.knockout ? displayedBoardNumber(b, event) : b}</option>
+                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
               ))}
             </select>
           </label>
@@ -329,7 +329,7 @@ export function ScorePanel({
               className="button danger"
               disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
-                if (!window.confirm('清除此桌第 ' + (event.knockout ? displayedBoardNumber(board, event) : board) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
+                if (!window.confirm('清除此桌第 ' + displayedBoardNumber(board, event) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
                 void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
               }}
             >清除此副成績，回到未收分</button>

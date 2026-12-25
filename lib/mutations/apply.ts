@@ -169,6 +169,7 @@ export function applyMutation(
     reason: command.reason,
     revision: e.revision,
     detail,
+    ...(context.boardNumberChanges && { boardNumberChanges: context.boardNumberChanges }),
     ...(context.replacements ? {replacements:context.replacements} : {}),
     ...(changes.length ? { changes } : {}),
   });

@@ -16,7 +16,10 @@ import { clubReviewVersion, clubRoles } from '../lib/club-confirmation';
 import { createCompetition } from '../lib/competition-record';
 import { makeBoard, standardBoardMetadata } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
-import { exportMovement, exportPbn } from '../lib/imports';
+import { displayedBoardNumber } from '../lib/board-navigation';
+import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
+import { exportPublicPbn } from '../lib/public-pbn';
+import { exportMovement, exportPbn, exportResultsCsv, parseCsv, parsePbn } from '../lib/imports';
 import { knockoutAssignments } from '../lib/knockout-status';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
@@ -466,6 +469,127 @@ for (const kind of ['local', 'normalized'] as const) {
       await assert.rejects(repo.mutateEvent(id, command(revision, { action: 'results', results: [score(later)] })), conflict);
       await repo.mutateEvent(id, adjustment(assignments[0], revision));
       await repo.mutateEvent(id, adjustment(later, changed.event.revision));
+    });
+
+    await t.test('B2 confirms the exact stage, updates both projections and exports, and can undo', async () => {
+      const stage = createEvent({ name: '牌盒測試', kind: 'teams', date: '2026-12-01', venue: '',
+        names: ['甲隊', '乙隊'], rounds: 3, boardsPerRound: 7 });
+      stage.maxBoardNumber = 0;
+      stage.boards[20] = { ...makeBoard(21), published: true, publishedContract: true };
+      for (const board of stage.boards.slice(14)) board.publishedVp = true;
+      const [open, closed] = stage.assignments.filter(a => a.round === 3);
+      const key = resultKey(open.id, 21);
+      const pass = (a: Assignment, n: number) => ({ ...score(a, 0, n), level: 0 });
+      const results = [open, closed].flatMap(a => a.boards.slice(0, -1).map(n => pass(a, n)));
+      const { event: { id } } = await insertTestStage(repo, apply(stage, {
+        action: 'results', results: [...results, { ...score(open, 10, 21), level: 4, strain: 'S', lead: 'HA' }],
+      }));
+      const initial = await snapshot(repo, id);
+      const settings = { action: 'settings', status: 'live', maxBoardNumber: 20 };
+      const change = command(initial.event.revision, settings);
+      const pending = await send('patch', id, change);
+      assert.equal(pending.status, 409);
+      const { code, boardNumberChange } = await pending.json();
+      assert.equal(code, 'board-number-confirmation-required');
+      assert.deepEqual(boardNumberChange.boards, [{
+        number: 21, before: { number: 21, dealer: 'N', vulnerability: 'NS' },
+        after: { number: 1, dealer: 'N', vulnerability: 'None' },
+        received: 1, scores: [{ assignmentId: open.id, before: 620, after: 420 }],
+      }]);
+      assert.deepEqual(await snapshot(repo, id), initial);
+
+      const added = await repo.mutateEvent(id, command(initial.event.revision, {
+        action: 'results', results: [pass(closed, 21)],
+      }));
+      const before = await snapshot(repo, id);
+      const old = await send('public', id, {});
+      assert.equal((await old.json()).results[key].nsScore, 620);
+      const consent = { ...change, confirmBoardNumber: boardNumberChange.confirmation };
+      const stale = await send('patch', id, consent);
+      assert.equal((await stale.json()).code, 'stage-revision');
+      const refreshed = await send('patch', id, { ...consent, revision: added.event.revision });
+      assert.equal(refreshed.status, 409);
+      const { boardNumberChange: fresh } = await refreshed.json();
+      assert.equal(fresh.boards[0].received, 2);
+      assert.deepEqual(await snapshot(repo, id), before);
+
+      const confirmed = { ...change, revision: added.event.revision, confirmBoardNumber: fresh.confirmation };
+      const saved = await send('patch', id, confirmed);
+      assert.equal(saved.status, 200);
+      const current = await snapshot(repo, id);
+      const { event, projection } = current;
+      assert.deepEqual(event.assignments, before.event.assignments);
+      assert.deepEqual(event.boards.map(b => b.number), before.event.boards.map(b => b.number));
+      assert.deepEqual(event.boards[20], { ...before.event.boards[20], vulnerability: 'None' });
+      assert.deepEqual(event.results[key], { ...before.event.results[key], nsScore: 420, updatedAt: event.results[key].updatedAt });
+      assert.equal(event.audit.length, before.event.audit.length + 1);
+      assert.equal(event.audit.at(-1)?.boardNumberChanges?.[0].before.vulnerability, 'NS');
+      assert.equal(event.audit.at(-1)?.boardNumberChanges?.[0].after.vulnerability, 'None');
+      assert.equal(event.audit.at(-1)?.changes?.[0].before?.nsScore, 620);
+      assert.equal(event.audit.at(-1)?.changes?.[0].after?.nsScore, 420);
+      const match = projection.matches.find(m => m.id === open.matchId)!;
+      assert.equal(match.marginA, 9);
+      assert.notEqual(match.vpA, before.projection.matches.find(m => m.id === open.matchId)!.vpA);
+      const audience = await send('public', id, {}, old.headers.get('ETag')!);
+      assert.equal(audience.status, 200);
+      for (const response of [saved, await send('admin', id, {}), audience]) {
+        const view = await response.json();
+        assert.equal(displayedBoardNumber(21, view), 1);
+        assert.equal(view.boards[20].vulnerability, 'None');
+        assert.equal(view.results[key].nsScore, 420);
+        const visibleMatch = view.projection.matches.find((m: { id: string }) => m.id === open.matchId);
+        assert.equal(visibleMatch.marginA, 9);
+        assert.equal(visibleMatch.vpA, match.vpA);
+      }
+      const [board] = parsePbn(exportPublicPbn(event));
+      assert.deepEqual([board.number, board.dealer, board.vulnerability], [21, 'N', 'None']);
+      assert.equal(selectDealSheetBoards(event).pages[0][0].boxNumber, 1);
+      const row = parseCsv(exportResultsCsv(event)).find(r => r.assignmentId === open.id && r.board === '21')!;
+      assert.deepEqual([row.displayNumber, row.dealer, row.vulnerability, row.nsScore], ['1', 'N', 'None', '420']);
+      await send('patch', id, confirmed);
+      assert.deepEqual(await snapshot(repo, id), current);
+
+      const clear = command(event.revision, { ...settings, maxBoardNumber: 0 });
+      const undo = await send('patch', id, clear);
+      assert.equal(undo.status, 409);
+      const { boardNumberChange: back } = await undo.json();
+      assert.equal(back.boards[0].scores[0].after, 620);
+      const restored = await repo.mutateEvent(id, command(event.revision, { ...clear, confirmBoardNumber: back.confirmation }));
+      assert.deepEqual(restored.event.boards, before.event.boards);
+      assert.equal(restored.event.results[key].nsScore, 620);
+      assert.deepEqual((await snapshot(repo, id)).projection, before.projection);
+      assert.equal((await (await send('public', id, {})).json()).results[key].nsScore, 620);
+    });
+
+    if (db) await t.test('B2 a score committed after the confirmation read rolls back the whole change', async t => {
+      const stage = fixture();
+      const [a, b] = stage.assignments;
+      const { event } = await insertTestStage(repo, apply(stage, {
+        action: 'results', results: [{ ...score(a, 10, 2), level: 4, strain: 'S' }],
+      }));
+      const { revision, id } = event;
+      const transaction = db.sql.transaction!;
+      t.after(() => { db.sql.transaction = transaction; });
+      let interrupted = false;
+      db.sql.transaction = async statements => {
+        if (!interrupted && statements[0].text.includes('pg_advisory_xact_lock')) {
+          interrupted = true;
+          await repo.mutateEvent(id, command(revision, { action: 'results', results: [score(b, 8, 2)] }));
+        }
+        return transaction(statements);
+      };
+      const settings = command(revision, {
+        action: 'settings', status: 'live', maxBoardNumber: 1, confirmBoardNumber: { revision, maxBoardNumber: 1 },
+      });
+      await assert.rejects(repo.mutateEvent(id, settings), conflict);
+      assert.ok(interrupted);
+      const saved = await snapshot(repo, id);
+      assert.equal(saved.event.maxBoardNumber, 0);
+      assert.deepEqual(saved.event.boards, event.boards);
+      assert.equal(saved.event.results[resultKey(a.id, 2)].nsScore, 620);
+      assert.equal(saved.event.results[resultKey(b.id, 2)].tricks, 8);
+      assert.equal(saved.event.audit.length, event.audit.length + 1);
+      assert.ok(!saved.requests.includes(settings.requestId));
     });
 
     await t.test('B2 combined settings persist the new box metadata', async () => {

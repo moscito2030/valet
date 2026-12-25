@@ -42,6 +42,8 @@ r1tA1,2,0,NT,1,N,0,,played
 
 預設賽程與匯入賽程的 assignmentId 可能不同。匯入 賽程編排 後產生的識別碼為 `r{round}t{table}`，例如第 2 圈 A1 桌為 `r2tA1`。預設賽程的識別碼請由賽事資料 JSON 中的 `assignments[].id` 取得，或參考已匯出的成績 CSV。
 
+非淘汰賽的成績 CSV 保留流水牌號 `board`，另列牌盒牌號 `displayNumber`、發牌者 `dealer`、身價 `vulnerability` 和原合約的南北分數 `nsScore`。這四欄供核對，匯入時仍依賽段的牌盒設定和合約計分。
+
 成績 CSV 匯出的 `cancelled` 可直接重新匯入。CSV 不包含所有賽事設定與操作紀錄，不能取代完整資料庫備份。
 
 ## 3. 賽程編排 CSV

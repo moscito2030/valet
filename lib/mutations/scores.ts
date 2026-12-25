@@ -1,11 +1,11 @@
 import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { parseResultsCsv } from '../imports';
-import { Assignment, BridgeEvent, Mutation, Result, ResultInput, resultKey } from '../model';
+import { Assignment, Board, BridgeEvent, Mutation, Result, ResultInput, resultKey } from '../model';
 import { isCancelled, isPlayed } from '../result-status';
 import { isImpKnockout } from '../knockout-status';
 import type { MutationContext } from './context';
-import { scoredInput } from './scored-input';
+import { rescoreResult, scoredInput } from './scored-input';
 
 function otherRoom(event: BridgeEvent, selected: Assignment, board: number) {
   if (event.kind !== 'teams') return;
@@ -15,13 +15,22 @@ function otherRoom(event: BridgeEvent, selected: Assignment, board: number) {
   return other;
 }
 
-function beforeCancellation(event: BridgeEvent, key: string) {
-  // Revoking an award can also leave a cancelled result. Only a transition
-  // from played or missing records the state at an actual cancellation.
+// Preserve the audit exactly as recorded. A contract hidden by a ruling
+// still belongs to the vulnerability in effect before the first later box change.
+function restoreResult(event: BridgeEvent, key: string, board: Board, at: string, ruling: 'adjusted' | 'cancelled') {
+  let previous = board.vulnerability;
   for (let i = event.audit.length - 1; i >= 0; i--) {
-    const change = event.audit[i].changes?.findLast(c => c.key === key &&
-      isCancelled(c.after ?? undefined) && (c.before === null || isPlayed(c.before)));
-    if (change) return change.before;
+    const entry = event.audit[i];
+    const box = entry.boardNumberChanges?.find(change => change.number === board.number);
+    if (box) previous = box.before.vulnerability;
+    const change = entry.changes?.findLast(c => c.key === key && (ruling === 'adjusted'
+      ? c.after?.status === 'adjusted' && c.before?.status !== 'adjusted'
+      // Revoking an award can also leave a cancelled result. Only a transition
+      // from played or missing records an actual cancellation.
+      : isCancelled(c.after ?? undefined) && (c.before === null || isPlayed(c.before))));
+    if (change) return change.before
+      ? { ...rescoreResult(change.before, event, board.vulnerability, previous), updatedAt: at }
+      : null;
   }
   return null;
 }
@@ -41,7 +50,8 @@ export function applyScoresCommand(
   if (command.action === 'adjusted-score') {
     const { assignmentId, board, award } = command;
     const selected = e.assignments.find((a) => a.id === assignmentId && a.boards.includes(board));
-    if (!selected || !e.boards.some((b) => b.number === board))
+    const slot = e.boards.find((b) => b.number === board);
+    if (!selected || !slot)
       throw new DomainError('桌次與牌號不符合賽程');
     const other = otherRoom(e, selected, board);
     for (const a of other ? [selected, other] : [selected]) {
@@ -59,10 +69,7 @@ export function applyScoresCommand(
         };
       } else {
         if (before?.status !== 'adjusted') throw new DomainError('此副尚未裁定調整分');
-        const original = e.audit.findLast((audit) => audit.changes?.some((change) =>
-          change.key === key && change.after?.status === 'adjusted' && change.before?.status !== 'adjusted',
-        ))?.changes?.find((change) => change.key === key)?.before;
-        after = original ? { ...original, updatedAt: at } : null;
+        after = restoreResult(e, key, slot, at, 'adjusted');
       }
       changes.push({ key, before, after });
       if (after) e.results[key] = after;
@@ -160,8 +167,7 @@ export function applyScoresCommand(
     if (!command.cancelled && !command.result) {
       const before = e.results[key];
       if (before?.status !== 'cancelled') throw new DomainError('此副尚未取消');
-      const original = beforeCancellation(e, key);
-      const after = original ? { ...original, updatedAt: at } : null;
+      const after = restoreResult(e, key, b, at, 'cancelled');
       changes.push({ key, before, after });
       if (after) e.results[key] = after;
       else delete e.results[key];

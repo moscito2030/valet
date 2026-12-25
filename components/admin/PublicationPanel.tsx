@@ -4,7 +4,7 @@ import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import { knockoutBoardGroups } from '@/lib/knockout-display';
 import { publicationGroups } from '@/lib/board-publication-ready';
-import { boardRange } from '@/lib/board-groups';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { Fragment, useState } from 'react';
 
@@ -195,7 +195,7 @@ export function PublicationPanel({
                   const ready = !publication || publication.eligible(b.number, item);
                   const state = !ready && publication?.timing[item] === 'manual' ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
                   const prefix = schedule.find(g => g.boards.includes(b.number))?.label;
-                  const label = (prefix ? prefix + ' · ' : '') + boardRange(group.map(board => board.displayNumber ?? board.number));
+                  const label = (prefix ? prefix + ' · ' : '') + displayedBoardRange(group.map(board => board.number), event, !event.knockout);
                   return (
                     <button
                       key={b.number}

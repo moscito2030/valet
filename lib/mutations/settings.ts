@@ -1,4 +1,4 @@
-import { numberBoardSlots } from '../domain/board-slots';
+import { applyBoardNumber } from './board-number';
 import { assertCanFinish } from '../event-finalization';
 import { hasDirectionalAwards } from '../awards';
 import { DomainError } from '../domain-error';
@@ -11,7 +11,7 @@ export function applySettingsCommand(
   context: MutationContext,
   command: Extract<Mutation, { action: 'stage-archive' | 'competition-settings' | 'settings' }>,
 ) {
-  const { event: e, at, changes } = context;
+  const { event: e } = context;
   let detail: string | undefined;
   if (command.action === 'stage-archive') {
     e.stageArchived = command.archived;
@@ -38,10 +38,6 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (!e.knockout && command.maxBoardNumber !== undefined) {
-      e.boards = numberBoardSlots(e, command.maxBoardNumber);
-      e.maxBoardNumber = command.maxBoardNumber;
-    }
     if (
       (e.parentEventId || e.hasStages) &&
       command.name !== undefined
@@ -108,6 +104,10 @@ export function applySettingsCommand(
     if (command.awardDescription !== undefined) e.awardDescription = command.awardDescription;
     if (command.movementDescription !== undefined)
       e.movementDescription = command.movementDescription;
+    if (!e.knockout && e.teamFormat !== 'knockout' && command.maxBoardNumber !== undefined) {
+      const summary = applyBoardNumber(context, command.maxBoardNumber, command.confirmBoardNumber);
+      detail = [detail, summary].filter(Boolean).join('；');
+    }
   }
   context.detail = detail;
 }

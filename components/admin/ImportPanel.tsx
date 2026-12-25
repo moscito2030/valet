@@ -149,7 +149,7 @@ export function ImportPanel({
           action: 'settings',
           status: event.status,
           maxBoardNumber: Number(data.get('maxBoardNumber')),
-          reason: '設定循環顯示最大牌號',
+          reason: '變更最大牌號',
         });
       }}
     >
@@ -159,12 +159,12 @@ export function ImportPanel({
           name="maxBoardNumber"
           type="number"
           min="0"
-          required
+          disabled={busy}
           defaultValue={event.maxBoardNumber ?? (event.kind === 'pairs' ? 0 : 32)}
         />
       </label>
       <p className="footnote">
-        0 表示不設上限，牌號持續遞增；設定正整數則超過後從牌號 1 重新顯示。各圈成績仍獨立保存。
+        超過上限後從牌號 1 重新開始。留空或填 0 表示不設上限。
       </p>
       <button className="button subtle" disabled={busy}>
         儲存最大牌號

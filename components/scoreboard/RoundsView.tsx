@@ -1,6 +1,6 @@
 import { EmptyCompetition } from '../competition-widgets';
 import { tableProgress } from '@/lib/knockout-display';
-import { boardRange } from '@/lib/board-groups';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import type { PublicEvent } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import {
@@ -211,7 +211,7 @@ export function RoundsView({
                           setTab('boards');
                         }}
                       >
-                        {boardRange(a.boards)}
+                        {displayedBoardRange(a.boards, event)}
                       </button>
                     </td>
                     <td>

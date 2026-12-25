@@ -92,7 +92,7 @@ function rasterizeHeading(value: string, maxWidth: number, size: number, color: 
 
 function drawBoard(
   page: PDFPage,
-  board: Board,
+  board: Sheet['pages'][number][number],
   analysis: DealSheetAnalysis,
   layout: { left: number; top: number; width: number; showPar: boolean },
   fonts: SheetFonts,
@@ -198,7 +198,7 @@ function drawBoard(
   hand('N', 1, 0);
   const number = cell(2, 0);
   number.text(board.displayNumber && board.group ? board.group : 'BOARD NUMBER', middle, 13.5, fonts.bold, 6.5, colors.muted);
-  number.text(String(board.displayNumber ?? board.number), middle, 39.5, fonts.serif, 17.5);
+  number.text(String(board.boxNumber), middle, 39.5, fonts.serif, 17.5);
   hand('W', 0, 1);
   hand('E', 2, 1);
 

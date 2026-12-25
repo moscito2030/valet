@@ -664,7 +664,7 @@ export function PlayersView({
                     )}
                     <td>
                       <button className="text-button" title="查看牌局" onClick={openBoard}>
-                        {b}
+                        {displayBoardNumber(b)}
                       </button>
                     </td>
                     <td>
@@ -705,7 +705,7 @@ export function PlayersView({
                       <button
                         type="button"
                         className="contract-link"
-                        aria-label={`查看牌號 ${b} 的逐副成績`}
+                        aria-label={`查看牌號 ${displayBoardNumber(b)} 的逐副成績`}
                         title="查看牌局" onClick={openBoard}
                       >
                         <Contract result={r} />
@@ -726,7 +726,7 @@ export function PlayersView({
                         popover="auto"
                         className="player-detail-popover"
                       >
-                        牌號 {b} · {ns ? 'NS' : 'EW'} Datum{' '}
+                        牌號 {displayBoardNumber(b)} · {ns ? 'NS' : 'EW'} Datum{' '}
                         {datum === null ? '—' : signed(datum)}（
                         {scores.length} 桌有效結果）
                       </div>

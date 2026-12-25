@@ -80,10 +80,14 @@ export function parseResultsCsv(text: string): (ResultInput & { status?: 'cancel
 export const resultsCsvHeader =
   'assignmentId,board,level,strain,doubled,declarer,tricks,lead,status';
 export function exportResultsCsv(e: BridgeEvent) {
+  const { kind, maxBoardNumber } = e;
+  const boxes = e.teamFormat === 'knockout' || e.knockout ? null
+    : new Map(e.boards.map(b => [b.number, [displayedBoardNumber(b.number, { kind, maxBoardNumber }), b.dealer, b.vulnerability]]));
   const hasSplit = Object.values(e.results).some(r => r.split);
   const hasHcp = Object.values(e.results).some(r => r.hcp);
   return (
     resultsCsvHeader + (hasSplit ? ',splitNS,splitEW' : '') + (hasHcp ? ',hcpN,hcpE,hcpS,hcpW' : '') +
+    (boxes ? ',displayNumber,dealer,vulnerability,nsScore' : '') +
     '\n' +
     Object.values(e.results)
       .filter((r) => r.status !== 'adjusted')
@@ -100,6 +104,7 @@ export function exportResultsCsv(e: BridgeEvent) {
           r.status === 'average' ? 'cancelled' : r.status ?? 'played',
           ...(hasSplit ? [r.split ? JSON.stringify(r.split.ns) : '', r.split ? JSON.stringify(r.split.ew) : ''] : []),
           ...(hasHcp ? seats.map(s => r.hcp?.[s] ?? '') : []),
+          ...(boxes ? [...(boxes.get(r.board) ?? ['', '', '']), r.nsScore] : []),
         ]
           .map(csvCell)
           .join(','),

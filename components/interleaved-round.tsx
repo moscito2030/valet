@@ -1,6 +1,6 @@
 import { isPlayed } from '@/lib/result-status';
 import { TeamImpColumns, teamImpSides } from './team-imp-columns';
-import { boardRange } from '@/lib/board-groups';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
@@ -49,7 +49,7 @@ export function InterleavedRound({
                 <td>{a.table}</td>
                 <td title={name(a.ns)}>{name(a.ns)}</td>
                 <td title={name(a.ew)}>{name(a.ew)}</td>
-                <td title={boardRange(a.boards)}>{boardRange(a.boards)}</td>
+                <td title={displayedBoardRange(a.boards, event)}>{displayedBoardRange(a.boards, event)}</td>
               </tr>
             ))}
           </tbody>

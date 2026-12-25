@@ -269,7 +269,7 @@ export function ClubAdmin({
               {forceTables.map((a) => {
                 const missing = a.boards.filter((b) => !hasBoard(a, b));
                 const label = !missing.length ? '無，由裁判代為確認'
-                  : event.knockout ? boardRange(missing.map(n => displayedBoardNumber(n, event))) : missing.join(', ');
+                  : event.knockout ? boardRange(missing.map(n => displayedBoardNumber(n, event))) : missing.map(n => displayedBoardNumber(n, event)).join(', ');
                 return (
                   <tr key={a.id}>
                     <th scope="row">{tableDeviceLabel(event, a)}</th>
@@ -435,7 +435,7 @@ export function ClubAdmin({
                           {received < a.boards.length && (
                             <span>
                               缺牌：
-                              {a.boards.filter((b) => !hasBoard(a, b)).map(n => event.knockout ? displayedBoardNumber(n, event) : n).join(', ')}
+                              {a.boards.filter((b) => !hasBoard(a, b)).map(n => displayedBoardNumber(n, event)).join(', ')}
                             </span>
                           )}
                           <span>

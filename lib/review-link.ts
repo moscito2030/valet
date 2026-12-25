@@ -1,7 +1,8 @@
+import { displayedBoardNumber } from './board-navigation';
 import { resultKey, type Board, type BridgeEvent } from './model';
 import { tableNames } from './table-names';
 
-export type ReviewContext = Pick<BridgeEvent, 'id' | 'assignments' | 'results' | 'kind' | 'participants' | 'gameMode'>;
+export type ReviewContext = Pick<BridgeEvent, 'id' | 'assignments' | 'results' | 'kind' | 'participants' | 'gameMode' | 'maxBoardNumber'>;
 
 export function reviewDestination(configured: string | undefined, current: string): URL {
   const origin = new URL(current);
@@ -17,6 +18,7 @@ export function reviewDestination(configured: string | undefined, current: strin
 // Valet Review's version 1 share format: gzip JSON in a base64url fragment.
 export async function reviewUrl(board: Board, destination: URL, event?: ReviewContext, selectedAssignmentId?: string): Promise<string> {
   const id = `board:${board.number}`;
+  const number = board.displayNumber ?? (event ? displayedBoardNumber(board.number, event) : board.number);
   const results = event ? event.assignments.filter(a => a.boards.includes(board.number)).flatMap(a => {
     const r = event.results[resultKey(a.id, board.number)];
     if (!r || r.status === 'adjusted') return [];
@@ -38,7 +40,7 @@ export async function reviewUrl(board: Board, destination: URL, event?: ReviewCo
   })));
   const data = {
     version: 1,
-    title: `${board.displayNumber ? board.group + " " : ""}第 ${board.displayNumber ?? board.number} 副檢討`,
+    title: `${board.displayNumber ? board.group + " " : ""}第 ${number} 副檢討`,
     boards: [{ id, originKey, number: board.number, dealer: board.dealer,
       vulnerability: board.vulnerability, deal: board.deal }],
     results: identifiedResults, selectedBoardId: id,

@@ -8,6 +8,8 @@ import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { BoardNumberPreview } from '@/lib/mutations/board-number';
+import { BoardNumberDialog } from './admin/BoardNumberDialog';
 import { AuditPanel } from './admin/AuditPanel';
 import { ImportPanel } from './admin/ImportPanel';
 import { KnockoutPanel } from './knockout-panel';
@@ -125,6 +127,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   // A reopened editor may already have a newer complete snapshot than an
   // earlier conflict read that is still in flight.
   const disabled = busy || !!pendingStage;
+  const [boardChange, setBoardChange] = useState<{
+    preview: BoardNumberPreview; payload: Record<string, unknown>;
+  } | null>(null);
   const reviewPublication = useReviewPublication(event, !!pendingStage);
   const reviewDialog = useReviewPublicationDialog(event, disabled, save, !!error || !!conflict);
   const canDirect = event?.canDirect;
@@ -304,7 +309,12 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           }),
       );
     } catch (e) {
-      if (resource.canApply(request)) await writeFailed(e, payload.action === 'table-lineup');
+      if (resource.canApply(request)) {
+        const response = e as { code?: string; boardNumberChange?: BoardNumberPreview };
+        if (response.code === 'board-number-confirmation-required' && response.boardNumberChange)
+          setBoardChange({ preview: response.boardNumberChange, payload });
+        else await writeFailed(e, payload.action === 'table-lineup');
+      }
       return false;
     } finally {
       setBusy(false);
@@ -352,6 +362,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             className={section === k ? 'selected' : ''}
             onClick={() => {
               if (k === section) return;
+              setBoardChange(null);
               setSection(k);
               if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
               setError('');
@@ -362,6 +373,18 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         ))}
       </div>
       <div className="admin-content">
+        {section === 'import' && event.canDirect && !disabled &&
+          boardChange?.preview.confirmation.revision === event.revision && (
+          <BoardNumberDialog
+            event={event}
+            preview={boardChange.preview}
+            onClose={() => setBoardChange(null)}
+            onConfirm={() => {
+              setBoardChange(null);
+              void save({ ...boardChange.payload, confirmBoardNumber: boardChange.preview.confirmation });
+            }}
+          />
+        )}
         {reviewPublication.dialog}
         {!pendingStage && reviewDialog.dialog}
         {error && (
