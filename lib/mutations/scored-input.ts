@@ -18,19 +18,13 @@ export function rescoreResult(
   result: Result, event: BridgeEvent, vulnerability: Vulnerability, previous: Vulnerability,
 ): Result {
   if (!isPlayed(result) || previous === vulnerability) return result;
-  const score = (row: ResultInput, vul: Vulnerability) =>
-    contractScore(row, vul, event.gameMode === 'minibridge');
-  const nsScore = score(result, vulnerability);
-  // Legacy fixed scores have no marker. Preserve them even when the new
-  // vulnerability happens to make the contract worth that exact amount.
-  const fixed = result.fixedScore || result.nsScore !== score(result, previous);
-  let next = result;
-  if (!fixed && nsScore !== result.nsScore) next = { ...result, nsScore };
-  if (fixed && !result.fixedScore && nsScore === result.nsScore) next = { ...result, fixedScore: true };
+  const score = (row: ResultInput) => contractScore(row, vulnerability, event.gameMode === 'minibridge');
+  const nsScore = result.fixedScore ? result.nsScore : score(result);
+  let next = nsScore === result.nsScore ? result : { ...result, nsScore };
   const { split } = result;
   if (split) {
-    const ns = score(split.ns, vulnerability);
-    const ew = score(split.ew, vulnerability);
+    const ns = score(split.ns);
+    const ew = score(split.ew);
     if (ns !== split.ns.nsScore || ew !== split.ew.nsScore)
       next = { ...next, split: { ns: { ...split.ns, nsScore: ns }, ew: { ...split.ew, nsScore: ew } } };
   }

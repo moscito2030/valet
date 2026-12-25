@@ -551,8 +551,6 @@ test('B2 replacing every board for one match still protects the remaining shared
   assert.throws(() => apply(e, {
     action: 'board-publication', item: 'hands', board: 1, published: true,
   }), /共用/);
-  // A draw saved by adf966f only recorded the substitution in the batch.
-  delete e.knockout!.rounds[0].splitDealSet;
   e.boards[0].published = true;
   assert.ok(!('deal' in publicSnapshot(e).boards[0]));
 });

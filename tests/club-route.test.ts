@@ -55,7 +55,7 @@ for (const storage of ['local', 'PGlite'] as const)
       const headers = new Headers({ Host: 'valet.test', Origin: requestOrigin });
       if (deviceToken !== undefined) headers.set('Authorization', `Bearer ${deviceToken}`);
       const request = new Request(`${origin}/api/club/${id}`, {
-        method: 'POST', headers, body: JSON.stringify({ requestId: randomUUID(), round: 1, confirm: true }),
+        method: 'POST', headers, body: JSON.stringify({ requestId: randomUUID(), round: 1, confirm: true, localRevision: db ? undefined : before.revision }),
       });
       const response = await post(request, { params: Promise.resolve({ id }) });
       return { response, bodyUsed: request.bodyUsed };

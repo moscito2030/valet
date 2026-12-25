@@ -49,8 +49,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { localRevision, baseVersion, ...play } = bodySchema.parse(await readingBody);
     const id = (await params).id;
     const sql = normalizedSql();
-    const local = sql ? undefined : await getEvent(id);
-    const revision = play.confirm ? localRevision ?? local?.event.revision ?? 0 : baseVersion;
+    const revision = play.confirm ? (sql ? 0 : localRevision) : baseVersion;
     if (revision === undefined)
       throw new DomainError('請重新載入收分卡後再提交', 409, 'stage-revision');
     const command = { ...play, action: 'club-play' as const, tokenHash, revision,

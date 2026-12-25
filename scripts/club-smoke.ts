@@ -45,8 +45,9 @@ async function main() {
       assert.ok(Number.isSafeInteger(board?.scoreVersion));
       return submit(pair, { confirm: false, result, baseVersion: board.scoreVersion });
     };
-    assert.equal((await submit(a.ns, { confirm: true })).status, 403);
-    assert.equal((await submit(a.ew, { confirm: true })).status, 400);
+    const { localRevision } = (await call(`/api/club/${id}`, 'GET', undefined, tokens[a.ns])).body;
+    assert.equal((await submit(a.ns, { confirm: true, localRevision })).status, 403);
+    assert.equal((await submit(a.ew, { confirm: true, localRevision })).status, 400);
     const other = e.assignments.find((x: any) => x.id !== a.id);
     assert.equal((await submitScore(other.ns, payload(1))).status, 403);
     // Two shared-token devices may both submit; persistence must retry optimistic conflicts.
@@ -56,9 +57,9 @@ async function main() {
     const review = await call('/api/club/' + id, 'GET', undefined, tokens[a.ew]);
     assert.equal(review.body.role, 'confirm');
     assert.equal((await submitScore(a.ns, payload(1, 10))).status, 200);
-    assert.equal((await submit(a.ew, { confirm: true, reviewVersion: review.body.reviewVersion })).status, 409);
+    assert.equal((await submit(a.ew, { confirm: true, localRevision: review.body.localRevision, reviewVersion: review.body.reviewVersion })).status, 409);
     const latest = await call('/api/club/' + id, 'GET', undefined, tokens[a.ew]);
-    assert.equal((await submit(a.ew, { confirm: true, reviewVersion: latest.body.reviewVersion })).status, 200);
+    assert.equal((await submit(a.ew, { confirm: true, localRevision: latest.body.localRevision, reviewVersion: latest.body.reviewVersion })).status, 200);
     assert.equal((await submitScore(a.ns, payload(1, 10))).status, 403);
     assert.equal((await submitScore(a.ew, payload(1, 10))).status, 403);
     const own = await call(`/api/club/${id}`, 'GET', undefined, tokens[a.ns]);

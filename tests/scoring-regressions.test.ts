@@ -94,7 +94,7 @@ test('B2 preserves fixed scores, deductions and grades while recomputing MP and 
   ] });
   apply(award);
   const before = apply(cancel);
-  before.results[fixed].nsScore = 500;
+  before.results[fixed] = { ...before.results[fixed], nsScore: 500, fixedScore: true };
   assert.equal(project(before).pairScores[key].ns, 2);
   const next = apply(confirmedLimit(before.revision, 12));
   assert.equal(project(next).pairScores[key].ns, 0);
@@ -154,7 +154,7 @@ test('B2 changing back restores nonstandard deal metadata and protects fixed sco
   apply({ action: 'pbn', confirmNonstandard: true,
     pbn: exportPbn({ boards: [{ ...makeBoard(13), dealer: 'W', vulnerability: 'NS' }] }) });
   const before = apply({ action: 'results', results: [contract(a.id, 13)] });
-  before.results[key].nsScore = 420;
+  before.results[key] = { ...before.results[key], nsScore: 420, fixedScore: true };
   const changed = apply(confirmedLimit(before.revision, 12));
   assert.equal(changed.boards[12].dealer, 'N');
   assert.equal(changed.results[key].nsScore, 420);
