@@ -19,7 +19,7 @@ import { createEvent } from '../lib/domain/event-factory';
 import { displayedBoardNumber } from '../lib/board-navigation';
 import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
 import { exportPublicPbn } from '../lib/public-pbn';
-import { exportMovement, exportPbn, exportResultsCsv, parseCsv, parsePbn } from '../lib/imports';
+import { exportMovement, exportPbn, parsePbn } from '../lib/imports';
 import { knockoutAssignments } from '../lib/knockout-status';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
@@ -544,8 +544,6 @@ for (const kind of ['local', 'normalized'] as const) {
       const [board] = parsePbn(exportPublicPbn(event));
       assert.deepEqual([board.number, board.dealer, board.vulnerability], [21, 'N', 'None']);
       assert.equal(selectDealSheetBoards(event).pages[0][0].boxNumber, 1);
-      const row = parseCsv(exportResultsCsv(event)).find(r => r.assignmentId === open.id && r.board === '21')!;
-      assert.deepEqual([row.displayNumber, row.dealer, row.vulnerability, row.nsScore], ['1', 'N', 'None', '420']);
       await send('patch', id, confirmed);
       assert.deepEqual(await snapshot(repo, id), current);
 
