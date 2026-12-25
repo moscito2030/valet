@@ -52,7 +52,7 @@ export function ParticipantsSetup({
           e.preventDefault();
           setError('');
           if (grouped && lines(ns).length !== lines(ew).length) {
-            setError('NS 與 EW 組需有相同搭檔數');
+            setError('南北與東西組需有相同搭檔數');
             return;
           }
           await save({
@@ -124,11 +124,11 @@ export function ParticipantsSetup({
         {grouped ? (
           <div className="form-grid">
             <label className="field">
-              NS 搭檔（一行一對）
+              南北搭檔（一行一對）
               <textarea value={ns} onChange={(e) => setNs(e.target.value)} rows={6} />
             </label>
             <label className="field">
-              EW 搭檔（一行一對）
+              東西搭檔（一行一對）
               <textarea value={ew} onChange={(e) => setEw(e.target.value)} rows={6} />
             </label>
           </div>

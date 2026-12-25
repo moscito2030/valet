@@ -11,7 +11,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
 import { BoardNumberDialog } from './admin/BoardNumberDialog';
 import { AuditPanel } from './admin/AuditPanel';
-import { ImportPanel } from './admin/ImportPanel';
+import { directionLabels } from './admin/direction-labels';
+import { InformationPanel } from './admin/InformationPanel';
+import { ArchivePanel, ImportPanel } from './admin/ImportPanel';
 import { KnockoutPanel } from './knockout-panel';
 import { PenaltyPanel } from './admin/PenaltyPanel';
 import { PublicationPanel } from './admin/PublicationPanel';
@@ -389,7 +391,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         {!pendingStage && reviewDialog.dialog}
         {error && (
           <div className="alert error" role="alert">
-            {error}
+            {directionLabels(error)}
             <button
               disabled={busy}
               onClick={() => {
@@ -464,7 +466,11 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
               disabled={disabled}
               onOpenReviewPublication={reviewDialog.open}
               onPublished={() => onSaved()}
-            />
+            >
+              {(!event.knockout || tool === 'publication') && (
+                <PublicationPanel event={event} busy={disabled} save={save} />
+              )}
+            </ClubAdmin>
           </>
         )}
         {!event.rounds && event.teamFormat !== 'knockout' && (
@@ -512,14 +518,11 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             text={text}
           />
         )}
-        {(section === 'publish' || (consoleOpen && tool === 'publication') || (section === 'import' && event.canDirect)) && (
-          <PublicationPanel
-            key={`${section}:${formKey}`}
-            section={section === 'publish' ? 'information' : 'boards'}
-            busy={disabled}
-            event={event}
-            save={save}
-          />
+        {section === 'publish' && (
+          <InformationPanel key={formKey} busy={disabled} event={event} save={save} />
+        )}
+        {(section === 'import' || (consoleOpen && tool === 'publication')) && (
+          <ArchivePanel busy={disabled} event={event} save={save} />
         )}
         {consoleOpen && <KnockoutPanel key={event.knockout ? conflicts : formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
         {section === 'penalty' && <PenaltyPanel key={conflicts} busy={disabled} event={event} save={save} />}

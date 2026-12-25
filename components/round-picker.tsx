@@ -7,7 +7,7 @@ type Props = {
   labels: string[];
   round: number;
   onSelect: (round: number) => void;
-  unit?: '圈' | '輪' | '節';
+  unit?: '圈' | '輪' | '節' | '牌組';
   live?: number;
   disabled?: boolean;
   published?: boolean[];
@@ -92,7 +92,7 @@ export function RoundPicker({
       className="round-picker"
       ref={controls}
       role="group"
-      aria-label={'切換' + unit + '次'}
+      aria-label={unit === '牌組' ? '切換牌組' : '切換' + unit + '次'}
       onKeyDown={keyDown}
     >
       <button
@@ -130,7 +130,7 @@ export function RoundPicker({
         ref={panel}
         className={'player-detail-popover round-picker-grid' + (named ? ' named-rounds' : '')}
         role="group"
-        aria-label={'選擇' + unit + '次'}
+        aria-label={unit === '牌組' ? '選擇牌組' : '選擇' + unit + '次'}
         onToggle={(e) => setOpen(e.newState === 'open')}
       >
         {labels.map((label, i) => (

@@ -2,7 +2,7 @@ import { isPlayed } from '@/lib/result-status';
 import type { Assignment } from '@/lib/model';
 import { clubAccepted } from '@/lib/club-confirmation';
 import { collectionScoreLabel } from '@/lib/collection-score';
-import { sideCodes } from '@/lib/board-labels';
+import { sideNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { openingLeadMismatches } from '@/lib/lead-mismatches';
 import { Contract, type AdminEvent } from './scoreboard-shared';
@@ -15,8 +15,8 @@ export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; 
     : []);
   return <div className="table-score-review">
     <div className="table-score-review-names">
-      <span>NS</span><span>：</span><span className="table-score-review-name">{name(a.ns)}</span>
-      <span>EW</span><span>：</span><span className="table-score-review-name">{name(a.ew)}</span>
+      <span>南北</span><span>：</span><span className="table-score-review-name">{name(a.ns)}</span>
+      <span>東西</span><span>：</span><span className="table-score-review-name">{name(a.ew)}</span>
     </div>
     <p className="footnote">{clubAccepted(event, a) ? '本桌已認可' : '本桌尚未確認'} · 僅供後台核對，不會發布成績。</p>
     <div className="table-score-review-list">{a.boards.map(board => {
@@ -24,11 +24,11 @@ export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; 
       const played = isPlayed(r);
       return <article className="table-score-review-board" key={board}>
         <strong>第 {displayedBoardNumber(board, event)} 副</strong>
-        <div><Contract result={r} />{played && <>
-          <p className="table-score-review-scores">{collectionScoreLabel(r, 'NS', sideCodes)} / {collectionScoreLabel(r, 'EW', sideCodes)}</p>
+        <div><Contract labels={sideNames} result={r} />{played && <>
+          <p className="table-score-review-scores">{collectionScoreLabel(r, 'NS')} / {collectionScoreLabel(r, 'EW')}</p>
           <small>首引：{r.lead?.trim() ? r.lead : '未記錄'}{unparsedLeadBoards.has(board) && '（無法比對）'}</small>
           {r.hcp && <p className="footnote">大牌點：{(['N','E','S','W'] as const).map(s => `${s} ${r.hcp?.[s] ?? '—'}`).join(' / ')}</p>}
-          {r.split && <div className="footnote">不平衡合約：<br />NS <Contract result={{...r.split.ns, updatedAt:r.updatedAt}} /><br />EW <Contract result={{...r.split.ew, updatedAt:r.updatedAt}} /></div>}
+          {r.split && <div className="footnote">不平衡合約：<br />南北 <Contract result={{...r.split.ns, updatedAt:r.updatedAt}} /><br />東西 <Contract result={{...r.split.ew, updatedAt:r.updatedAt}} /></div>}
         </>}</div>
       </article>;
     })}</div>

@@ -1,3 +1,4 @@
+import { sideNames } from '@/lib/board-labels';
 import { canCorrectScores } from '@/lib/stage-lifecycle';
 import { recorderName } from '@/lib/table-seating';
 import { MiniScoreReference } from '@/components/mini-score-reference';
@@ -124,7 +125,7 @@ export function ScorePanel({
           await saveResult({ action: 'results', results: [savable] });
         }}
       >
-        <div className="form-grid">
+        <div className="form-grid score-selection">
           <div className="field">
             圈次
             {!rounds.length ? '尚未安排桌次' : (
@@ -160,6 +161,14 @@ export function ScorePanel({
                 ))}
             </select>
           </label>
+          <label className="field">
+            牌號
+            <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
+              {selected?.boards.map((b) => (
+                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
+              ))}
+            </select>
+          </label>
         </div>
         <div className="seating-note">
           {(['NS', 'EW'] as const).map((side) => {
@@ -173,7 +182,7 @@ export function ScorePanel({
             return (
               <div className="seating-participant" key={side}>
                 <div className="seating-name" title={id ? name(id) : ''}>
-                  <b>{side}</b>
+                  <b>{sideNames[side]}</b>
                   <span>{id ? name(id) : '—'}</span>
                 </div>
                 <small title={summary}>{summary}</small>
@@ -182,60 +191,6 @@ export function ScorePanel({
           })}
         </div>
         {recorder && <p className="footnote">輸入：{recorder}</p>}
-        {event.kind === 'teams' && selected && (
-          <fieldset key={tableIdentityKey(event, selected)}>
-            <legend>本桌上場賽員</legend>
-            <div className="form-grid">
-              {(['N', 'E', 'S', 'W'] as const).map((seat) => {
-                const team = event.participants.find(
-                  (p) => p.id === (seat === 'N' || seat === 'S' ? selected.ns : selected.ew),
-                );
-                return (
-                  <label className="field" key={seat}>
-                    {{ N: '北', E: '東', S: '南', W: '西' }[seat]} · {team?.name}
-                    <select name={`seat-${seat}`} defaultValue={selected.playerNames?.[seat] ?? ''}>
-                      <option value="">尚未指定</option>
-                      {team?.players
-                        .split('、')
-                        .filter(Boolean)
-                        .map((n) => (
-                          <option key={n}>{n}</option>
-                        ))}
-                    </select>
-                  </label>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="button subtle"
-              disabled={busy}
-              onClick={(e) => {
-                const data = new FormData(e.currentTarget.form!);
-                void save({
-                  action: 'table-lineup',
-                  assignmentId: selected.id,
-                  playerNames: Object.fromEntries(
-                    ['N', 'E', 'S', 'W'].map((s) => [s, String(data.get(`seat-${s}`) ?? '')]),
-                  ),
-                  reason: '更新本桌東南西北姓名',
-                });
-              }}
-            >
-              儲存上場名單
-            </button>
-          </fieldset>
-        )}
-        <div className="form-grid four">
-          <label className="field">
-            牌號
-            <select value={board} onChange={(e) => setBoard(Number(e.target.value))}>
-              {selected?.boards.map((b) => (
-                <option key={b} value={b}>{displayedBoardNumber(b, event)}</option>
-              ))}
-            </select>
-          </label>
-        </div>
         {retryCorrection && (
           <div role="alert">
             成績載入逾時，請重試。
@@ -283,7 +238,7 @@ export function ScorePanel({
         </label>
         <div className="score-preview" aria-live="polite">
           {mini && scored && <DeclarerWarning value={scored} actualHcp={dealHcp(event.boards.find(b => b.number === board)?.deal)} dealer={event.boards.find(b => b.number === board)?.dealer ?? 'N'} />}
-          <span>NS 原始分</span>
+          <span>南北原始分</span>
           <strong>{scored ? signed(contractScore(scored, vulnerability, mini)) : '—'}</strong>
           <small>{vulNames[vulnerability]}</small>
         </div>
@@ -295,7 +250,7 @@ export function ScorePanel({
         {existing && (
           <p className="footnote">
             目前紀錄：{displayContract(existing)} {existing.declarer} {resultText(existing)}
-            ，NS {signed(existing.nsScore)}。提交後會保留前後差異。
+            ，南北 {signed(existing.nsScore)}。提交後會保留前後差異。
           </p>
         )}
         {!adjusted && <div className="button-row score-actions">
@@ -340,7 +295,7 @@ export function ScorePanel({
           )}
         </div>}
         </>}
-        {adjusted && <p>{adjustedLabel(existing)}</p>}
+        {adjusted && <p>{adjustedLabel(existing, sideNames)}</p>}
         {existing && event.club?.finalized.includes(selected?.round ?? 0) && (
           <p className="footnote">本圈已結算，不開放清除單副成績。</p>
         )}
@@ -368,12 +323,12 @@ export function ScorePanel({
             });
           }}
         >
-          <fieldset disabled={adjustmentLocked}>
+          <fieldset className="score-section" disabled={adjustmentLocked}>
             <legend>調整分</legend>
             <div className="form-grid">
               {(['ns', 'ew'] as const).map((side) => (
                 <label key={side} className="field">
-                  {side.toUpperCase()}
+                  {side === 'ns' ? '南北' : '東西'}
                   <select name={side} defaultValue={existing?.adjusted?.[side] ?? 'A'}>
                     {adjustedGrades.map((grade) => <option key={grade}>{grade}</option>)}
                   </select>
@@ -408,6 +363,46 @@ export function ScorePanel({
             save={saveResult}
           />
         )}
+      {event.kind === 'teams' && selected && (
+        <form key={tableIdentityKey(event, selected)} onSubmit={(e) => {
+          e.preventDefault();
+          const data = new FormData(e.currentTarget);
+          void save({
+            action: 'table-lineup',
+            assignmentId: selected.id,
+            playerNames: Object.fromEntries(
+              ['N', 'E', 'S', 'W'].map((s) => [s, String(data.get(`seat-${s}`) ?? '')]),
+            ),
+            reason: '更新本桌東南西北姓名',
+          });
+        }}>
+          <fieldset className="score-section">
+            <legend>本桌上場賽員</legend>
+            <div className="form-grid">
+              {(['N', 'E', 'S', 'W'] as const).map((seat) => {
+                const team = event.participants.find(
+                  (p) => p.id === (seat === 'N' || seat === 'S' ? selected.ns : selected.ew),
+                );
+                return (
+                  <label className="field" key={seat}>
+                    {{ N: '北', E: '東', S: '南', W: '西' }[seat]} · {team?.name}
+                    <select name={`seat-${seat}`} defaultValue={selected.playerNames?.[seat] ?? ''}>
+                      <option value="">尚未指定</option>
+                      {team?.players
+                        .split('、')
+                        .filter(Boolean)
+                        .map((n) => (
+                          <option key={n}>{n}</option>
+                        ))}
+                    </select>
+                  </label>
+                );
+              })}
+            </div>
+            <button className="button subtle" disabled={busy}>儲存上場名單</button>
+          </fieldset>
+        </form>
+      )}
     </>
   );
 }

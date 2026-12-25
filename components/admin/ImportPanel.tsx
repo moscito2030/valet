@@ -224,32 +224,6 @@ export function ImportPanel({
           </select>
         </label>
       )}
-      {pbnOpen && event.knockout && (
-        <button
-          type="button"
-          className="button subtle"
-          aria-expanded={random}
-          onClick={() => setRandom(!random)}
-        >
-          {random ? '收合隨機發牌' : '隨機發牌'}
-        </button>
-      )}
-      {pbnOpen && (!event.knockout || random) && (
-        <RandomDealsPanel
-          key={`deals-${event.id}-${event.revision}-${dealSetId}`}
-          dealSetId={dealSetId}
-          event={event}
-          locked={
-            dealSetId
-              ? Object.values(event.results).some((r) =>
-                  event.knockout?.dealSets[dealSetId].includes(r.board),
-                )
-              : Object.keys(event.results).length > 0
-          }
-          busy={busy}
-          save={save}
-        />
-      )}
       <section className="import-export-section">
         <h4>匯入資料</h4>
         <label className="field">
@@ -368,6 +342,32 @@ export function ImportPanel({
                 : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已開始的圈次不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
         </p>}
       </section>
+      {pbnOpen && event.knockout && (
+        <button
+          type="button"
+          className="button subtle"
+          aria-expanded={random}
+          onClick={() => setRandom(!random)}
+        >
+          {random ? '收合隨機發牌' : '隨機發牌'}
+        </button>
+      )}
+      {pbnOpen && (!event.knockout || random) && (
+        <RandomDealsPanel
+          key={`deals-${event.id}-${event.revision}-${dealSetId}`}
+          dealSetId={dealSetId}
+          event={event}
+          locked={
+            dealSetId
+              ? Object.values(event.results).some((r) =>
+                  event.knockout?.dealSets[dealSetId].includes(r.board),
+                )
+              : Object.keys(event.results).length > 0
+          }
+          busy={busy}
+          save={save}
+        />
+      )}
       <section className="import-export-section">
         <h4>匯出資料</h4>
         <p>下載目前賽事的成績、賽程或牌型。</p>
@@ -449,5 +449,19 @@ export function ImportPanel({
         </div>
       </section>
     </>
+  );
+}
+
+export function ArchivePanel({ event, busy, save }: Pick<Props, 'event' | 'busy' | 'save'>) {
+  if (!event.canDirect) return null;
+  return (
+    <section className="import-export-section" aria-label="封存賽段">
+      <h3>封存賽段</h3>
+      <p>{event.stageArchived ? '此賽段已封存，僅裁判可見。' : '封存後僅裁判可見，觀眾、賽務與收分裝置無法存取；不影響同賽事其他賽段。'}</p>
+      <button type="button" className="button subtle" disabled={busy} onClick={() => {
+        if (!event.stageArchived && !window.confirm('封存此賽段？觀眾、賽務與收分裝置將無法存取，裁判可隨時解除封存。')) return;
+        void save({action:'stage-archive', archived:!event.stageArchived, reason:event.stageArchived ? '解除封存賽段' : '封存賽段'});
+      }}>{event.stageArchived ? '解除封存賽段' : '封存賽段'}</button>
+    </section>
   );
 }

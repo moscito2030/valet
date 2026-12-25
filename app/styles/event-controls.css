@@ -218,11 +218,6 @@ main > .section-collapse[aria-controls='event-dashboard'][aria-expanded='false']
   max-height: 65vh;
   overflow-y: auto;
 }
-.event-identity-form {
-  padding-bottom: 24px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--border-control);
-}
 .event-heading .event-meta span + span:before {
   content: '·';
   margin: 0 5px;
@@ -463,11 +458,6 @@ main > .section-collapse[aria-controls='event-dashboard'][aria-expanded='false']
 .field input::-webkit-date-and-time-value {
   text-align: left;
   min-height: 1.4em;
-}
-.event-description-settings {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
 }
 .event-description-settings textarea {
   width: 100%;

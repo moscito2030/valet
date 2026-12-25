@@ -35,7 +35,7 @@ export function SplitContractEditor({
   return (
     <EditorPopover className="split-contract-editor" title={result.split ? '不平衡合約（已套用）' : '裁判判罰：不平衡合約'}>
       <p className="footnote">
-        分別指定 NS、EW 獲判的完整合約及實得墩數。雙方各自與另一室比較，分別計算比較分；原始紀錄仍保留。
+        分別指定 南北、東西 獲判的完整合約及實得墩數。雙方各自與另一室比較，分別計算比較分；原始紀錄仍保留。
       </p>
       {(['ns', 'ew'] as const).map((side) => {
         const form = forms[side];
@@ -44,7 +44,7 @@ export function SplitContractEditor({
         return (
           <fieldset key={side}>
             <legend>
-              {side.toUpperCase()} · {names[side]}
+              {side === 'ns' ? '南北' : '東西'} · {names[side]}
             </legend>
             {miniBridge && <MiniContractFields value={miniFieldsValue(form)} onChange={(value) => setForms({ ...forms, [side]: applyMiniContract(form, value) })} />}
             <ContractEntry
@@ -56,7 +56,7 @@ export function SplitContractEditor({
               onChange={(choice) => setForms({ ...forms, [side]: { ...form, choice } })}
             />
             <div className="score-preview" aria-live="polite" aria-atomic="true">
-              <span>{side.toUpperCase()} 獲判原始分</span>
+              <span>{side === 'ns' ? '南北' : '東西'} 獲判原始分</span>
               <strong>{score === null ? '—' : `${score > 0 ? '+' : ''}${score}`}</strong>
             </div>
           </fieldset>

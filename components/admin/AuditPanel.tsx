@@ -1,9 +1,16 @@
+import { directionLabels } from './direction-labels';
+import { sideNames } from '@/lib/board-labels';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { awardedResult } from '@/lib/scoring';
 import { EditorPopover } from '../editor-popover';
 import { useEffect, useState } from 'react';
 import type { Audit } from '@/lib/model';
 import { api, displayContract, resultText, signed } from '../scoreboard-shared';
+
+function auditDetail({ action, detail = '' }: Audit) {
+  if (['套用賽程編排', '裁定調整分', '不平衡合約'].includes(action)) return directionLabels(detail);
+  return detail.replace(/: Cancelled(?=；|$)/, ': 已取消');
+}
 
 export function AuditPanel({ eventId }: { eventId: string }) {
   const [audit, setAudit] = useState<Audit[]>([]);
@@ -22,8 +29,8 @@ export function AuditPanel({ eventId }: { eventId: string }) {
           <span className="audit-dot" />
           <div>
             <strong>{a.action}</strong>
-            <p>{a.reason}</p>
-            {a.detail && <p className="mono">{a.detail}</p>}
+            <p>{a.action === '套用賽程編排' && a.reason.startsWith('指定 ') ? directionLabels(a.reason) : a.reason}</p>
+            {a.detail && <p className="mono">{auditDetail(a)}</p>}
             <small>
               {new Date(a.at).toLocaleString('zh-TW', {
                 timeZone: 'Asia/Taipei',
@@ -44,7 +51,7 @@ export function AuditPanel({ eventId }: { eventId: string }) {
                               ? (['ns', 'ew'] as const)
                                   .map((side) => {
                                     const awarded = awardedResult(r, side)!;
-                                    return `${side.toUpperCase()} ${displayContract(awarded)} ${awarded.declarer} ${resultText(awarded)}（NS 座標 ${signed(awarded.nsScore)}）`;
+                                    return `${side === 'ns' ? '南北' : '東西'} ${displayContract(awarded)} ${awarded.declarer} ${resultText(awarded)}（南北座標 ${signed(awarded.nsScore)}）`;
                                   })
                                   .join('；')
                               : '無判罰',
@@ -54,14 +61,14 @@ export function AuditPanel({ eventId }: { eventId: string }) {
                     )}
                     {c.before
                       ? c.before.status === 'cancelled'
-                        ? 'Cancelled'
-                        : adjustedLabel(c.before) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${c.before.nsScore})`
+                        ? '已取消'
+                        : adjustedLabel(c.before, sideNames) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${c.before.nsScore})`
                       : '未收分'}{' '}
                     →{' '}
                     {c.after
                       ? c.after.status === 'cancelled'
-                        ? 'Cancelled'
-                        : adjustedLabel(c.after) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${c.after.nsScore})`
+                        ? '已取消'
+                        : adjustedLabel(c.after, sideNames) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${c.after.nsScore})`
                       : '刪除'}
                   </p>
                 ))}

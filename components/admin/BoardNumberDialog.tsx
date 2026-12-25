@@ -1,3 +1,4 @@
+import { sideNames } from '@/lib/board-labels';
 import { resultKey } from '@/lib/model';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
 import { roundLabel } from '@/lib/team-movement';
@@ -42,7 +43,7 @@ export function BoardNumberDialog({ event, preview, onClose, onConfirm }: {
                   </span> : <span>{assignmentId}</span>}
                   <span>
                     {side ? (side === 'ns' ? '南北裁定 ' : '東西裁定 ') : result?.split && '原合約 '}
-                    {contract && <Contract result={contract} />}
+                    {contract && <Contract labels={sideNames} result={contract} />}
                   </span>
                   <strong>{before} → {after}</strong>
                 </div>

@@ -9,6 +9,7 @@ import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { defaultInterleavedGroups, roundLabel, type InterleavedGroups } from '@/lib/team-movement';
 import { buildMovement, movementOptions, movementBoardError } from '@/lib/movement-plans';
+import { directionLabels } from './admin/direction-labels';
 import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 
@@ -210,7 +211,7 @@ export function MovementPanel({
           <option value="">請選擇賽程編排</option>
           {options.map((option) => (
             <option key={option.id} value={option.id}>
-              {option.label}
+              {directionLabels(option.label)}
             </option>
           ))}
         </select>
@@ -349,7 +350,7 @@ export function MovementPanel({
             )}
           </div>
           <small>
-            預設從第一次超過半場的圈次起，各桌交換 NS/EW。搭檔移動與牌組輪轉仍依原編排，請以預覽方向為準。
+            預設從第一次超過半場的圈次起，各桌交換南北/東西。搭檔移動與牌組輪轉仍依原編排，請以預覽方向為準。
           </small>
         </div>
       )}
@@ -359,7 +360,7 @@ export function MovementPanel({
       )}
       {plan && (
         <>
-          <p>{plan.option.note}</p>
+          <p>{directionLabels(plan.option.note)}</p>
           {plan.option.sessionNote && (
             <div className="movement-session-note" role="note">
               <strong>兩賽段搭配</strong>
@@ -427,7 +428,7 @@ export function MovementPanel({
             <div className="form-grid">
               {(['NS', 'EW'] as const).map((group) => (
                 <div key={group}>
-                  <strong>{group} 組</strong>
+                  <strong>{group === 'NS' ? '南北' : '東西'}組</strong>
                   <p>
                     {plan.participants
                       .filter((p) => p.group === group)
@@ -513,7 +514,7 @@ export function MovementPanel({
               </button>
               {confirming && (
                 <Modal title="重新套用編排？" onClose={() => setConfirming(false)}>
-                  <p>{plan.option.label} · {rounds} 圈，每圈 {boardsPerRound} 副</p>
+                  <p>{directionLabels(plan.option.label)} · {rounds} 圈，每圈 {boardsPerRound} 副</p>
                   <ul>
                     <li>重新安排桌次、對戰和牌號{event.movementDescription && '，取代原有賽程說明'}。</li>
                     {event.kind === 'pairs' && event.participants.some((p, i) => p.group !== plan.participants[i]?.group) &&
