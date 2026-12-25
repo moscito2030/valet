@@ -13,6 +13,9 @@
   white-space: nowrap;
 }
 .stat-round-title {
+  display: flex;
+  gap: 0.25em;
+  min-width: 0;
   font-size: 0.72em;
 }
 @media (max-width: 1000px) {
@@ -20,11 +23,10 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-.stat-round-title,
 .tournament-name {
   display: block;
 }
-.stat-round-title,
+.stat-round-title > span,
 .tournament-name,
 .team-ranking-table .participant-link small,
 .knockout-match-summary th,
