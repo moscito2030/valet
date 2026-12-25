@@ -360,16 +360,23 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     for (const board of a.boards) {
       assert.equal(await post({ requestId: randomUUID(), round: 1, baseVersion: 0, confirm: false,
         result: result(a.id, board) }), 200);
+      assert.equal((await read()).seating?.prompt, true);
+      assert.equal((await read(1)).seating?.prompt, true);
     }
     const review = await read(1);
     assert.equal(review.seating?.completed, false);
     assert.equal(await post(phoneSeat(a, false)), 200);
     const north = await read();
+    assert.equal(north.seating?.prompt, false);
+    assert.equal((await read(1)).seating?.prompt, true);
     assert.equal(await post(phoneSeat(a, true, north.seating!.revision)), 200);
     assert.deepEqual((await read(1)).boards, review.boards);
     assert.equal(await post({ requestId: randomUUID(), round: 1, confirm: true,
       reviewVersion: review.reviewVersion, localRevision: review.localRevision }, 1), 200);
     assert.equal((await read()).seating, undefined);
+    const unseated = await read(1);
+    assert.equal(unseated.locked, true);
+    assert.equal(unseated.seating, undefined);
     assert.equal(await post(phoneSeat(a, true), 1), 403);
   });
 

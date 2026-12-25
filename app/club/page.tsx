@@ -624,8 +624,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const tableRoundActive = data?.mode === 'table' && active;
   const canSeat = active && data.seating && data.assignment && data.boards.length > 0;
   const editingSeats = !!canSeat && changingSeats === data.assignment?.id;
-  const showSeats = canSeat && (editingSeats || (!data.seating?.completed && !seating &&
-    !entries.length && !replays.length && !data.boards.some(row => row.result)));
+  const pendingTableScores = data?.mode === 'table' && (entries.length > 0 || replays.length > 0);
+  const showSeats = canSeat && (editingSeats || (data.seating?.prompt && !seating && !pendingTableScores));
   useLayoutEffect(() => {
     choosingTeam.current = !!showSeats && data?.kind === 'teams';
     if (!editingSeats) setChangingSeats(undefined);

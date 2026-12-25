@@ -1,6 +1,6 @@
 import { seatNames } from './board-labels';
 import { DomainError } from './domain-error';
-import type { Assignment, BridgeEvent, Participant, Seat, SeatingSubmission } from './model';
+import { resultKey, type Assignment, type BridgeEvent, type Participant, type Seat, type SeatingSubmission } from './model';
 import { tableDeviceLabel } from './table-device';
 import { directions, pairNames, sides } from './table-names';
 import { validateInterleavedLineups } from './team-movement';
@@ -35,17 +35,21 @@ export function seatingOptions(event: BridgeEvent, a: Assignment, identity: numb
   const ns = event.participants.find(p => p.id === a.ns);
   const ew = event.participants.find(p => p.id === a.ew);
   if (!ns || !ew || ns === ew || !a.boards.length || (side && event.kind !== 'pairs')) return;
+  const completed = side ? !!a.seating?.[side] : event.kind === 'teams' ? !!a.seating : !!a.seating?.recorderSeat;
   const base = {
     side, revision: seatingRevision(a, identity, side),
     recorderSeat: side ? undefined : a.seating?.recorderSeat,
+    completed,
+    // EW often opens the phone only after NS has entered every score.
+    prompt: !completed && (!!side || !a.boards.some(board => event.results[resultKey(a.id, board)])),
   };
   if (event.kind === 'teams') return {
-    ...base, completed: !!a.seating, swapped: undefined, ns: teamPlayers(event, a, ns), ew: teamPlayers(event, a, ew),
+    ...base, swapped: undefined, ns: teamPlayers(event, a, ns), ew: teamPlayers(event, a, ew),
   };
 
   const players = (p: Participant): Candidate[] => pairNames(p).map(name => ({ name }));
   const options = {
-    ...base, completed: side ? !!a.seating?.[side] : !!base.recorderSeat,
+    ...base,
     ns: side === 'ew' ? [] : players(ns), ew: side === 'ns' ? [] : players(ew),
     swapped: {} as Partial<Record<Side, boolean>>,
   };
