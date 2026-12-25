@@ -18,7 +18,7 @@ import { eventIndex } from '../lib/event-index';
 import { stageSummary } from '../lib/competitions';
 import { interleavedAssignments } from '../lib/team-movement';
 import { swissPreview } from '../lib/swiss';
-import { winAwardStats } from '../lib/win-awards';
+import { matchRecords } from '../lib/match-records';
 const raw = (score: number): Result => ({
   assignmentId: 'a',
   board: 1,
@@ -31,7 +31,7 @@ const raw = (score: number): Result => ({
   nsScore: score,
   updatedAt: '',
 });
-function fixture() {
+function fixture(scheduled = true) {
   return createEvent({
     name: 'BAM test',
     kind: 'teams',
@@ -39,8 +39,7 @@ function fixture() {
     names: ['A', 'B', 'C', 'D'],
     date: '2026-10-19',
     venue: '',
-    rounds: 1,
-    boardsPerRound: 3,
+    ...(scheduled && { rounds: 1, boardsPerRound: 3 }),
   });
 }
 function fill(e: BridgeEvent) {
@@ -96,7 +95,7 @@ test('BAM sums board VP, ignores IMP magnitude, deducts penalties from cumulativ
       .score,
     2.75,
   );
-  assert.ok(winAwardStats({ ...e, projection: penalized }).every((r) => r.draw === 1));
+  assert.ok(matchRecords({ ...e, projection: penalized }).every((r) => r.draw === 1));
 });
 test('BAM pending/cancelled results and zero awards do not invent draws or scores', () => {
   const e = fixture();
@@ -120,6 +119,8 @@ test('BAM schema, settings locks, audience and competition summaries preserve me
   const e = fixture();
   assert.deepEqual(e.bam, { win: 2, draw: 1, loss: 0 });
   const saved = apply(e, { bam: { win: 4, draw: 2, loss: 0 } });
+  const imp = apply(saved.event, { teamMethod: 'imp' });
+  assert.deepEqual(apply(imp.event, { teamMethod: 'bam' }).event.bam, saved.event.bam);
   assert.equal(audienceEvent(saved.event).teamMethod, 'bam');
   assert.equal(stageSummary(eventIndex(saved).event).teamMethod, 'bam');
   fill(e);
@@ -168,7 +169,7 @@ test('BAM unpublished club results remain private and interleaved compares each 
   assert.ok(p.matches.every((m) => m.round === 2 && m.vpA! + m.vpB! === 2));
 });
 test('Swiss pairing reads BAM VP and allows explicitly configured BAM bye above 20', () => {
-  let e = fixture();
+  let e = fixture(false);
   e = apply(e, {
     action: 'swiss-config',
     mode: 'current',
@@ -181,7 +182,7 @@ test('Swiss pairing reads BAM VP and allows explicitly configured BAM bye above 
   const next = swissPreview(e, 2, false);
   assert.ok(next.scores.every((s) => s.score === 3));
   assert.throws(() => apply(e, { teamMethod: 'imp' }), /不能變更/);
-  const imp = { ...fixture(), teamMethod: 'imp' as const };
+  const imp = { ...fixture(false), teamMethod: 'imp' as const };
   assert.throws(
     () =>
       apply(imp, {

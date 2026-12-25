@@ -18,8 +18,6 @@ function setup(n = 8, mode: 'current' | 'delayed' = 'current', rounds = 3) {
     names: Array.from({ length: n }, (_, i) => `Team ${i + 1}`),
     date: '2026-10-17',
     venue: '',
-    rounds,
-    boardsPerRound: 1,
   });
   let state: StoredEvent = { event: e, projection: project(e), requests: [] };
   const apply = (input: object) => {
@@ -137,7 +135,7 @@ test('Swiss is director-only and excludes pairs/interleaved, preserves legacy mo
   assert.equal(canMutate('director', c), true);
   assert.throws(() => swissPreview({ ...s.e, kind: 'pairs' }, 1, false), /非交錯/);
   assert.throws(() => swissPreview({ ...s.e, teamMovement: 'interleaved' }, 1, false), /非交錯/);
-  assert.throws(() => s.apply({ action: 'movement-plan', plan: 'team-round-robin' }), /Swiss/);
+  assert.throws(() => s.apply({ action: 'movement-plan', plan: 'team-round-robin' }), /另建賽段/);
   assert.throws(
     () =>
       s.apply({ action: 'swiss-config', mode: 'current', rounds: 8, boardsPerRound: 1, byeVp: 12 }),

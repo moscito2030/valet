@@ -7,7 +7,7 @@ import { KnockoutView } from '../components/knockout-view';
 import { matches, knockoutScore, segments, sourceTeam } from '../lib/knockout';
 import { knockoutSlots, matchProgress, roundTitle } from '../lib/knockout-display';
 import { knockoutAssignments } from '../lib/knockout-status';
-import { winAwardStats } from '../lib/win-awards';
+import { matchRecords } from '../lib/match-records';
 import { project } from '../lib/scoring';
 import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { canMutate } from '../lib/mutation-permissions';
@@ -208,7 +208,7 @@ test('live public matches expose only numeric adjustments, without notes or unre
   assert.equal(publicSnapshot(e).knockout!.rounds[0].matches[0].adjustment, undefined);
 });
 
-test('an unreleased decision is absent from standings, downstream assignments, progress, awards and HTML', () => {
+test('an unreleased decision is absent from standings, downstream assignments, progress and HTML', () => {
   let e = fixture(4, [[1], [1]], true);
   e.participants[0].name = '<b>Alpha</b>';
   for (const matchId of ['r1m1', 'r1m2', 'r2m1', 'r2m2']) {
@@ -222,7 +222,8 @@ test('an unreleased decision is absent from standings, downstream assignments, p
   assert.equal(view.projection.matches.length, 2);
   assert.ok(view.projection.standings.every((s) => !s.rank && s.total === 1));
   assert.deepEqual(Object.values(view.receivedByParticipant!), [1, 1, 1, 1]);
-  assert.ok(winAwardStats(view).every((row) => row.win === 0 && row.loss === 0));
+  assert.equal(matchRecords({ ...e, projection: project(e) }).reduce((n, r) => n + r.win, 0), 4);
+  assert.ok(matchRecords(view).every((row) => row.win === 0 && row.loss === 0));
   assert.doesNotMatch(JSON.stringify(view), /"decision"|私人原因|r2m1-s1o/);
   assert.doesNotMatch(JSON.stringify(view.knockout!.rounds[1]), /"carryover"|"adjustment"/);
   const html = renderToStaticMarkup(createElement(KnockoutView, { event: view }));

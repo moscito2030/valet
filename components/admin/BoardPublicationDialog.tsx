@@ -25,14 +25,14 @@ export function BoardPublicationDialog({
 }) {
   const schedule = event?.knockout ? knockoutBoardGroups(event.knockout, true) : [];
   const nextRound = mode === 'next-round' || mode === 'next-team-round';
+  const content = mode === 'next-round' ? '成績與牌型' : '牌型';
   const review = !nextRound && event?.knockout;
   const decisions = mode === 'review' && event ? reviewKnockoutOutcomes(event) : outcomes;
   return (
     <Modal
-      title={nextRound ? '這些牌群已完成，可以公開牌型' : '公開已完成牌組的成績與牌型'}
+      title={nextRound ? `換圈時公開${content}？` : '公開已完成牌組的成績與牌型'}
       onClose={() => !disabled && onClose()}
     >
-      {nextRound && <p>以下牌群的預定對局已全部完成，是否同時公開？</p>}
       <ul className="club-force-list">
         {groups.map((group) => (
           <li key={group[0]}>{event?.knockout ? (schedule.find(s => s.boards.includes(group[0]))?.label ?? '') + ' · 牌號 ' + displayRange(event, group) : '牌 ' + (event ? displayedBoardRange(group, event, true) : boardRange(group))}</li>
@@ -58,10 +58,10 @@ export function BoardPublicationDialog({
       </p>
       <div className="button-row round-workflow-actions">
         <button type="button" className="button round-console-play" disabled={disabled || !groups.length || (!!review && !decisions?.length)} onClick={onPublish}>
-          {nextRound ? '公開並進入下一圈' : mode === 'enter-review' ? '公開並進入覆核' : '公開全部成績與牌型'}
+          {nextRound ? `公開${content}並開始下一圈` : mode === 'enter-review' ? '公開並進入覆核' : '公開全部成績與牌型'}
         </button>
         <button type="button" className="button subtle" disabled={disabled} onClick={onSkip}>
-          {nextRound ? '暫不公開，進入下一圈' : '暫不公開'}
+          {nextRound ? '暫不公開，開始下一圈' : '暫不公開'}
         </button>
       </div>
     </Modal>

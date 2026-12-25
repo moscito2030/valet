@@ -140,7 +140,6 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     danmakuDefaultEnabled: event.danmakuDefaultEnabled,
     showScoreCandles: event.showScoreCandles,
     awardDescription: event.awardDescription,
-    winAward: event.winAward,
     movementDescription: event.movementDescription,
     movementImported: event.movementImported,
     teamMovement: event.teamMovement,

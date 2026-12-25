@@ -3,7 +3,7 @@
   "info": {
     "title": "VALET agent API",
     "version": "0.3.0",
-    "description": "使用指定賽段的賽事通行碼。唯讀碼只能查狀態。收分碼與裁判碼可試算與提交成績。代理 API 禁止變更牌組、牌型公開設定、賽程及其他非成績指令。每個來源 IP 共用十分鐘登入失敗計數，十次後再失敗會封鎖後續驗證至視窗結束。"
+    "description": "使用指定賽段的賽事通行碼。唯讀碼只能查狀態。收分碼與裁判碼可試算與提交成績。代理 API 禁止變更牌組、牌型公開設定、賽程及其他非成績指令。雙人賽 12C2(c) 修正（adjustedSession）、BAM 勝和負分值（bam）、觀眾自動更新秒數（audienceRefreshSeconds）及瑞士制保守分批公布（swiss-publish 的 partial 為 true）僅供裁判登入後透過 PATCH /api/events/{id} 操作。賽事通行碼無此權限。每個來源 IP 共用十分鐘登入失敗計數，十次後再失敗會封鎖後續驗證至視窗結束。"
   },
   "security": [{"accessCode": []}],
   "paths": {

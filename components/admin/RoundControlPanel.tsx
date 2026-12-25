@@ -152,7 +152,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
               className="round-console-end"
               disabled={locked || finished || reviewing || round === 0 || settled}
               aria-label="提前結束本圈"
-              title="核對未完成桌次，再結算並進入下一階段"
+              title="核對未完成桌次並結算本圈"
               onClick={collection.finish}
             >
               <SkipForward aria-hidden="true" />

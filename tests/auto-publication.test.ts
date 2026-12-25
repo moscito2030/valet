@@ -25,10 +25,10 @@ function update(event: BridgeEvent, payload: object) {
   })).event;
 }
 
-function fixture(count = 4, knockout = false, legs = 1) {
+function fixture(count = 4, knockout = false, legs = 1, swiss?: 'current' | 'delayed') {
   const e = createEvent({
     name: '逐圈公開', kind: 'teams', names: Array.from({length: count}, (_, i) => String(i + 1)),
-    ...(!knockout && {rounds:3,boardsPerRound:2}), date: '2026-12-21', venue: '',
+    ...(!knockout && !swiss && {rounds:3,boardsPerRound:2}), date: '2026-12-21', venue: '',
     teamFormat: knockout ? 'knockout' : 'league',
   });
   if (knockout) {
@@ -37,7 +37,8 @@ function fixture(count = 4, knockout = false, legs = 1) {
     for (const board of configured.boards) board.deal = makeBoard(board.number).deal;
     return configured;
   }
-  return update(e, {action: 'pbn', pbn: exportPbn({boards: e.boards.map(b => makeBoard(b.number))})});
+  const scheduled = swiss ? update(e, { action: 'swiss-config', rounds: 3, boardsPerRound: 2, mode: swiss, byeVp: 12 }) : e;
+  return update(scheduled, {action: 'pbn', pbn: exportPbn({boards: scheduled.boards.map(b => makeBoard(b.number))})});
 }
 
 function score(e: BridgeEvent, round: number, status: Result['status'] = 'played', only?: number) {
@@ -98,7 +99,7 @@ for (const timing of ['round', 'board'] as const) {
   const automatic = { vp: timing, contract: timing, hands: timing };
   for (const mode of ['current', 'delayed'] as const) {
     test(`A01: ${mode} Swiss with preloaded PBN and ${timing} timing, including an explicit bye`, () => {
-      let e = update(fixture(5), {action: 'swiss-config', rounds: 3, boardsPerRound: 2, mode, byeVp: 12});
+      let e = fixture(5, false, 1, mode);
       e = update(e, { action: 'public-timing', ...automatic });
       assert.deepEqual([...boardsStillInPlay(e)], [1, 2, 3, 4, 5, 6]);
       checkVisibility(e, []);
@@ -337,7 +338,7 @@ test('director round timing waits for the whole round while board timing needs e
 });
 
 test('manual flags can release a future deal early without releasing contracts or VP, even without pairings', () => {
-  let e = update(fixture(), {action: 'swiss-config', rounds: 3, boardsPerRound: 2, mode: 'current', byeVp: 12});
+  let e = fixture(4, false, 1, 'current');
   delete e.publicTiming;
   assert.deepEqual(teamBoardPublication(e).timing, {vp: 'manual', contract: 'manual', hands: 'manual'});
   e = update(e, {action: 'board-publication', board: 5, item: 'hands', published: true, confirmEarly: true});
@@ -348,11 +349,11 @@ test('manual flags can release a future deal early without releasing contracts o
   checkVisibility(e, []);
 });
 
-test('manual publication after round-robin (8) to Swiss (6) and a full untagged PBN stops at board 6', () => {
+test('manual publication after Swiss (8) to Swiss (6) and a full untagged PBN stops at board 6', () => {
   let e = createEvent({
     name: '重排 Swiss', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
   });
-  e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 2, boardsPerRound: 8 });
+  e = update(e, { action: 'swiss-config', mode: 'current', rounds: 2, boardsPerRound: 8, byeVp: 12 });
   e = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
   const pbn = exportPbn({ boards: Array.from({ length: 18 }, (_, i) => makeBoard(i + 1)) });
   e = update(e, { action: 'pbn', pbn });
@@ -387,12 +388,14 @@ for (const prefix of ['Auto', 'Movement']) {
   });
 }
 
-test('resizing a movement or switching to Swiss retains tagged groups and individual publication flags', () => {
+for (const plan of [
+  { action: 'movement-plan', plan: 'team-round-robin' },
+  { action: 'swiss-config', mode: 'current', byeVp: 12 },
+]) test('resizing retains tagged groups and individual publication flags: ' + plan.action, () => {
   let e = createEvent({
     name: '保留牌組', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
   });
-  const movement = { action: 'movement-plan', plan: 'team-round-robin', rounds: 2, boardsPerRound: 8 };
-  e = update(e, movement);
+  e = update(e, { ...plan, rounds: 2, boardsPerRound: 8 });
   const tagged = [1, 2, 9, 10].map(n => ({ ...makeBoard(n), group: n % 2 ? 'Movement-1' : 'Heat_A' }));
   e = update(e, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
   e.publicTiming = { vp: 'board', contract: 'round', hands: 'manual' };
@@ -400,16 +403,13 @@ test('resizing a movement or switching to Swiss retains tagged groups and indivi
   Object.assign(e.boards[4], { published: false, publishedContract: true, publishedVp: false });
   const flags = (event: BridgeEvent) => event.boards.slice(0, 16).map(b => [b.published, b.publishedContract, b.publishedVp]);
   const before = flags(e);
-  const resized = { rounds: 3, boardsPerRound: 6 };
-  for (const command of [{ ...movement, ...resized }, { action: 'swiss-config', mode: 'current', byeVp: 12, ...resized }]) {
-    let next = update(e, command);
-    next = update(next, { action: 'pbn', pbn: exportPbn({ boards: next.boards.map(b => makeBoard(b.number)) }) });
-    assert.deepEqual(next.publicTiming, e.publicTiming);
-    assert.deepEqual(flags(next), before);
-    assert.deepEqual(boardGroups(next.boards, 6).map(group => group.map(b => b.number)), [
-      [1, 9], [2, 10], [3, 4, 5, 6], [7, 8, 11, 12], [13, 14, 15, 16, 17, 18],
-    ]);
-  }
+  let next = update(e, { ...plan, rounds: 3, boardsPerRound: 6 });
+  next = update(next, { action: 'pbn', pbn: exportPbn({ boards: next.boards.map(b => makeBoard(b.number)) }) });
+  assert.deepEqual(next.publicTiming, e.publicTiming);
+  assert.deepEqual(flags(next), before);
+  assert.deepEqual(boardGroups(next.boards, 6).map(group => group.map(b => b.number)), [
+    [1, 9], [2, 10], [3, 4, 5, 6], [7, 8, 11, 12], [13, 14, 15, 16, 17, 18],
+  ]);
 });
 
 test('each of the 27 timing combinations ignores stale switches only for its automatic items', () => {

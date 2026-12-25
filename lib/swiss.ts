@@ -119,7 +119,7 @@ export function swissPreview(event: Source, round: number, partial: boolean) {
     .map(({ round, participantId, vp }) => ({ round, participantId, vp }));
   const settled = scores.every((s) => s.ready);
   if (!partial && !settled)
-    throw new DomainError(`第 ${sourceRound} 圈及之前尚未收齊，請等待或使用保守分批公布`);
+    throw new DomainError(`第 ${sourceRound} 圈及之前尚未收齊，請等成績收齊後再配對。`);
   const fixed = event.assignments.filter((a) => a.round === round);
   const fixedBye = event.swiss.publications.find((p) => p.round === round && p.bye)?.bye;
   const occupied = new Set(fixed.flatMap((a) => [a.ns, a.ew]).concat(fixedBye ? [fixedBye] : []));

@@ -87,7 +87,6 @@ export function CreateStageDialog({
         gameMode,
         ...(kind === 'pairs' ? { rankingMode } : {}),
         pairMethod: kind === 'pairs' ? method : 'mp',
-        adjustedSession: kind === 'pairs' ? form.get('adjustedSession') !== 'false' : undefined,
         neuberg: kind === 'pairs' && method === 'mp' && form.get('neuberg') === 'true',
         trim: kind === 'pairs' && method !== 'mp' ? form.get('trim') : 'none',
         name: form.get('name'),
@@ -145,7 +144,7 @@ export function CreateStageDialog({
         </div>
         {kind === 'teams' && <TeamScoringFields allowKnockout />}
         {kind === 'pairs' && (
-          <div className="form-grid">
+          <div className="form-grid create-details-grid">
             <div className="field">
               <div className="scoring-label">
                 <label htmlFor="create-scoring-mode">計分模式</label>
@@ -177,7 +176,7 @@ export function CreateStageDialog({
                 <option value="ten-percent">最高、最低各去 10%（向下取整）</option>
               </select>
             </label>
-            {method === 'mp' && <label className="field">
+            {method === 'mp' && <label className="field create-details-wide">
               Neuberg 修正
               <select name="neuberg" defaultValue="false">
                 <option value="false">關閉：依各副實際滿分計算</option>
@@ -185,13 +184,6 @@ export function CreateStageDialog({
               </select>
               <small>各副比較桌數不同時修正 MP；不足兩筆有效成績不計分。</small>
             </label>}
-            <label className="field">
-              調整分依賽段成績修正（12C2(c)）
-              <select name="adjustedSession" defaultValue="true">
-                <option value="true">開啟</option>
-                <option value="false">關閉</option>
-              </select>
-            </label>
             <div
               id="create-scoring-help"
               popover="auto"

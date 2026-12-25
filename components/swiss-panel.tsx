@@ -4,7 +4,6 @@ import { Modal } from './event-dialogs';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { swissBasisChanged, swissPreview, swissRoundComplete } from '@/lib/swiss';
-import { isInterleaved } from '@/lib/team-movement';
 import { displayedBoardRange } from '@/lib/board-navigation';
 import { playerBoardError, playerBoardWarning } from '@/lib/schedule-limits';
 
@@ -19,17 +18,17 @@ export function SwissPanel({
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mode, setMode] = useState<'current' | 'delayed'>(event.swiss?.mode ?? 'current');
-  const [rounds, setRounds] = useState(event.rounds || 3);
+  const [rounds, setRounds] = useState(event.rounds || (event.participants.length === 2 ? 1 : 3));
   const [boards, setBoards] = useState(event.boardsPerRound || 8);
   const [byeVp, setByeVp] = useState(event.byeVp ?? (event.teamMethod === 'bam' ? 0 : 12));
   const published = event.swiss
     ? Array.from({ length: event.rounds }, (_, i) => swissRoundComplete(event, i + 1))
     : [];
   const [round, setRound] = useState(published.indexOf(false) + 1 || event.rounds);
-  const [partial, setPartial] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState<ReturnType<typeof swissPreview> | null>(null);
   const [error, setError] = useState('');
-  if (event.participants.length<2 || event.kind !== 'teams' || event.teamMovement || isInterleaved(event.assignments)) return null;
+  if (event.participants.length < 2 || event.kind !== 'teams' || (!event.swiss && event.assignments.length)) return null;
   const locked = event.status === 'finished';
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const changed = event.swiss?.publications.filter((p) => swissBasisChanged(event, p)) ?? [];
@@ -39,19 +38,16 @@ export function SwissPanel({
   );
   return (
     <section className="import-export-section">
-      <h4>Swiss 隊制賽</h4>
-      {!event.swiss ? (
+      <h4>瑞士制</h4>
+      {!event.swiss || editing ? (
         <>
-          <p>
-            逐圈依累計 VP
-            配對，排除判罰；只適用一般開閉室隊制賽。設定後會取代尚未收分的整場賽程，之後逐圈預覽與公布。
-          </p>
+          <p>依未扣判罰的累計 VP 逐圈配對。</p>
           <div className="form-grid">
             <label className="field">
               安排模式
               <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-                <option value="current">當圈安排：第 N 圈成績安排 N+1 圈</option>
-                <option value="delayed">隔圈安排：第 N 圈成績安排 N+2 圈</option>
+                <option value="current">當圈安排</option>
+                <option value="delayed">隔圈安排</option>
               </select>
             </label>
             <label className="field">
@@ -91,9 +87,8 @@ export function SwissPanel({
             </label>
           </div>
           <p className="footnote">
-            首圈依名單順序 1–2、3–4
-            配對，奇數隊由最後一隊輪空；隔圈安排第二圈不依首圈成績，仍避免重複對手。後續輪空優先給輪空次數較少、累計
-            VP 較低的隊伍。
+            {mode === 'current' ? '依本圈成績安排下一圈。' : '依本圈成績安排下下圈。'}
+            首圈依名單順序配對，奇數隊由最後一隊輪空。
           </p>
           {(playerBoardError(rounds, boards) || playerBoardWarning(rounds, boards)) && (
             <p role="alert">
@@ -118,18 +113,24 @@ export function SwissPanel({
                 rounds,
                 boardsPerRound: boards,
                 byeVp,
-                reason: '設定 Swiss 逐圈配對',
+                reason: '設定瑞士制逐圈配對',
               })
             }
           >
-            設定 Swiss 並清除未收分賽程
+            {editing ? '儲存瑞士制設定' : '設定瑞士制'}
           </button>
+          {editing && <button className="button subtle" onClick={() => setEditing(false)}>取消</button>}
         </>
       ) : (
         <>
           <p>
-            {event.swiss.mode === 'current' ? '當圈安排' : '隔圈安排'} · 已公布對戰不會自動重排。
+            {event.swiss.mode === 'current' ? '當圈安排' : '隔圈安排'} · {event.rounds} 圈，每圈 {event.boardsPerRound} 副
           </p>
+          {!event.swiss.publications.length && (
+            <button className="button subtle" disabled={busy || locked} onClick={() => setEditing(true)}>
+              修改瑞士制設定
+            </button>
+          )}
           {!!changed.length && (
             <p role="alert" className="alert error">
               已公布配對所依據的成績曾被更正（第{' '}
@@ -137,45 +138,25 @@ export function SwissPanel({
               圈）。請裁判檢視操作紀錄；已公布對戰保持不變。
             </p>
           )}
-          <div className="form-grid">
-            <div className="field">
-              編排圈次{published[round - 1] && '（已完整公布）'}
-              <RoundPicker
-                labels={published.map((_, i) => String(i + 1))}
-                round={round}
-                published={published}
-                onSelect={(r) => {
-                  setRound(r);
-                  setPreview(null);
-                  setError('');
-                }}
-              />
-            </div>
-            <label className="field">
-              公布方式
-              <select
-                value={partial ? 'partial' : 'full'}
-                onChange={(e) => {
-                  setPartial(e.target.value === 'partial');
-                  setPreview(null);
-                  setError('');
-                }}
-              >
-                <option value="full">整圈配對</option>
-                <option value="partial">保守分批公布</option>
-              </select>
-            </label>
+          <div className="field">
+            編排圈次{published[round - 1] && '（已完整公布）'}
+            <RoundPicker
+              labels={published.map((_, i) => String(i + 1))}
+              round={round}
+              published={published}
+              onSelect={(r) => {
+                setRound(r);
+                setPreview(null);
+                setError('');
+              }}
+            />
           </div>
-          <p className="footnote">
-            分批只公布已收齊，且兩隊分數同時高於所有未收齊隊伍可能上限、或低於所有可能下限的對戰；同時保留剩餘隊伍可合法配對的方案。未收齊不視為
-            0 VP，分批結果不保證與整圈收齊後完全相同。
-          </p>
           <button
             className="button subtle"
             disabled={busy || locked}
             onClick={() => {
               try {
-                setPreview(swissPreview(event, round, partial));
+                setPreview(swissPreview(event, round, false));
                 setError('');
               } catch (e) {
                 setError((e as Error).message);
@@ -228,10 +209,6 @@ export function SwissPanel({
                     : ''}
                 </p>
               )}
-              <p>
-                {preview.remaining ? `尚有 ${preview.remaining} 隊等待配對。` : '本圈可完整公布。'}{' '}
-                {!preview.pairs.length && !preview.bye ? '目前沒有可新增的對戰。' : ''}
-              </p>
               <button
                 className="button primary"
                 disabled={busy || locked || (!preview.pairs.length && !preview.bye)}
@@ -240,8 +217,8 @@ export function SwissPanel({
                     await save({
                       action: 'swiss-publish',
                       round,
-                      partial,
-                      reason: partial ? '保守分批公布 Swiss 對戰' : '公布 Swiss 整圈對戰',
+                      partial: false,
+                      reason: '公布瑞士制整圈對戰',
                     })
                   )
                     setPreview(null);

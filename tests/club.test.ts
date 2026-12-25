@@ -76,8 +76,9 @@ test('club finalization is atomic; forced finalization audits cancellations and 
   assert.ok(s.state.event.audit.at(-1)!.changes!.every(c => c.after?.status === 'cancelled'));
   assert.ok(Object.keys(audienceEvent(s.state.event).results).length > 0);
   assert.throws(() => s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, a.boards[0]) }), /不開放/);
-  assert.equal(s.state.event.currentRound, 2);
-  assert.equal(s.state.event.roundPhase, 'playing');
+  assert.equal(s.state.event.currentRound, 1);
+  assert.equal(s.state.event.roundPhase, 'break');
+  s.apply({ action: 'round-control', round: 2, phase: 'playing' });
   assert.equal(audienceEvent(s.state.event).collectionProgress.received, 0);
   assert.equal(clubView(s.state.event, a.ns).locked, false);
   s.apply({ action: 'club-finalize', round: 2, force: true });

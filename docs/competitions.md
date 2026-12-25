@@ -97,6 +97,21 @@
 - `DELETE /api/admin/competitions`：`competitions` 陣列必須恰有一場賽事，刪除時一併刪除該場所有賽段；空賽事的 `stages` 是空陣列。
 - `GET /api/events`：依權限列出可見賽段。
 
+### 裁判 API 與後台設定
+
+後台建立一般隊制賽段時不排賽程。直接呼叫新增賽段 API 時，若在 `stage` 帶入名單、`rounds` 和 `boardsPerRound`，會排好循環賽。要用瑞士制，請省略圈數與每圈牌數，備妥名單後送出 `swiss-config`。套用循環賽程（包含匯入編排）後不能改用瑞士制，設定瑞士制後也不能用 `movement` 或 `movement-plan` 覆寫。選錯請另建賽段。收分前可重排循環賽，瑞士制可在首次公布配對前重設。
+
+下列操作只開放給登入的裁判使用 `PATCH /api/events/{id}`。請附上 `revision`、`requestId` 與 `reason`。賽事通行碼使用的代理 API 不提供這些操作。
+
+| action | 欄位 | 用途 |
+| --- | --- | --- |
+| `settings` | `adjustedSession` | 雙人賽 12C2(c) 修正，預設為 true |
+| `settings` | `bam` | BAM 每牌分值，預設為 `{"win":2,"draw":1,"loss":0}` |
+| `settings` | `audienceRefreshSeconds` | 自動更新間隔，整數 15–120 秒，預設 30 秒 |
+| `swiss-publish` | `round`、`partial: true` | 瑞士制保守分批公布。後台整圈公布使用 `partial: false` |
+
+`settings` 須附目前的 `status`，省略的設定維持原值。計分規則仍受收分和配對公布進度限制。勝場獎設定已移除，公開回應不含勝場獎或後台的勝和負統計。
+
 ## 驗證
 
 - `npm test`：獨立紀錄、空清單、資料相容、賽場位置設定/清除、角色限制、冪等操作與版本衝突。

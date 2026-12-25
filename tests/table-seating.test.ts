@@ -259,6 +259,13 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
   const repo = db ? createNormalizedRepository(db.sql) : createLocalRepository(dir);
   const { GET, POST } = loadRoute(t, repo, db?.sql ?? null);
 
+  async function advance(id: string, round: number) {
+    const settled = await repo.mutateEvent(id, { action: 'club-finalize', requestId: randomUUID(), reason: '測試結算',
+      round, force: true, revision: (await repo.getEvent(id)).event.revision });
+    await repo.mutateEvent(id, { action: 'round-control', requestId: randomUUID(), reason: '測試換圈',
+      round: round + 1, phase: 'playing', revision: settled.event.revision });
+  }
+
   async function setup(kind: Kind, phones = false) {
     const { e, a, other, tokens } = fixture(kind);
     if (phones) {
@@ -301,11 +308,7 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     assert.doesNotMatch(JSON.stringify(view), /recorderSeat|swapped|seating/);
     assert.deepEqual(view.assignments[0].playerNames, { N: '炸蝦喵', S: '躺平蝦' });
 
-    async function advance(round: number) {
-      await repo.mutateEvent(e.id, { action: 'club-finalize', requestId: randomUUID(), reason: '測試換圈',
-        round, force: true, advance: true, revision: (await repo.getEvent(e.id)).event.revision });
-    }
-    await advance(1);
+    await advance(e.id, 1);
     const next = await read();
     assert.equal(next.role, 'confirm');
     assert.equal(next.seating?.completed, false);
@@ -314,7 +317,7 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     assert.equal(await post(phoneSeat(opponent.assignment!, false, opponent.seating!.revision), 2), 200);
     assert.equal((await read()).seating?.completed, false);
     assert.deepEqual((await read()).seating?.swapped, { ew: true });
-    await advance(2);
+    await advance(e.id, 2);
     assert.deepEqual((await read()).seating?.swapped, { ns: true });
   });
 
@@ -406,8 +409,7 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     assert.doesNotMatch(await adminResponse(stored, false, null).text(), /recorderSeat/);
     assert.match(await adminResponse(stored, true, null).text(), /recorderSeat/);
     assert.equal(await play(2), 200);
-    await repo.mutateEvent(e.id, { action: 'club-finalize', requestId: randomUUID(), reason: '測試換圈',
-      round: 1, force: true, advance: true, revision: (await repo.getEvent(e.id)).event.revision });
+    await advance(e.id, 1);
     const next = await read();
     assert.equal(next.seating?.swapped?.ew, true);
     assert.equal(next.seating?.recorderSeat, 'W');
