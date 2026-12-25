@@ -620,6 +620,24 @@ function queuedTablet(t: TestContext) {
   return { ...page, key, box, online, row, save, accept };
 }
 
+test('scorecard uses Chinese directions for vulnerability, raw scores and director rulings', async t => {
+  const { card, render, click, editor, container, tick } = scoreTablet(t);
+  card.boards[1].vulnerability = 'EW';
+  await render();
+  await click('輸入');
+  assert.match(editor()!.querySelector('h2')!.textContent, /東西有身價/);
+  assert.match(editor()!.querySelector('.score-preview-value')!.textContent, /南北原始分/);
+  await click('關閉');
+
+  const result = card.boards[0].result!;
+  card.boards[0].result = { ...result, split: { ns: result, ew: { ...result, tricks: 8, nsScore: -50 } } };
+  card.boards[1].result = { ...result, board: card.boards[1].number, status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
+  await tick();
+  const rows = container.querySelectorAll('.club-board-result');
+  assert.match(rows[0].textContent, /裁判不平衡合約：南北 .* \/ 東西 /);
+  assert.match(rows[1].textContent, /調整分 南北 A\+ \/ 東西 A−/);
+});
+
 test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {
   const { render, click, editor, button, preview, posts, first, tick, card } = scoreTablet(t);
   first.result!.lead = '10♠';
@@ -2484,8 +2502,9 @@ test('tablet page shows departures and board passing together after confirmation
     const pairGuide = () => container.querySelector('[aria-label="下一圈 Guide card"]');
     await poll(clubView({ ...pairEvent, currentRound: 2, roundPhase: 'playing' }, a.ns));
     assert.equal(container.querySelector('.club-round-start'), null);
-    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['NS', 'EW']);
+    assert.deepEqual([...container.querySelectorAll('.club-matchup .club-seat-label')].map((label) => label.textContent), ['南北', '東西']);
     await poll(clubView(pairEvent, a.ns));
+    assert.equal(pairGuide()?.querySelector('strong')?.textContent, '你的方向：南北');
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：3, 4, 7');
     await poll(clubView(pairEvent, fourth.ns));
     assert.equal(pairGuide()?.querySelectorAll('p')[2]?.textContent, '牌號：1, 2');

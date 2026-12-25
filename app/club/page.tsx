@@ -16,6 +16,7 @@ import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
+import { sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
@@ -614,7 +615,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       <span className="club-heading-separator" aria-hidden="true">·</span>
       <nav className="club-heading-tools" aria-label="收分參考工具">
         <a href="/manual/players.html">收分操作手冊</a>
-        {data?.gameMode === 'minibridge' && <><span aria-hidden="true">·</span><MiniScoreReference value={scored} inline /></>}
+        {data?.gameMode === 'minibridge' && <><span aria-hidden="true">·</span><MiniScoreReference value={scored} scorecard /></>}
       </nav>
       </div>
     </header>
@@ -696,7 +697,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <span className="eyebrow">GUIDE CARD</span>
         {data.guide.kind === 'table' ? <>
           <h2>第 {data.guide.round} 圈 · 前往第 {data.guide.table} 桌</h2>
-          <p><strong>你的方向：{data.guide.direction === 'NS' ? '南北 NS' : '東西 EW'}</strong></p>
+          <p><strong>你的方向：{sideNames[data.guide.direction]}</strong></p>
           <p>對手：<PairDisplayName name={data.guide.opponentName} />（{data.guide.opponentId.toUpperCase()}）</p>
           <p>牌號：{boardRange(data.guide.boards.map(displayBoardNumber))}</p>
           <p className="footnote">{guideCardNote(data.round, data.phase)}</p>
@@ -724,7 +725,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <ScrollingNames className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
-                <span className="club-seat-label">{tableRoundActive ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase()}</span>
+                <span className="club-seat-label">{side === 'ns' ? '南北' : '東西'}</span>
                 {data.kind === 'teams' ? <ScrollingName>{resultsLink(side)}</ScrollingName> : <strong>{resultsLink(side)}</strong>}
               </div>
               <small>{data.assignment![side].toUpperCase()}{data.mode === 'pair' && (side === 'ns' ? ' · 輸入' : ' · 確認')}</small>
@@ -749,7 +750,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const disabled = protectedBoard || !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
             return <div key={b.number} className="club-board-result">
               <strong>牌 {displayBoardNumber(b.number)}</strong>
-              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：NS {describeContract(b.result.split.ns)} / EW {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result) ?? describeContract(b.result))}</span>
+              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：南北 {describeContract(b.result.split.ns)} / 東西 {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result, sideNames) ?? describeContract(b.result))}</span>
               {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
                 : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
               <HcpSummary hcp={(pending ?? b.result)?.hcp} />
@@ -776,12 +777,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       </section>
       {draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
-        <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : board?.vulnerability === 'All' ? '雙方有身價' : board?.vulnerability === 'None' ? '雙方無身價' : `${board?.vulnerability} 有身價`}</h2>
+        <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>
         {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">NS 原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
+        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">南北原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
