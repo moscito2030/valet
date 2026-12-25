@@ -3,6 +3,11 @@
   margin: 0 auto;
   padding: 24px 16px 48px;
 }
+.club-page.club-seating { max-width: 544px; padding: 32px 16px; overflow-wrap: anywhere; }
+@media (max-width: 599px) { .club-page.club-seating { padding: 14px 12px; } }
+@media (max-width: 375px) { .club-page.club-seating { padding-inline: 8px; } }
+.club-section .club-change-seating { float: right; min-height: 44px; margin: -8px 0 0 8px; padding: 8px 10px; }
+.club-change-seating ~ .club-matchup { clear: both; }
 .club-page header { margin-bottom: 24px; }
 .club-page .alert { font-size: 12px; }
 .club-page h1 { font-size: 26px; }
@@ -163,6 +168,14 @@
 .club-matchup strong { font-size: 15px; font-weight: 400; line-height: 1.6; overflow-wrap: anywhere; }
 .club-section .club-entry-hint { margin: 10px 0 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 @media (max-width: 420px) { .club-matchup strong { font-size: 14px; } }
+.club-pair-round { padding: 16px 0 0; }
+.club-pair-round .club-matchup > div { flex-direction: row; align-items: baseline; justify-content: space-between; }
+.club-pair-round .club-matchup :is(small, .club-seat-label) { flex-shrink: 0; }
+.club-pair-round .club-board-list { gap: 0; border-block: 1px solid var(--line); }
+.club-pair-round .club-board-result { border: 0; padding: 6px 0; border-radius: 0; min-height: 48px; }
+.club-pair-round .club-board-result + .club-board-result { border-top: 1px solid var(--line); }
+.club-pair-round .club-board-result > button { min-height: 44px; }
+.club-pair-round .club-board-result > span + button { margin-left: auto; }
 .club-round-start .club-matchup { margin: 12px 0 14px; padding: 14px 16px; }
 .club-round-start .club-matchup > div { gap: 6px; }
 .club-round-start .club-matchup-name { flex-direction: column; align-items: flex-start; gap: 6px; }

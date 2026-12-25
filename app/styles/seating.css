@@ -1,0 +1,125 @@
+.seating-panel {
+  --secondary: var(--theme-text, color-mix(in srgb, var(--ink) 40%, var(--muted)));
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+.seating-panel button { min-height: 44px; touch-action: manipulation; }
+.seating-panel > button { min-height: 50px; font-size: 17px; font-weight: 600; }
+.seating-panel > button + button { margin-top: 8px; }
+.seating-panel > button:disabled {
+  background: var(--line);
+  border-color: transparent;
+  color: var(--secondary);
+  opacity: 1;
+}
+.seating-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.seating-panel .seating-heading h2 { flex: none; margin: 0; }
+.seating-heading span { color: var(--secondary); text-align: right; }
+.seating-rows { margin: 10px 0 18px; }
+.seating-row { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
+.seating-row h3 { font-size: 15px; color: var(--secondary); font-weight: 500; margin-bottom: 8px; }
+.seating-row b { color: var(--ink); font-weight: 600; margin-left: 2px; }
+.seating-places {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
+  gap: 6px;
+}
+.seating-places button { padding: 0; background: transparent; border: 0; display: grid; }
+.seating-places .seating-seat {
+  display: grid;
+  text-align: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 62px;
+  align-content: start;
+  padding-block: 6.5px;
+  gap: 3px;
+}
+.seating-seat:nth-child(2) { grid-column: 3; }
+.seating-direction, .seating-marker { grid-area: 1 / 1; }
+.seating-direction { color: var(--secondary); font-size: 14px; font-weight: 500; }
+.seating-marker { position: relative; pointer-events: none; }
+.seating-marker span {
+  position: absolute;
+  left: calc(50% + 11px);
+  top: 1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.seating-player {
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.seating-seat[aria-pressed=true] .seating-player { color: var(--accent); }
+.seating-seat:disabled { opacity: 1; cursor: default; }
+.seating-seat:disabled .seating-player { color: var(--muted); font-size: 17px; font-weight: 400; line-height: 26px; }
+.seating-middle {
+  grid-area: 1 / 2;
+  place-content: center;
+  justify-items: center;
+  gap: 1px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.seating-roster { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
+.seating-roster .button {
+  flex: 0 0 calc((100% - 16px) / 3);
+  min-width: 0;
+  min-height: 46px;
+  padding: 4px 0;
+  flex-direction: column;
+  gap: 0;
+  white-space: normal;
+  color: var(--ink);
+}
+.seating-roster[data-columns="2"] button { flex-basis: calc((100% - 8px) / 2); }
+.seating-roster .seating-player { font-size: 17px; }
+.seating-roster button:disabled { color: var(--secondary); opacity: 1; background: transparent; }
+.seating-roster .button[aria-pressed=true] { color: var(--secondary); background: transparent; border-color: transparent; }
+@media (hover: hover) {
+  .seating-seat:enabled:hover .seating-player, .seating-middle:hover span, .seating-roster button:enabled:hover .seating-player {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@media (min-width: 600px) {
+  .seating-panel { padding-top: 18px; }
+  .seating-rows { margin: 16px 0 24px; }
+  .seating-row { padding: 20px 0 22px; }
+  .seating-row h3 { font-size: 16px; margin-bottom: 12px; }
+  .seating-places .seating-seat { min-height: 76px; padding-block: 9px; gap: 4px; }
+  .seating-player { font-size: 24px; }
+  .seating-direction { font-size: 15px; }
+  .seating-marker span { font-size: 14px; left: calc(50% + 13px); }
+  .seating-middle { font-size: 14px; gap: 3px; }
+  .seating-middle svg { width: 22px; height: 22px; }
+}
+@media (max-height: 700px) {
+  .seating-panel { padding-top: 8px; }
+  .seating-rows { margin-block: 6px 12px; }
+  .seating-row { padding-block: 10px; }
+  .seating-roster { margin-top: 4px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .seating-seat:first-child { --start: calc(100% + 54px); --lift: 24px; }
+  .seating-seat:nth-child(2) { --start: calc(-100% - 54px); --lift: -32px; }
+  .seating-places[data-moved] .seating-seat :is(.seating-player, .seating-marker) { animation: seating-swap .22s ease-in-out; z-index: 1; }
+  .seating-places[data-moved] .seating-middle > * { animation: seating-fade .22s; }
+}
+@keyframes seating-swap {
+  from { transform: translateX(var(--start)); }
+  50% { transform: translate(calc(var(--start) / 2), var(--lift)) scale(.85); }
+}
+@keyframes seating-fade { 15%, 85% { opacity: 0; } }

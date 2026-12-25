@@ -1,3 +1,4 @@
+import { seatTable } from '../table-seating';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { knockoutRoundReady } from '../knockout';
 import {
@@ -18,7 +19,7 @@ export function applyCollectionCommand(
   context: MutationContext,
   command: Extract<
     Mutation,
-    { action: 'club-config' | 'club-play' | 'club-finalize' | 'club-complete-table' }
+    { action: 'club-config' | 'club-play' | 'club-seat' | 'club-finalize' | 'club-complete-table' }
   >,
   deviceTable?: import('../model').Assignment,
 ) {
@@ -61,7 +62,7 @@ export function applyCollectionCommand(
       e.club.tokens[command.deviceKey] = command.tokenHash;
       detail = '重新簽發桌次 ' + command.deviceKey + ' 收分連結；舊連結失效';
     }
-  } else if (command.action === 'club-play') {
+  } else if (command.action === 'club-play' || command.action === 'club-seat') {
     const club = e.club;
     const pair = Object.entries(club?.tokens ?? {}).find(
       ([, hash]) => hash === command.tokenHash,
@@ -85,7 +86,12 @@ export function applyCollectionCommand(
     if (clubAssignmentFinalized(e, a)) throw new DomainError('本桌已結算，不開放裝置輸入', 409);
     const confirmation = clubConfirmationKey(e, a);
     if (clubAccepted(e, a)) throw new DomainError('本桌已確認，本圈輸入已鎖定', 403);
-    if (command.confirm) {
+    if (command.action === 'club-seat') {
+      if ((!tableMode && e.kind !== 'pairs') || command.assignmentId !== a.id || knockoutExemptAssignments(e).has(a.id))
+        throw new DomainError('只能登記本桌當圈入座', 403);
+      seatTable(e, a, command, tableMode ? undefined : a.ns === pair ? 'ns' : 'ew');
+      detail = a.id;
+    } else if (command.confirm) {
       if (!tableMode && pair !== a.ew)
         throw new DomainError('請由東西確認', 403);
       if (command.result) throw new DomainError('確認不可同時提交成績');

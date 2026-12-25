@@ -1,3 +1,4 @@
+import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
@@ -187,7 +188,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       ew: a.ew,
       boards: a.boards,
       matchId: a.matchId,
-      playerNames: a.playerNames,
+      playerNames: publicPlayerNames(event, a),
     })),
     parentEventId: event.parentEventId,
     stageName: event.stageName,

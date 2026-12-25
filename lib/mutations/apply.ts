@@ -142,6 +142,7 @@ export function applyMutation(
       'club-config': '裝置收分設定',
       'pair-name': '修改搭檔名稱',
       'participants-setup': '設定參賽名單',
+      'club-seat': '桌次入座',
       'club-play': '收分卡提交/確認',
       'club-finalize': '圈次結算',
       'club-complete-table': '裁判取消剩餘牌並確認本桌',

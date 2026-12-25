@@ -51,6 +51,7 @@ export type Board = {
   publishedContract?: boolean;
   publishedVp?: boolean;
 };
+type PairSeat = { swapped: boolean; revision?: number };
 export type Assignment = {
   id: string;
   round: number;
@@ -63,6 +64,8 @@ export type Assignment = {
   /** Results that remain settled when substituting other boards at this table. */
   lockedBoards?: number[];
   playerNames?: Partial<Record<Seat, string>>;
+  /** Absent side = unconfirmed. A confirmed roster order has swapped: false. */
+  seating?: { recorderSeat?: Seat; ns?: PairSeat; ew?: PairSeat };
 };
 export const resultSchema = z
   .object({
@@ -284,6 +287,20 @@ export const reviewPublicationRequestSchema = z.looseObject({
 });
 export type ReviewPublication = z.infer<typeof reviewPublicationSchema>;
 
+export const seatingSubmission = z.strictObject({
+  requestId: z.string().uuid(),
+  round: z.number().int().positive(),
+  assignmentId: z.string().min(1).max(100),
+  revision: z.number().int().nonnegative(),
+  recorderSeat: z.enum(seats).optional(),
+  seating: z.union([
+    z.strictObject({ swap: z.boolean() }),
+    z.strictObject({ swapped: z.strictObject({ ns: z.boolean(), ew: z.boolean() }) }),
+    z.strictObject({ players: z.record(z.enum(seats), z.number().int().nonnegative().nullable()) }),
+  ]),
+});
+export type SeatingSubmission = z.infer<typeof seatingSubmission>;
+
 export const mutationSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('adjusted-score'),
@@ -476,6 +493,11 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .optional(),
     })
     .strict(),
+  seatingSubmission.extend({
+    action: z.literal('club-seat'),
+    reason: z.string().min(2).max(200),
+    tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
   z
     .object({
       action: z.literal('club-play'),

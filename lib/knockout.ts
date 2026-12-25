@@ -249,6 +249,7 @@ export function syncSchedule(event: BridgeEvent) {
         table: match.table,
         round: slot,
         boards,
+        ...(sameTeams && old.seating && { seating: old.seating }),
         ...(sameTeams && old.playerNames ? { playerNames: old.playerNames } : {}),
         ...(locked && locked.length ? { lockedBoards: locked } : {}),
       };

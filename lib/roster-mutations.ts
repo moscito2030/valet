@@ -1,3 +1,4 @@
+import { updateLineup } from './table-seating';
 import { MAX_KNOCKOUT_TEAMS } from './knockout-schema';
 import type { BridgeEvent, Mutation } from './model';
 import { DomainError } from './domain-error';
@@ -53,7 +54,7 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
         .map((u) => {
           const a = e.assignments.find((a) => a.id === u.assignmentId)!;
           const change = `${a.id}: ${JSON.stringify(a.playerNames ?? {})} → ${JSON.stringify(u.playerNames)}`;
-          a.playerNames = u.playerNames;
+          updateLineup(a, u.playerNames);
           return change;
         })
         .join('；');
@@ -116,7 +117,7 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
       if (command.playerNames[seat] && !p.players.split('、').includes(command.playerNames[seat]))
         throw new DomainError(`${seat} 姓名不在該隊名單`);
     }
-    a.playerNames = command.playerNames;
+    updateLineup(a, command.playerNames);
     try { validateInterleavedLineups(e.assignments); }
     catch (error) { throw new DomainError((error as Error).message); }
     detail = `${a.id}：${JSON.stringify(a.playerNames)}`;

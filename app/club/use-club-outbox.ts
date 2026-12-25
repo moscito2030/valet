@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  emptyOutbox, queueScore, readOutbox, reconcileOutbox, settleScore, writeOutbox,
+  emptyOutbox, queueScore, queueSeating, readOutbox, reconcileOutbox, settleScore, writeOutbox,
   type ClubOutbox, type ScoreSubmission,
 } from '@/lib/club-outbox';
 import type { ClubView } from '@/lib/club-view';
-import type { Result } from '@/lib/model';
+import type { Assignment, Result, SeatingSubmission } from '@/lib/model';
 
 // The interval and online listener need the latest queue before React renders.
 // Read-modify-write by request ID so a late response cannot remove a replacement.
@@ -15,7 +15,8 @@ export function useClubOutbox() {
   function publish(key: string, snapshot: ClubOutbox, dirty: boolean) {
     const previous = current.current.box;
     current.current = { key, box: snapshot, dirty };
-    if (snapshot !== previous && (snapshot.replacedScores?.length || previous.replacedScores?.length || snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
+    if (snapshot !== previous && (snapshot.seating || previous.seating || snapshot.seatingDiscarded || previous.seatingDiscarded ||
+        snapshot.replacedScores?.length || previous.replacedScores?.length || snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
         previous.entries.length || previous.discarded.length || previous.replays.length)) setBox(snapshot);
   }
 
@@ -77,6 +78,19 @@ export function useClubOutbox() {
       ? 'queued' : 'occupied';
   }
 
+  function seat(a: Assignment, submission: SeatingSubmission) {
+    return update(current.current.key, box => queueSeating(box, a, submission));
+  }
+
+  function rejectSeating(requestId: string) {
+    update(current.current.key, box => box.seating?.submission.requestId === requestId
+      ? { ...box, seating: { ...box.seating, conflict: true } } : box);
+  }
+
+  function dismissSeating() {
+    update(current.current.key, box => ({ ...box, seatingDiscarded: undefined }));
+  }
+
   function settle(requestId: string, state?: 'conflict' | 'rejected' | 'readback') {
     update(current.current.key, before => settleScore(before, requestId, state));
   }
@@ -101,5 +115,5 @@ export function useClubOutbox() {
     update(current.current.key, before => ({ ...before, discarded: [] }));
   }
 
-  return { box, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss, dismissChanges, dismissReplaced };
+  return { box, seat, rejectSeating, dismissSeating, snapshot: () => current.current.box, sync, reconcile, enqueue, settle, dismiss, dismissChanges, dismissReplaced };
 }

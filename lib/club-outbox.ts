@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ClubView } from './club-view';
-import { resultSchema, seats, type Assignment, type Result, type ResultInput } from './model';
+import { seatSide } from './table-seating';
+import { resultSchema, seats, seatingSubmission, type SeatingSubmission, type Assignment, type Result, type ResultInput } from './model';
 import { isPlayed } from './result-status';
 import { miniGameLevel } from './scoring';
 
@@ -39,6 +40,10 @@ const replaySchema = entrySchema.pick({ createdAt: true, table: true, room: true
 });
 const outboxSchema = z.object({
   version: z.literal(1),
+  seating: entrySchema.pick({ createdAt: true, table: true, room: true, ns: true, ew: true }).extend({
+    submission: seatingSubmission, conflict: z.boolean().optional(),
+  }).optional(),
+  seatingDiscarded: z.boolean().optional(),
   entries: z.array(entrySchema).refine(rows =>
     new Set(rows.map(e => e.submission.requestId)).size === rows.length &&
     new Set(rows.map(e => e.submission.result.board)).size === rows.length),
@@ -80,9 +85,9 @@ export function readOutbox(key: string): ClubOutbox | null {
 
 export function writeOutbox(key: string, box: ClubOutbox) {
   try {
-    // Serialize only the score schema, never a card, editor, or request options.
+    // Serialize only the queue schema, never a card, editor, or request options.
     const data = outboxSchema.parse(box);
-    if (!data.entries.length && !data.discarded.length && !data.replays.length && !data.replacedScores?.length) window.localStorage.removeItem(key);
+    if (!data.seating && !data.seatingDiscarded && !data.entries.length && !data.discarded.length && !data.replays.length && !data.replacedScores?.length) window.localStorage.removeItem(key);
     else {
       const value = JSON.stringify(data);
       if (privateData.test(value)) return false;
@@ -105,6 +110,37 @@ export function sameScore(a: ResultInput, b: ResultInput) {
 // A director can reuse the assignment ID when changing seats.
 export function sameSeats(a: Assignment, b: Pick<Assignment, 'table' | 'room' | 'ns' | 'ew'>) {
   return String(a.table) === String(b.table) && a.room === b.room && a.ns === b.ns && a.ew === b.ew;
+}
+
+export function queueSeating(box: ClubOutbox, a: Assignment, submission: SeatingSubmission): ClubOutbox {
+  return { ...box, seating: {
+    submission, createdAt: Date.now(), table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
+  } };
+}
+
+function reconcileSeating(box: ClubOutbox, view: ClubView, now: number): ClubOutbox {
+  const entry = box.seating;
+  if (!entry) return box;
+  const { assignment: a, seating: options } = view;
+  const { round, assignmentId, recorderSeat, revision, seating } = entry.submission;
+  if (!a || view.locked || view.finalized || view.status !== 'live' || round !== view.round || assignmentId !== a.id || !sameSeats(a, entry) ||
+      now - entry.createdAt > maxAge)
+    return { ...box, seating: undefined, seatingDiscarded: true };
+  if (!options) return view.phase === 'break' ? box : { ...box, seating: undefined, seatingDiscarded: true };
+  // A reply may have been lost after commit. Only a matching card proves delivery.
+  const matches = 'swap' in seating
+    ? options.side && options.swapped?.[options.side] === seating.swap
+    : 'swapped' in seating
+      ? options.swapped?.ns === seating.swapped.ns && options.swapped.ew === seating.swapped.ew
+      : seats.every(seat => {
+          const index = seating.players[seat];
+          return (index === null ? '' : options[seatSide(seat)][index]?.name) === (a.playerNames?.[seat] ?? '');
+        });
+  if (options.completed && options.recorderSeat === recorderSeat && matches)
+    return { ...box, seating: undefined };
+  if (revision !== options.revision && !entry.conflict)
+    return { ...box, seating: { ...entry, conflict: true } };
+  return box;
 }
 
 export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSubmission, base: Result | null, now = Date.now()) {
@@ -141,6 +177,7 @@ export function settleScore(box: ClubOutbox, requestId: string, state?: 'conflic
 }
 
 export function reconcileOutbox(box: ClubOutbox, view: ClubView, now = Date.now(), readbacks?: ReadonlySet<string>) {
+  box = reconcileSeating(box, view, now);
   const discarded = new Set(box.discarded);
   const replacedScores = (box.replacedScores ?? []).filter(s => now - s.createdAt <= maxAge);
   const a = view.assignment;

@@ -7,6 +7,7 @@ import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
 import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
 import { interleavedSize } from '../team-movement';
+import { publicPlayerNames } from '../table-names';
 import { tableDeviceKey, tableDevices } from '../table-device';
 import { stageCompetitionId, type StageVersion, type StoredCompetition } from '../competition-record';
 import {
@@ -69,7 +70,8 @@ export function queueStage(
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
-  const clientRevision = command?.revision;
+  // Seating was checked against the lineup in this snapshot, independently of scores.
+  const clientRevision = command?.action === 'club-seat' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {
@@ -103,7 +105,7 @@ export function queueStage(
     if (before && stageCompetitionId(before) !== stageCompetitionId(event))
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
-  const changes = before && scoreChanges(before, event);
+  const changes = before && scoreChanges(before, event, command?.action);
   // The guarded write must follow this snapshot. Its sequence value can
   // skip numbers, so use the first revision the old snapshot cannot cover.
   const nextVersion = before && before.revision + 1;
@@ -142,9 +144,16 @@ export function queueStage(
       if (numbers.some(n => affectedBoards.has(n))) for (const n of numbers) affectedBoards.add(n);
     }
   }
+  function publicAssignmentsChanged() {
+    if (command?.action !== 'club-seat' || event.kind !== 'pairs' || !before)
+      return canonical(before?.assignments) !== canonical(event.assignments);
+    // Confirming the default order or changing just the recorder is private.
+    const id = command.assignmentId;
+    const lineup = (stage: BridgeEvent) => publicPlayerNames(stage, stage.assignments.find(a => a.id === id)!);
+    return canonical(lineup(before)) !== canonical(lineup(event));
+  }
   const publicChanged = stageChanged || canonical(before?.penalties) !== canonical(event.penalties) ||
-    canonical(before?.assignments) !== canonical(event.assignments) ||
-    visibleScoresChanged();
+    publicAssignmentsChanged() || visibleScoresChanged();
   if (prior && command && !stageChanged) {
     // Recheck under the event lock, including writes without changed score cells.
     // A snapshot covers every table and penalty. Retry from fresh data if

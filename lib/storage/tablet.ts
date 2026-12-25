@@ -132,16 +132,24 @@ export async function pollTablet(
     settings.kind === 'pairs' && settings.club?.mode === 'table' && assignment && next &&
     settings.status !== 'finished' && nextRound === round + 1 && nextRound <= settings.rounds &&
     (current?.confirmation || clubAssignmentFinalized(settings, assignment));
-  const [{ scores, boards }, passingRows] = await Promise.all([
+  const [{ scores, boards }, passingRows, history] = await Promise.all([
     tableCards(sql, id, assignment),
     needsPassingSchedule
       ? sql`SELECT round, table_label, document -> 'boards' AS boards FROM bridge_assignments
         WHERE event_id = ${id}`
       : [],
+    settings.kind === 'pairs' && assignment && round > 1 &&
+      (settings.club?.mode === 'table' ? !assignment.seating?.recorderSeat
+        : !assignment.seating?.[assignment.ns === head.pair ? 'ns' : 'ew'])
+      ? sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document FROM bridge_assignments
+          WHERE event_id = ${id} AND round < ${round} AND document ? 'seating'
+            AND (ns IN (${assignment.ns}, ${assignment.ew}) OR ew IN (${assignment.ns}, ${assignment.ew}))`
+      : [],
   ]);
   if ((await tabletHead(sql, id, hash, director)).v !== head.v)
     return pollTablet(sql, id, hash, v, director);
   const event = tabletEvent(settings, rows, scores);
+  event.assignments.push(...history.map(row => row.document as Assignment));
   event.boards = boards;
   event.participants = people.map((row) => row.document as Participant);
   const { size, label } = head;

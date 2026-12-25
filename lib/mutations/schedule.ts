@@ -210,25 +210,27 @@ export function applyScheduleCommand(
           .filter((a) => a.boards.some((b) => e.results[resultKey(a.id, b)]))
           .map((a) => a.round),
       );
+      const seatedRounds = new Set(e.assignments.filter(a => a.seating).map(a => a.round));
       for (const a of incoming) {
-        if (!scoredRounds.has(a.round)) continue;
+        const scored = scoredRounds.has(a.round);
+        if (!scored && !seatedRounds.has(a.round)) continue;
         const old = e.assignments.find(
           (item) =>
             item.round === a.round &&
             String(item.table) === String(a.table) &&
             item.room === a.room,
         );
-        if (
-          !old ||
-          old.ns !== a.ns ||
-          old.ew !== a.ew ||
-          [...old.boards].sort((x, y) => x - y).join(',') !==
-            [...a.boards].sort((x, y) => x - y).join(',')
-        )
-          throw new Error(`第 ${a.round} 圈已有成績，不可改動其賽程`);
+        if (!scored && !old?.seating) continue;
+        if (!old || old.ns !== a.ns || old.ew !== a.ew ||
+            [...old.boards].sort((x, y) => x - y).join(',') !== [...a.boards].sort((x, y) => x - y).join(',')) {
+          if (scored) throw new Error(`第 ${a.round} 圈已有成績，不可改動其賽程`);
+          continue;
+        }
         a.id = old.id;
-        a.matchId = old.matchId;
+        // Keep the CSV pairing for both rooms until the round has scores, even if only one room is seated.
+        if (scored || a.room === 'pairs') a.matchId = old.matchId;
         a.playerNames = old.playerNames;
+        if (old.seating) a.seating = old.seating;
       }
       const combined = [
         ...e.assignments.filter(

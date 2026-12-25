@@ -1,3 +1,4 @@
+import { recorderName } from '@/lib/table-seating';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { ContractEntry } from '@/components/contract-entry';
 import {
@@ -77,6 +78,7 @@ export function ScorePanel({
   setReason,
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
+  const recorder = event.canDirect && selected && recorderName(event, selected);
   const round = selected?.round ?? 1;
   const rounds = [...new Set(event.assignments.map((a) => a.round))].sort((a, b) => a - b);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
@@ -177,6 +179,7 @@ export function ScorePanel({
             );
           })}
         </div>
+        {recorder && <p className="footnote">輸入：{recorder}</p>}
         {event.kind === 'teams' && selected && (
           <fieldset key={tableIdentityKey(event, selected)}>
             <legend>本桌上場賽員</legend>

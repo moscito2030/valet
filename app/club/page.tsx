@@ -10,7 +10,8 @@ import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
-import type { Result, ResultInput } from '@/lib/model';
+import { Seating } from './seating';
+import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
 import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
@@ -140,7 +141,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
-  const { entries, discarded, replays, replacedScores } = outbox.box;
+  const { entries, discarded, replays, replacedScores, seating, seatingDiscarded } = outbox.box;
+  const [changingSeats, setChangingSeats] = useState<string>();
+  const [seatWarning, setSeatWarning] = useState('');
+  const choosingTeam = useRef(false);
   const pendingCount = entries.filter(e => e.state === 'pending').length;
   const [resending, setResending] = useState(false);
   const [refreshing, setRefreshing] = useState<number[]>([]);
@@ -211,7 +215,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     const { id, token } = link;
     const request = ++requested.current;
     const readbacks = latestCard.current ? new Set(outbox.snapshot().replays.map(r => r.requestId)) : undefined;
-    const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${version.current ? `?v=${encodeURIComponent(version.current)}` : ''}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    // A teammate can change rooms without changing this table's version.
+    const query = version.current && !choosingTeam.current ? `?v=${encodeURIComponent(version.current)}` : '';
+    const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
     if (context.current !== link) return;
     if (isAccessDenied(response.status)) return revokeLink(body?.error);
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
@@ -254,6 +260,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     try {
       const view = await reading;
       if (!view) return;
+      if (automatic && request > failedAtRequest.current) void sendSeating();
       if (replay && request > failedAtRequest.current && request >= refreshAfter.current) void resend(false);
       return view;
     } catch (e) {
@@ -276,7 +283,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       return;
     }
     context.current = { id: new URLSearchParams(location.search).get('event') ?? '', token: location.hash.slice(1) };
-    const online = () => { void resend(true); };
+    const online = () => {
+      if (outbox.snapshot().seating) void poll(true);
+      else void resend(true);
+    };
     window.addEventListener('online', online);
     void poll(true);
     const timer = setInterval(() => { if (!finished.current) void poll(true); }, 10000);
@@ -415,6 +425,41 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       await sendOne(submission, queued === 'queued' ? 'initial' : 'direct');
     } finally { submitting.current = false; setBusy(false); }
   }
+  // Seating never holds the score submission lock. Keep the request until the
+  // card confirms it, including when a POST succeeded but its response was lost.
+  async function sendSeating() {
+    const card = latestCard.current;
+    const link = context.current;
+    if (!card?.seating || !link.token || !outbox.snapshot().seating) return;
+    await withReplayLock(outboxKey(card) + ':seating', async () => {
+      const entry = outbox.sync().seating;
+      if (!entry || entry.conflict || link !== context.current) return;
+      try {
+        const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(link.id)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}` },
+          body: JSON.stringify(entry.submission),
+        });
+        if (link !== context.current || outbox.snapshot().seating?.submission.requestId !== entry.submission.requestId) return;
+        if (response.status >= 500 || response.status === 408 || response.status === 429) return;
+        if (!response.ok) {
+          outbox.rejectSeating(entry.submission.requestId);
+          setSeatWarning(serverMessage(body?.error));
+        }
+        version.current = '';
+        await poll();
+      } catch { /* Still queued. Retry on reconnect or the next poll. */ }
+    });
+  }
+
+  function finishSeating(submission: SeatingSubmission) {
+    if (!data?.assignment) return;
+    const saved = outbox.seat(data.assignment, submission);
+    setNotice(null);
+    setSeatWarning(saved ? '' : '無法暫存入座，關閉頁面會遺失。');
+    setChangingSeats(undefined);
+    void sendSeating();
+  }
+
   async function resend(checkCard: boolean) {
     const card = latestCard.current;
     if (!card || submitting.current || !outbox.snapshot().entries.some(e => e.state === 'pending')) return;
@@ -577,6 +622,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   }, [dialogReviewVersion, confirmationOpen, dialogOutdated]);
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const tableRoundActive = data?.mode === 'table' && active;
+  const canSeat = active && data.seating && data.assignment && data.boards.length > 0;
+  const editingSeats = !!canSeat && changingSeats === data.assignment?.id;
+  const pendingTableScores = data?.mode === 'table' && (entries.length > 0 || replays.length > 0);
+  const showSeats = canSeat && (editingSeats || (data.seating?.prompt && !seating && !pendingTableScores));
+  useLayoutEffect(() => {
+    choosingTeam.current = !!showSeats && data?.kind === 'teams';
+    if (!editingSeats) setChangingSeats(undefined);
+  }, [showSeats, editingSeats, data?.kind]);
   const displayBoardNumber = (number: number) => displayedBoardNumber(number, data ?? undefined);
   // Keep the segment and board range visible even for a long custom round name.
   const partStart = data?.segmentLabel?.lastIndexOf(' · ') ?? -1;
@@ -606,17 +659,22 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       : data.role === 'input' ? '請由南北輸入全部成績，再由東西確認。'
       : '請由東西核對全部成績，有誤請告知南北更正。'}
   </p>;
-  return <main className="club-page">
+  return <main className={showSeats ? 'club-page club-seating' : 'club-page'}>
     <header className="club-page-heading">
       <span className="eyebrow">{data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
-      <h1>{data?.deviceLabel ?? (data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)} target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）"><PairDisplayName name={data.pairName} /></a> : '裝置收分')}</h1>
+      <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
+        data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
+          target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）">
+          <PairDisplayName name={data.pairName} />
+        </a> : '裝置收分'
+      )}</h1>
       <div className="club-heading-meta">
       <p className="club-event-name">{data?.name}</p>
-      <span className="club-heading-separator" aria-hidden="true">·</span>
+      {!showSeats && <><span className="club-heading-separator" aria-hidden="true">·</span>
       <nav className="club-heading-tools" aria-label="收分參考工具">
         <a href="/manual/players.html">收分操作手冊</a>
         {data?.gameMode === 'minibridge' && <><span aria-hidden="true">·</span><MiniScoreReference value={scored} scorecard /></>}
-      </nav>
+      </nav></>}
       </div>
     </header>
     {!!replaced.length && data?.assignment && (
@@ -644,6 +702,15 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       <span>第 {discarded.join(', ')} 圈已結算、換圈或桌次安排已變更，待送成績未補送，請通知裁判核對。</span>
       <button type="button" className="button subtle" onClick={outbox.dismiss}>知道了</button>
     </div>}
+    {seatingDiscarded && <div className="alert" role="status">
+      入座已過期或桌次狀態已變更，未能補送，請通知裁判核對。
+      <button type="button" className="button subtle" onClick={outbox.dismissSeating}>知道了</button>
+    </div>}
+    {!showSeats && seating && <div className="alert" role="status">
+      {seating.conflict ? <span>{seatWarning || '本桌入座已變更。'} 請點「更改入座」重新核對。</span>
+        : <><span>{seatWarning}入座待送</span>
+          <button type="button" className="button subtle" disabled={!active} onClick={() => void poll(true)}>重送</button></>}
+    </div>}
     {pendingCount > 0 && <div className="alert" role="status">
       <span>{resending ? '補送中 · ' : error?.kind === 'connection' ? '連線中斷 · ' : ''}{pendingCount} 筆待送</span>
       <button type="button" className="button subtle" disabled={busy || !active} onClick={() => void resend(true)}>重送</button>
@@ -660,9 +727,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       <span>{updatedScore(data, ...replayChanges).message}</span>
       <button type="button" className="button subtle" disabled={busy} onClick={dismissReplayChanges}>知道了</button>
     </div>}
-    {notice && !(notice.success && (entries.length || replayChanges.length)) &&
+    {!showSeats && notice && !(notice.success && (entries.length || replayChanges.length)) &&
       <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
-    {!data ? <p>正在讀取專屬收分卡…</p> : <>
+    {!data ? <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
+      <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
+        pending={!seating?.conflict ? seating?.submission : undefined} onDone={finishSeating}
+        cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : <>
       {data.mode === 'table' && <p className="footnote">
         裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
       </p>}
@@ -707,7 +777,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <h2>等待裁判公布下一圈安排</h2><p>下一圈對手或桌次尚未確定，請先等候。安排公布後，這裡會自動更新入座資訊。</p>
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
-      <section className={tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
+      <section className={data.mode === 'pair' ? 'club-section club-pair-round'
+        : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
+        {canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
+          onClick={() => {
+            setChangingSeats(data.assignment!.id);
+            if (data.kind === 'teams') { version.current = ''; void poll(); }
+          }}>更改入座</button>}
         <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
           {data.segmentLabel
             ? <>

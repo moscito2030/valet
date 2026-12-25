@@ -37,6 +37,7 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'ruling':
       return applyScoresCommand(context, command);
     case 'club-config':
+    case 'club-seat':
     case 'club-play':
     case 'club-complete-table':
     case 'club-finalize':
