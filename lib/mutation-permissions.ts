@@ -25,7 +25,6 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   'swiss-publish': 'director',
   'team-roster': 'director',
   'table-lineup': 'staff',
-  'competition-settings': 'director',
   'club-config': 'club',
   'club-play': 'club',
   'club-finalize': 'club',
@@ -58,7 +57,6 @@ export function canMutate(role: SessionRole | null, command: InteractiveMutation
       command.trim !== undefined ||
       command.neuberg !== undefined ||
       command.adjustedSession !== undefined ||
-      command.name !== undefined ||
       command.maxBoardNumber !== undefined ||
       command.removeProvisionalVp !== undefined ||
       command.audienceRefreshSeconds !== undefined ||

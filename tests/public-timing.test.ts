@@ -11,7 +11,7 @@ import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { isCurrentSnapshotTag, publicVersion } from '../lib/public-version';
-import { publicSnapshot, publicTeamTotals } from '../lib/read-models/public-event';
+import { publicSnapshot } from '../lib/read-models/public-event';
 import { project, teamMatchScores, vp } from '../lib/scoring';
 import type { Sql } from '../lib/storage/neon';
 import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
@@ -145,7 +145,7 @@ test('a board shared across rounds still requires its last-round flags', () => {
   assert.ok(snapshot.projection.matches.filter(match => match.round === 1).every(match => match.completed === 1));
 });
 
-test('public JSON and legacy BAM normalization rank a real zero ahead of hidden BAM totals', () => {
+test('public BAM standings rank a real zero ahead of hidden BAM totals', () => {
   const event = fixture();
   event.teamMethod = 'bam';
   event.bam = { win: 3, draw: 1, loss: 0 };
@@ -162,11 +162,6 @@ test('public JSON and legacy BAM normalization rank a real zero ahead of hidden 
     assert.deepEqual([pending.bamA, pending.bamB], [null, null]);
   };
   check(JSON.parse(JSON.stringify(snapshot)).projection);
-  const legacy = { ...snapshot, projection: project(event) };
-  for (const match of legacy.projection.matches) delete match.bamBoards;
-  const before = structuredClone(legacy);
-  check(publicTeamTotals(legacy, legacy.projection));
-  assert.deepEqual(legacy, before);
 });
 
 test('manual VP publication controls imported provisional scores and standings', () => {

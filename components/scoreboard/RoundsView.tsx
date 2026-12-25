@@ -147,7 +147,7 @@ export function RoundsView({
                         )
                       }
                     >
-                      {participantNumber(id, event.kind)}
+                      {participantNumber(id)}
                       {` / ${number(standing?.score ?? null)} VP`}
                       {standing && ` / #${standing.rank}`}
                     </MatchTeam>
@@ -194,7 +194,7 @@ export function RoundsView({
                             <span>
                               {name(id)}
                               <small className="round-pair-summary">
-                                {participantNumber(id, event.kind)} /{' '}
+                                {participantNumber(id)} /{' '}
                                 {score == null
                                   ? '—'
                                   : `${pairMethod !== 'mp' && score >= 0 ? '+' : ''}${number(score, pairMethod === 'butler' && Number.isInteger(score) ? 0 : 2)}${pairMethod === 'mp' ? '%' : ' IMP'}`}

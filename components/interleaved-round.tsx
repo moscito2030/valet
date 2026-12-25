@@ -92,7 +92,7 @@ export function InterleavedRound({
                       const x = event.results[resultKey(open.id, board)],
                         y = event.results[resultKey(closed.id, board)];
                       const cancelled = [x, y].some(
-                        (r) => r?.status === 'cancelled' || r?.status === 'average',
+                        (r) => r?.status === 'cancelled',
                       );
                       const points = event.teamMethod === 'bam'
                         ? m.bamBoards?.[board]

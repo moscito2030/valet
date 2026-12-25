@@ -32,8 +32,8 @@ for (const kind of ['pairs', 'teams'] as const) test(`${kind}: mixed cancelled C
   for (const status of ['average', 'Average', ' AVERAGE ']) {
     assert.throws(() => parseResultsCsv(header + `${id},1,,,,,,,${status}`), /cancelled/);
   }
-  const legacyResult = { ...imported.event.results[`${id}:1`], status: 'average' as const };
-  const exported = exportResultsCsv({ ...event, results: { [`${id}:1`]: legacyResult } });
+  const cancelledResult = { ...imported.event.results[`${id}:1`], status: 'cancelled' as const };
+  const exported = exportResultsCsv({ ...event, results: { [`${id}:1`]: cancelledResult } });
   assert.ok(exported.includes('cancelled'));
   assert.ok(!exported.includes('average'));
   assert.equal(parseResultsCsv(exported)[0].status, 'cancelled');

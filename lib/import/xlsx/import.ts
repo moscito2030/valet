@@ -381,7 +381,7 @@ export function buildImport(zip: Buffer, options: ImportOptions, identity: Ident
             label(sheet, sourceRow, col) === 'Average'
               ? 'Average'
               : numeric(cell(sheet, sourceRow, col));
-          const average = contract.status === 'average';
+          const average = parsed.style === 'A';
           for (const [side, expected] of [
             ['ns', average ? 'Average' : Math.max(0, nsScore)],
             ['ew', Math.max(0, -nsScore)],

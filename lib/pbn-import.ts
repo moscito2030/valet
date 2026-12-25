@@ -1,4 +1,4 @@
-import { boardRange, legacyDefaultBoards } from './board-groups';
+import { boardRange } from './board-groups';
 import { dealKey, duplicateDeals } from './deal-identity';
 import { previewPbnImport } from './imports';
 import { knockoutDealOwners } from './knockout';
@@ -29,7 +29,6 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
     const lockedMatches = new Set(ko.rounds.flatMap(r => r.matches.filter(m => m.decision).map(m => m.id)));
     for (const a of event.assignments) if (lockedMatches.has(matchOf(a))) for (const n of a.boards) scored.add(n);
   }
-  const defaults = event.knockout ? undefined : legacyDefaultBoards(event.boards, event.boardsPerRound);
   const changes = new Map<number, Board>();
   const added: number[] = [];
   const replaced: number[] = [];
@@ -43,17 +42,10 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
       unknown.push(board.number);
       continue;
     }
-    if (!existing.has(n) && defaults?.has(n)) {
-      old = { ...old };
-      delete old.group;
-    }
     const group = event.knockout ? old.group : board.group ?? old.group;
     if (old.deal && existing.has(n) && old.dealer === board.dealer &&
       old.vulnerability === board.vulnerability && old.group === group &&
       dealKey(old.deal) === dealKey(board.deal)) {
-      // A matching tag can settle an ambiguous legacy label without replacing the deal.
-      if (board.group && defaults?.has(n) && !scored.has(n))
-        changes.set(n, { ...old, deal: old.deal, explicitGroup: true });
       unchanged.push(n);
       continue;
     }

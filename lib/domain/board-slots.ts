@@ -1,4 +1,4 @@
-import { boardRange, legacyDefaultBoards } from '../board-groups';
+import { boardRange } from '../board-groups';
 import { displayedBoardNumber } from '../board-navigation';
 import { DomainError } from '../domain-error';
 import type { Board, BoardNumberChange, BridgeEvent } from '../model';
@@ -50,14 +50,12 @@ export function numberBoardSlots(event: BridgeEvent, maxBoardNumber: number | un
   return { boards, affected };
 }
 
-export function scheduleBoards(event: BridgeEvent, count: number, previousSize: number) {
+export function scheduleBoards(event: BridgeEvent, count: number) {
   // Schedule changes already require an unscored event.
   const lost = importedNumbers(event.boards).filter(n => n > count);
   if (lost.length) throw new DomainError(`縮短賽程會移除已匯入的牌型（流水牌號 ${boardRange(lost)}），未變更賽程。`);
-  const defaults = legacyDefaultBoards(event.boards, previousSize);
   const slots = numberBoardSlots(event, event.maxBoardNumber).boards.filter(b => b.number <= count);
   const existing = new Set(slots.map(board => board.number));
-  for (const board of slots) if (defaults.has(board.number)) delete board.group;
   for (let number = 1; number <= count; number++) {
     if (!existing.has(number)) slots.push({ ...emptyBoard(number, event), published: false });
   }

@@ -234,7 +234,7 @@ export function PlayersView({
             >
               <span>
                 <span className="participant-picker-number">
-                  {participantNumber(person || event.participants[0].id, event.kind)}
+                  {participantNumber(person || event.participants[0].id)}
                 </span>
                 {event.kind === 'pairs'
                   ? name(person || event.participants[0].id)
@@ -261,7 +261,7 @@ export function PlayersView({
                 >
                   <span>
                     <span className="participant-picker-number">
-                      {participantNumber(p.id, event.kind)}
+                      {participantNumber(p.id)}
                     </span>
                     {event.kind === 'pairs' ? p.name.trim().replace(/\s+/g, ' ') : p.name}
                   </span>
@@ -430,9 +430,7 @@ export function PlayersView({
                             <Contract result={result} />
 
                             <small className="block mono team-raw-score">
-                              {result?.status === 'average'
-                                ? '取消'
-                                : result?.status === 'cancelled' || ownScore === null
+                              {result?.status === 'cancelled' || ownScore === null
                                   ? '—'
                                   : signed(ownScore)}
                               {showContractButler && butler !== null && (
@@ -681,7 +679,7 @@ export function PlayersView({
                         <span className="opponent-name">
                           {name(ns ? a.ew : a.ns)}{' '}
                           <small className="muted">
-                            {participantNumber(ns ? a.ew : a.ns, event.kind)}
+                            {participantNumber(ns ? a.ew : a.ns)}
                           </small>
                         </span>
                         <button
@@ -689,14 +687,14 @@ export function PlayersView({
                           title="查看對手姓名" popoverTarget={`${popupId}-opponent`}
                           onClick={(e) => positionDetail(e.currentTarget)}
                         >
-                          {participantNumber(ns ? a.ew : a.ns, event.kind)}
+                          {participantNumber(ns ? a.ew : a.ns)}
                         </button>
                         <div
                           id={`${popupId}-opponent`}
                           popover="auto"
                           className="player-detail-popover"
                         >
-                          對手：{participantNumber(ns ? a.ew : a.ns, event.kind)} ·{' '}
+                          對手：{participantNumber(ns ? a.ew : a.ns)} ·{' '}
                           {name(ns ? a.ew : a.ns)}
                         </div>
                       </td>

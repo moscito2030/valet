@@ -31,7 +31,6 @@ try {
   assert.ok(Object.values(privateData.results).every(r=>r.board===1));
   const afterPreview=await (await fetch(origin+'/api/events/'+id)).json();
   assert.deepEqual(afterPreview.boards,beforePreview.boards,'private preview must not change public board data');
-  assert.equal(afterPreview.publishBoards,beforePreview.publishBoards);
   assert.equal(afterPreview.revision,beforePreview.revision);
   const patch={action:'rosters-import',csv:'teamId,captain,players\np1,,',revision:pub.revision,requestId:crypto.randomUUID(),reason:'audit'};
   assert.equal((await fetch(origin+'/api/events/'+id,{method:'PATCH',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(patch)})).status,403);

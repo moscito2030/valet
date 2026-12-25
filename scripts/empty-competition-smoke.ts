@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation } from '../lib/events';
+import { localEvent } from '../lib/storage/local';
+import { createCompetition } from '../lib/competition-record';
+import { createEvent } from '../lib/events';
 import { project } from '../lib/scoring';
 import { makeBoard } from '../lib/domain/board-factory';
 
@@ -13,19 +15,12 @@ import { makeBoard } from '../lib/domain/board-factory';
 async function main() {
 const directory = await mkdtemp(path.join(tmpdir(), 'valet-empty-competition-'));
 const file = path.join(directory, 'events.json');
-const makeStage = (name: string) => {
-  const event = createEvent({ name, kind: 'pairs', date: '2026-10-18', venue: '舊場地', names: ['甲', '乙', '丙', '丁'], rounds: 1, boardsPerRound: 2 });
-  const stored = { event, projection: project(event), requests: [] as string[] };
-  const a = event.assignments[0];
-  return applyMutation(stored, { action: 'results', revision: 1, requestId: randomUUID(), reason: '測試', results: [{ assignmentId: a.id, board: a.boards[0], level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: '' }] });
-};
-const legacy = makeStage('舊賽事'), sibling = makeStage('舊決賽'), legacyEdit = makeStage('舊單段賽事');
-Object.assign(legacy.event, { prefix: '舊前綴' });
-sibling.event.parentEventId = legacy.event.id;
-sibling.event.stageArchived = true;
-sibling.event.boards[0] = { ...makeBoard(1), published: true };
-sibling.event.club = { enabled: true, tokens: { p1: 'non-authentic-fixture-hash' }, confirmations: {}, finalized: [] };
-await writeFile(file, JSON.stringify([legacy, sibling, legacyEdit]));
+const event = createEvent({ name: '封存賽段', kind: 'pairs', date: '2026-10-18', venue: '', names: ['甲', '乙', '丙', '丁'], rounds: 1, boardsPerRound: 2 });
+const record = createCompetition({ name: '封存測試' });
+event.parentEventId = record.competition.id;
+event.stageArchived = true;
+event.boards[0] = { ...makeBoard(1), published: true };
+await writeFile(file, JSON.stringify([record, localEvent({ event, projection: project(event), requests: [] })]));
 const socket = createServer();
 await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
 const port = (socket.address() as { port: number }).port;
@@ -50,7 +45,7 @@ async function login(password: string) {
 async function catalog(id: string) { return (await req('/api/competitions')).competitions.find((c: { id: string }) => c.id === id); }
 async function removeStage(id: string) {
   const e = await req('/api/admin/events/' + id);
-  return req('/api/admin/events/' + id, 'DELETE', { confirmStageName: e.stageName ?? e.name, revision: e.revision });
+  return req('/api/admin/events/' + id, 'DELETE', { confirmStageName: e.stageName, revision: e.revision });
 }
 try {
   let ready = false;
@@ -61,10 +56,6 @@ try {
   assert.ok(ready, logs);
   cookie = await login('competition-director-test-only');
   const staff = await login('competition-staff-test-only');
-  const oldEvent = await req('/api/events/' + legacy.event.id);
-  assert.ok(!('prefix' in oldEvent));
-  assert.ok(!('prefix' in oldEvent.competition));
-  assert.ok(!('prefix' in await req('/api/admin/events/' + legacy.event.id)));
   await req('/api/competitions', 'POST', { name: '不可建立' }, 401, '');
   await req('/api/competitions', 'POST', { name: '不可建立' }, 403, staff);
   const { id } = await req('/api/competitions', 'POST', { name: '空賽事驗證', venue: '總館' }, 201);
@@ -124,7 +115,7 @@ try {
   c = await catalog(id);
   await req('/api/competitions/'+id,'PATCH',{...archive,archived:false,revision:c.revision,requestId:randomUUID()});
   assert.equal((await req('/api/events/'+second.id,'GET',undefined,200,'')).competition.archived,false);
-  const sourceWithDeal = await req('/api/admin/events/' + sibling.event.id);
+  const sourceWithDeal = await req('/api/admin/events/' + event.id);
   assert.equal(sourceWithDeal.stageArchived, true);
   for (const auth of ['', staff]) {
     const list = await req('/api/competitions', 'GET', undefined, 200, auth);
@@ -143,27 +134,7 @@ try {
   await req('/api/admin/competitions', 'DELETE', { competitions: [{ id, revision: c.revision, confirmName: c.name, stages: [] }] });
   assert.equal(await catalog(id), undefined);
 
-  // Legacy root deletion must preserve its child even before metadata extraction.
-  await removeStage(legacy.event.id);
-  const kept = await req('/api/admin/events/' + sibling.event.id);
-  assert.equal(kept.competition.name, legacy.event.name);
-  assert.deepEqual(kept.results, sibling.event.results);
-  assert.deepEqual(kept.club.tokens, sibling.event.club.tokens);
-  assert.deepEqual(kept.assignments, sibling.event.assignments);
-  await removeStage(sibling.event.id);
-  assert.deepEqual((await catalog(legacy.event.id)).stages, []);
-  // Shared edits migrate the other legacy root without changing scoring data.
-  c = await catalog(legacyEdit.event.id);
-  await req('/api/competitions/' + c.id, 'PATCH', { ...shared, name: '已分離賽事', revision: c.revision, requestId: randomUUID() });
-  const migrated = await req('/api/admin/events/' + legacyEdit.event.id);
-  assert.equal(migrated.revision, legacyEdit.event.revision + 1);
-  assert.deepEqual(migrated.results, legacyEdit.event.results);
-  assert.deepEqual(migrated.projection, JSON.parse(JSON.stringify(legacyEdit.projection)));
-  assert.equal(migrated.name, legacyEdit.event.name);
-  const saved = JSON.parse(await readFile(file, 'utf8'));
-  assert.ok(saved.some((d: { competition?: { id: string } }) => d.competition?.id === legacy.event.id));
-  assert.equal((await fetch(origin + '/?competition=' + legacy.event.id)).status, 200);
-  console.log('Empty competition production-build smoke passed: permissions, CAS/idempotency, empty lifecycle, venues, dates, first/last deletion, legacy migration and archived stage visibility.');
+  console.log('Empty competition production-build smoke passed: permissions, CAS/idempotency, empty lifecycle, venues, dates, first/last deletion, archived stage visibility.');
 } finally {
   child.kill();
   await new Promise<void>(resolve => child.exitCode !== null ? resolve() : child.once('exit', () => resolve()));

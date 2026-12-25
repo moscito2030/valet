@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEvent, applyMutation } from '../lib/events';
 import { impPairScore, project, trimScores, vp, imps } from '../lib/scoring';
-import { materializeBoardPublication } from '../lib/board-publication';
 import { publicBoards } from '../lib/public-event';
 import {
   bestDeclarerTricks,
@@ -269,7 +268,7 @@ test('CrossIMP averages pairwise IMPs and Butler uses a rounded arithmetic datum
   assert.equal(impPairScore(420, [420, 170, -50], 0, 'butler', 'one').datum, 170);
   assert.equal(impPairScore(420, [420, -1000, 170, 500], 0, 'crossimp', 'one').value, 6);
 });
-test('separate explicit publication groups stay isolated and legacy states remain readable', () => {
+test('separate explicit publication groups stay isolated', () => {
   const e = event(),
     s = { event: e, projection: project(e), requests: [] };
   e.boards.forEach((b) => {
@@ -280,13 +279,6 @@ test('separate explicit publication groups stay isolated and legacy states remai
   assert.ok('deal' in visible[0]);
   assert.ok(!('deal' in visible[1]));
   assert.ok(publicBoards(e).every((b) => !('deal' in b)));
-  const legacy = materializeBoardPublication({ ...e, publishBoards: true });
-  const hidden = applyMutation(
-    { ...s, event: legacy },
-    { ...meta, action: 'board-publication', board: 1, published: false },
-  );
-  assert.ok(!('deal' in publicBoards(hidden.event)[0]));
-  assert.ok('deal' in publicBoards(hidden.event)[1]);
 });
 test('cancelled results are processed, excluded from comparisons, protected from ordinary writes and auditable', () => {
   const e = event(),

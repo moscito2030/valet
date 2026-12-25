@@ -145,7 +145,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
-    name: event.stageName ?? event.name,
+    name: event.stageName,
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
     round,

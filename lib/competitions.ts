@@ -35,10 +35,7 @@ export function competitionStatusLabel(
   return '進行中';
 }
 
-type CompetitionSource = Pick<IndexEvent, 'id' | 'name' | 'venue' | 'hasStages' | 'revision'> &
-  Pick<CompetitionInfo, 'archived' | 'disableAutoRefresh'>;
-
-export function competitionInfo(root: CompetitionSource, organizerName?: string): CompetitionInfo {
+export function competitionInfo(root: CompetitionInfo, organizerName?: string): CompetitionInfo {
   return { id: root.id, name: root.name, ...(organizerName ? { organizerName } : {}), venue: root.venue, hasStages: !!root.hasStages, revision: root.revision, ...(root.archived !== undefined ? { archived: root.archived } : {}) };
 }
 
@@ -49,7 +46,7 @@ export function resolveCompetitionOrganizer(ids: readonly unknown[], names: Read
 }
 
 export function stageSummary(event: IndexEvent) {
-  return { stageArchived: event.stageArchived, id: event.id, revision: event.revision, name: event.stageName ?? event.name, date: event.date, endDate: event.endDate || event.date, kind: event.kind, gameMode: event.gameMode ?? 'bridge', teamMethod: event.teamMethod, teamFormat: event.teamFormat, bam: event.bam, pairMethod: event.pairMethod ?? 'mp', status: event.status, participants: event.participants.length, rounds: event.rounds, boards: event.boards.length };
+  return { stageArchived: event.stageArchived, id: event.id, revision: event.revision, name: event.stageName, date: event.date, endDate: event.endDate || event.date, kind: event.kind, gameMode: event.gameMode ?? 'bridge', teamMethod: event.teamMethod, teamFormat: event.teamFormat, bam: event.bam, pairMethod: event.pairMethod ?? 'mp', status: event.status, participants: event.participants.length, rounds: event.rounds, boards: event.boards.length };
 }
 
 function catalogDates(stages: { date: string; endDate: string }[]) {
@@ -57,11 +54,9 @@ function catalogDates(stages: { date: string; endDate: string }[]) {
   return { date: dates[0] ?? '', endDate: stages.map(s => s.endDate).sort().at(-1) ?? '', dates };
 }
 
-export function competitionCatalog(data: EventIndex[], records: StoredCompetition[] = [], includeArchivedStages = true, organizerNames: ReadonlyMap<string, string> = new Map()) {
-  const roots = new Map(data.filter(s => !s.event.parentEventId).map(s => [s.event.id, competitionInfo(s.event)]));
-  for (const { competition } of records) roots.set(competition.id, competition);
-  return [...roots.values()].map(root => {
-    const family = data.filter(s => (s.event.parentEventId ?? s.event.id) === root.id);
+export function competitionCatalog(data: EventIndex[], records: StoredCompetition[], includeArchivedStages = true, organizerNames: ReadonlyMap<string, string> = new Map()) {
+  return records.map(({ competition: root }) => {
+    const family = data.filter(s => s.event.parentEventId === root.id);
     const ordered = family.some(s => typeof s.event.stageOrder === 'number')
       ? [...family].sort((a, b) => (a.event.stageOrder ?? 1e9) - (b.event.stageOrder ?? 1e9) || a.event.date.localeCompare(b.event.date) || a.event.id.localeCompare(b.event.id))
       : family.every(s => s.event.teamFormat === 'knockout')
@@ -112,8 +107,8 @@ export function mergeDirectorCatalog(previous: Competition[], incoming: Competit
   }).sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export function inheritCompetition(stored: StoredEvent, root: CompetitionSource, organizerName?: string): StoredEvent {
-  const { prefix: _legacyPrefix, ...event } = stored.event as BridgeEvent & { prefix?: unknown };
+export function inheritCompetition(stored: StoredEvent, root: CompetitionInfo, organizerName?: string): StoredEvent {
+  const { event } = stored;
   const competition = competitionInfo(root, organizerName);
   if (root.disableAutoRefresh !== undefined) competition.disableAutoRefresh = root.disableAutoRefresh;
   return { requests: stored.requests, get projection() { return stored.projection; }, event: { ...event, venue: stageVenue(root.venue, event.venueOverride), competition } };

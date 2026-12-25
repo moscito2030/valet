@@ -1,5 +1,5 @@
 import { canonical } from '../storage/cell-write';
-import { materializeBoardPublication, teamBoardPublication } from '../board-publication';
+import { teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, Mutation, Result, StoredEvent } from '../model';
 import { resultKey } from '../model';
@@ -26,7 +26,7 @@ export function eventStatus(event: BridgeEvent) {
     currentRound: round,
     phase: event.roundPhase ?? 'playing',
     tablesPending: pending.map((assignment) => ({ assignmentId: assignment.id, round: assignment.round })),
-    publishedBoards: materializeBoardPublication(event).boards
+    publishedBoards: event.boards
       .filter(board => publication ? publication.isPublic(board, 'hands') : board.published === true)
       .map((board) => board.number),
   };

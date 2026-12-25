@@ -7,7 +7,8 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { seats, type BridgeEvent } from '../lib/model';
 import { createNeonRepository } from '../lib/storage/neon';
 import { seedResultWrites } from '../lib/storage/cell-write';
-import { saveStage } from '../lib/storage/rows';
+import { createCompetition } from '../lib/competition-record';
+import { saveCompetition, saveStage } from '../lib/storage/rows';
 import { loadPlayerRecords, savePlayerRecords } from '../lib/storage/player-records';
 import { project } from '../lib/scoring';
 import { createTestDb } from './helpers/sql';
@@ -84,7 +85,7 @@ function dealt(event: BridgeEvent) {
   return event.boards.map((board) => seats.map((seat) => board.deal[seat].join('')).join('|'));
 }
 
-test('a private page reads legacy and normalized events without storing the email or rewriting deals', async () => {
+test('a private page reads inserted and imported events without storing the email or rewriting deals', async () => {
   const lin = registerPlayer({ id: 'lin', name: '林冠宇', email: 'lin@example.com', now });
   const event = createEvent({
     name: '個人頁',
@@ -105,10 +106,12 @@ test('a private page reads legacy and normalized events without storing the emai
     participantId: event.participants[0].id,
     status: 'confirmed' as const,
   };
-  for (const mode of ['legacy', 'normalized'] as const) {
+  for (const mode of ['inserted', 'normalized'] as const) {
     const db = await createTestDb();
     try {
       if (mode === 'normalized') {
+        event.parentEventId = event.id;
+        await saveCompetition(db.sql, createCompetition({ name: event.name, venue: event.venue }, event.id));
         await saveStage(db.sql, { event, projection: project(event), requests: [] }, seedResultWrites(event));
       } else {
         await insertTestStage(createNeonRepository(db.sql), event);

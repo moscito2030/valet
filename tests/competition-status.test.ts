@@ -65,7 +65,7 @@ function indexed(id: string, overrides: Partial<BridgeEvent> = {}) {
     },
     id,
   );
-  Object.assign(event, overrides);
+  Object.assign(event, { parentEventId: id }, overrides);
   return event;
 }
 
@@ -82,8 +82,8 @@ test('catalog status skips an archived rehearsal and does not rewrite stage docu
     eventIndex({ event, projection: project(event), requests: [] }),
   );
   const before = structuredClone([final, rehearsal]);
-  const director = competitionCatalog(indexes, [], true)[0];
-  const audience = competitionCatalog(indexes, [], false)[0];
+  const director = competitionCatalog(indexes, [createCompetition({ name: indexes[0].event.name }, indexes[0].event.id)], true)[0];
+  const audience = competitionCatalog(indexes, [createCompetition({ name: indexes[0].event.name }, indexes[0].event.id)], false)[0];
 
   assert.equal(director.statusLabel, '已結束');
   assert.equal(audience.statusLabel, '已結束');
@@ -104,11 +104,11 @@ test('catalog status skips an archived rehearsal and does not rewrite stage docu
 test('a catalog with only archived stages is archived, and an empty catalog is not', () => {
   const only = indexed('sealed', { stageArchived: true, status: 'review', stageName: '預演' });
   const indexes = [eventIndex({ event: only, projection: project(only), requests: [] })];
-  const audience = competitionCatalog(indexes, [], false)[0];
+  const audience = competitionCatalog(indexes, [createCompetition({ name: indexes[0].event.name }, indexes[0].event.id)], false)[0];
   assert.equal(audience.stages.length, 0);
   assert.equal(audience.date, '');
   assert.equal(audience.statusLabel, '已封存 · 僅裁判可見');
-  assert.equal(competitionCatalog(indexes, [], true)[0].statusLabel, '已封存 · 僅裁判可見');
+  assert.equal(competitionCatalog(indexes, [createCompetition({ name: indexes[0].event.name }, indexes[0].event.id)], true)[0].statusLabel, '已封存 · 僅裁判可見');
   assert.equal(only.status, 'review');
 
   const empty = createCompetition({ name: '空賽事', venue: '臺大' });
@@ -129,7 +129,7 @@ test('catalog follows explicit stage order and otherwise lists the larger same-d
   const final = indexed('final', { kind: 'teams', teamFormat: 'knockout', currentRound: 1 });
   const earlier = indexed('semis', { kind: 'teams', teamFormat: 'knockout', parentEventId: final.id });
   final.participants = final.participants.slice(0, 2);
-  const catalog = () => competitionCatalog([final, earlier].map(event => eventIndex({ event, projection: { received: 0, expected: 0 } })))[0].stages;
+  const catalog = () => competitionCatalog([final, earlier].map(event => eventIndex({ event, projection: { received: 0, expected: 0 } })), [createCompetition({ name: final.name }, final.id)])[0].stages;
   assert.deepEqual(catalog().map(s => s.id), ['semis', 'final']);
   final.stageOrder = 0;
   earlier.stageOrder = 1;

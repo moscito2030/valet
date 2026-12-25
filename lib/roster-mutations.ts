@@ -17,7 +17,7 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
   let detail = '';
   if (command.action === 'participants-setup') {
     if(e.status!=='live'||e.assignments.length||Object.keys(e.results).length||e.knockout||e.swiss||Object.keys(e.club?.tokens??{}).length)throw new DomainError('名單須在編排與簽發收分連結前設定；已有賽程請使用名稱修改功能');
-    const count=command.names.length, mode=command.rankingMode??e.rankingMode??(e.participants.some(p=>p.group)?'double':'single');
+    const count=command.names.length, mode=command.rankingMode??e.rankingMode;
     if(new Set(command.names).size!==count)throw new DomainError('名稱不可重複');
     const limit = e.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : 32;
     if(e.kind==='teams'&&(count===1||count>limit||command.rankingMode))throw new DomainError(`隊制賽需 2–${limit} 隊，或留空稍後設定`);

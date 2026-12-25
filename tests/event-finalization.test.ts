@@ -28,8 +28,8 @@ test('last round enters review, allows corrections, and only director finalizati
   assert.equal(f.state.event.status, 'review');
   f.apply({ action: 'results', results: [{ ...f.rows[0], tricks: 10 }] });
   assert.equal(f.state.event.status, 'review');
-  const legacy = { ...f.state.event, status: 'live' as const };
-  assert.equal(audienceEvent(legacy).status, 'review', 'old fully collected events are not final');
+  const complete = { ...f.state.event, status: 'live' as const };
+  assert.equal(audienceEvent(complete).status, 'review', 'collection can finish before settlement');
   f.apply({ action: 'settings', status: 'finished' });
   const finish = { action: 'settings', status: 'finished' } as Mutation;
   assert.equal(canMutate('admin', finish), false);

@@ -1,4 +1,4 @@
-import { findCompetition } from '../competition-record';
+import { createCompetition, findCompetition } from '../competition-record';
 import { inheritCompetition } from '../competitions';
 import { DomainError } from '../domain-error';
 import { seedEvents } from '../domain/demo-events';
@@ -9,19 +9,23 @@ const unavailable = (message: string) => async (): Promise<never> => {
   throw new DomainError(message, 503);
 };
 
+export function demoRecords(stages = seedEvents()) {
+  return stages.map(({ event }) => createCompetition({ name: event.name, venue: event.venue }, event.id));
+}
+
 export function createDemoRepository(): EventRepository {
   return {
     listEvents: async () => seedEvents(),
     listEventIndex: async () => seedEvents().map(eventIndex),
-    listCompetitionRecords: async () => [],
-    getCompetition: async (id) => findCompetition(seedEvents(), id),
+    listCompetitionRecords: async () => demoRecords(),
+    getCompetition: async (id) => findCompetition(demoRecords(), id),
     getEvent: async (id) => {
       const data = seedEvents(),
         stored = data.find((s) => s.event.id === id);
       if (!stored) throw new DomainError('找不到賽事', 404);
       return inheritCompetition(
         stored,
-        findCompetition(data, stored.event.parentEventId ?? id).competition,
+        findCompetition(demoRecords(data), id).competition,
       );
     },
     deleteEvent: unavailable('展示模式無法刪除賽段。'),

@@ -37,6 +37,15 @@ import { interleavedAssignments } from '../lib/team-movement';
 const noop = () => {};
 
 // Hooks must execute inside React; restore globals so other tests stay isolated.
+function catalog(items: ReturnType<typeof fixture>[]) {
+  const roots = items.filter(event => event.parentEventId === event.id).map(event => {
+    const record = createCompetition({ name: event.name, venue: event.venue }, event.id);
+    record.competition.revision = event.revision;
+    return record;
+  });
+  return competitionCatalog(items.map(event => ({ event, projection: project(event) })), roots);
+}
+
 function fixture() {
   const event = createEvent({
     name: '介面回歸測試',
@@ -47,6 +56,7 @@ function fixture() {
     rounds: 1,
     boardsPerRound: 2,
   });
+  event.parentEventId = event.id;
   event.participants[0].captain = '隊長甲';
   event.participants[0].players = '賽員一;賽員二';
   return event;
@@ -61,14 +71,14 @@ test('archiving sends all displayed stage revisions and refreshes the catalog on
     if (url === '/api/session') return Response.json({ admin: true, director: true });
     if (url === '/api/competitions') {
       reads++;
-      const competitions = competitionCatalog([first, second].map(event => ({ event, projection: project(event) })));
+      const competitions = catalog([first, second]);
       return Response.json({ competitions });
     }
     assert.equal(url, '/api/competitions/' + first.id);
     assert.equal(options?.method, 'PATCH');
     writes.push(JSON.parse(String(options.body)));
     second.revision++;
-    second.name = '更新後的賽段';
+    second.stageName = '更新後的賽段';
     return Response.json({ error: '賽段已更新' }, { status: 409 });
   });
   await withRenderedView(async ({ render, button }) => {
@@ -95,7 +105,7 @@ test('an earlier catalog response cannot replace the stage list or session after
       return Response.json({ admin: !stale, director: !stale });
     }
     if (url === '/api/competitions') {
-      const response = Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
+      const response = Response.json({ competitions: catalog([event]) });
       if (++reads === 2) await gate.promise;
       return response;
     }
@@ -183,7 +193,7 @@ test('a failed catalog reload cannot retain director controls or archived stages
     if (url === '/api/session') return Response.json({ admin: true, director: ++sessions === 1 });
     if (url === '/api/competitions') {
       if (++reads === 2) return Response.json({ error: '清單暫時無法取得' }, { status: 503 });
-      return Response.json({ competitions: competitionCatalog([event, hidden].map(event => ({ event, projection: project(event) }))) });
+      return Response.json({ competitions: catalog([event, hidden]) });
     }
     assert.equal(options?.method, 'PATCH');
     return Response.json({ error: '賽事已更新' }, { status: 409 });
@@ -211,7 +221,7 @@ for (const operation of ['archive', 'delete'] as const) {
       if (url === '/api/session') return Response.json({ admin: true, director: true });
       if (url === '/api/competitions') {
         if (++reads === 2) return Response.json({ error: '清單暫時無法取得' }, { status: 503 });
-        const competitions = competitionCatalog([{ event, projection: project(event) }]);
+        const competitions = catalog([event]);
         if (writes && archive) Object.assign(competitions[0], { archived: true, revision: 2 });
         return Response.json({ competitions: writes && !archive ? [] : competitions });
       }
@@ -267,7 +277,7 @@ for (const outcome of ['deleted', 'signed out', 'HTTP 503', 'network error'] as 
         if (read === 3 && outcome === 'network error') throw new TypeError('清單暫時無法取得');
         const revision = read === 2 ? 3 : read === 3 ? 2 : 1;
         const item = { ...event, name: '賽事' + revision, revision };
-        return Response.json({ competitions: competitionCatalog([{ event: item, projection: project(item) }]) });
+        return Response.json({ competitions: catalog([item]) });
       }
       assert.equal(options?.method, 'PATCH');
       return Response.json({ error: '賽事已更新' }, { status: 409 });
@@ -302,7 +312,7 @@ test('a later catalog request with an older child stage cannot lower the archive
       const stale = ++reads === 2;
       if (stale) await gate.promise;
       const events = [root, { ...child, revision: stale ? 8 : 9, stageName: stale ? '舊賽段名稱' : '新賽段名稱' }];
-      return Response.json({ competitions: competitionCatalog(events.map(event => ({ event, projection: project(event) }))) });
+      return Response.json({ competitions: catalog(events) });
     }
     sent = JSON.parse(String(options?.body)).stages;
     return Response.json({ error: '賽事已更新' }, { status: 409 });
@@ -382,7 +392,7 @@ for (const operation of ['delete stage', 'delete competition'] as const) {
         // Strict Mode starts two catalog reads. Deliver the newer one only
         // after the director has made the selection and confirmed the name.
         if (++reads === 2) await gate.promise;
-        return Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
+        return Response.json({ competitions: catalog([event]) });
       }
       assert.equal(url, operation === 'delete stage' ? '/api/admin/events/' + event.id : '/api/admin/competitions');
       writes.push(JSON.parse(String(options!.body)));
@@ -1262,47 +1272,45 @@ test('a late audience poll cannot undo a conflict reload, but newer unpublished 
   });
 });
 
-for (const root of ['stored', 'implicit'] as const) {
-  test(`an immutable migrated snapshot retains its revision, progress and both caches (${root} root)`, async t => {
-    const { event } = reviewedPairs();
-    const competition = { id: event.id, revision: root === 'implicit' ? 50 : 2, name: event.name, venue: '', hasStages: true };
-    const snapshot = publicSnapshot({ ...event, status: 'finished', revision: 50, competition });
-    // migratePerTable allocates a separate publication number after the last table version.
-    const tag = publicTag(51, root === 'implicit' ? 51 : competition.revision);
-    const summary = { ...event, status: 'finished', competitionRevision: root === 'implicit' ? 50 : 2,
-      participants: 4, boards: 1, received: 2, expected: 2 };
-    let resource!: ReturnType<typeof useEventResource>;
-    function View() {
-      resource = useEventResource(event.id, 'standings', noop, summary);
-      return null;
-    }
-    let reads = 0;
-    t.mock.method(globalThis, 'fetch', async (url: string) => {
-      if (url.includes('/progress?')) return Response.json(
-        { ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false },
-        { headers: { ETag: `"50.${tag}"` } },
-      );
-      reads++;
-      return Response.json(snapshot, { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
-    });
-    await withRenderedView(async ({ render }) => {
-      await render(createElement(View));
-      await act(async () => resource.refreshEvent());
-      await act(async () => resource.refreshEvent(undefined, true));
-      assert.equal(reads, 1);
-      assert.equal(resource.event?.revision, 50);
-      const cached = createFinishedEventCache(() => localStorage).read(event.id, JSON.stringify(summary));
-      assert.equal(cached?.revision, 50);
-      assert.equal(cached?.collectionProgress?.received, 2);
-      await act(async () => { assert.equal(resource.applyConflictSnapshot(snapshot, false), true); });
-      const updated = { ...competition, revision: competition.revision + 1, name: '更名後的賽事' };
-      await act(async () => { resource.applyConflictSnapshot({ ...snapshot, revision: 52, competition: updated }, true); });
-      await act(async () => resource.refreshEvent(undefined, true));
-      assert.equal(resource.event?.competition?.name, updated.name);
-      assert.equal(resource.autoRefreshDisabled, true);
-    });
+test(`an immutable migrated snapshot retains its revision, progress and both caches`, async t => {
+  const { event } = reviewedPairs();
+  const competition = { id: event.id, revision: 2, name: event.name, venue: '', hasStages: true };
+  const snapshot = publicSnapshot({ ...event, status: 'finished', revision: 50, competition });
+  // A publication can have a different version from the last table update.
+  const tag = publicTag(51, competition.revision);
+  const summary = { ...event, status: 'finished', competitionRevision: 2,
+    participants: 4, boards: 1, received: 2, expected: 2 };
+  let resource!: ReturnType<typeof useEventResource>;
+  function View() {
+    resource = useEventResource(event.id, 'standings', noop, summary);
+    return null;
+  }
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/progress?')) return Response.json(
+      { ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false },
+      { headers: { ETag: `"50.${tag}"` } },
+    );
+    reads++;
+    return Response.json(snapshot, { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
   });
-}
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(View));
+    await act(async () => resource.refreshEvent());
+    await act(async () => resource.refreshEvent(undefined, true));
+    assert.equal(reads, 1);
+    assert.equal(resource.event?.revision, 50);
+    const cached = createFinishedEventCache(() => localStorage).read(event.id, JSON.stringify(summary));
+    assert.equal(cached?.revision, 50);
+    assert.equal(cached?.collectionProgress?.received, 2);
+    await act(async () => { assert.equal(resource.applyConflictSnapshot(snapshot, false), true); });
+    const updated = { ...competition, revision: competition.revision + 1, name: '更名後的賽事' };
+    await act(async () => { resource.applyConflictSnapshot({ ...snapshot, revision: 52, competition: updated }, true); });
+    await act(async () => resource.refreshEvent(undefined, true));
+    assert.equal(resource.event?.competition?.name, updated.name);
+    assert.equal(resource.autoRefreshDisabled, true);
+  });
+});
 
 test('a newer in-flight public refresh wins over a conflict, and stale responses cannot evict its finished cache', async t => {
   const { event, projection } = reviewedPairs();
@@ -2273,15 +2281,6 @@ for (const [contract, vp, timing] of [
       assert.ok(!cancelled.provisional);
     }
     if (timing === 'manual' && contract && vp) {
-      delete match.bamBoards;
-      const legacyPlayer = render(createElement(PlayersView, { ...common, person: match.a, playerRound: 1,
-        playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
-      assert.deepEqual([...legacyPlayer.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), totals);
-      assert.equal(legacyPlayer.querySelector('.team-imp-average-trigger')?.textContent, '—');
-      const legacyRounds = render(createElement(RoundsView, { ...common, round: 1 }));
-      assert.deepEqual([...legacyRounds.querySelectorAll('.match-card:first-child .match-team > b')].map(s => s.textContent),
-        totals.map(t => t + ' VP'));
-      assert.equal(render(createElement(BoardsView, props)).querySelector('.board-results tbody tr td:last-child')?.textContent, '—');
       raw.boards[1].publishedVp = false;
       const partial = audienceEvent(raw);
       const partialPlayer = render(createElement(PlayersView, { ...common, event: partial,

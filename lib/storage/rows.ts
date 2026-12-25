@@ -1,11 +1,10 @@
 import { knockoutExemptAssignments } from '../knockout-status';
-import { boardPublicationItems, materializeBoardPublication, teamBoardPublication } from '../board-publication';
+import { boardPublicationItems, teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { duplicateDeals } from '../deal-identity';
 import { audienceScoring } from '../read-models/public-event';
 import { queuePublicSnapshot } from './projection';
 import { DomainError } from '../domain-error';
-import { normalizeResults } from '../result-status';
 import { clubAccepted, clubConfirmationKey, clubRoles } from '../club-confirmation';
 import { interleavedSize } from '../team-movement';
 import { tableDeviceKey, tableDevices } from '../table-device';
@@ -40,7 +39,7 @@ export type LoadedStage = {
   penaltyVersions: Record<string, number>;
 };
 
-type StageRow = { id?: string; revision: unknown; public_version: number | null; settings: BridgeEvent; updated_at: string };
+type StageRow = { id: string; revision: unknown; public_version: number | null; settings: BridgeEvent; updated_at: string };
 
 export function boardJson(board: Board) {
   return JSON.stringify(board);
@@ -170,7 +169,6 @@ export function queueStage(
   // A round switch or a deletion changes progress even when the surviving schedules are identical.
   const progressChanged = before && (before.currentRound !== event.currentRound ||
     before.assignments.some(a => !event.assignments.some(next => next.id === a.id)));
-  let review: Pick<BridgeEvent, 'results' | 'club'> | undefined;
   for (const [ordinal, row] of event.assignments.entries()) {
     const device = tableDeviceKey(event, row);
     const confirmation = event.club?.confirmations[clubConfirmationKey(event, row)];
@@ -190,8 +188,7 @@ export function queueStage(
       sql`SELECT 1 / count(*)::int FROM (SELECT 1 FROM bridge_assignments WHERE event_id = ${event.id}
         AND assignment_id = ${row.id} AND version = ${version} FOR UPDATE) guard`;
     }
-    if (confirmation) review ??= { club: event.club, results: normalizeResults(event.results) };
-    const accepted = !!confirmation && clubAccepted(review!, row);
+    const accepted = !!confirmation && clubAccepted(event, row);
     // Keep cell revisions in the assignment JSON even when a result is deleted.
     // A guarded update of this row serializes all changes to its cells.
     const scoreVersions: ResultWrites = {};
@@ -267,8 +264,7 @@ export function queueStage(
   function visibleScoresChanged() {
     if (!changedCells.length || !before) return false;
     if (event.kind === 'teams') {
-      return [before, event].some(source => {
-        const state = materializeBoardPublication(source);
+      return [before, event].some(state => {
         const publication = teamBoardPublication(state);
         return state.boards.some(board => affectedBoards.has(board.number) && boardPublicationItems.some(item =>
           // Progress polling handles automatic board timing. Flag-controlled items refresh here.
@@ -278,14 +274,14 @@ export function queueStage(
     }
     const waiting = boardsStillInPlay(event);
     const previous = event.club?.enabled ? waiting : boardsStillInPlay(before);
-    const published = new Set(materializeBoardPublication(event).boards.filter(b => b.published).map(b => b.number));
+    const published = new Set(event.boards.filter(b => b.published).map(b => b.number));
     if (changedCells.some(key => {
       const board = (event.results[key] ?? before.results[key]).board;
       return published.has(board) && (!waiting.has(board) || !previous.has(board));
     })) return true;
     return !event.club?.enabled && !!event.provisionalVp &&
-      canonical(audienceScoring(materializeBoardPublication(before)).provisionalVp) !==
-      canonical(audienceScoring(materializeBoardPublication(event)).provisionalVp);
+      canonical(audienceScoring(before).provisionalVp) !==
+      canonical(audienceScoring(event).provisionalVp);
   }
   if (publicChanged) queuePublicSnapshot(sql, event, prior?.publicVersion ?? null);
   if (command)
@@ -310,7 +306,7 @@ function rejectStale(version: number, clientRevision?: number) {
 }
 
 function stageSettings(event: BridgeEvent) {
-  const { prefix: _legacyPrefix, club, ...settings }: Partial<BridgeEvent> & { prefix?: unknown } = event;
+  const { club, ...settings }: Partial<BridgeEvent> = event;
   for (const key of splitKeys) delete settings[key];
   delete settings.revision;
   delete settings.updatedAt;
@@ -332,7 +328,7 @@ export async function loadStages(sql: Sql, competitionId?: string): Promise<Load
   const rows = competitionId === undefined
     ? await sql`SELECT id, revision, public_version, settings, updated_at FROM bridge_stages ORDER BY updated_at DESC, id`
     : await sql`SELECT id, revision, public_version, settings, updated_at FROM bridge_stages
-        WHERE competition_id = ${competitionId} OR id = ${competitionId} ORDER BY updated_at DESC, id`;
+        WHERE competition_id = ${competitionId} ORDER BY updated_at DESC, id`;
   if (!rows.length) return [];
   const cap = captureSql();
   queueChildren(cap.sql, JSON.stringify(rows.map(row => row.id)), true);
@@ -375,7 +371,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
   const requestRows = group(requests as { event_id: unknown }[]);
   return stages.map((stage) => {
     const id = String(stage.id);
-    const { prefix: _legacyPrefix, ...settings } = stage.settings as BridgeEvent & { prefix?: unknown };
+    const { settings } = stage;
     const assignmentVersions = Object.fromEntries(assignments.filter(r => r.event_id === id).map(r => [String(r.assignment_id), Number(r.version)]));
     const tableIdentities = Object.fromEntries(assignments.filter(r => r.event_id === id && r.identity_version)
       .map(r => [String(r.assignment_id), Number(r.identity_version)]));
@@ -384,8 +380,8 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
     const penaltyVersions = Object.fromEntries(penalties.filter(r => r.event_id === id).map(r => [String(r.participant_id), Number(r.version)]));
     const event: BridgeEvent = {
       ...settings,
-      id: String(stage.id ?? settings.id),
-      updatedAt: settings.updatedAt ?? new Date(stage.updated_at).toISOString(),
+      id,
+      updatedAt: new Date(stage.updated_at).toISOString(),
       revision: Math.max(Number(stage.revision), ...Object.values(assignmentVersions), ...Object.values(penaltyVersions)),
       participants: (participantRows.get(id) ?? []).map((row) => (row as unknown as { document: Participant }).document),
       assignments: (assignmentRows.get(id) ?? []).map((row) => (row as unknown as { document: Assignment }).document),
@@ -401,9 +397,8 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
     };
     if (event.club) {
       const overrides = assignments.filter(row => row.event_id === id && row.input_pair);
-      const hadOverrides = event.club.inputOverrides !== undefined;
       delete event.club.inputOverrides;
-      if (hadOverrides || overrides.length) event.club.inputOverrides = Object.fromEntries(overrides.map(r => [String(r.assignment_id), String(r.input_pair)]));
+      if (overrides.length) event.club.inputOverrides = Object.fromEntries(overrides.map(r => [String(r.assignment_id), String(r.input_pair)]));
       const confirmations: typeof event.club.confirmations = {};
       for (const row of assignments.filter(row => row.event_id === id && row.confirmation)) {
         confirmations[clubConfirmationKey(event, row.document as Assignment)] =
@@ -429,7 +424,7 @@ export function queueCompetitionOrganizer(sql: Sql, competitionId: string) {
     ) WHERE id = ${competitionId}`;
 }
 
-// Read-only dependencies of a competition write (archive or legacy root separation). Lock in a
+// Read-only dependencies of a competition write. Lock in a
 // stable order, then check just the indexed version columns in the same batch.
 export function queueStageChecks(sql: Sql, stages: StageVersion[]) {
   if (!stages.length) return;
@@ -444,12 +439,8 @@ export function queueStageChecks(sql: Sql, stages: StageVersion[]) {
         (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) = e.revision`;
 }
 
-export function queueDeleteStage(sql: Sql, id: string, revision?: number, legacyRoot = false) {
+export function queueDeleteStage(sql: Sql, id: string, revision?: number) {
   sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
-  // Adding the first child materializes competition metadata without changing
-  // the old root's scores. A legacy whole-competition deletion must see that.
-  if (legacyRoot)
-    sql`SELECT 1 / (NOT EXISTS (SELECT 1 FROM bridge_competitions WHERE id = ${id}))::int`;
   if (revision === undefined) sql`DELETE FROM bridge_stages WHERE id = ${id}`;
   else
     sql`WITH del AS (
@@ -474,9 +465,9 @@ export async function deleteStageRows(sql: Sql, id: string) {
   await commitSql(sql, cap.batches);
 }
 
-export function queueCompetition(sql: Sql, stored: StoredCompetition, expectedRevision?: number | null, insertOnly = false) {
-  const { audit, prefix: _legacyPrefix, ...document } = stored.competition as StoredCompetition['competition'] & { prefix?: unknown };
-  if (insertOnly || expectedRevision === null)
+export function queueCompetition(sql: Sql, stored: StoredCompetition, expectedRevision?: number, insertOnly = false) {
+  const { audit, ...document } = stored.competition;
+  if (insertOnly)
     sql`INSERT INTO bridge_competitions (id, revision, document, updated_at)
       VALUES (${stored.competition.id}, ${stored.competition.revision}, ${JSON.stringify(document)}::jsonb, now())`;
   else if (expectedRevision === undefined)
@@ -523,7 +514,7 @@ export async function loadCompetitions(sql: Sql, competitionId?: string, history
   ]);
   return rows.map((row) => {
     const id = String(row.id);
-    const { prefix: _legacyPrefix, ...document } = row.document as StoredCompetition['competition'] & { prefix?: unknown };
+    const document = row.document as StoredCompetition['competition'];
     return {
       competition: {
         ...document,

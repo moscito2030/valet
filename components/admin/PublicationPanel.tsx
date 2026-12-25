@@ -132,7 +132,7 @@ export function PublicationPanel({
               minLength={1}
               maxLength={80}
               required
-              defaultValue={event.stageName ?? event.name}
+              defaultValue={event.stageName}
             />
           </label>
           <label className="field">
@@ -161,7 +161,7 @@ export function PublicationPanel({
       <p className="footnote">
         賽事名稱、主辦單位與場館，請至{' '}
         <a
-          href={`/?competition=${encodeURIComponent(event.competition?.id ?? event.parentEventId ?? event.id)}`}
+          href={`/?competition=${encodeURIComponent(event.parentEventId!)}`}
         >
           賽事主頁
         </a>{' '}

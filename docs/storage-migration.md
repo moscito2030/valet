@@ -19,35 +19,21 @@ ON CONFLICT (id) DO NOTHING;
 
 `bridge_events` 和 `bridge_discussions` 的舊逐副留言列保留為唯讀歷史備份。現有資料表不會被改名、變更結構或刪除。`bridge_discussions` 的 `global`、`block:*` 和 `limit:*` 列仍供討論管理讀寫。登入限流仍使用 `bridge_login_limits`。舊表水位檢查已移除，正規化儲存可獨立於歷史賽事表運作。
 
-## 合併賽段
+合併賽段、場館整理與逐副公開的歷史工具已退役。既有賽事轉址與原牌序繼續保留。
 
-```bash
-VALET_MERGE_STAGES=1 npm run db:merge-stages -- --dry-run
-VALET_MERGE_STAGES=1 npm run db:merge-stages
+## 分桌儲存初始化
+
+全新空庫初始化開關後，執行 `npm run db:migrate-per-table -- --dry-run`，再用 `npm run db:migrate-per-table -- --apply` 安裝分桌結構並設定啟用時間。已啟用的資料庫會直接略過。若有賽事或賽段但尚未啟用分桌儲存，指令會停止。舊分桌搬移與快照回填已退役。
+
+## 單一賽事的賽段設定轉換
+
+`scripts/upgrade-stage-settings.mjs` 供已啟用分桌儲存、已核對舊資料分布的賽事使用。執行前先核對目標賽事及備份，避免與賽段編輯同時進行。用 Node 24，資料庫模式只從環境的 `VALET_DATABASE_URL` 連線。下列 `ID` 表示完整賽事 ID，`BEFORE` 與 `AFTER` 為私人備份目錄內的絕對檔案路徑。
+
+```sh
+node scripts/upgrade-stage-settings.mjs --id "$ID" --dry-run
+node scripts/upgrade-stage-settings.mjs --id "$ID" --file "$BEFORE" --out "$AFTER"
 ```
 
-合併把這三個 id 放進同一場賽事，id 本身不變：
+預設資料庫試跑使用唯讀交易。`--file` 只讀取 `valet-rows-1` 匯出檔，不連資料庫。有 `--out` 才另存新檔，拒絕覆蓋。限 `/home/box/valet-backups` 下的自有目錄 0700、檔案 0600。輸出只列欄位與筆數，退出碼 2 代表失敗。
 
-- 賽事 `8b01f0c3-dc13-4a5f-9178-cae97fdf5b44`，合併時名稱為「社內賽」。場館與賽場位置的後續轉換見 [部署手冊](deployment.md#場館與賽場位置資料轉換)。
-- 賽段順序：`fed8635d-0737-48ca-a17b-5d4d96884f26`（預演，封存狀態保持原樣）、`55178a2a-1a1e-4106-b525-dc3fe9ae9f50`（正賽）、`58f461bf-e3df-4dab-b5ac-88ba69025f2d`（11月社內賽）
-
-`/?competition=8b01f0c3-dc13-4a5f-9178-cae97fdf5b44` 與 `/?event=58f461bf-e3df-4dab-b5ac-88ba69025f2d` 都繼續有效。舊的 `/?competition=58f461bf-e3df-4dab-b5ac-88ba69025f2d` 和 `GET /api/competitions/58f461bf-e3df-4dab-b5ac-88ba69025f2d` 會導向合併後的賽事。11月社內賽目前自己的賽事列場地是「臺灣大學 二活705」，賽段文件上的場地寫成 704，不對。合併時把賽事列的場地抄進該賽段的 `venue` 與 `venueOverride`，所以畫面上是 705，不會改吃老少盃的場地。乾跑會印 `venue=臺灣大學 二活705`。預演與正賽若本來就有上層賽事，場地不動。牌組、成績、名單、判罰與留言都不改。舊賽事列的稽核與 request id 會併進合併後的賽事，並多一筆「合併賽段」稽核。
-
-## 逐副公開
-
-讀取較早的正規化資料時，`publishBoards` 仍用來推算個別牌局的公開狀態。下面的指令將這個結果保存到缺少 `published` 的牌局，並清除賽段設定中的整場開關。它會核對牌張字串，已明確公開或隱藏的牌列保持原樣。
-
-```bash
-VALET_MATERIALIZE_PUBLICATION=1 npm run db:materialize-publication -- --dry-run
-VALET_MATERIALIZE_PUBLICATION=1 npm run db:materialize-publication
-```
-
-先以乾跑檢查 `stages` 和 `boards` 計數。正式執行會印出 `deals: unchanged`，再次乾跑時兩個計數應為 0。
-
-## 分桌儲存遷移
-
-在正規化模式下暫停舊版寫入，依序執行：
-
-1. `npm run db:migrate-per-table -- --dry-run`，核對每個賽段的安排、權杖與確認筆數。
-2. `npm run db:migrate-per-table -- --apply`，建立結構、回填分桌資料與各賽段的公開計分板快照，最後設定啟用時間。
-3. 部署使用分桌儲存的版本，再恢復寫入。
+僅在離線比對確認、獲明確核准後，由操作者以 `node scripts/upgrade-stage-settings.mjs --id "$ID" --write` 寫入。單一交易移除已分表的副本、舊前綴與內嵌版本，保留原有效更新時間，依現有雙人賽分組補排名模式。混合有分組與無分組、缺父賽事或賽段名、仍有整場公開旗標時停止。提交前核對牌號、順序和完整牌列，重跑已轉換的資料不再更新。工具不處理舊整包文件或本機開發用 `events.json`。

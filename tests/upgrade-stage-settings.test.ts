@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { upgradeDatabase, upgradeExport } from '../scripts/upgrade-stage-settings.mjs';
+import { createCompetition } from '../lib/competition-record';
+import { createEvent, makeBoard } from '../lib/events';
+import { storedWithProjection } from '../lib/scoring';
+import { saveCompetition, saveStage } from '../lib/storage/rows';
+import { createTestDb } from './helpers/sql';
+
+test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in private exports', async (t) => {
+  const { db, sql, close } = await createTestDb();
+  t.after(close);
+  for (const id of ['target', 'other']) {
+    await saveCompetition(sql, createCompetition({ name: 'Fixture' }, id));
+    const event = createEvent({
+      name: 'Fixture',
+      kind: 'pairs',
+      names: ['A', 'B', 'C', 'D', 'E', 'F'],
+      rounds: 5,
+      boardsPerRound: 3,
+      date: '2026-10-01',
+      venue: '',
+    });
+    event.parentEventId = id;
+    if (id === 'target') event.participants.forEach((p, i) => (p.group = i < 3 ? 'NS' : 'EW'));
+    event.boards = event.boards
+      .map((b) => ({ ...makeBoard(b.number), group: 'Movement-' + Math.ceil(b.number / 3), published: true }))
+      .reverse();
+    await saveStage(sql, storedWithProjection(event, []), {});
+  }
+  await db.exec(`UPDATE bridge_stages SET settings = (settings - 'rankingMode') ||
+    '{"prefix":"","revision":7,"updatedAt":"2026-10-01T01:02:03.000Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
+    INSERT INTO bridge_events(id,revision,document) VALUES ('target',1,'{"event":{"prefix":"past"}}');`);
+  const tables = [
+    'bridge_storage_switch',
+    'bridge_competitions',
+    'bridge_events',
+    'bridge_stages',
+    'bridge_boards',
+    'bridge_participants',
+    'bridge_projection_cache',
+  ];
+  async function capture() {
+    const result: Record<string, Record<string, unknown>[]> = {};
+    for (const table of tables)
+      result[table] = (
+        await db.query<Record<string, unknown>>('SELECT * FROM ' + table + ' ORDER BY 1,2')
+      ).rows;
+    return JSON.parse(JSON.stringify(result)) as typeof result;
+  }
+  const before = await capture();
+  assert.equal(before.bridge_boards.length, 30);
+  const source = JSON.stringify({
+    format: 'valet-rows-1',
+    competitionId: 'target',
+    absent: [],
+    tables: before,
+    extra: 'large-number',
+  }).replace('"large-number"', '9223372036854775807');
+  const statements: string[] = [];
+  const dry = await upgradeDatabase({
+    async query(q: string, params?: unknown[]) {
+      statements.push(q.split(' ')[0]);
+      const result = await db.query(q, params);
+      if (q.startsWith('BEGIN')) {
+        const tx = await db.query('SHOW transaction_read_only');
+        assert.deepEqual(tx.rows, [{ transaction_read_only: 'on' }]);
+      }
+      return result;
+    },
+  }, 'target');
+  assert.equal(statements[0], 'BEGIN');
+  assert.ok(statements.slice(1, -1).every((s) => s === 'SELECT'));
+  assert.equal(statements.at(-1), 'ROLLBACK');
+  assert.equal(dry.bridge_stages, 1);
+  assert.deepEqual(await capture(), before);
+  const file = upgradeExport(source, 'target');
+  assert.deepEqual(file.counts, dry);
+  assert.ok(file.output.includes('9223372036854775807'));
+  assert.equal(upgradeExport(file.output, 'target').output, file.output);
+  assert.throws(() => upgradeExport(source, 'other'));
+  const offline = JSON.parse(file.output).tables;
+  assert.deepEqual(offline.bridge_boards, before.bridge_boards);
+  assert.deepEqual(offline.bridge_events, before.bridge_events);
+  const row = (r: typeof before, id: string) => r.bridge_stages.find((s) => s.competition_id === id)!;
+  assert.deepEqual(row(offline, 'other'), row(before, 'other'));
+  const mixed = JSON.parse(source);
+  const target = row(before, 'target').id;
+  const participant = mixed.tables.bridge_participants.find((p: { event_id: string }) => p.event_id === target);
+  delete participant.document.group;
+  assert.throws(() => upgradeExport(JSON.stringify(mixed), 'target'));
+
+  // Simulate an unexpected side effect inside the transaction. The final
+  // comparison must also protect the original order of all fifteen boards.
+  const reordered = {
+    query: async (q: string, params?: unknown[]) => {
+      const result = await db.query(q, params);
+      if (q.startsWith('UPDATE public.bridge_stages'))
+        await db.query('UPDATE bridge_boards SET ordinal = 14 - ordinal WHERE event_id = $1', [target]);
+      return result;
+    },
+  };
+  await assert.rejects(upgradeDatabase(reordered, 'target', true), /invalid/);
+  assert.deepEqual(await capture(), before);
+  const fail = {
+    query: async (q: string, params?: unknown[]) => {
+      const result = await db.query(q, params);
+      if (q.startsWith('UPDATE public.bridge_stages')) throw Error('abort');
+      return result;
+    },
+  };
+  await assert.rejects(upgradeDatabase(fail, 'target', true), /abort/);
+  assert.deepEqual(await capture(), before);
+  assert.deepEqual(await upgradeDatabase(db, 'target', true), dry);
+  const after = await capture();
+  for (const table of tables.filter((t) => t !== 'bridge_stages'))
+    assert.deepEqual(after[table], before[table]);
+  assert.deepEqual(row(after, 'other'), row(before, 'other'));
+  const stage = row(after, 'target');
+  assert.deepEqual(stage.settings, row(offline, 'target').settings);
+  assert.equal(new Date(String(stage.updated_at)).toISOString(), row(offline, 'target').updated_at);
+  const settings = stage.settings as Record<string, unknown>;
+  assert.equal(settings.rankingMode, 'double');
+  assert.deepEqual(settings.club, { enabled: false, finalized: [] });
+  for (const key of ['revision', 'updatedAt', 'prefix']) assert.ok(!(key in settings));
+  assert.ok(Object.values(await upgradeDatabase(db, 'target', true)).every((n) => n === 0));
+  assert.deepEqual(await capture(), after);
+  assert.equal((await upgradeDatabase(db, 'other')).bridge_stages, 1);
+  await assert.rejects(upgradeDatabase(db, 'missing', true));
+  assert.deepEqual(await capture(), after);
+});

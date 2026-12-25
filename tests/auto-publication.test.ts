@@ -7,7 +7,6 @@ import { boardsStillInPlay } from '../lib/board-in-play';
 import { boardPublicationItems, teamBoardPublication } from '../lib/board-publication';
 import { readyBoardGroups, reviewBoardGroups } from '../lib/board-publication-ready';
 import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
-import { generateDealerBoards } from '../lib/dealer-source';
 import { discussionPublished } from '../lib/discussion';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
@@ -16,7 +15,6 @@ import { mutationSchema, resultKey, type BridgeEvent, type Result } from '../lib
 import { applyMutation } from '../lib/mutations/apply';
 import { presentBoards, publicBoards } from '../lib/public-event';
 import { exportPublicPbn } from '../lib/public-pbn';
-import { randomDeals } from '../lib/random-deals';
 import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
 import { storedWithProjection } from '../lib/scoring';
 import { interleavedAssignments } from '../lib/team-movement';
@@ -142,7 +140,7 @@ for (const timing of ['round', 'board'] as const) {
     stale.results = {};
     stale.club = { enabled: true, finalized: [1, 2, 3], confirmations: {}, tokens: {} };
     checkVisibility(stale, []);
-    for (const status of ['cancelled', 'average', 'adjusted'] as const) {
+    for (const status of ['cancelled', 'adjusted'] as const) {
       score(stale, 1, status);
       const hidden = publicSnapshot(stale);
       assert.ok(hidden.boards.every(b => !b.published && !('deal' in b)));
@@ -346,45 +344,6 @@ test('manual publication after round-robin (8) to Swiss (6) and a full untagged 
   ]);
 });
 
-function legacyRoundRobin(event: BridgeEvent, rounds = 3) {
-  const e = update(event, { action: 'movement-plan', plan: 'team-round-robin', rounds, boardsPerRound: 8 });
-  // The old movement plan labelled every slot, including any existing deals.
-  for (const b of e.boards) b.group = `Movement-${Math.ceil(b.number / e.boardsPerRound)}`;
-  return e;
-}
-
-for (const source of [
-  'legacy random deals', 'new random deals', 'untagged PBN and a reapplied movement', 'incremental PBN',
-]) {
-  test(`resizing legacy Movement groups from 8 to 6 after ${source} keeps round two private`, async () => {
-    let e = legacyRoundRobin(createEvent({
-      name: '六隊循環賽', kind: 'teams', names: ['甲', '乙', '丙', '丁', '戊', '己'], date: '2026-12-21', venue: '',
-    }), source === 'incremental PBN' ? 2 : 3);
-    if (source === 'legacy random deals') {
-      // The generator carried the labels through PBN before explicitGroup existed.
-      e.boards = parsePbn(exportPbn({ boards: randomDeals(e.boards) }));
-      assert.equal(e.boards[7].group, 'Movement-1');
-    } else if (source === 'new random deals') {
-      const generated = await generateDealerBoards(e.boards, '', undefined, undefined, e);
-      e = update(e, { action: 'pbn', pbn: exportPbn({ boards: generated }) });
-    } else {
-      e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
-      e = legacyRoundRobin(e);
-      if (source === 'incremental PBN') {
-        // Fill the third round after upgrading. These slots now have implicit groups.
-        e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.slice(16).map(b => makeBoard(b.number)) }) });
-      }
-    }
-    e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 4, boardsPerRound: 6 });
-    e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
-    score(e, 1);
-    const first = [1, 2, 3, 4, 5, 6];
-    const manual = update(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
-    checkVisibility(manual, first);
-    assert.deepEqual(readyBoardGroups(e).map(group => group.map(b => b.number)), [first]);
-  });
-}
-
 function eightBoardRounds() {
   return createEvent({
     name: '舊版牌組', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
@@ -392,43 +351,11 @@ function eightBoardRounds() {
   });
 }
 
-for (const schedule of [
-  { action: 'movement-plan', plan: 'team-round-robin' },
-  { action: 'swiss-config', mode: 'current', byeVp: 12 },
-]) {
-  test(`${schedule.action}: legacy Auto groups follow the new round size for manual and automatic publication`, () => {
-    let e = eightBoardRounds();
-    const boards = Array.from({ length: 18 }, (_, i) => makeBoard(i + 1));
-    // The old full-file importer stored generated labels even on dealt boards.
-    e = update(e, { action: 'pbn', pbn: exportPbn({ boards: boards.slice(0, 16) }) });
-    for (const b of e.boards) b.group = `Auto-${Math.ceil(b.number / 8)}`;
-    e = update(e, { ...schedule, rounds: 3, boardsPerRound: 6 });
-    e = update(e, { action: 'pbn', pbn: exportPbn({ boards }) });
-    if (e.swiss) e = update(e, { action: 'swiss-publish', round: 1, partial: false });
-    e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
-    score(e, 1);
-    const first = [1, 2, 3, 4, 5, 6];
-    const manual = update(e, { action: 'board-publication', board: 1, item: 'hands', published: true });
-    checkVisibility(manual, first);
-    assert.deepEqual(boardGroups(e.boards, e.boardsPerRound).map(group => group.map(b => b.number)), [
-      first, [7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18],
-    ]);
-    for (const timing of ['round', 'board']) {
-      let auto = update(e, { action: 'public-timing', hands: timing, vp: timing, contract: timing });
-      if (auto.swiss) {
-        checkVisibility(auto, []);
-        auto = update(auto, { action: 'swiss-publish', round: 2, partial: false });
-      }
-      checkVisibility(auto, first);
-    }
-  });
-}
-
 for (const prefix of ['Auto', 'Movement']) {
-  test(`explicit PBN tags matching the entire legacy ${prefix} layout survive resizing and an untagged import`, () => {
+  test(`explicit PBN tags matching the entire ${prefix} layout survive resizing and an untagged import`, () => {
     const event = eightBoardRounds();
     const tagged = event.boards.map(b => ({ ...makeBoard(b.number), group: `${prefix}-${Math.ceil(b.number / 8)}` }));
-    // A tag also declares intent when the legacy deal and label already match.
+    // A tag also declares intent when the deal and label already match.
     for (const boards of [event.boards, tagged]) {
       let e = update({ ...event, boards }, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
       e = update(e, { action: 'movement-plan', plan: 'team-round-robin', rounds: 3, boardsPerRound: 6 });
@@ -438,18 +365,6 @@ for (const prefix of ['Auto', 'Movement']) {
   });
 }
 
-test('legacy PBN prefix collisions preserve custom groups when resizing', () => {
-  const e = eightBoardRounds();
-  // The old importer chose Auto_ because the file explicitly used Auto-1.
-  e.boards = e.boards.map(({ number }) => ({
-    ...makeBoard(number), group: [1, 9].includes(number) ? 'Auto-1' : `Auto_-${Math.ceil(number / 8)}`,
-  })).reverse();
-  const resized = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
-  assert.deepEqual(boardGroups(resized.boards, 6).map(group => group.map(b => b.number)), [
-    [1, 9], [2, 3, 4, 5, 6], [7, 8, 10, 11, 12], [13, 14, 15, 16, 17, 18],
-  ]);
-});
-
 test('resizing a movement or switching to Swiss retains tagged groups and individual publication flags', () => {
   let e = createEvent({
     name: '保留牌組', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
@@ -458,8 +373,6 @@ test('resizing a movement or switching to Swiss retains tagged groups and indivi
   e = update(e, movement);
   const tagged = [1, 2, 9, 10].map(n => ({ ...makeBoard(n), group: n % 2 ? 'Movement-1' : 'Heat_A' }));
   e = update(e, { action: 'pbn', pbn: exportPbn({ boards: tagged }) });
-  // Older plans stored generated labels on all remaining empty slots.
-  for (const b of e.boards) if (!b.deal.N.length) b.group = `Movement-${Math.ceil(b.number / 8)}`;
   e.publicTiming = { vp: 'board', contract: 'round', hands: 'manual' };
   Object.assign(e.boards[0], { published: true, publishedContract: false, publishedVp: true });
   Object.assign(e.boards[4], { published: false, publishedContract: true, publishedVp: false });
@@ -475,18 +388,6 @@ test('resizing a movement or switching to Swiss retains tagged groups and indivi
       [1, 9], [2, 10], [3, 4, 5, 6], [7, 8, 11, 12], [13, 14, 15, 16, 17, 18],
     ]);
   }
-});
-
-test('untagged PBN on an already configured Swiss clears stale labels on empty reservations', () => {
-  let e = createEvent({
-    name: '既有 Swiss', kind: 'teams', names: ['甲', '乙', '丙', '丁'], date: '2026-12-21', venue: '',
-  });
-  e = update(e, { action: 'swiss-config', mode: 'current', rounds: 3, boardsPerRound: 6, byeVp: 12 });
-  for (const b of e.boards.slice(0, 16)) b.group = `Movement-${Math.ceil(b.number / 8)}`;
-  e = update(e, { action: 'pbn', pbn: exportPbn({ boards: e.boards.map(b => makeBoard(b.number)) }) });
-  assert.deepEqual(boardGroups(e.boards, 6).map(group => group.map(b => b.number)), [
-    [1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12], [13, 14, 15, 16, 17, 18],
-  ]);
 });
 
 test('each of the 27 timing combinations ignores stale switches only for its automatic items', () => {

@@ -3,14 +3,13 @@ import test from 'node:test';
 import { seedEvents } from '../lib/domain/demo-events';
 import { privateBoardPreview } from '../lib/read-models/private-board';
 import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
-import { normalizeResults } from '../lib/result-status';
 import { project } from '../lib/scoring';
 
 test('unmodified demo seeds publish team contracts and VP without changing pair flags', () => {
   const [team, pairs] = seedEvents();
   const snapshot = publicSnapshot(team.event);
   assert.equal(Object.keys(snapshot.results).length, 128);
-  assert.deepEqual(snapshot.results, normalizeResults(team.event.results));
+  assert.deepEqual(snapshot.results, team.event.results);
   const scores = snapshot.projection.standings.map(row => row.score);
   assert.equal(scores.length, 6);
   assert.ok(scores.every(Number.isFinite));
@@ -35,7 +34,7 @@ test('public snapshot reuse matches a fresh projection for every publication sta
       assert.ok(!('requests' in actual));
       if (e.kind === 'teams') {
         // Contracts are manually public even when their rounds are unsettled.
-        assert.deepEqual(actual.results, normalizeResults(e.results));
+        assert.deepEqual(actual.results, e.results);
       } else {
         assert.ok(
           Object.values(actual.results).every((r) =>
@@ -63,13 +62,13 @@ test('single-board preview matches full-stage scoring for MP, CrossIMP and Butle
   const results = Object.values(e.results).filter((r) => r.board === board.number);
   results[0].split = { ns: { ...results[0], nsScore: 420 }, ew: { ...results[0], nsScore: 100 } };
   results[1].status = 'cancelled';
-  results[2].status = 'average';
+  results[2].status = 'cancelled';
   for (const pairMethod of ['mp', 'crossimp', 'butler'] as const)
     for (const trim of ['none', 'one', 'ten-percent'] as const) {
       e.pairMethod = pairMethod;
       e.trim = trim;
       const filtered = Object.fromEntries(
-        Object.entries(normalizeResults(e.results)).filter(([, r]) => r.board === board.number),
+        Object.entries(e.results).filter(([, r]) => r.board === board.number),
       );
       const reference = project({ ...e, results: filtered }).pairScores;
       const actual = privateBoardPreview(e, board);

@@ -10,18 +10,13 @@ import type { MutationContext } from './context';
 
 export function applySettingsCommand(
   context: MutationContext,
-  command: Extract<Mutation, { action: 'stage-archive' | 'competition-settings' | 'settings' }>,
+  command: Extract<Mutation, { action: 'stage-archive' | 'settings' }>,
 ) {
   const { event: e } = context;
   let detail: string | undefined;
   if (command.action === 'stage-archive') {
     e.stageArchived = command.archived;
     detail = command.archived ? '封存賽段，僅裁判可見' : '解除封存賽段';
-  } else if (command.action === 'competition-settings') {
-    if (e.parentEventId) throw new DomainError('請從賽事主頁修改共用資訊');
-    e.name = command.name;
-    e.venue = command.venue;
-    detail = '修改賽事共用名稱與場館';
   } else if (command.action === 'settings') {
     if (command.status === 'review' && e.status !== 'review' && !allRoundsComplete(e))
       throw new DomainError('全部圈次完成後才可進入成績覆核。');
@@ -72,11 +67,6 @@ export function applySettingsCommand(
     if (command.showScoreCandles !== undefined) e.showScoreCandles = command.showScoreCandles;
     if (command.danmakuDefaultEnabled !== undefined) e.danmakuDefaultEnabled = command.danmakuDefaultEnabled;
     if (command.audienceRefreshSeconds !== undefined) e.audienceRefreshSeconds = command.audienceRefreshSeconds;
-    if (
-      (e.parentEventId || e.hasStages) &&
-      command.name !== undefined
-    )
-      throw new DomainError('賽事共用資訊請至賽事主頁修改');
     if (command.stageName !== undefined) {
       e.stageName = command.stageName;
     }
@@ -90,7 +80,6 @@ export function applySettingsCommand(
       else e.endDate = command.endDate;
     }
     if (e.endDate && e.endDate < e.date) throw new DomainError('結束日期不可早於開始日期');
-    if (command.name !== undefined) e.name = command.name;
     if (command.awardPlacesNS !== undefined || command.awardPlacesEW !== undefined) {
       if (!hasDirectionalAwards(e)) throw new DomainError('NS/EW 給獎範圍僅適用 Double Winner');
       if (command.awardPlacesNS !== undefined) e.awardPlacesNS = command.awardPlacesNS;

@@ -19,7 +19,7 @@ test('dashboard counts scheduled slots across rounds and tables, including unpla
   const results = {
     [resultKey('r1t1', 1)]: { status: 'played' },
     [resultKey('r1t1', 2)]: { status: 'cancelled' },
-    [resultKey('r1t2', 1)]: { status: 'average' },
+    [resultKey('r1t2', 1)]: { status: 'cancelled' },
     [resultKey('r2t1', 2)]: { status: 'adjusted' },
   } as const;
 

@@ -75,7 +75,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       return;
     }
     // The snapshot itself guards confirmed versions. Only a partial read can
-    // be ahead of it. A legacy stage revision is not a future competition's floor.
+    // be ahead of it. Competition and stage versions advance independently.
     policy.current = { revision: source === 'partial' ? next.revision : 0, disabled: next.disabled };
     pendingPolicy.current = null;
     setAutoRefreshDisabled(next.disabled);

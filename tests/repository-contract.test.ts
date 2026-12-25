@@ -1,7 +1,7 @@
 import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,18 +13,16 @@ import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
-import { mutationSchema, resultKey, type StoredEvent } from '../lib/model';
+import { mutationSchema, resultKey } from '../lib/model';
 import { buildMovement } from '../lib/movement-plans';
 import { isInReview } from '../lib/round-progress';
 import { project } from '../lib/scoring';
 import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { createDemoRepository } from '../lib/storage/demo';
 import { createLocalRepository } from '../lib/storage/local';
-import { seedResultWrites } from '../lib/storage/cell-write';
 import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
 import { createNeonRepository } from '../lib/storage/neon';
 import { mutationResponse, readScoreboard } from '../lib/storage/normalized';
-import { saveStage } from '../lib/storage/rows';
 import type { EventRepository } from '../lib/storage/repository';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { createTestDb } from './helpers/sql';
@@ -55,7 +53,6 @@ async function harness(
 ): Promise<{
   repo: EventRepository;
   status: (id: string, validator?: string | null) => Promise<Response>;
-  seedStored: (stored: StoredEvent) => Promise<void>;
   readPublic: (id: string) => Promise<ReturnType<typeof publicSnapshot>>;
   close: () => Promise<void>;
 }> {
@@ -68,12 +65,7 @@ async function harness(
       repo,
       status: (id, tag = null) => repo.readClubStatus(id, tag),
       readPublic: async (id) => publicSnapshot((await repo.getEvent(id)).event),
-      seedStored: async (stored) => {
-        const docs = JSON.parse(await readFile(file, 'utf8'));
-        docs.push(stored);
-        await writeFile(file, JSON.stringify(docs));
-      },
-    close: () => rm(directory, { recursive: true, force: true }),
+      close: () => rm(directory, { recursive: true, force: true }),
     };
   }
   const db = await createTestDb();
@@ -81,16 +73,13 @@ async function harness(
     repo: createNeonRepository(db.sql),
     status: (id, tag = null) => readClubStatus(db.sql, id, tag),
     readPublic: async (id) => (await readScoreboard(db.sql, id, null, false)).json(),
-    seedStored: async (stored) => {
-      await saveStage(db.sql, stored, seedResultWrites(stored.event));
-    },
     close: db.close,
   };
 }
 
 for (const kind of ['local', 'normalized'] as const)
   test(`${kind} repository contract`, async (t) => {
-    const { repo, status: pollStatus, seedStored, readPublic, close } = await harness(kind);
+    const { repo, status: pollStatus, readPublic, close } = await harness(kind);
     try {
       await t.test('two directors see input changes and removals without a stage reload', async () => {
         const e = stage();
@@ -444,37 +433,6 @@ for (const kind of ['local', 'normalized'] as const)
           1,
         );
       });
-      await t.test(
-        'legacy metadata extraction preserves stage identity, results and device hashes',
-        async () => {
-          const e = stage();
-          e.club = {
-            enabled: true,
-            mode: 'table',
-            tokens: { fixture: 'not-a-real-credential' },
-            confirmations: {},
-            finalized: [],
-          };
-          const stored = { event: e, requests: [], projection: project(e) };
-          await seedStored(stored);
-          const update = {
-            name: '獨立賽事名稱',
-            venue: '新地點',
-            revision: (await repo.getCompetition(e.id)).competition.revision,
-            requestId: randomUUID(),
-          };
-          await repo.mutateCompetition(e.id, update);
-          await repo.mutateCompetition(e.id, update);
-          const saved = await repo.getEvent(e.id);
-          assert.equal(saved.event.id, e.id);
-          assert.ok(saved.event.revision > update.revision);
-          assert.deepEqual(saved.event.results, e.results);
-          assert.deepEqual(saved.event.club, e.club);
-          assert.equal(saved.event.venue, '新地點');
-          assert.equal(saved.event.competition?.name, '獨立賽事名稱');
-          await assert.rejects(repo.mutateEvent(e.id, command({ action: 'stage-archive', archived: true }, update.revision)), conflict);
-        },
-      );
       await t.test(
         'catalog reads expose only stage summaries and keep metadata separate',
         async () => {

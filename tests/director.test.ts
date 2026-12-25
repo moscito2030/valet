@@ -181,11 +181,11 @@ test('award settings preserve scores and zero disables awards', () => {
   assert.equal(s.stored.event.awardPlaces, 0);
 });
 
-test('event name can include a semester and be updated without changing results', () => {
+test('stage name can include a semester and be updated without changing results', () => {
   const s = setup();
   const projection = structuredClone(s.stored.projection);
-  s.apply({ action: 'settings', status: 'live', name: '114-1 老少盃' });
-  assert.equal(s.stored.event.name, '114-1 老少盃');
+  s.apply({ action: 'settings', status: 'live', stageName: '114-1 老少盃' });
+  assert.equal(s.stored.event.stageName, '114-1 老少盃');
   assert.deepEqual(s.stored.projection, projection);
 });
 

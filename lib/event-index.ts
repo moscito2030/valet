@@ -22,7 +22,6 @@ export type IndexEvent = Pick<
   | 'parentEventId'
   | 'stageName'
   | 'stageOrder'
-  | 'hasStages'
   | 'revision'
 > & {
   participants: { id: string }[];
@@ -58,7 +57,6 @@ export function eventIndex(stored: { event: BridgeEvent; projection: EventIndex[
       parentEventId: e.parentEventId,
       stageName: e.stageName,
       stageOrder: e.stageOrder,
-      hasStages: e.hasStages,
       revision: e.revision,
       participants: e.participants.map((p) => ({ id: p.id })),
       boards: e.boards.map((b) => ({ number: b.number })),

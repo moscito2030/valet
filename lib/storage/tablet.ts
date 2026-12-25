@@ -15,7 +15,6 @@ import {
 import { applyCollectionCommand } from '../mutations/collection';
 import type { MutationContext } from '../mutations/context';
 import { redactLogMessage } from '../redact-log';
-import { normalizeResults } from '../result-status';
 import { clubRoundReady, nextScheduledRound } from '../round-workflow';
 import { roundLabel, type InterleavedSize } from '../team-movement';
 import { captureSql, commitSql, isConflict, queueDataVersion } from './batch';
@@ -64,13 +63,11 @@ function tabletEvent(
     participants: [],
     boards: [],
     audit: [],
-    results: normalizeResults(
-      Object.fromEntries(
-        scores.map((row) => {
-          const r = row.document as Result;
-          return [resultKey(r.assignmentId, r.board), r];
-        }),
-      ),
+    results: Object.fromEntries(
+      scores.map((row) => {
+        const r = row.document as Result;
+        return [resultKey(r.assignmentId, r.board), r];
+      }),
     ),
   };
   delete event.club!.inputOverrides;
@@ -312,7 +309,7 @@ async function settleRound(sql: Sql, id: string, round: number, director: boolea
     const prior = await loadStage(sql, id, false);
     const event = prior?.stored.event;
     if (!prior || !event || event.status !== 'live' ||
-      !clubRoundReady({ ...event, results: normalizeResults(event.results) }, round)) return;
+      !clubRoundReady(event, round)) return;
     const at = new Date().toISOString();
     const settled = structuredClone(event);
     settled.club!.finalized.push(round);

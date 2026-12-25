@@ -8,7 +8,8 @@ import { readOrganizerNames } from '../lib/storage/organizer-names';
 import { createNeonRepository } from '../lib/storage/neon';
 import { assignAccessRecords, loadAccessCodes } from '../lib/storage/access-records';
 import { seedResultWrites } from '../lib/storage/cell-write';
-import { saveStage } from '../lib/storage/rows';
+import { createCompetition } from '../lib/competition-record';
+import { saveCompetition, saveStage } from '../lib/storage/rows';
 import { project } from '../lib/scoring';
 import { createTestDb } from './helpers/sql';
 import { DomainError } from '../lib/domain-error';
@@ -235,6 +236,8 @@ test('organizer assignment persists in normalized stage settings without changin
   try {
     const event = build();
     const stored = { event, projection: project(event), requests: [] as string[] };
+    event.parentEventId = event.id;
+    await saveCompetition(normalizedDb.sql, createCompetition({ name: event.name, venue: event.venue }, event.id));
     await saveStage(normalizedDb.sql, stored, seedResultWrites(event));
     await normalizedDb.sql`INSERT INTO bridge_events (id, revision, document, updated_at)
       VALUES (${event.id}, ${event.revision}, ${JSON.stringify(stored)}::jsonb, '1970-01-01T00:00:00.000Z')`;

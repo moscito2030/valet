@@ -343,7 +343,7 @@ test('parses every observed contract style and supports redoubles', () => {
     ['3HXS-3', 3, 'H', 2, 'S', 6, 'played'],
     ['3NXXE3', 3, 'NT', 4, 'E', 9, 'played'],
     ['P', 0, 'NT', 1, 'N', 0, 'played'],
-    ['A', 0, 'NT', 1, 'N', 0, 'average'],
+    ['A', 0, 'NT', 1, 'N', 0, 'cancelled'],
   ]) {
     const parsed = parseContract(String(text))!;
     assert.deepEqual(

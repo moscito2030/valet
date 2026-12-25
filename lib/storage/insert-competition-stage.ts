@@ -34,15 +34,10 @@ export async function insertCompetitionWithStage(
   }
   const { sql: queue, batches } = captureSql();
   if (!allowDuplicateName) {
-    // Serialize the name check with writes to either normalized competition representation.
-    queue`LOCK TABLE bridge_competitions, bridge_stages IN SHARE ROW EXCLUSIVE MODE`;
+    queue`LOCK TABLE bridge_competitions IN SHARE ROW EXCLUSIVE MODE`;
     const name = competition.competition.name;
     queue`SELECT 1 / CASE WHEN EXISTS (
       SELECT 1 FROM bridge_competitions WHERE btrim(document->>'name') = ${name}
-      UNION ALL
-      SELECT 1 FROM bridge_stages
-      WHERE id = competition_id AND btrim(settings->>'name') = ${name}
-        AND NOT EXISTS (SELECT 1 FROM bridge_competitions WHERE bridge_competitions.id = bridge_stages.id)
     ) THEN 0 ELSE 1 END`;
   }
   queueCompetition(queue, competition, undefined, true);
