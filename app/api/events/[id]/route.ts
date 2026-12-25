@@ -34,7 +34,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const id = (await params).id;
     const sql = normalizedSql();
     const competition = sql ? await readMutationCompetition(sql, id, director) : (await getEvent(id)).event.competition;
-    const stored = await mutateEvent(id, command);
+    const stored = await mutateEvent(id, command, director);
     return mutationResponse(stored, director, competition);
   } catch (e) {
     return errorResponse(e);

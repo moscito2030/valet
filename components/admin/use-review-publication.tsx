@@ -21,6 +21,7 @@ export function useReviewPublication(event: AdminEvent | null, blocked = false) 
   const [pending, setPending] = useState<{
     revision: number;
     groups: number[][];
+    outcomes?: string[];
     resolve: (publishGroups: number[] | null) => void;
   } | null>(null);
   useEffect(() => {
@@ -40,13 +41,13 @@ export function useReviewPublication(event: AdminEvent | null, blocked = false) 
     try {
       return await send(sourceRevision, enabled ? 'prompt' : undefined);
     } catch (error) {
-      const response = error as { code?: string; reviewPublicationGroups?: number[][] };
+      const response = error as { code?: string; reviewPublicationGroups?: number[][]; reviewKnockout?: string[] };
       const groups = response.reviewPublicationGroups;
       if (!enabled || response.code !== 'review-publication-required' || !groups?.length) throw error;
       if (revision === undefined || activeRevision.current !== revision) return;
       const publishGroups = await new Promise<number[] | null>((resolve) => {
         cancel.current = () => resolve(null);
-        setPending({ revision, groups, resolve });
+        setPending({ revision, groups, outcomes: response.reviewKnockout, resolve });
       });
       cancel.current = null;
       if (publishGroups === null || activeRevision.current !== revision) return;
@@ -66,9 +67,10 @@ export function useReviewPublication(event: AdminEvent | null, blocked = false) 
   return {
     request,
     dialog: pending && pending.revision === revision && (
-      <BoardPublicationDialog
+      <BoardPublicationDialog event={event}
         mode="enter-review"
         groups={pending.groups}
+        outcomes={pending.outcomes}
         disabled={false}
         onPublish={() => choose(pending.groups.map((group) => group[0]))}
         onSkip={() => choose([])}
@@ -114,7 +116,7 @@ export function useReviewPublicationDialog(
       setOpenKey(confirmation);
     } : undefined,
     dialog: key && openKey === confirmation && (
-      <BoardPublicationDialog
+      <BoardPublicationDialog event={event}
         mode="review"
         groups={groups}
         disabled={busy}

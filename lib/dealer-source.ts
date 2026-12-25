@@ -187,7 +187,7 @@ export async function generateDealerBoards(boards: Omit<Board, 'deal'>[], source
     const board = randomDeals([boards[result.length]], program.predeal)[0];
     if (!program.accepts(board.deal)) continue;
     if (defaults.has(board.number)) delete board.group;
-    const standard = standardBoardMetadata(displayedBoardNumber(board.number, event));
+    const standard = standardBoardMetadata(board.displayNumber ?? displayedBoardNumber(board.number, event));
     result.push({
       ...board,
       dealer: program.dealer ?? standard.dealer,

@@ -30,9 +30,15 @@ function update(event: BridgeEvent, payload: object) {
 function fixture(count = 4, knockout = false, legs = 1) {
   const e = createEvent({
     name: '逐圈公開', kind: 'teams', names: Array.from({length: count}, (_, i) => String(i + 1)),
-    rounds: knockout ? legs : 3, boardsPerRound: 2, date: '2026-12-21', venue: '',
+    ...(!knockout && {rounds:3,boardsPerRound:2}), date: '2026-12-21', venue: '',
     teamFormat: knockout ? 'knockout' : 'league',
   });
+  if (knockout) {
+    const configured = update(e,{action:'knockout-config',seeds:e.participants.map(p=>p.id),
+      rounds:Array.from({length:Math.ceil(Math.log2(count))},()=>({segments:Array(legs).fill(2)}))});
+    for (const board of configured.boards) board.deal = makeBoard(board.number).deal;
+    return configured;
+  }
   return update(e, {action: 'pbn', pbn: exportPbn({boards: e.boards.map(b => makeBoard(b.number))})});
 }
 
@@ -189,31 +195,29 @@ for (const timing of ['round', 'board'] as const) {
     let e = fixture(4, true);
     e.publicTiming = automatic;
     checkVisibility(e, []);
-    e = update(e, {action: 'knockout-publish'});
     e.currentRound = 1;
     for (const b of e.boards) Object.assign(b, {published: true, publishedContract: true, publishedVp: true});
     checkVisibility(e, []);
     const incomplete = structuredClone(e);
-    delete incomplete.knockout!.published.s1m2;
+    incomplete.assignments = incomplete.assignments.filter(a => a.table !== 2);
     score(incomplete, 1);
     checkVisibility(incomplete, []);
     const mismatched = structuredClone(e);
-    mismatched.knockout!.published.s1m1.b = mismatched.knockout!.published.s1m2.b;
+    mismatched.assignments[0].ew = 't2';
     score(mismatched, 1);
     checkVisibility(mismatched, []);
     const played = structuredClone(e);
     score(played, 1);
     checkVisibility(played, [1, 2]);
-    for (const nodeId of ['s1m1', 's1m2']) {
-      e = update(e, {action: 'knockout-forfeit', nodeId, loser: e.knockout!.published[nodeId].a, withdraw: false});
+    for (const matchId of ['r1m1', 'r1m2']) {
+      e = update(e, {action: 'knockout-forfeit', matchId, loser: e.assignments.find(a=>a.matchId===matchId+'-s1')!.ns, withdraw: false});
     }
-    e = update(e, {action: 'knockout-publish'});
     checkVisibility(e, []);
   });
 
   for (const withdraw of [false, true]) {
     test(`${timing}: knockout ${withdraw ? 'withdrawal' : 'forfeit'} keeps the completed first leg public`, () => {
-      let e = update(fixture(2, true, 2), { action: 'knockout-publish' });
+      let e = fixture(2, true, 2);
       e = update(e, { action: 'public-timing', ...automatic });
       e = update(e, { action: 'round-control', round: 1, phase: 'playing' });
       score(e, 1);
@@ -226,7 +230,7 @@ for (const timing of ['round', 'board'] as const) {
 
       // Even old switches on the final group cannot release an unplayed leg.
       for (const b of e.boards.slice(2)) Object.assign(b, { published: true, publishedVp: true, publishedContract: true });
-      const decision = { action: 'knockout-forfeit', nodeId: 's1m1', loser: 't1', withdraw };
+      const decision = { action: 'knockout-forfeit', matchId: 'r1m1', loser: 't1', withdraw };
       const early = structuredClone(e);
       score(early, 2);
       checkVisibility(update(early, decision), [1, 2]);
@@ -236,28 +240,30 @@ for (const timing of ['round', 'board'] as const) {
       assert.deepEqual(after.results, before.results);
       assert.deepEqual(after.projection.matches, before.projection.matches);
       assert.equal(after.projection.received, 4);
-      assert.equal(after.projection.expected, 4);
+      assert.equal(after.projection.expected, 8, 'unreleased forfeits remain hidden');
+      const released = update(e,{action:'knockout-release',matchId:'r1m1',published:true});
+      assert.equal(publicSnapshot(released).projection.expected,4);
       for (const b of e.boards.slice(2)) for (const item of boardPublicationItems)
         assert.equal(teamBoardPublication(e).isPublic(b, item), false);
     });
   }
 
   test(`${timing}: a walkover exempts missing rooms but still needs a real comparison to release hands`, () => {
-    let e = update(fixture(4, true), { action: 'knockout-publish' });
+    let e = fixture(4, true);
     e.publicTiming = automatic;
     e.currentRound = 1;
     for (const b of e.boards) Object.assign(b, { published: true, publishedVp: true, publishedContract: true });
     score(e, 1);
     for (const a of e.assignments) {
-      if (a.matchId === 'ko-s1m1-r1') {
+      if (a.matchId === 'r1m1-s1') {
         delete e.results[resultKey(a.id, 1)];
         if (a.room === 'closed') delete e.results[resultKey(a.id, 2)];
       } else {
         delete e.results[resultKey(a.id, 2)];
       }
     }
-    for (const nodeId of ['s1m1', 's1m2']) {
-      e = update(e, { action: 'knockout-forfeit', nodeId, loser: e.knockout!.published[nodeId].a, withdraw: false });
+    for (const matchId of ['r1m1', 'r1m2']) {
+      e = update(e, { action: 'knockout-forfeit', matchId, loser: e.assignments.find(a=>a.matchId===matchId+'-s1')!.ns, withdraw: false });
     }
     checkVisibility(e, [1]);
     assert.equal(Object.keys(publicSnapshot(e).results).length, 2);

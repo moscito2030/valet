@@ -1,4 +1,5 @@
 import { boardsStillInPlay } from './board-in-play';
+import { knockoutDealOwners } from './knockout';
 import { boardGroups } from './board-groups';
 import { boardPublicationItems, teamBoardPublication } from './board-publication';
 import type { Board, BridgeEvent } from './model';
@@ -22,10 +23,29 @@ type PublicationEvent = Pick<
   | 'provisionalVp'
 > & { boards: (Omit<Board, 'deal'> & Partial<Pick<Board, 'deal'>>)[] };
 
+// Keep replacement batches distinct. Within each batch a button may only
+// cover boards used by exactly the same matches.
+export function publicationGroups<T extends Pick<Board, 'number' | 'group'>>(
+  event: Pick<BridgeEvent, 'boardsPerRound' | 'knockout'> & { boards: T[] },
+) {
+  const groups = boardGroups(event.boards, event.boardsPerRound);
+  if (!event.knockout) return groups;
+  const owners = knockoutDealOwners(event.knockout);
+  return groups.flatMap(group => {
+    const parts = new Map<string, T[]>();
+    for (const board of group) {
+      const ids = owners.get(board.number)?.map(o => o.match.id).join(',') ?? '';
+      if (!parts.has(ids)) parts.set(ids, []);
+      parts.get(ids)!.push(board);
+    }
+    return [...parts.values()];
+  });
+}
+
 /** Suggestions require a complete schedule; absence of future pairings is not completion. */
 export function readyBoardGroups(event: PublicationEvent) {
   if (
-    Array.from({ length: event.rounds }, (_, i) => i + 1).some((round) =>
+    !event.knockout && Array.from({ length: event.rounds }, (_, i) => i + 1).some((round) =>
       roundStartProblem(event, round),
     )
   )
@@ -42,7 +62,7 @@ export function readyBoardGroups(event: PublicationEvent) {
   const waiting = boardsStillInPlay(event);
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const withheld = publication && publication.timing.hands !== 'manual' ? publication.lastRoundBoards : undefined;
-  return boardGroups(event.boards, event.boardsPerRound)
+  return publicationGroups(event)
     .filter((group) => group.every((board) => {
       if (!board.deal || Object.values(board.deal).some((hand) => hand.length !== 13))
         return false;
@@ -63,7 +83,7 @@ export function reviewBoardGroups(event: PublicationEvent) {
         !publication.isPublic(board, item))
       : board.published !== true;
   // Some movements reserve board numbers that no table is assigned to play.
-  return boardGroups(event.boards, event.boardsPerRound)
+  return publicationGroups(event)
     .map((group) => group.filter((board) => scheduled.has(board.number) &&
       (!publication || boardPublicationItems.some(item => publication.eligible(board.number, item)))))
     .filter((group) => group.some(needsPublication) && group.every((board) => !waiting.has(board.number)));

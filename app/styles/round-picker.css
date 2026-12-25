@@ -1,0 +1,88 @@
+.round-picker {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  width: 100%;
+  max-width: 342px;
+  margin-inline: auto;
+  gap: 6px;
+}
+@media (max-width: 560px) {
+  .round-picker {
+    max-width: none;
+  }
+}
+:is(.round-panel, .bracket-panel) > .round-picker {
+  margin-block: 16px;
+}
+:is(.round-panel:has(> .match-grid), .bracket-panel) > .round-picker {
+  width: calc(100% - 30px);
+}
+.round-panel > .round-picker + .match-grid {
+  padding-top: 0;
+}
+.round-picker .button,
+.round-picker-trigger {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px;
+}
+.round-picker-trigger {
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+.round-picker-trigger:active,
+.round-picker-trigger[aria-expanded='true'] {
+  background: var(--surface-control-hover);
+}
+.round-picker button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.round-picker-grid {
+  width: 342px;
+  padding: 8px;
+  overscroll-behavior: contain;
+}
+.round-picker-grid:popover-open {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  gap: 2px;
+}
+.round-picker-grid.named-rounds:popover-open {
+  grid-template-columns: minmax(0, 1fr);
+}
+.round-picker-grid button {
+  position: relative;
+}
+.round-picker button:focus-visible {
+  outline-offset: -3px;
+}
+.round-picker-grid i {
+  position: absolute;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.round-picker-grid button svg {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+}
+.form-grid:has(.round-picker) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.arrow-switch-round,
+.arrow-switch-round label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.arrow-switch-round input {
+  width: auto;
+}

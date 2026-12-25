@@ -66,7 +66,7 @@ function apply(e: BridgeEvent, input: object): StoredEvent {
   );
 }
 test('BAM uses raw differences including 10 points; custom win/draw/loss and split awards', () => {
-  assert.deepEqual(teamBoardImps(raw(110), raw(100)), [0, -0]);
+  assert.deepEqual(teamBoardImps(raw(110), raw(100), {}), [0, -0]);
   assert.deepEqual(bamBoardPoints(raw(110), raw(100), {}), [2, 0]);
   assert.deepEqual(bamBoardPoints(raw(100), raw(100), {}), [1, 1]);
   assert.deepEqual(bamBoardPoints(raw(90), raw(100), {}), [0, 2]);
@@ -77,7 +77,7 @@ test('BAM uses raw differences including 10 points; custom win/draw/loss and spl
   assert.deepEqual(bamBoardPoints(r, raw(100), scoring), [3, 3]);
   assert.deepEqual(bamBoardPoints({ ...r, status: 'cancelled' }, raw(100), scoring), [0, 0]);
 });
-test('BAM sums board VP, ignores IMP magnitude, applies penalties only to final standings', () => {
+test('BAM sums board VP, ignores IMP magnitude, deducts penalties from cumulative VP', () => {
   const e = fixture();
   fill(e);
   e.bam = { win: 3, draw: 0.5, loss: 0.25 };
@@ -88,13 +88,13 @@ test('BAM sums board VP, ignores IMP magnitude, applies penalties only to final 
   e.results[resultKey(open.id, 3)].nsScore = -2000;
   const withLoss = project(e);
   assert.equal(withLoss.matches[0].vpA, 3.75);
-  e.penalties = { [open.ns]: 1 };
+  e.penalties = { [open.ns]: [{ id: 'fine1', round: 1, amount: 1, reason: '測試判罰' }] };
   const penalized = project(e);
   assert.equal(penalized.standings.find((s) => s.id === open.ns)!.score, 2.75);
   assert.equal(
     teamStandingsThroughRound({ ...e, projection: penalized }, 1).find((s) => s.id === open.ns)!
       .score,
-    3.75,
+    2.75,
   );
   assert.ok(winAwardStats({ ...e, projection: penalized }).every((r) => r.draw === 1));
 });

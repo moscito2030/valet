@@ -13,6 +13,7 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import { createEvent } from '../lib/domain/event-factory';
 import { makeBoard } from '../lib/domain/board-factory';
 import { column, parseContract, parseDeals } from '../lib/import/xlsx/bridge';
+import { importReport } from '../lib/import/xlsx/report';
 import { buildImport } from '../lib/import/xlsx/import';
 import { readWorkbook } from '../lib/import/xlsx/workbook';
 import { contractScore, imps, project, vp } from '../lib/scoring';
@@ -67,7 +68,7 @@ function fixtureScore(text: string) {
 
 function fixture(
   fault?:
-    'scoring' | 'deal' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
+    'named-team' | 'scoring' | 'deal' | 'cop' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
   boardsPerRound = 2,
 ) {
   const sheets: Record<string, Cells> = {
@@ -108,7 +109,7 @@ function fixture(
   for (const [i, name] of labels.entries()) {
     Object.assign(players, {
       [`B${i + 3}`]: i + 1,
-      [`C${i + 3}`]: `${name}隊`,
+      [`C${i + 3}`]: fault === 'named-team' ? `${name}一` : `${name}隊`,
       [`D${i + 3}`]: `${name}一`,
       [`E${i + 3}`]: `${name}一`,
       [`F${i + 3}`]: `${name}二`,
@@ -116,7 +117,7 @@ function fixture(
     robin[`${column(i + 2)}1`] = i + 1;
     robin[`A${3 + 2 * i}`] = i + 1;
   }
-  robin.U3 = -2;
+  robin.U3 = fault === 'cop' ? -0.001 : -2;
   for (const [round, pairs] of roundPairs.entries()) {
     for (const name of ['Swiss R', 'Swiss T']) {
       const base = 2 + 6 * round;
@@ -388,7 +389,9 @@ test('validates decks, renumbers original boards and checks IMP and VP', () => {
       [2, 6],
     ],
   );
-  assert.deepEqual(data.event.penalties, { t1: 2 });
+  assert.deepEqual(data.event.penalties, { t1: [{ id: 'cop-t1', round: 3, amount: 2, reason: '匯入 COP' }] });
+  assert.deepEqual(importReport(data, false).penalties, [{ team: 1, vp: 2 }]);
+  assert.throws(() => buildImport(fixture('cop'), {}, identity), /COP.*兩位小數/);
   assert.equal(data.event.organizerId, 'organizer');
   assert.ok(data.event.boards.every((board) => !board.published));
   assert.equal(data.event.stageArchived, false);
@@ -795,5 +798,27 @@ test('imports provisional VP and uses played VP after both rooms submit all 12 s
   } finally {
     await db.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('C4 dry-run hides team names in standings and provisional impact unless requested', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'valet-report-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'synthetic.xlsx');
+  await writeFile(file, fixture('named-team'));
+  for (const show of [false, true]) {
+    const output: string[] = [];
+    await runImport([file, '--dry-run', '--provisional-vp', 'R1T1=8:12', ...(show ? ['--show-names'] : [])],
+      { VALET_IMPORT_XLSX: '1' }, text => output.push(text), async () => { throw new Error('unexpected connection'); });
+    const report = JSON.parse(output[0]);
+    for (const rows of [report.finalStandings, report.provisionalMatches[0].standingsImpact]) {
+      assert.ok(rows.length);
+      for (const row of rows) {
+        assert.ok(Number.isInteger(row.team));
+        assert.equal('name' in row, show);
+        if (show) assert.equal(row.name, '甲乙丙丁'[row.team - 1] + '一');
+      }
+    }
+    assert.equal(output.join('').includes('甲一'), show);
   }
 });

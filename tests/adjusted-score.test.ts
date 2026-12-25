@@ -94,7 +94,7 @@ for (const method of ['mp', 'crossimp', 'butler'] as const) {
     played(e, a, 2, 900);
     played(e, b, 2, 0);
     played(e, c, 2, 0);
-    e.penalties = { [a.ns]: 1 };
+    e.penalties = { [a.ns]: [{ id: 'fine1', round: 1, amount: 1, reason: '測試判罰' }] };
     const next = applyMutation(stored(e), mutationSchema.parse(award(e, a)));
     const scores = next.projection.pairScores;
     const base = project({ ...next.event, adjustedSession: false }).pairScores;

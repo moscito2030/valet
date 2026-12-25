@@ -475,9 +475,9 @@ test('failed tablet confirmations reach the admin audit without changing polling
   assert.deepEqual(await pollTablet(sql, id, hash, paused.v, false), { unchanged: true });
   await phase('playing');
 
-  for (const board of a.boards) {
+  for (const { number: board, scoreVersion } of (await poll()).boards) {
     await submitTablet(sql, id, {
-      action: 'club-play', requestId: randomUUID(), revision: 0, reason: '搭檔輸入/更正',
+      action: 'club-play', requestId: randomUUID(), revision: scoreVersion, reason: '搭檔輸入/更正',
       round: a.round, tokenHash: hash, confirm: false, result: s.result(a, board),
     }, false);
   }
@@ -559,7 +559,7 @@ function tabletPage(t: TestContext) {
   return { window, container, button, click, render, openTab, reload, tick, close };
 }
 
-type ScorePost = { requestId: string; round: number; baseUpdatedAt: string; result: ResultInput; localRevision?: number };
+type ScorePost = { requestId: string; round: number; baseVersion: number; result: ResultInput };
 const saveScore = '儲存這副成績';
 const updatedScore = '第 1 副成績已由裁判或其他裝置更新，已載入最新成績。';
 const discardedScore = '第 1 圈已結算，這副未送出的成績已作廢';
@@ -573,7 +573,8 @@ function scoreTablet(t: TestContext) {
   const card: ClubView & { localRevision?: number; v: string } = {
     ...clubView(s.e, s.key(a)), maxBoardNumber: a.boards[0] - 1, v: 'initial',
   };
-  const [first, second]: { number: number; result: Result | null }[] = card.boards;
+  const [first, second]: { number: number; scoreVersion: number; result: Result | null }[] = card.boards;
+  first.scoreVersion = 1;
   const posts: ScorePost[] = [];
   const server = {
     read: (): Response | Promise<Response> => Response.json(card),
@@ -612,6 +613,7 @@ function queuedTablet(t: TestContext) {
   };
   const accept = ({ result, requestId }: ScorePost) => {
     const board = card.boards.find(b => b.number === result.board)!;
+    board.scoreVersion++;
     board.result = { ...result, nsScore: result.level === 0 ? 0 : 430, updatedAt: requestId };
     card.v = card.reviewVersion = requestId;
     return Response.json({ ok: true });
@@ -680,8 +682,11 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   assert.equal(editor(), null);
   assert.match(row(0).textContent!, /首引 ♥\uFE0E10.*待送/);
   assert.equal(button('更正', row(0))?.disabled, true);
-  first.result = { ...first.result!, lead: 'C5', updatedAt: 'director' };
-  server.save = () => Response.json({ error: '本桌成績已更新' }, { status: 409 });
+  server.save = () => {
+    first.result = { ...first.result!, lead: 'C5', updatedAt: 'director' };
+    first.scoreVersion++;
+    return Response.json({ error: '本桌成績已更新' }, { status: 409 });
+  };
   await reload();
   assert.deepEqual(posts[1], posts[0]);
   assert.match(row(0).textContent!, /首引 ♣\uFE0E5.*衝突/);
@@ -693,7 +698,7 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   await click('首引黑桃');
   await click(saveScore);
   assert.equal(posts[2].result.lead, 'ST');
-  assert.equal(posts[2].baseUpdatedAt, 'director');
+  assert.equal(posts[2].baseVersion, 2);
   assert.notEqual(posts[2].requestId, posts[0].requestId);
   assert.equal(box().entries.length, 0);
 });
@@ -713,7 +718,9 @@ for (const mode of ['table', 'pair'] as const) {
     event.roundPhase = 'playing';
     let stored: StoredEvent = { event, projection: project(event), requests: [] };
     const { GET, POST } = loadRoute(t, {
-      getEvent: async () => stored,
+      getEvent: async () => ({ ...stored, scoreVersions: {
+        [resultKey(a.id, a.boards[0])]: stored.event.revision,
+      } }),
       mutateEvent: async (_id, command) => stored = applyMutation(stored, command),
       appendClubConfirmationFailure: async () => {},
     }, null);
@@ -779,14 +786,14 @@ for (const mode of ['table', 'pair'] as const) {
     }));
     drop = null;
     await reload();
-    assert.deepEqual(statuses, [200, 200, 409]);
+    assert.deepEqual(statuses, [200, 200], 'stale score blocked before replay');
     assert.equal(score().tricks, 6);
     assert.match(container.textContent!, /衝突/);
     await click('重新輸入');
     await click(saveScore);
     assert.equal(score().tricks, 8);
     assert.equal(stored.event.audit.length, event.audit.length + 4);
-    assert.deepEqual(statuses, [200, 200, 409, 200]);
+    assert.deepEqual(statuses, [200, 200, 200]);
     assert.equal(window.localStorage.getItem(key), null);
     if (mode === 'table') {
       drop = 'request';
@@ -798,7 +805,7 @@ for (const mode of ['table', 'pair'] as const) {
       drop = null;
       await click('重試確認');
       assert.equal(clubAccepted(stored.event, a), true);
-      assert.deepEqual(statuses, [200, 200, 409, 200, 200]);
+      assert.deepEqual(statuses, [200, 200, 200, 200]);
     }
   });
 }
@@ -895,7 +902,7 @@ test('S11 a correction awaiting readback blocks review and its own stale edit ba
   await click('有誤，返回更正');
   await click('更正', row(0));
   await click(saveScore);
-  assert.equal(posts[1].baseUpdatedAt, posts[0].requestId);
+  assert.equal(posts[1].baseVersion, posts[0].baseVersion + 1);
 });
 
 for (const trigger of ['confirmation', 'poll']) {
@@ -1191,10 +1198,10 @@ test('S12 only the authenticated device restores a saved, unchanged correction',
   assert.equal(box().entries.length, 1);
   card.pair = original;
   server.save = accept;
-  const base = first.result!.updatedAt;
+  const base = first.scoreVersion;
   await reload();
   assert.deepEqual(posts, [posts[0], posts[0]]);
-  assert.equal(posts[1].baseUpdatedAt, base);
+  assert.equal(posts[1].baseVersion, base);
   assert.equal(notice(), '成績已儲存。');
   assert.equal(box().entries.length, 0);
 });
@@ -1206,15 +1213,17 @@ for (const action of ['放棄', '重新輸入']) {
     await render();
     await save(0);
     await save(1);
-    const original = first.result!.updatedAt;
-    first.result = { ...first.result!, updatedAt: 'director', tricks: 8 };
+    const original = first.scoreVersion;
     card.localRevision = 12;
-    server.save = post => post.result.board === first.number
-      ? Response.json({ error: '本桌成績已更新', code: 'stage-revision' }, { status: 409 }) : accept(post);
+    server.save = post => {
+      if (post.result.board !== first.number) return accept(post);
+      first.result = { ...first.result!, updatedAt: 'director', tricks: 8 };
+      first.scoreVersion++;
+      return Response.json({ error: '本桌成績已更新', code: 'stage-revision' }, { status: 409 });
+    };
     await tick();
     assert.deepEqual(posts.slice(2), posts.slice(0, 2));
-    assert.equal(posts[2].baseUpdatedAt, original);
-    assert.equal(posts[2].localRevision, 10);
+    assert.equal(posts[2].baseVersion, original);
     assert.equal(box().entries[0].state, 'conflict');
     assert.equal(box().entries.length, 1);
     assert.match(row(0).textContent!, /8 墩.*衝突/);
@@ -1236,8 +1245,7 @@ for (const action of ['放棄', '重新輸入']) {
       server.save = accept;
       await click(saveScore);
       assert.notEqual(posts[4].requestId, posts[0].requestId);
-      assert.equal(posts[4].baseUpdatedAt, 'director');
-      assert.equal(posts[4].localRevision, 12);
+      assert.equal(posts[4].baseVersion, 2);
       assert.equal(posts[4].result.tricks, 11);
       assert.equal(notice(), '成績已儲存。');
     } else {
@@ -1271,6 +1279,7 @@ test('A06/S7 an online conflict still reloads the corrected editor and keeps the
   const { render, save, first, server, box, accept, preview, notice, click, posts, requests } = queuedTablet(t);
   await render();
   server.save = () => {
+    first.scoreVersion++;
     first.result = { ...first.result!, tricks: 8, updatedAt: 'corrected' };
     return Response.json({ error: '本桌成績已更新' }, { status: 409 });
   };
@@ -1281,7 +1290,7 @@ test('A06/S7 an online conflict still reloads the corrected editor and keeps the
   assert.equal(box().entries[0].submission.result.tricks, 10);
   server.save = accept;
   await click(saveScore);
-  assert.equal(posts[1].baseUpdatedAt, 'corrected');
+  assert.equal(posts[1].baseVersion, 2);
   assert.notEqual(posts[1].requestId, posts[0].requestId);
   assert.equal(box().entries.length, 0);
   assert.equal(notice(), '成績已儲存。');
@@ -1293,8 +1302,11 @@ test('A06/S8 a deduplicated 200 cannot hide a later correction or discard an unr
   await save(0);
   await click('輸入');
   await click('Pass');
-  first.result = { ...first.result!, tricks: 8, updatedAt: 'corrected' };
-  server.save = () => Response.json({ ok: true });
+  server.save = () => {
+    first.scoreVersion++;
+    first.result = { ...first.result!, tricks: 8, updatedAt: 'corrected' };
+    return Response.json({ ok: true });
+  };
   await tick();
   assert.deepEqual(posts, [posts[0], posts[0]]);
   assert.match(row(0).textContent!, /8 墩/);
@@ -1489,7 +1501,21 @@ for (const failure of ['getItem', 'setItem', 'bad JSON'] as const) {
   });
 }
 
-test('A06 reloads only the edited board on timestamp or content changes and freezes both versions', async t => {
+test('B4 a new version on an empty board resets the open draft before submission', async t => {
+  const { render, click, tick, second, preview, notice, posts, button } = scoreTablet(t);
+  await render();
+  await click('輸入');
+  await click('Pass');
+  assert.equal(preview(), 'Pass');
+  second.scoreVersion++;
+  await tick();
+  assert.notEqual(preview(), 'Pass');
+  assert.match(notice()!, /已載入最新成績/);
+  assert.equal(button(saveScore)?.disabled, true);
+  assert.equal(posts.length, 0);
+});
+
+test('A06 reloads only the edited board on timestamp or content changes and freezes its version', async t => {
   const { card, first, second, render, tick, click, editor, preview, notice, server, posts, requests } = scoreTablet(t);
   card.localRevision = 10;
   await render();
@@ -1508,6 +1534,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   assert.equal(notice(), updatedScore);
   await click('+2');
   card.localRevision++;
+  first.scoreVersion = 13;
   first.result!.tricks = 10;
   first.result!.lead = 'S2';
   await tick();
@@ -1528,8 +1555,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   await click(saveScore);
   assert.equal(requests.mock.callCount(), before + 2);
   assert.equal(posts.length, 1);
-  assert.equal(posts[0].baseUpdatedAt, '2026-12-18T10:00:00.000Z');
-  assert.equal(posts[0].localRevision, 13);
+  assert.equal(posts[0].baseVersion, 13);
   assert.equal(posts[0].result.tricks, 11);
   assert.equal(editor(), null);
   assert.equal(notice(), '成績已儲存。');
@@ -1546,19 +1572,20 @@ for (const local of [false, true]) {
     await render();
     await click('更正');
     await click('Pass');
-    const original = first.result!.updatedAt;
+    const original = first.scoreVersion;
     const corrected = { ...first.result!, tricks: 8, updatedAt: '2026-12-18T12:00:00.000Z' };
     first.result = corrected;
+    first.scoreVersion++;
     if (local) card.localRevision = 6;
-    server.save = ({ baseUpdatedAt, result }) => {
-      if (baseUpdatedAt !== first.result!.updatedAt) return conflict();
+    server.save = ({ baseVersion, result }) => {
+      if (baseVersion !== first.scoreVersion) return conflict();
       first.result = { ...first.result!, ...result };
       return Response.json({ ok: true });
     };
     await click(saveScore);
     assert.equal(requests.mock.callCount(), 3);
     assert.equal(posts.length, 1);
-    assert.equal(posts[0].baseUpdatedAt, original);
+    assert.equal(posts[0].baseVersion, original);
     assert.equal(posts[0].result.level, 0);
     assert.equal(first.result, corrected);
     assert.equal(preview(), '3NT N · 8 墩');
@@ -1567,8 +1594,7 @@ for (const local of [false, true]) {
     assert.equal(notice(), updatedScore);
     await click(saveScore);
     assert.notEqual(posts[1].requestId, posts[0].requestId);
-    assert.equal(posts[1].baseUpdatedAt, corrected.updatedAt);
-    assert.equal(posts[1].localRevision, local ? 6 : undefined);
+    assert.equal(posts[1].baseVersion, first.scoreVersion);
     assert.equal(posts[1].result.tricks, 8);
     assert.equal(notice(), '成績已儲存。');
   });
@@ -1610,7 +1636,7 @@ test('S1/S3/S4 network errors, abort and timeout keep the same score request unt
   await click('輸入');
   await click('Pass');
   await click(saveScore);
-  assert.equal(posts[0].baseUpdatedAt, '');
+  assert.equal(posts[0].baseVersion, 0);
   assert.equal(alert(), '連線中斷，請重試');
   assert.equal(pending(), '未確認送達');
   assert.equal(editor()?.firstElementChild?.textContent, '未確認送達');
@@ -1652,7 +1678,7 @@ test('S1/S3/S4 network errors, abort and timeout keep the same score request unt
   await click(saveScore);
   assert.notEqual(posts[4].requestId, posts[0].requestId);
   assert.equal(posts[4].result.strain, 'S');
-  assert.equal(posts[4].baseUpdatedAt, '');
+  assert.equal(posts[4].baseVersion, 0);
   assert.equal(editor(), null);
   assert.equal(alert(), undefined);
   assert.equal(notice(), '成績已儲存。');
@@ -1722,8 +1748,7 @@ test('S1/S3 recovery ignores a late failed poll and manual retry saves the origi
   server.read = () => Response.json(card);
   await tick();
   assert.equal(posts.length, 1);
-  assert.equal(posts[0].localRevision, 17);
-  assert.equal(posts[0].baseUpdatedAt, first.result!.updatedAt);
+  assert.equal(posts[0].baseVersion, first.scoreVersion);
   server.save = ({ result }) => {
     first.result = { ...first.result!, ...result, updatedAt: 'delivered' };
     return Response.json({ ok: true });
@@ -1750,6 +1775,7 @@ test('A06/S1 a deduplicated retry shows the correction made after a lost save re
   assert.equal(first.result!.tricks, 10);
   assert.equal(pending(), '未確認送達');
 
+  first.scoreVersion++;
   first.result = { ...first.result!, tricks: 8, updatedAt: 'corrected' };
   server.save = () => Response.json({ ok: true });
   await click(saveScore);
@@ -1762,7 +1788,7 @@ test('A06/S1 a deduplicated retry shows the correction made after a lost save re
 
   await click(saveScore);
   assert.notEqual(posts[2].requestId, posts[0].requestId);
-  assert.equal(posts[2].baseUpdatedAt, 'corrected');
+  assert.equal(posts[2].baseVersion, first.scoreVersion);
   assert.equal(posts[2].result.tricks, 8);
 });
 
@@ -1791,6 +1817,7 @@ test('A06/S1 a lost response is acknowledged only when the changed board matches
   assert.equal(preview(), '3NT N · 10 墩');
   assert.equal(pending(), '未確認送達');
   assert.equal(alert(), undefined);
+  first.scoreVersion++;
   first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
   await tick();
   assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥\uFE0E5');
@@ -1798,7 +1825,7 @@ test('A06/S1 a lost response is acknowledged only when the changed board matches
   assert.equal(pending(), undefined);
   await click('+2');
   await click(saveScore);
-  assert.equal(posts[1].baseUpdatedAt, 'corrected');
+  assert.equal(posts[1].baseVersion, first.scoreVersion);
   assert.notEqual(posts[1].requestId, posts[0].requestId);
   first.result = { ...first.result!, ...posts[1].result, updatedAt: 'delivered', nsScore: 460 };
   await tick();
@@ -1991,7 +2018,7 @@ for (const recovery of ['unchanged', 'accepted', 'finalized']) {
 
 test('the shared scorecard opens review after the last save and keeps it after a version conflict', async (t) => {
   const { s, tables: [a, ...otherTables] } = howell();
-  const view = () => clubView(s.e, s.key(a));
+  const view = () => clubView(s.e, s.key(a), undefined, { [resultKey(a.id, a.boards[1])]: 10 });
   const save = (board: number, tricks: number) => s.apply({
     action: 'club-play', tokenHash: s.hash(a), round: 1, confirm: false,
     result: { ...s.result(a, board), tricks },
@@ -2009,9 +2036,9 @@ test('the shared scorecard opens review after the last save and keeps it after a
   const delayedReads: Promise<Response>[] = [];
   const clubFetch = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
     if (options?.method !== 'POST') return delayedReads.shift() ?? Response.json({ ...(pendingView ?? view()), localRevision });
-    const { baseUpdatedAt: _base, localRevision: original, ...body } = JSON.parse(options.body as string);
+    const { baseVersion, localRevision: original, ...body } = JSON.parse(options.body as string);
     if (localRevision !== undefined) {
-      localSubmissions.push(original);
+      localSubmissions.push(body.confirm ? original : baseVersion);
       return Response.json({ code: 'stage-revision' }, { status: 409 });
     }
     assert.equal(original, undefined);
@@ -2551,4 +2578,43 @@ test('switching binding before scores revokes previous tokens and ambiguous tabl
   t.e.assignments.push({ ...a, id: 'ambiguous' });
   assert.equal(deviceAssignment(t.e, t.key(a), 1), undefined);
   assert.throws(() => t.apply({ action: 'club-config', enabled: true }), /多筆/);
+});
+
+test('B10 revoked link hides scores and stops replay even after a late successful poll', async t => {
+  const { render, click, save, row, server, tick, editor, alert, online, box, requests, card, container } = queuedTablet(t);
+  await render();
+  await save(1);
+  assert.equal(box().entries.length, 1);
+  await click('更正', row(0));
+  server.read = () => new Response(null, { status: 503 });
+  await tick();
+  assert.ok(editor() && row(0));
+  const late = Promise.withResolvers<Response>();
+  server.read = () => late.promise;
+  await tick();
+  server.read = () => Response.json({ error: '連結已失效' }, { status: 403 });
+  await tick();
+  assert.equal(alert(), '連結已失效');
+  assert.ok(!row(0) && !editor());
+  assert.doesNotMatch(container.textContent!, /待送|重送/);
+  const stopped = requests.mock.callCount();
+  await act(async () => late.resolve(Response.json(card)));
+  await online();
+  await tick(30000);
+  assert.equal(requests.mock.callCount(), stopped);
+  assert.ok(!row(0) && !editor());
+  assert.equal(box().entries[0].state, 'pending');
+});
+
+test('B10 revoked link during replay preserves unsent scores for reauthorization', async t => {
+  const { render, save, server, row, online, box, posts, alert } = queuedTablet(t);
+  await render();
+  await save(0);
+  await save(1);
+  server.save = () => Response.json({ error: '連結已失效', code: 'club-link-invalid' }, { status: 403 });
+  await online();
+  assert.equal(alert(), '連結已失效');
+  assert.ok(!row(0));
+  assert.equal(posts.length, 3);
+  assert.deepEqual(box().entries.map(e => e.state), ['pending', 'pending']);
 });

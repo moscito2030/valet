@@ -333,7 +333,7 @@ test('cancelled results are processed, excluded from comparisons, protected from
   assert.equal(restored.event.results[`${a.id}:1`].status, 'played');
   assert.equal(restored.event.results[`${a.id}:1`].nsScore, 400);
 });
-test('penalties subtract from aggregate, replace rather than accumulate, and unplayed pairs start at the neutral score', () => {
+test('penalties subtract from aggregate, can be revoked individually, and unplayed pairs start at the neutral score', () => {
   const e = event();
   for (const [i, a] of e.assignments.entries())
     e.results[`${a.id}:1`] = {
@@ -352,7 +352,7 @@ test('penalties subtract from aggregate, replace rather than accumulate, and unp
     id = e.assignments[0].ns;
   const n = applyMutation(
     { event: e, projection: original, requests: [] },
-    { ...meta, action: 'penalty', participantId: id, amount: 10 },
+    { ...meta, action: 'penalty', round: 1, pairMethod: 'crossimp', participantId: id, amount: 10 },
   );
   assert.equal(
     n.projection.standings.find((s) => s.id === id)!.score,
@@ -363,9 +363,9 @@ test('penalties subtract from aggregate, replace rather than accumulate, and unp
     ...meta,
     revision: 2,
     requestId: 'two',
-    action: 'penalty',
+    action: 'revoke-penalty', pairMethod: 'crossimp',
     participantId: id,
-    amount: 0,
+    penaltyId: n.event.penalties![id][0].id,
   });
   assert.equal(
     cleared.projection.standings.find((s) => s.id === id)!.score,

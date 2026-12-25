@@ -1,6 +1,7 @@
+import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
-import { isImpKnockout, knockoutExemptAssignments } from '../knockout-status';
+import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
 import { normalizeResults } from '../result-status';
@@ -54,7 +55,7 @@ export function publicTeamTotals(
   const view = { ...event, projection };
   const standings = projection.standings.map(row => {
     const score = displayedTeamScore(view, row.id, row.score);
-    return { ...row, score, secondary: score === null ? null : row.secondary };
+    return score === null ? { ...row, score, secondary: null, penalty: undefined } : row;
   });
   return {
     ...projection,
@@ -70,8 +71,8 @@ export function publicTeamTotals(
   };
 }
 
-function timedTeamSnapshot(event: BridgeEvent) {
-  const publication = teamBoardPublication(event);
+function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
+  const publication = teamBoardPublication(original);
   const { requiresFlag, isPublic } = publication;
   const assignments = new Map(event.assignments.map(a => [a.id, a]));
   const results = Object.entries(normalizeResults(event.results)).filter(
@@ -94,14 +95,25 @@ function timedTeamSnapshot(event: BridgeEvent) {
     provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
       [id, hiddenMatches.has(id) ? { vp: null } : item]));
   }
+  const projection = publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp }));
+  if (!event.knockout && publication.timing.vp !== 'round') {
+    const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
+    const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));
+    projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
+  }
   return {
     results: filterResults(visibleBoards('contract')),
     boards: publicBoards(event, publication),
-    projection: publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp })),
+    projection,
   };
 }
 
 export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
+  const original = event;
+  if (event.knockout) {
+    const {knockout,visible} = publicBracket(event.knockout);
+    event = {...event,knockout,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
+  }
   const { club, competition } = event;
   let publicCompetition = competition;
   if (competition) {
@@ -154,30 +166,15 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
           })),
         }
       : undefined,
-    knockout: event.knockout
-      ? {
-          nodes: event.knockout.nodes,
-          adjustments: event.knockout.adjustments,
-          extraLegs: event.knockout.extraLegs,
-          withdrawn: event.knockout.withdrawn,
-          published: event.knockout.published,
-          decisions: Object.fromEntries(
-            Object.entries(event.knockout.decisions).map(([id, d]) => [
-              id,
-              { winner: d.winner, loser: d.loser, reason: d.reason, method: d.method },
-            ]),
-          ),
-        }
-      : undefined,
+    knockout: event.knockout,
     currentRound: event.currentRound,
     roundPhase: event.roundPhase,
     roundTimes: event.roundTimes,
-    status: isInReview(event) ? 'review' as const : event.status,
+    status: isInReview(original) ? 'review' as const : event.status,
     pairMethod: event.pairMethod,
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,
     trim: event.trim,
-    penalties: event.penalties,
     demo: event.demo,
     participants: event.participants.map((p) => ({
       id: p.id,
@@ -204,14 +201,25 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     revision: event.revision,
     updatedAt: event.updatedAt,
   };
-  if (event.kind === 'teams') return { ...data, ...timedTeamSnapshot(event) };
+  const snapshot = event.kind === 'teams'
+    ? timedTeamSnapshot(event, original)
+    : pairSnapshot(event, projection);
+  // Only expose deductions for rows whose cumulative score is public.
+  const { penalties: entries } = event;
+  const penalties = entries && Object.fromEntries(
+    snapshot.projection.standings
+      .filter(row => row.score !== null && row.penalty)
+      .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
+  );
+  return { ...data, ...snapshot, penalties };
+}
+
+function pairSnapshot(event: BridgeEvent, projection?: Projection) {
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
-  const safe = { ...data, results };
-  const boards = presentBoards(event);
   return {
-    ...safe,
-    boards,
+    results,
+    boards: presentBoards(event),
     projection: Object.keys(results).length === Object.keys(event.results).length && projection && !event.knockout
       ? projection : project(publicScoring),
   };

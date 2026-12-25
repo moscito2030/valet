@@ -55,7 +55,7 @@ test('pair MP counts win/draw/loss per round, supports Neuberg and ignores ranki
     6,
   );
   for (const r of rows) assert.equal(r.units, r.win * 2 + r.draw);
-  e.penalties = Object.fromEntries(e.participants.map((p) => [p.id, 99]));
+  e.penalties = Object.fromEntries(e.participants.map((p) => [p.id, [{ id: p.id, round: 1, amount: 99, reason: '測試判罰' }]]));
   e.neuberg = true;
   assert.deepEqual(stats(e), rows);
   e.winAward!.draw = 0;
@@ -108,7 +108,7 @@ test('teams count completed matches by each side IMP, including split scores and
     rows.reduce((n, r) => n + r.loss, 0),
     9,
   );
-  e.penalties = { t1: 100 };
+  e.penalties = { t1: [{ id: 'fine1', round: 1, amount: 100, reason: '測試判罰' }] };
   assert.deepEqual(stats(e), rows);
   const open = e.assignments.find((a) => a.room === 'open')!;
   const r = e.results[resultKey(open.id, open.boards[0])];

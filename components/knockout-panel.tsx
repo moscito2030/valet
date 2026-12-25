@@ -1,363 +1,444 @@
 'use client';
+
 import { useState } from 'react';
-import type { BridgeEvent } from '@/lib/model';
-import type { KnockoutNode, KnockoutSource } from '@/lib/knockout-schema';
-import { knockoutScore, seedKnockout, validateKnockout } from '@/lib/knockout';
-import { availableKnockoutOutputs, newKnockoutPlacement } from '@/lib/knockout';
-import { project } from '@/lib/scoring';
-import { KnockoutControls } from './knockout-controls';
+import { canonical } from '@/lib/canonical-json';
+import { scoringBoardKey, tableIdentityKey } from '@/lib/scoring-context';
+import { matchOf } from '@/lib/knockout-status';
+import { formatImp } from '@/lib/score-format';
+import { knockoutScore, sourceTeam } from '@/lib/knockout';
+import { MAX_ROUND_NAME, type Match, type Round } from '@/lib/knockout-schema';
+import {
+  bracketTotals,
+  matchProgress,
+  matchTitle,
+  roundTitle,
+  teamName,
+  matchTeams,
+} from '@/lib/knockout-display';
+import type { AdminSnapshot } from './admin/use-admin-resource';
+import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
-export function KnockoutPanel({
+import { MatchStatus } from './competition-widgets';
+import { ScoreValue } from './score-value';
+import { KnockoutMatchSummary } from './knockout-match-summary';
+import { KnockoutSetup } from './admin/KnockoutSetup';
+import { KnockoutReplacement } from './admin/KnockoutReplacement';
+
+export type KnockoutProps = {
+  event: AdminSnapshot;
+  busy: boolean;
+  error?: string;
+  save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
+};
+const commands = {
+  rename: '修改輪次名稱',
+  carryover: '帶分',
+  adjust: '調整 IMP',
+  overtime: '加賽',
+  forfeit: '棄權或退賽',
+  decide: '平手裁決',
+  reopen: '撤銷勝負確認',
+  replace: '洩題換牌',
+  summary: '分節明細',
+};
+type Action = keyof typeof commands;
+type Selection = { round: Round; match?: Match; action: Action };
+
+// Only replacement drafts can survive a new score snapshot. Recompute their
+// preview from the latest scores, but never retarget the pasted deals.
+function commandKey(event: AdminSnapshot, { round, match, action }: Selection) {
+  if (action !== 'replace') return event.revision;
+  const ko = event.knockout!;
+  const targets = match ? [match] : round.matches;
+  const matches = new Set(targets.map(m => m.id));
+  const overtime = round.overtime.filter(o => o.matchId === match?.id);
+  const sets = new Set([...targets.map(m => m.dealSet), ...overtime.map(o => o.dealSet)]);
+  const boards = new Set([...sets].flatMap(id => id ? ko.dealSets[id] : []));
+  return canonical([
+    event.id, event.status === 'finished', round.size, round.segments, overtime,
+    targets.map(m => [m.id, m.dealSet, m.decision, sourceTeam(ko, m.a), sourceTeam(ko, m.b)]),
+    event.assignments.filter(a => matches.has(matchOf(a))).map(a => tableIdentityKey(event, a)),
+    event.boards.filter(b => boards.has(b.number)).map(b => [b.number, scoringBoardKey(event, b)]),
+  ]);
+}
+
+export function KnockoutPanel(props: KnockoutProps) {
+  const { event, busy, save, error } = props;
+  const ko = event.knockout;
+  const [draft, setDraft] = useState<{
+    index: number; matchId?: string; action: Action; key: string | number;
+  }>();
+  function setSelected(selection?: Selection) {
+    setDraft(selection && {
+      index: ko!.rounds.indexOf(selection.round), matchId: selection.match?.id,
+      action: selection.action, key: commandKey(event, selection),
+    });
+  }
+  const round = draft && ko?.rounds[draft.index];
+  const match = round?.matches.find(m => m.id === draft?.matchId);
+  const selected = draft && round && (!draft.matchId || match)
+    ? { round, match, action: draft.action } : undefined;
+  if (draft && (!selected || draft.key !== commandKey(event, selected))) {
+    setDraft(undefined);
+    return null;
+  }
+  if (!event.canDirect || event.teamFormat !== 'knockout' || event.participants.length < 2)
+    return null;
+  if (!ko) return <KnockoutSetup {...props} />;
+  const { visible } = publicBracket(ko);
+  const finished = event.status === 'finished';
+  return (
+    <div className="ko-console">
+      {ko.rounds.map((round) => {
+        const canReplace = round.matches.every((m) => !m.decision || m.decision.method === 'bye');
+        return (
+          <section key={round.size} className="panel ko-round">
+            <header className="panel-heading">
+              <h4>
+                <span className="tournament-name" title={roundTitle(round)}>
+                  {roundTitle(round)}
+                </span>
+                <small>{round.segments.join(' + ')} 牌</small>
+              </h4>
+              <div className="button-row ko-actions">
+                <button
+                  type="button"
+                  className="button subtle"
+                  disabled={busy}
+                  aria-label={'修改輪次名稱 · ' + roundTitle(round)}
+                  onClick={() => setSelected({ round, action: 'rename' })}
+                >
+                  修改名稱
+                </button>
+                {!finished && (
+                  <button
+                    type="button"
+                    className="button subtle"
+                    disabled={busy || !canReplace}
+                    title={canReplace ? undefined : '請先撤銷本輪已確認的勝負'}
+                    onClick={() => setSelected({ round, action: 'replace' })}
+                  >
+                    整輪換牌
+                  </button>
+                )}
+              </div>
+            </header>
+            {round.matches.map((match) => {
+              const { decision } = match;
+              const teams = [sourceTeam(ko, match.a), sourceTeam(ko, match.b)];
+              const ready = teams.every(Boolean);
+              const progress = matchProgress(event, match);
+              const score = knockoutScore(match, event.projection);
+              const totals = bracketTotals(match, event.projection, event.currentRound ?? 0);
+              const editable = !decision && ready && !finished;
+              const state = decision?.loser
+                ? decision.published
+                  ? visible.has(match.id)
+                    ? '已公布'
+                    : '待前輪公布'
+                  : '待公布'
+                : progress.complete && !decision
+                  ? '待確認'
+                  : progress.state;
+              const title = matchTitle(round, match);
+              const open = (action: Action, label = commands[action]) => (
+                <button
+                  type="button"
+                  className="button subtle"
+                  disabled={busy}
+                  onClick={() => setSelected({ round, match, action })}
+                >
+                  {label}
+                </button>
+              );
+              return (
+                <article key={match.id} className="setting-row ko-match">
+                  <div className="ko-match-data">
+                    <div>
+                      <strong>
+                        第 {match.table} 桌{match.place === 3 ? ' · ' + title : ''}
+                      </strong>
+                      <MatchStatus state={state} />
+                      {!!progress.expected && (
+                        <span>
+                          {progress.complete ? '已收齊 · ' : ''}
+                          {progress.received} / {progress.expected} 筆
+                          {score.hasScore && !score.complete && ` · 暫計 ${score.counted} 副`}
+                        </span>
+                      )}
+                    </div>
+                    {teams.map((id, i) => {
+                      const key = i ? 'b' : 'a';
+                      const carryover = match.carryover?.[key];
+                      const adjustment = match.adjustment?.[key];
+                      const lead = (i ? score.b - score.a : score.a - score.b) / 2;
+                      const notes = [
+                        carryover && `帶分 ${formatImp(carryover, 2)}`,
+                        adjustment && `調整 ${formatImp(adjustment, 2)}`,
+                        score.hasScore && lead > 0 && `領先 ${lead.toFixed(2)}`,
+                      ].filter(Boolean);
+                      return (
+                        <div key={i} className="ko-side">
+                          <strong className="tournament-name" title={teamName(event, id)}>
+                            {teamName(event, id)}
+                          </strong>
+                          {!!id && decision?.winner === id && decision.loser && <span>勝方</span>}
+                          {!!notes.length && (
+                            <span className="ko-notes muted">{notes.join(' / ')}</span>
+                          )}
+                          {ready && (
+                            <b>
+                              <ScoreValue value={totals[key].total} />{' '}
+                              <small className="muted">IMP</small>
+                            </b>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="button-row ko-actions">
+                    {editable &&
+                      progress.complete &&
+                      (score.tied ? (
+                        <>
+                          {open('overtime')}
+                          {open('decide')}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button primary"
+                          disabled={busy}
+                          onClick={() =>
+                            void save({
+                              action: 'knockout-decide',
+                              matchId: match.id,
+                              reason: title + ' 依累計 IMP 確認勝負',
+                            })
+                          }
+                        >
+                          <span
+                            className="tournament-name"
+                            title={teamName(event, teams[score.a > score.b ? 0 : 1])}
+                          >
+                            確認勝方 · {teamName(event, teams[score.a > score.b ? 0 : 1])}
+                          </span>
+                        </button>
+                      ))}
+                    {decision?.loser && (
+                      <>
+                        <button
+                          type="button"
+                          className={decision.published ? 'button subtle' : 'button primary'}
+                          disabled={busy}
+                          onClick={() =>
+                            void save({
+                              action: 'knockout-release',
+                              matchId: match.id,
+                              published: !decision.published,
+                              reason: title + (decision.published ? ' 收回勝負公告' : ' 公開勝負'),
+                            })
+                          }
+                        >
+                          {decision.published ? '收回公告' : '公開勝負'}
+                        </button>
+                        {!finished && open('reopen')}
+                      </>
+                    )}
+                    {ready && open('summary')}
+                    {editable && (
+                      <>
+                        {open('carryover')}
+                        {open('adjust')}
+                        {open('forfeit')}
+                      </>
+                    )}
+                    {!finished && !decision && match.dealSet && open('replace', '單場換牌')}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        );
+      })}
+      {selected && (
+        <Modal title={commands[selected.action]} onClose={() => !busy && setSelected(undefined)}>
+          {selected.action === 'rename' ? (
+            <form
+              className="ko-command"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const name = new FormData(e.currentTarget).get('name');
+                if (
+                  await save({
+                    action: 'knockout-round-name',
+                    round: ko.rounds.findIndex((r) => r.size === selected.round.size) + 1,
+                    name,
+                    reason: '修改淘汰賽輪次名稱',
+                  })
+                )
+                  setSelected(undefined);
+              }}
+            >
+              <label className="field">
+                輪次名稱（選填）
+                <input
+                  name="name"
+                  defaultValue={selected.round.name}
+                  maxLength={MAX_ROUND_NAME}
+                  placeholder={roundTitle({ size: selected.round.size })}
+                />
+              </label>
+              <p className="footnote">留空恢復「{roundTitle({ size: selected.round.size })}」。</p>
+              <button className="button primary" disabled={busy}>
+                儲存輪次名稱
+              </button>
+            </form>
+          ) : selected.action === 'replace' ? (
+            <KnockoutReplacement {...props} {...selected} />
+          ) : (
+            selected.match && <MatchCommand {...props} {...selected} match={selected.match} />
+          )}
+          {error && (
+            <p className="alert error" role="alert">
+              {error}
+            </p>
+          )}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function MatchCommand({
   event,
   busy,
   save,
-}: {
-  event: BridgeEvent;
-  busy: boolean;
-  save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
-}) {
-  const [nodes, setNodes] = useState<KnockoutNode[]>(event.knockout?.nodes ?? []);
-  const [seeds, setSeeds] = useState(event.participants.map((p) => p.id));
-  const [legs, setLegs] = useState(1),
-    [boards, setBoards] = useState(8),
-    [bronze, setBronze] = useState('yes');
-  const [editing, setEditing] = useState<string | null>(null),
-    [reason, setReason] = useState(''),
-    [winners, setWinners] = useState<Record<string, string>>({});
-  if (event.kind !== 'teams' || event.swiss) return null;
-  if (event.participants.length < 2) return <p>請先至「賽程與牌局管理」設定至少兩隊名單，再建立淘汰對戰表。</p>;
-  const locked =
-    Object.keys(event.results).length > 0 ||
-    !!(event.knockout && Object.keys(event.knockout.published).length) ||
-    event.status === 'finished';
-  const node = nodes.find((n) => n.id === editing),
-    index = node ? nodes.indexOf(node) : -1;
-  const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
-  const patch = (value: Partial<KnockoutNode>) =>
-    setNodes(nodes.map((n) => (n.id === editing ? { ...n, ...value } : n)));
-  const encode = (s: KnockoutSource) => (s.kind === 'bye' ? 'bye' : s.kind + ':' + s.id);
-  const decode = (s: string): KnockoutSource =>
-    s === 'bye'
-      ? { kind: 'bye' }
-      : { kind: s.split(':')[0] as 'team' | 'winner' | 'loser', id: s.split(':')[1] };
-  const sourceName = (s: KnockoutSource) =>
-    s.kind === 'bye'
-      ? '輪空'
-      : s.kind === 'team'
-        ? name(s.id)
-        : (nodes.find((n) => n.id === s.id)?.name ?? s.id) +
-          (s.kind === 'winner' ? ' 勝方' : ' 敗方');
-  const outputs = availableKnockoutOutputs(nodes);
-  const projection = project(event);
-  let validation = '',
-    maxBoards = 0;
-  if (nodes.length)
-    try {
-      maxBoards = validateKnockout(nodes, event);
-    } catch (error) {
-      validation = error instanceof Error ? error.message : '對戰表設定不完整';
-    }
+  round,
+  match,
+  action,
+}: KnockoutProps & Selection & { match: Match }) {
+  const ko = event.knockout!;
+  const ids = [sourceTeam(ko, match.a)!, sourceTeam(ko, match.b)!];
+  const downstream = ko.rounds
+    .flatMap((r) => r.matches)
+    .filter((m) =>
+      [m.a, m.b].some((s) => (s.kind === 'winner' || s.kind === 'loser') && s.id === match.id),
+    );
+  const blocked = action === 'reopen' && downstream.some((m) => m.started || m.decision?.loser);
+  const last =
+    round.overtime.filter((o) => o.matchId === match.id).at(-1)?.dealSet ?? match.dealSet!;
+  const lastNumber = event.boards.find((b) => b.number === ko.dealSets[last].at(-1))?.displayNumber;
+  const carry = action === 'carryover';
+  const value = carry ? match.carryover : match.adjustment;
+  if (action === 'summary') return <KnockoutMatchSummary event={event} matchId={match.id} />;
   return (
-    <section className="import-export-section">
-      <h4>隊制淘汰賽與排名賽</h4>
-      <p>先安排完整對戰表，再公布已確定雙方的對局。種子順序由高至低；後續來源可指定勝方或敗方。</p>
-      {!locked && (
+    <form
+      className="ko-command"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        const payload =
+          action === 'decide'
+            ? { winner: data.get('team') }
+            : action === 'forfeit'
+              ? { loser: data.get('team'), withdraw: data.has('withdraw') }
+              : action === 'overtime'
+                ? {
+                    boards: Number(data.get('boards')),
+                    start: Number(data.get('start')) || undefined,
+                  }
+                : action === 'reopen'
+                  ? {}
+                  : { a: Number(data.get('a')), b: Number(data.get('b')) };
+        void save({
+          action: 'knockout-' + action,
+          matchId: match.id,
+          ...payload,
+          reason: data.get('reason'),
+        });
+      }}
+    >
+      <strong>
+        {matchTitle(round, match)} · {matchTeams(event, ko, match)}
+      </strong>
+      {(carry || action === 'adjust') &&
+        (['a', 'b'] as const).map((side, i) => (
+          <label key={side} className="field">
+            {teamName(event, ids[i])}（IMP）
+            <input
+              type="number"
+              name={side}
+              required
+              step={carry ? '0.1' : '0.01'}
+              min="-10000"
+              max="10000"
+              defaultValue={value?.[side] ?? 0}
+            />
+          </label>
+        ))}
+      {action === 'overtime' && (
         <>
-          <div className="form-grid">
-            <label className="field">
-              預設每對局圈數
-              <input
-                type="number"
-                min="1"
-                max="1024"
-                value={legs}
-                onChange={(e) => setLegs(Number(e.target.value))}
-              />
-            </label>
-            <label className="field">
-              預設每圈牌數
-              <input
-                type="number"
-                min="1"
-                max="16"
-                value={boards}
-                onChange={(e) => setBoards(Number(e.target.value))}
-              />
-            </label>
-            <label className="field">
-              初始排名賽
-              <select value={bronze} onChange={(e) => setBronze(e.target.value)}>
-                <option value="yes">先加入銅牌戰（至少四隊，可再新增其他排名賽）</option>
-                <option value="no">不加入</option>
-              </select>
-            </label>
-          </div>
-          <div className="form-grid">
-            {seeds.map((id, i) => (
-              <label className="field" key={i}>
-                種子 {i + 1}
-                <select
-                  value={id}
-                  onChange={(e) => {
-                    const next = [...seeds],
-                      j = next.indexOf(e.target.value);
-                    [next[i], next[j]] = [next[j], next[i]];
-                    setSeeds(next);
-                  }}
-                >
-                  {event.participants.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy || legs < 1 || boards < 1 || boards > 16}
-            onClick={() => setNodes(seedKnockout(seeds, legs, boards, bronze === 'yes'))}
-          >
-            產生種子對戰表草稿
-          </button>
+          <label className="field">
+            加賽副數
+            <input name="boards" type="number" min="1" max="16" required defaultValue="1" />
+          </label>
+          <label className="field">
+            起始牌號
+            <input
+              name="start"
+              type="number"
+              min="1"
+              max="99999"
+              placeholder={`接續牌號 ${(lastNumber ?? 0) + 1}，可填 1 重算`}
+            />
+          </label>
         </>
       )}
-      {validation && <p role="alert">{validation}</p>}
-      {maxBoards > 512 && (
-        <p role="alert">
-          此對戰表的最長參賽路徑為 {maxBoards} 牌，超過 512 牌；請確認賽程長度（上限 1024
-          牌，輪空也計入）。
+      {(action === 'decide' || action === 'forfeit') && (
+        <label className="field">
+          {action === 'decide' ? '勝方' : '棄權隊伍'}
+          <select name="team" required defaultValue="">
+            <option value="" disabled>
+              選擇隊伍
+            </option>
+            {ids.map((id) => (
+              <option key={id} value={id}>
+                {teamName(event, id)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {action === 'forfeit' && (
+        <label>
+          <input type="checkbox" name="withdraw" /> 同時退賽，不參加季軍賽
+        </label>
+      )}
+      {action === 'reopen' && (
+        <p>
+          {blocked
+            ? '後續對戰已開打或確認，無法撤銷來源勝方。'
+            : '將收回本場公告並清除後續尚未開打的晉級席位，保留本場成績。'}
         </p>
       )}
-      {nodes.map((n) => (
-        <div className="setting-row" key={n.id}>
-          <div>
-            <strong>{n.name}</strong>
-            <p>
-              {sourceName(n.a)} 對 {sourceName(n.b)}
-            </p>
-            <p>
-              第 {n.startRound} 圈起 · {n.rounds} 圈 × {n.boardsPerRound} 牌 · 第 {n.table} 桌
-            </p>
-          </div>
-          {!locked && (
-            <button type="button" className="button subtle" onClick={() => setEditing(n.id)}>
-              編輯對局
-            </button>
-          )}
-        </div>
-      ))}
-      <p className="footnote">
-        排名賽不限銅牌戰：可讓八強敗隊接到第 5–8 名賽，再將其勝方與敗方分別接到第 5/6 名及第 7/8
-        名賽。請在公布對戰前安排完成，僅在最後一場填最終名次。
-      </p>
-      {!locked && !!nodes.length && (
-        <div className="form-grid">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy || outputs.length < 2 || legs < 1 || boards < 1 || boards > 16}
-            onClick={() => {
-              const next = newKnockoutPlacement(nodes, legs, boards);
-              setNodes([...nodes, next]);
-              setEditing(next.id);
-            }}
-          >
-            新增排名賽（可接任一輪勝/敗方）
-          </button>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || !!validation}
-            onClick={() =>
-              void save({ action: 'knockout-config', nodes, reason: '設定淘汰賽與順位賽對戰表' })
-            }
-          >
-            儲存完整對戰表
-          </button>
-        </div>
-      )}
-      {node && !locked && (
-        <Modal title={'編輯 ' + node.name} onClose={() => setEditing(null)}>
-          <label className="field">
-            對局名稱
-            <input
-              value={node.name}
-              maxLength={80}
-              onChange={(e) => patch({ name: e.target.value })}
-            />
-          </label>
-          {(['a', 'b'] as const).map((side) => (
-            <label className="field" key={side}>
-              {side === 'a' ? 'A 方' : 'B 方'}來源
-              <select
-                value={encode(node[side])}
-                onChange={(e) => patch({ [side]: decode(e.target.value) })}
-              >
-                <option value="bye">輪空</option>
-                {event.participants.map((p) => (
-                  <option key={p.id} value={'team:' + p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                {nodes.slice(0, index).flatMap((n) => [
-                  <option key={n.id + 'w'} value={'winner:' + n.id}>
-                    {n.name} 勝方
-                  </option>,
-                  <option key={n.id + 'l'} value={'loser:' + n.id}>
-                    {n.name} 敗方
-                  </option>,
-                ])}
-              </select>
-            </label>
-          ))}
-          <div className="form-grid">
-            {(
-              [
-                ['startRound', '開始圈次', 1024],
-                ['rounds', '對局圈數', 1024],
-                ['boardsPerRound', '每圈牌數', 16],
-                ['table', '桌號', 32],
-              ] as const
-            ).map(([key, label, max]) => (
-              <label className="field" key={key}>
-                {label}
-                <input
-                  type="number"
-                  min="1"
-                  max={max}
-                  value={node[key]}
-                  onChange={(e) => patch({ [key]: Number(e.target.value) })}
-                />
-              </label>
-            ))}
-            {(['winnerPlace', 'loserPlace'] as const).map((key) => (
-              <label className="field" key={key}>
-                {key === 'winnerPlace' ? '勝方' : '敗方'}最終名次
-                <input
-                  type="number"
-                  min="1"
-                  max={event.participants.length}
-                  value={node[key] ?? ''}
-                  placeholder="留空：尚非最終名次"
-                  onChange={(e) =>
-                    patch({ [key]: e.target.value ? Number(e.target.value) : undefined })
-                  }
-                />
-              </label>
-            ))}
-          </div>
-          <p className="footnote">
-            後續對局開始圈次必須晚於來源對局的最後一圈。名次只填於最終順位對局。
-          </p>
-          <button
-            type="button"
-            className="button subtle"
-            onClick={() => {
-              setNodes(nodes.filter((n) => n.id !== node.id));
-              setEditing(null);
-            }}
-          >
-            移除此對局
-          </button>
-          <button type="button" className="button primary" onClick={() => setEditing(null)}>
-            完成草稿編輯
-          </button>
-        </Modal>
-      )}
-      {event.knockout && (
+      {!blocked && (
         <>
-          <button
-            type="button"
-            className="button primary"
-            disabled={busy || event.status === 'finished'}
-            onClick={() =>
-              void save({ action: 'knockout-publish', reason: '公布已確定雙方的淘汰賽對局' })
-            }
-          >
-            公布已確定雙方的對局
-          </button>
           <label className="field">
-            決勝/撤回原因
+            裁判原因
             <input
-              value={reason}
+              name="reason"
+              required
+              minLength={2}
               maxLength={200}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="平手指定晉級或撤回勝負時必填"
+              defaultValue={carry ? '設定對戰帶分' : action === 'overtime' ? '平手加賽' : ''}
             />
           </label>
-          {event.knockout.nodes
-            .filter((n) => event.knockout!.published[n.id]?.b)
-            .map((n) => {
-              const p = event.knockout!.published[n.id],
-                d = event.knockout!.decisions[n.id],
-                score = knockoutScore(event, n, projection);
-              return (
-                <div className="setting-row knockout-decision" key={n.id}>
-                  <div>
-                    <strong>
-                      {n.name} · {name(p.a)} vs {name(p.b!)}
-                    </strong>
-                    <p>
-                      {score.a.toFixed(2)}：{score.b.toFixed(2)}{' '}
-                      {event.teamMethod === 'bam' ? 'VP' : 'IMP'} ·{' '}
-                      {d ? '已確認勝方 ' + name(d.winner) : score.complete ? '已收齊' : '未收齊'}
-                    </p>
-                  </div>
-                  {!d && <KnockoutControls event={event} node={n} busy={busy} save={save} />}
-                  {d ? (
-                    <button
-                      type="button"
-                      className="button subtle"
-                      disabled={busy || event.status === 'finished' || reason.trim().length < 2}
-                      onClick={() => void save({ action: 'knockout-reopen', nodeId: n.id, reason })}
-                    >
-                      撤回勝負與後續安排
-                    </button>
-                  ) : (
-                    <div>
-                      {score.tied && (
-                        <label className="field">
-                          平手晉級隊伍
-                          <select
-                            value={winners[n.id] ?? ''}
-                            onChange={(e) => setWinners({ ...winners, [n.id]: e.target.value })}
-                          >
-                            <option value="">請選擇</option>
-                            <option value={p.a}>{name(p.a)}</option>
-                            <option value={p.b!}>{name(p.b!)}</option>
-                          </select>
-                        </label>
-                      )}
-                      <button
-                        type="button"
-                        className="button primary"
-                        disabled={
-                          busy ||
-                          event.status === 'finished' ||
-                          !score.complete ||
-                          (score.tied && (!winners[n.id] || reason.trim().length < 2))
-                        }
-                        onClick={() =>
-                          void save({
-                            action: 'knockout-decide',
-                            nodeId: n.id,
-                            ...(score.tied ? { winner: winners[n.id] } : {}),
-                            reason: reason.trim() || '確認淘汰賽累計成績勝方',
-                          })
-                        }
-                      >
-                        確認勝負
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <button className="button primary" disabled={busy}>
+            {action === 'reopen' ? '撤銷勝負確認' : '確認' + commands[action]}
+          </button>
         </>
       )}
-    </section>
+    </form>
   );
 }

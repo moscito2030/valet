@@ -1,7 +1,13 @@
 import { displayedBoardNumber } from './board-navigation';
 import { canonical } from './canonical-json';
-import type { Board, BridgeEvent, Participant } from './model';
+import type { Assignment, Board, BridgeEvent, PairMethod, Participant } from './model';
 import { defaultBam } from './team-method';
+
+export function pairPenaltyConflict(event: Pick<BridgeEvent, 'pairMethod' | 'penalties'>, next: PairMethod) {
+  if (((event.pairMethod ?? 'mp') === 'mp') !== (next === 'mp') &&
+      Object.values(event.penalties ?? {}).some(entries => entries.some(entry => entry.amount !== 0)))
+    return '已有判罰，請先撤銷所有判罰，才能在總百分點與 IMP 之間切換。';
+}
 
 type ScoringRules = Pick<BridgeEvent,
   'kind' | 'gameMode' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' |
@@ -13,7 +19,7 @@ export function scoringRulesKey(event: ScoringRules) {
   const rules = event.kind === 'pairs'
     ? [event.pairMethod ?? 'mp', event.trim ?? 'none', !!event.neuberg, event.adjustedSession !== false]
     : [event.teamMethod ?? 'imp', event.teamMethod === 'bam' && (event.bam ?? defaultBam),
-        event.teamFormat === 'knockout' || !!event.knockout, event.byeVp ?? 12];
+        event.teamFormat === 'knockout', event.byeVp ?? 12];
   return canonical([event.kind, event.gameMode ?? 'bridge', ...rules]);
 }
 
@@ -25,8 +31,14 @@ export function participantIdentityKey(participant: Participant | undefined) {
     participant.players ?? '', participant.captain ?? '']);
 }
 
+// A full refresh can change another table without changing this draft's owners.
+export function tableIdentityKey(event: Pick<BridgeEvent, 'participants'>, table: Assignment) {
+  return canonical([table, ...[table.ns, table.ew].map(id =>
+    participantIdentityKey(event.participants.find(p => p.id === id)))]);
+}
+
 // Publication flags do not change a score. The number printed on the board
 // can change independently of the internal number used as the result key.
 export function scoringBoardKey(event: Pick<BridgeEvent, 'kind' | 'maxBoardNumber'>, board: Board) {
-  return canonical([displayedBoardNumber(board.number, event), board.dealer, board.vulnerability, board.deal, board.group]);
+  return canonical([board.displayNumber ?? displayedBoardNumber(board.number, event), board.dealer, board.vulnerability, board.deal, board.group]);
 }

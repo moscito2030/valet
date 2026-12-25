@@ -1,6 +1,8 @@
+import { isAccessDenied } from '@/lib/access-response';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { BridgeEvent, PublicEvent } from '@/lib/model';
 import { audienceEvent } from '@/lib/read-models/public-event';
+import { staffBoards } from '@/lib/public-event';
 import { api, latestSnapshot, type AdminEvent } from '../scoreboard-shared';
 import { reloadWriteConflict, type ConflictState } from './write-conflict';
 
@@ -11,7 +13,7 @@ const archived = (snapshot: AdminSnapshot) => snapshot.stageArchived || snapshot
 
 // Scoped to this stage and signed-in session. Editors mount and unmount on
 // navigation, but their full reads, write responses and conflicts share one owner.
-export function useAdminResource(eventId: string, updateAudience?: UpdateAudience, onAccessLost?: () => void) {
+export function useAdminResource(eventId: string, updateAudience?: UpdateAudience, onAccessLost?: (role?: 'staff') => void) {
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(null);
   const latest = useRef<AdminSnapshot | null>(null);
   const requests = useRef({ issued: 0, permission: 0, denied: 0 });
@@ -37,10 +39,13 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     const canDirect = request < requests.current.permission ? before?.canDirect : incoming.canDirect;
     requests.current.permission = Math.max(requests.current.permission, request);
     // Staff may receive newer ordinary scores, but never director-only archives.
-    if (before?.canDirect && !canDirect) onAccessLost?.();
+    if (before?.canDirect && !canDirect) onAccessLost?.('staff');
     if (before && !canDirect && archived(incoming)) return { next: before, covered: false };
     const merged = latestSnapshot(before && !canDirect && archived(before) ? null : before, incoming);
-    const next = merged.canDirect === canDirect ? merged : { ...merged, canDirect };
+    // A late director response may carry newer scores after a role change.
+    const next = merged.canDirect === canDirect ? merged : {
+      ...merged, canDirect, boards: canDirect ? merged.boards : staffBoards({ ...merged, audit: [] }),
+    };
     latest.current = next;
     setSnapshot(next);
     // Only a sanitized public projection leaves the admin resource. Never use
@@ -53,25 +58,29 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     return { next, covered: covered && next.revision >= knownRevision.current };
   }, [eventId, updateAudience, canApply, onAccessLost]);
 
+  const denyAccess = useCallback((request: number) => {
+    if (!canApply(request) || request < requests.current.permission) return false;
+    // Invalidate every outstanding read and save from the previous session.
+    requests.current.denied = requests.current.permission = requests.current.issued;
+    latest.current = null;
+    setSnapshot(null);
+    recovery.current++;
+    setConflict(null);
+    onAccessLost?.();
+    return true;
+  }, [canApply, onAccessLost]);
+
   const read = useCallback(async (signal?: AbortSignal, source: 'read' | 'conflict' = 'read') => {
     if (!mounted.current) throw new DOMException('已離開賽段', 'AbortError');
     const request = beginRequest();
     const cache = source === 'conflict' ? 'no-store' : 'no-cache';
     const result = await api<AdminSnapshot>(`/api/admin/events/${eventId}`, { cache, signal }).catch(error => {
-      // A denied re-entry invalidates older reads and saves, even if they
-      // would otherwise advance the standings to a newer revision.
-      if (!signal?.aborted && mounted.current && request >= requests.current.permission &&
-          [401, 403, 404].includes(error.status)) {
-        requests.current.denied = requests.current.permission = request;
-        latest.current = null;
-        setSnapshot(null);
-        onAccessLost?.();
-      }
+      if (!signal?.aborted && isAccessDenied(error.status)) denyAccess(request);
       throw error;
     });
     signal?.throwIfAborted();
     return acceptSnapshot(result, request, source);
-  }, [eventId, beginRequest, acceptSnapshot, onAccessLost]);
+  }, [eventId, beginRequest, acceptSnapshot, denyAccess]);
   const load = useCallback(async (signal?: AbortSignal) =>
     (await read(signal)).next, [read]);
 
@@ -92,5 +101,5 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     recovery.current++;
     setConflict(null);
   }
-  return { snapshot, load, beginRequest, acceptSnapshot, conflict, recover, dismiss, canApply, noteRevision };
+  return { snapshot, load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, canApply, noteRevision };
 }

@@ -2,7 +2,9 @@ import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
-import { boardGroups, boardRange } from '@/lib/board-groups';
+import { knockoutBoardGroups } from '@/lib/knockout-display';
+import { publicationGroups } from '@/lib/board-publication-ready';
+import { displayedBoardRange } from '@/lib/board-navigation';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { Fragment, useState } from 'react';
 
@@ -17,7 +19,8 @@ type Props = {
 
 const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
 
-function PublicationTimingForm({ timing, busy, save }: Pick<Props, 'busy' | 'save'> & {
+function PublicationTimingForm({ knockout, timing, busy, save }: Pick<Props, 'busy' | 'save'> & {
+  knockout?: boolean;
   timing: NonNullable<AdminEvent['publicTiming']>;
 }) {
   const [draft, setDraft] = useState(timing);
@@ -30,7 +33,7 @@ function PublicationTimingForm({ timing, busy, save }: Pick<Props, 'busy' | 'sav
       <div className="form-grid">
         {items.map(([item, label]) => (
           <label className="field" key={item}>
-            {label}
+            {knockout && item === 'vp' ? 'IMP' : label}
             <select name={item} value={draft[item]} disabled={busy}
               onChange={(e) => setDraft({ ...draft, [item]: e.target.value })}>
               <option value="manual">手動公開</option>
@@ -60,9 +63,10 @@ export function PublicationPanel({
   save,
 }: Props) {
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
-  const groups = boardGroups(event.boards, event.boardsPerRound);
+  const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
+  const groups = publicationGroups(event);
   const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
-    item, label,
+    item, label: event.knockout && item === 'vp' ? 'IMP' : label,
     groups: publication ? groups.flatMap(group => publication.flagGroups(group, item)) : groups,
   })).filter(grid => grid.groups.length);
   return (
@@ -176,7 +180,7 @@ export function PublicationPanel({
               指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
             </p>
           </>}
-          {publication && <PublicationTimingForm
+          {publication && <PublicationTimingForm knockout={!!event.knockout}
             key={`${event.id}:${Object.values(publication.timing).join(':')}`}
             timing={publication.timing} busy={busy} save={save}
           />}
@@ -189,8 +193,9 @@ export function PublicationPanel({
                   const selected = group.some(board => board[boardPublicationFlag[item]] === true);
                   const mixed = selected && group.some(board => board[boardPublicationFlag[item]] !== true);
                   const ready = !publication || publication.eligible(b.number, item);
-                  const state = !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
-                  const label = boardRange(group.map((board) => board.number));
+                  const state = !ready && publication?.timing[item] === 'manual' ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
+                  const prefix = schedule.find(g => g.boards.includes(b.number))?.label;
+                  const label = (prefix ? prefix + ' · ' : '') + displayedBoardRange(group.map(board => board.number), event, !event.knockout);
                   return (
                     <button
                       key={b.number}

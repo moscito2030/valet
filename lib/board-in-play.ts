@@ -1,5 +1,5 @@
 import { duplicateDeals, type NumberedDeal } from './deal-identity';
-import { knockoutLegs, knockoutMatchId } from './knockout';
+import { segments, sourceTeam } from './knockout';
 import { knockoutExemptAssignments } from './knockout-status';
 import { resultKey, type Assignment, type BridgeEvent } from './model';
 import { isPlayed } from './result-status';
@@ -22,13 +22,24 @@ export function boardsStillInPlay(event: InPlayEvent) {
   // Swiss and knockout reserve board numbers before they have any tables.
   const scheduled = new Set(event.assignments.flatMap(a => a.boards));
   const waiting = new Set(event.boards.map(b => b.number).filter(n => !scheduled.has(n)));
+  // A shared deal still has a future use if only one of its matches is seated.
+  if (event.knockout) for (const {match,boards} of segments(event.knockout)) {
+    if (sourceTeam(event.knockout,match.a) === undefined || sourceTeam(event.knockout,match.b) === undefined)
+      for (const n of boards) waiting.add(n);
+  }
   if (event.club?.enabled) {
     const finalized = new Set(event.club.finalized ?? []);
     const published = new Set(event.club.publishedAssignments ?? []);
     for (const assignment of event.assignments) {
       if (finalized.has(assignment.round) || published.has(assignment.id) || exempt.has(assignment.id))
         continue;
-      for (const board of assignment.boards) waiting.add(board);
+      // A replay opens only the replacement. As in tablet input, a lock
+      // ceases to apply if the director clears its result.
+      for (const board of assignment.boards) {
+        if (assignment.lockedBoards?.includes(board) && event.results[resultKey(assignment.id, board)])
+          continue;
+        waiting.add(board);
+      }
     }
     return waiting;
   }
@@ -53,21 +64,14 @@ function fullyPaired(event: TeamPlayEvent, round: number, rows: Assignment[], in
 
   if (knockout) {
     const matches = new Map(rows.filter(a => a.room === 'open').map(a => [a.matchId, a]));
-    for (const node of knockout.nodes) {
-      const leg = knockoutLegs(event, node).find(leg => leg.round === round);
-      if (!leg) continue;
-      const match = knockout.published[node.id];
-      if (!match) return false;
-      if (!match.b) continue; // A seed bye has no table.
-      const id = knockoutMatchId(node.id, round);
-      const open = matches.get(id);
-      if (!open || open.ns !== match.a || open.ew !== match.b) return false;
-      if (leg.extra) {
-        const extra = knockout.extraLegs?.[node.id]?.find(l => l.round === round);
-        if (!extra || extra.boards.length !== open.boards.length ||
-          extra.boards.some(n => !open.boards.includes(n))) return false;
-      } else if (open.boards.length !== node.boardsPerRound) return false;
-      matches.delete(id);
+    for (const segment of segments(knockout)) {
+      if (segment.slot !== round) continue;
+      const m = segment.match;
+      if (m.decision?.method === 'walkover') continue;
+      const open = matches.get(segment.id);
+      if (!open || open.ns !== sourceTeam(knockout,m.a) || open.ew !== sourceTeam(knockout,m.b) ||
+        open.boards.length !== segment.boards.length || segment.boards.some((n,i) => open.boards[i] !== n)) return false;
+      matches.delete(segment.id);
     }
     return matches.size === 0;
   }

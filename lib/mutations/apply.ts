@@ -1,4 +1,5 @@
-import { assertKnockoutDecisions, knockoutRoundReady } from '../knockout';
+import { checkKnockoutWrite } from './knockout';
+import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { InteractiveMutation, Result, StoredEvent } from '../model';
 import { normalizeResults } from '../result-status';
@@ -20,12 +21,18 @@ export function applyMutation(
   if (stored.requests.includes(command.requestId)) return stored;
   if (command.revision !== stored.event.revision)
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
+  // Independent writes can be rebased. Check the form's original revision too
+  // so switching away and back cannot revive an old deduction or withdrawal.
+  if ((command.action === 'penalty' || command.action === 'revoke-penalty') && stored.event.kind === 'pairs' &&
+      (command.pairMethod !== (stored.event.pairMethod ?? 'mp') ||
+        clientRevision <= (stored.event.pairMethodChangedAfter ?? 0)))
+    throw new DomainError('請重新載入並核對雙人計分方式後，再提交判罰。', 409, 'stage-revision');
   // Final scores are immutable, including alternate import/reset/schedule paths.
   if (stored.event.status === 'finished' && (
     ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
-      'split-contract', 'penalty', 'movement', 'movement-plan', 'participants-setup',
+      'split-contract', 'penalty', 'revoke-penalty', 'movement', 'movement-plan', 'participants-setup',
       'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
-      'knockout-publish', 'knockout-decide', 'knockout-reopen',
+      'knockout-replace', 'knockout-carryover', 'knockout-decide', 'knockout-reopen',
       'knockout-adjust', 'knockout-overtime', 'knockout-forfeit',
       'club-play', 'club-finalize', 'club-complete-table'].includes(command.action) ||
     (command.action === 'settings' && (command.status !== 'finished' ||
@@ -62,7 +69,7 @@ export function applyMutation(
     throw new DomainError('淘汰賽請使用對戰表安排，不可覆寫為其他編排');
   if(e.participants.length < (e.kind==='teams'?2:4) && ['movement-plan','movement','swiss-config','knockout-config','round-control'].includes(command.action))throw new DomainError('請先在賽程與牌局管理完成參賽名單');
   dispatchMutation(context, command);
-  assertKnockoutDecisions(e);
+  checkKnockoutWrite(context,command.action);
   detail = context.detail;
   // Check only on writes that can complete a table, never on reads or a polling job.
   // Settlement and the final confirmation share one revision, projection and storage transaction.
@@ -121,7 +128,10 @@ export function applyMutation(
       'knockout-overtime': '追加淘汰加賽',
       'knockout-forfeit': '淘汰對局棄權/退賽',
       'knockout-config': '設定淘汰賽對戰表',
-      'knockout-publish': '公布淘汰賽對戰',
+      'knockout-round-name': '修改淘汰賽輪次名稱',
+      'knockout-release': '公開淘汰賽勝負設定',
+      'knockout-carryover': '淘汰賽帶分',
+      'knockout-replace': '洩題換牌',
       'knockout-decide': '確認淘汰賽勝負',
       'knockout-reopen': '撤回淘汰賽勝負',
       'stage-archive': '賽段封存設定',
@@ -155,10 +165,13 @@ export function applyMutation(
       'adjusted-score': command.action === 'adjusted-score' && command.award ? '裁定調整分' : '撤銷調整分',
       'split-contract': '不平衡合約',
       penalty: '判罰扣分',
+      'revoke-penalty': '撤銷判罰',
     }[command.action],
     reason: command.reason,
     revision: e.revision,
     detail,
+    ...(context.boardNumberChanges && { boardNumberChanges: context.boardNumberChanges }),
+    ...(context.replacements ? {replacements:context.replacements} : {}),
     ...(changes.length ? { changes } : {}),
   });
   return storedWithProjection(e, durableRequests

@@ -1,9 +1,11 @@
 import { adjustedImps, adjustedMatchpoints, matchAward, neubergMatchpoints } from './adjusted-score';
+import { penaltyTotal } from './penalties';
 import { isImpKnockout } from './knockout-status';
 import { bamBoardPoints, type TeamScoring } from './team-method';
 import {
   BridgeEvent,
   Projection,
+  PublicEvent,
   MatchScore,
   Result,
   ResultInput,
@@ -20,7 +22,18 @@ export function awardedResult(result: Result | undefined, side: 'ns' | 'ew'): Re
     ? { ...result, ...result.split[side] }
     : result;
 }
-export function teamBoardImps(open: Result, closed: Result): [number, number] {
+export function teamBoardImps(
+  open: Result,
+  closed: Result,
+  event: Pick<BridgeEvent, 'teamFormat'>,
+): [number, number] {
+  const [a, b] = independentBoardImps(open, closed);
+  if (!isImpKnockout(event)) return [a, b];
+  // Law 12C4: average the two separately calculated scores in knockout play.
+  const margin = (a - b) / 2;
+  return [margin, -margin];
+}
+function independentBoardImps(open: Result, closed: Result): [number, number] {
   const award = matchAward(open, closed);
   if (award) return [adjustedImps(award.ns), adjustedImps(award.ew)];
   if (
@@ -42,7 +55,7 @@ export function teamBoardPoints(
 ): [number, number] {
   return event.teamMethod === 'bam'
     ? bamBoardPoints(open, closed, event)
-    : teamBoardImps(open, closed);
+    : teamBoardImps(open, closed, event);
 }
 export function trimScores(values: number[], trim: Trim = 'none') {
   const ordered = [...values].sort((a, b) => a - b);
@@ -71,7 +84,7 @@ export function displayedTeamScore(
 }
 
 export function teamStandingsThroughRound(
-  event: Pick<BridgeEvent, 'participants' | 'penalties'> & { projection: Projection },
+  event: Pick<PublicEvent, 'participants' | 'penalties'> & { projection: Projection },
   round: number,
 ) {
   const rows = event.participants.map((p) => ({ ...p, score: 0, rank: 0 }));
@@ -83,11 +96,12 @@ export function teamStandingsThroughRound(
     rows.find((p) => p.id === match.a)!.score += match.vpA;
     rows.find((p) => p.id === match.b)!.score += match.vpB;
   }
-  rows.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id, 'en', { numeric: true }));
-  rows.forEach((row, i) => {
-    row.rank = i > 0 && Math.abs(row.score - rows[i - 1].score) < 1e-8 ? rows[i - 1].rank : i + 1;
-  });
-  return rows;
+  // A hidden total must not outrank a visible negative score.
+  const hidden = new Set(event.projection.standings.filter(row => row.score === null).map(row => row.id));
+  return rankStandings(rows.map(row => {
+    const entries = event.penalties?.[row.id]?.filter(entry => entry.round <= round);
+    return { ...row, score: hidden.has(row.id) ? null : row.score - penaltyTotal(entries) };
+  }));
 }
 export function impPairScore(
   score: number,
@@ -204,13 +218,12 @@ type ProjectionInput = Pick<
   | 'neuberg'
   | 'adjustedSession'
   | 'trim'
-  | 'penalties'
   | 'provisionalVp'
   | 'publicTiming'
   | 'byeVp'
   | 'swiss'
   | 'knockout'
-> & { boards: { number: number }[] };
+> & Pick<PublicEvent, 'penalties'> & { boards: { number: number }[] };
 
 export function pairStandingsBeforeRound(event: ProjectionInput, round: number): Standing[] {
   const assignments = event.assignments.filter((a) => a.round < round);
@@ -252,10 +265,11 @@ export function teamMatchScores(e: ProjectionInput) {
     };
     const pending = e.provisionalVp?.[match.id];
     let cancelled = 0;
+    const ruling: NonNullable<MatchScore['ruling']> = { imps: [0, 0], awards: [0, 0] };
     for (const board of open.boards) {
       const x = e.results[resultKey(open.id, board)],
         y = e.results[resultKey(closed.id, board)];
-      if (!teamBoardReceived(x, y, !!pending)) continue;
+      if (!teamBoardReceived(x, y, !!pending || isImpKnockout(e))) continue;
       if (x?.status === 'cancelled' || y?.status === 'cancelled') {
         cancelled++;
         match.completed++;
@@ -263,7 +277,7 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       // The public projection uses VP-visible results, independently of visible contracts.
       if (x.status !== 'average' && y.status !== 'average') match.hasComparedScore = true;
-      const [imp, otherImp] = teamBoardImps(x, y);
+      const [imp, otherImp] = teamBoardImps(x, y, e);
       if (e.teamMethod === 'bam') {
         const [a, b] = bamBoardPoints(x, y, e);
         (match.bamBoards ??= {})[board] = [a, b];
@@ -272,11 +286,16 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       match.marginA += imp;
       match.marginB += otherImp;
-      match.split ||= !!(x.split || y.split) || imp !== -otherImp;
+      const uneven = !isImpKnockout(e) && (!!(x.split || y.split) || imp !== -otherImp);
+      match.split ||= uneven;
+      const side = uneven ? ruling.awards : ruling.imps;
+      side[0] += uneven ? imp : Math.max(0, imp);
+      side[1] += uneven ? otherImp : Math.max(0, otherImp);
       match.impsA += Math.max(0, imp);
       match.impsB += Math.max(0, otherImp);
       match.completed++;
     }
+    if (match.split) match.ruling = ruling;
     const provisionalVp = pending?.vp;
     const partial = match.completed < match.total;
     const perBoard = e.publicTiming?.vp === 'board' && match.hasComparedScore;
@@ -477,17 +496,17 @@ export function project(e: ProjectionInput): Projection {
     }
   }
   if (isImpKnockout(e)) {
-    projection.standings = standing.map((row) => {
-      const placement = (e.knockout?.nodes ?? []).flatMap((n) => {
-        const d = e.knockout!.decisions[n.id];
-        return d ? [{ id: d.winner, place: n.winnerPlace }, { id: d.loser, place: n.loserPlace }] : [];
-      }).find((p) => p.id === row.id && p.place);
-      return { ...row, score: null, secondary: 0, rank: placement?.place ?? 0 };
-    });
+    const places = new Map<string,number>();
+    for (const m of e.knockout?.rounds.at(-1)?.matches ?? []) {
+      if (!m.place || !m.decision) continue;
+      if (m.decision.winner) places.set(m.decision.winner,m.place);
+      if (m.decision.loser) places.set(m.decision.loser,m.place+1);
+    }
+    projection.standings = standing.map(row => ({...row,score:null,secondary:0,rank:places.get(row.id) ?? 0}));
     return projection;
   }
   for (const row of standing) {
-    row.penalty = e.penalties?.[row.id] ?? 0;
+    row.penalty = penaltyTotal(e.penalties?.[row.id]);
     if (row.score !== null) row.score -= row.penalty;
   }
   // Fixed-direction events rank each group independently; legacy events stay combined.

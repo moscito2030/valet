@@ -116,7 +116,7 @@ try {
     for (const stageId of [first.id,second.id]) await req('/api/events/'+stageId,'GET',undefined,404,auth);
   }
   await req('/api/admin/events/'+second.id,'GET',undefined,404,staff);
-  await req('/api/events/'+second.id,'PATCH',{action:'penalty',participantId:'t1',amount:1,reason:'test archive',revision:1,requestId:randomUUID()},404,staff);
+  await req('/api/events/'+second.id,'PATCH',{action:'penalty',round:1,participantId:'t1',amount:1,reason:'test archive',revision:1,requestId:randomUUID()},404,staff);
   const collection = await fetch(origin+'/api/club/'+second.id,{headers:{Authorization:'Bearer '+ 'a'.repeat(64)}});
   assert.equal(collection.status,404);
   assert.equal((await req('/api/events/'+second.id)).competition.archived,true);

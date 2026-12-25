@@ -11,10 +11,11 @@ type Preview = ReturnType<typeof planPbnImport> & {
   scope: string;
   confirmNonstandard: boolean;
   confirmOverwrite: boolean;
+  confirmShared: boolean;
 };
 
-export function usePbnImport(event: Settings) {
-  const scope = `${event.id}:${event.revision}:${event.kind}:${event.maxBoardNumber}:${event.gameMode}`;
+export function usePbnImport(event: Settings,dealSetId?:string) {
+  const scope = `${event.id}:${event.revision}:${event.kind}:${event.maxBoardNumber}:${event.gameMode}:${dealSetId}`;
   const [result, setResult] = useState<Preview | null>(null);
   const [error, setError] = useState('');
   const preview = result?.scope === scope ? result : null;
@@ -27,22 +28,34 @@ export function usePbnImport(event: Settings) {
   function validate(pbn: string) {
     reset();
     try {
-      setResult({ ...planPbnImport(pbn, event), pbn, scope, confirmNonstandard: false, confirmOverwrite: false });
+      const plan = planPbnImport(pbn, event, dealSetId);
+      const display = (ids: number[]) => ids.map(n => event.boards.find(b => b.number === n)?.displayNumber ?? n);
+      setResult({
+        ...plan, pbn, scope,
+        added: display(plan.added),
+        replaced: display(plan.replaced),
+        unchanged: display(plan.unchanged),
+        confirmNonstandard: false,
+        confirmOverwrite: false,
+        confirmShared: false,
+      });
     } catch (error) {
       setError((error as Error).message);
     }
   }
 
-  function confirm(field: 'confirmNonstandard' | 'confirmOverwrite', checked: boolean) {
+  function confirm(field: 'confirmNonstandard' | 'confirmOverwrite' | 'confirmShared', checked: boolean) {
     if (preview) setResult({ ...preview, [field]: checked });
   }
 
   const payload = preview && preview.changes.size && !preview.conflicts.length &&
+    (!preview.sharedChanges.length || preview.confirmShared) &&
     (!preview.replaced.length || preview.confirmOverwrite) &&
     (!preview.mismatches.length || preview.confirmNonstandard)
     ? {
-        action: 'pbn', pbn: preview.pbn,
+        action: 'pbn', pbn: preview.pbn, ...(dealSetId && {dealSetId}),
         ...(preview.confirmNonstandard ? { confirmNonstandard: true } : {}),
+        ...(preview.confirmShared ? { confirmShared: true } : {}),
         ...(preview.confirmOverwrite ? { confirmOverwrite: true } : {}),
       }
     : null;
@@ -56,11 +69,10 @@ export function PbnImportReview({ review, disabled }: {
   const { preview, error } = review;
   if (error) return <p className="alert error" role="alert">{error}</p>;
   if (!preview) return null;
-  const { added, replaced, unchanged, released, conflicts, mismatches, nonstandardFields } = preview;
+  const { added, replaced, unchanged, conflicts, mismatches, nonstandardFields } = preview;
   const canConfirm = conflicts.length === 0 && preview.changes.size > 0;
   const summary = [
     added.length && `本次新增 ${boardRange(added)}`,
-    released.size && `移自預留牌號 ${boardRange([...released])}`,
     unchanged.length && `相同保留 ${boardRange(unchanged)}`,
     replaced.length && `待替換 ${boardRange(replaced)}`,
   ].filter(Boolean).join(' · ');
@@ -88,6 +100,21 @@ export function PbnImportReview({ review, disabled }: {
           />
           我確認替換已匯入的牌號 {boardRange(replaced)}
         </label>
+      )}
+      {canConfirm && preview.sharedChanges.length > 0 && (
+        <>
+          <strong>共用牌會同步變更</strong>
+          <ul>{preview.sharedChanges.map((line, i) => <li key={i}>{line}</li>)}</ul>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              disabled={disabled}
+              checked={preview.confirmShared}
+              onChange={(event) => review.confirm('confirmShared', event.target.checked)}
+            />
+            我確認同步變更以上場次的共用牌
+          </label>
+        </>
       )}
       {canConfirm && mismatches.length > 0 && (
         <label className="checkbox-label">

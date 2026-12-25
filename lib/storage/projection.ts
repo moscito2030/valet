@@ -8,21 +8,31 @@ import { project } from '../scoring';
 import type { Sql } from './neon';
 
 export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: number | null) {
-  const snapshot = publicSnapshot(materializeBoardPublication(event));
+  const stage = materializeBoardPublication(event);
+  const snapshot = publicSnapshot(stage);
+  // A tablet can change a manually released board even before the first
+  // visible contract or complete match exists. Keep this flag cache-only.
+  const manualScores = event.kind === 'teams' && stage.boards.some((board, index) =>
+    // A cleared lock temporarily hides a manually published shared hand.
+    // The next tablet result can release it without settling the round.
+    (event.knockout && board.published && !snapshot.boards[index].published &&
+      (event.publicTiming?.hands ?? 'manual') === 'manual') ||
+    (board.publishedContract && (event.publicTiming?.contract ?? 'manual') === 'manual') ||
+    (board.publishedVp && (event.publicTiming?.vp ?? 'manual') === 'manual'));
   sql`WITH published AS (UPDATE bridge_stages SET public_version = current_setting('valet.data_version')::bigint,
       updated_at = ${event.updatedAt} WHERE id = ${event.id} AND public_version IS NOT DISTINCT FROM ${previous}::bigint RETURNING public_version),
     saved AS (INSERT INTO bridge_projection_cache(event_id, audience, data_version, projection)
       SELECT ${event.id}, 'public', public_version,
-        jsonb_set(${JSON.stringify({ ...snapshot, publicVersion })}::jsonb, '{revision}', to_jsonb(public_version))
+        jsonb_set(${JSON.stringify({ ...snapshot, publicVersion, manualScores })}::jsonb, '{revision}', to_jsonb(public_version))
       FROM published ON CONFLICT(event_id,audience) DO UPDATE SET
         data_version = excluded.data_version, projection = excluded.projection RETURNING 1)
     SELECT 1 / (SELECT count(*)::int FROM saved)`;
 }
 
-const fullVersion = 'v2';
+const fullVersion = 'v5';
 
-export function adminTag(version: unknown, competition: unknown) {
-  return `"${fullVersion}.${version}.${competition ?? version}"`;
+export function adminTag(version: unknown, competition: unknown, director: boolean) {
+  return `"v6.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {
@@ -37,7 +47,7 @@ export async function cachedProjection(sql: Sql, event: BridgeEvent): Promise<Pr
       AND projection->>'fullVersion' = ${fullVersion}`;
   if (cached) return cached.projection as Projection;
   const projection = project(event);
-  await cacheProjection(sql, event.id, 'full', event.revision, projection);
+  if (!sql.readOnly) await cacheProjection(sql, event.id, 'full', event.revision, projection);
   return projection;
 }
 
@@ -53,5 +63,5 @@ export async function adminVersion(sql: Sql, id: string, director: boolean) {
       FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
       LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
-  return adminTag(row.version, row.revision);
+  return adminTag(row.version, row.revision, director);
 }

@@ -1,12 +1,15 @@
 'use client';
+import { isAccessDenied } from '@/lib/access-response';
 import { canonical } from '@/lib/canonical-json';
 import { correctionDraftAction, type CorrectionDraftUpdate } from '@/lib/correction-draft';
 import { isPlayed } from '@/lib/result-status';
-import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '@/lib/scoring-context';
+import { scoringBoardKey, scoringRulesKey, tableIdentityKey } from '@/lib/scoring-context';
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { BoardNumberPreview } from '@/lib/mutations/board-number';
+import { BoardNumberDialog } from './admin/BoardNumberDialog';
 import { AuditPanel } from './admin/AuditPanel';
 import { ImportPanel } from './admin/ImportPanel';
 import { KnockoutPanel } from './knockout-panel';
@@ -53,7 +56,7 @@ type AdminProps = {
   eventId: string;
   onSaved: (reload?: Promise<void>) => void;
   onSnapshot?: UpdateAudience;
-  onAccessLost?: () => void;
+  onAccessLost?: (role?: 'staff') => void;
   active?: boolean;
 };
 
@@ -79,16 +82,17 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
 function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
-  const { load, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
+  const { load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
   // Recheck access on each entry before displaying the retained private data.
   const [ready, setReady] = useState(false);
   const event = ready ? resource.snapshot : null;
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [section, setSection] = useState('publish');
+  const [tool, setTool] = useState<'import' | 'publication' | null>(null);
+  const [target, setTarget] = useState('');
   const [assignment, setAssignment] = useState(''),
-    [board, setBoard] = useState(1),
-    [round, setRound] = useState(1);
+    [board, setBoard] = useState(1);
   const [draft, setDraft] = useState(() => newCorrectionDraft('', emptyScoreForm('', 1), canonical(undefined), 0));
   const [correctionReset, setCorrectionReset] = useState<CorrectionReset | null>(null);
   const [importType, setImportType] = useState('results'),
@@ -107,8 +111,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       .then((e) => {
         if (!alive) return;
         setReady(true);
+        if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
         if (e.assignments.length) {
-          setRound(e.assignments[0].round);
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
         }
@@ -123,6 +127,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   // A reopened editor may already have a newer complete snapshot than an
   // earlier conflict read that is still in flight.
   const disabled = busy || !!pendingStage;
+  const [boardChange, setBoardChange] = useState<{
+    preview: BoardNumberPreview; payload: Record<string, unknown>;
+  } | null>(null);
   const reviewPublication = useReviewPublication(event, !!pendingStage);
   const reviewDialog = useReviewPublicationDialog(event, disabled, save, !!error || !!conflict);
   const canDirect = event?.canDirect;
@@ -140,6 +147,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
     async function poll() {
       if (document.hidden) return;
       const { signal } = controller;
+      const request = beginRequest();
       if (correctionId) setFetchingCorrection(correctionId);
       try {
         const query = correctionId ? `?correction=${encodeURIComponent(correctionId)}`
@@ -147,19 +155,27 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         const response = await fetch(`/api/admin/club/${eventId}/status${query}`, {
           headers: { 'If-None-Match': `"${seenRevision}"` }, cache: 'no-store', signal,
         });
-        if (response.status === 304) return;
+        if (signal.aborted || response.status === 304) return;
+        if (isAccessDenied(response.status) && denyAccess(request)) {
+          stop();
+          setError('無法存取賽段');
+          return;
+        }
         if (!response.ok) throw new Error((await response.json()).error);
         const next: ClubStatus = await response.json();
         if (signal.aborted || next.revision <= seenRevision) return;
         noteRevision(next.revision);
-        if (next.stageRevision === stageRevision && (section === 'club' || correctionId)) {
+        // Receipts carry scores, but no lineup. Never let them authorize a
+        // write under names from an older snapshot, including the other room.
+        const sameContext = next.stageRevision === stageRevision && next.identityVersion <= revision!;
+        if (sameContext && (section === 'club' || section === 'knockout' || correctionId)) {
           setClubStatus(current => current && current.revision > next.revision ? current : next);
         }
         // While waiting for a full snapshot, follow even a return to the
         // original local tag (A → B → A). A delayed B must not unlock writes.
         setRequired(current => {
           if (current && current.revision >= next.revision) return current;
-          if (next.stageRevision === stageRevision && (!current || current.revision <= revision!)) return current;
+          if (section !== 'knockout' && sameContext && (!current || current.revision <= revision!)) return current;
           return { stageRevision: next.stageRevision, revision: next.revision };
         });
         seenRevision = next.revision;
@@ -191,18 +207,29 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision, beginRequest, denyAccess]);
   const selectedKey = resultKey(assignment, board);
   const selected = event?.assignments.find(a => a.id === assignment);
+  // A refresh can move the same table to a later slot or replace its board.
+  // Reconcile before displaying the editor, including after a background reload.
+  if (event && !selected?.boards.includes(board)) {
+    const first = selected?.boards.length ? selected : event.assignments.find(a => a.boards.length);
+    if (first) {
+      setAssignment(first.id);
+      setBoard(first.boards[0]);
+    }
+  }
   const deal = event?.boards.find(b => b.number === board);
   const draftKey = canonical([
-    eventId, selectedKey, selected, event && scoringRulesKey(event),
-    participantIdentityKey(event?.participants.find(p => p.id === selected?.ns)),
-    participantIdentityKey(event?.participants.find(p => p.id === selected?.ew)),
+    eventId, selectedKey, event && selected && tableIdentityKey(event, selected), event && scoringRulesKey(event),
     event && deal && scoringBoardKey(event, deal),
+    // Staff cannot compare the contents of two unreleased hands.
+    !event?.canDirect && stageRevision,
   ]);
   // Only the selected table is current. Keep the full snapshot's validator for other tables.
-  const correction = !pendingStage && event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
+  // Retain the last known cell while the editor is suspended. Falling back
+  // to the older full snapshot here would reset a draft twice on reload.
+  const correction = event && correctionId && clubStatus?.correction?.assignmentId === correctionId &&
     clubStatus.stageRevision === stageRevision && clubStatus.revision > event.revision
     ? { revision: clubStatus.revision, results: clubStatus.correction.results } : null;
   const correctionPending = !!pendingStage || !!(event && correctionId && !correction && clubStatus &&
@@ -282,7 +309,12 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           }),
       );
     } catch (e) {
-      if (resource.canApply(request)) await writeFailed(e, payload.action === 'table-lineup');
+      if (resource.canApply(request)) {
+        const response = e as { code?: string; boardNumberChange?: BoardNumberPreview };
+        if (response.code === 'board-number-confirmation-required' && response.boardNumberChange)
+          setBoardChange({ preview: response.boardNumberChange, payload });
+        else await writeFailed(e, payload.action === 'table-lineup');
+      }
       return false;
     } finally {
       setBusy(false);
@@ -293,27 +325,19 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       // Some saves return only a revision. Wait until a snapshot includes the write.
       setCorrectionReset({ key: draftKey, revision: updated.revision, cause: 'saved' });
     }
-    function applySelection(updated: AdminEvent) {
-      if (!updated.assignments.some((a) => a.id === assignment && a.boards.includes(board))) {
-        const first = updated.assignments.find((a) => a.round === round) ?? updated.assignments[0];
-        if (first) {
-          setRound(first.round);
-          setAssignment(first.id);
-          setBoard(first.boards[0]);
-        }
-      }
-    }
     if ('id' in updated && updated.id === eventId && updated.projection && Array.isArray(updated.assignments)) {
-      applySelection(acceptSnapshot(updated, request).next);
+      acceptSnapshot(updated, request);
       onSaved();
     } else {
-      onSaved(load().then(applySelection));
+      onSaved(load().then(() => {}));
     }
     return true;
   }
   if (!event) return <section className="panel empty">{error || '載入賽事資料中…'}</section>;
   // Retain pasted text, never consent to replace data. A conflict invalidates
   // the preview and destructive confirmations even if reloading fails.
+  const consoleOpen = section === 'knockout' && event.canDirect;
+  const clubOpen = section === 'club' || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
@@ -324,9 +348,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         {[
           ['publish', '比賽資訊'],
           ...(event.canDirect
-            ? [
+            ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
                 ['import', '賽程與牌局管理'],
-                ...(event.kind === 'teams' ? [['knockout', '淘汰賽']] : []),
                 ['club', '圈次與裝置收分'],
               ]
             : []),
@@ -339,6 +362,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             className={section === k ? 'selected' : ''}
             onClick={() => {
               if (k === section) return;
+              setBoardChange(null);
               setSection(k);
               if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
               setError('');
@@ -349,6 +373,18 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         ))}
       </div>
       <div className="admin-content">
+        {section === 'import' && event.canDirect && !disabled &&
+          boardChange?.preview.confirmation.revision === event.revision && (
+          <BoardNumberDialog
+            event={event}
+            preview={boardChange.preview}
+            onClose={() => setBoardChange(null)}
+            onConfirm={() => {
+              setBoardChange(null);
+              void save({ ...boardChange.payload, confirmBoardNumber: boardChange.preview.confirmation });
+            }}
+          />
+        )}
         {reviewPublication.dialog}
         {!pendingStage && reviewDialog.dialog}
         {error && (
@@ -366,8 +402,49 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             </button>
           </div>
         )}
-        {section !== 'club' && stageRefresh}
-        {section === 'club' && event.canDirect && (
+        {!clubOpen && stageRefresh}
+        {consoleOpen && event.knockout && (
+          <div className="button-row ko-tools">
+            {(
+              [
+                ['pbn', '備牌與 PBN'],
+                ['results', '成績 CSV'],
+                ['rosters', '賽員名單'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="button subtle"
+                aria-pressed={tool === 'import' && importType === key}
+                onClick={() => {
+                  if (importType !== key) {
+                    setText('');
+                    setImportType(key);
+                    setImportReason('');
+                  }
+                  setTool(tool === 'import' && importType === key ? null : 'import');
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={tool === 'publication' ? 'button primary' : 'button subtle'}
+              aria-pressed={tool === 'publication'}
+              onClick={() => setTool(tool === 'publication' ? null : 'publication')}
+            >
+              牌局公開
+            </button>
+            {tool && (
+              <button type="button" className="button subtle" onClick={() => setTool(null)}>
+                收合
+              </button>
+            )}
+          </div>
+        )}
+        {clubOpen && event.canDirect && (
           <>
             <ClubAdmin
               event={event}
@@ -391,7 +468,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             />
           </>
         )}
-        {!event.rounds && (
+        {!event.rounds && event.teamFormat !== 'knockout' && (
           <p className="footnote">
             待設定賽程：請至「賽程與牌局管理」選擇賽程編排，設定圈數與每圈牌數後再開始收分。
           </p>
@@ -412,18 +489,18 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             input={draft.input}
             reason={draft.reason}
             reloadCorrection={reloadCorrection}
-            round={round}
             save={save}
             setAssignment={setAssignment}
             setBoard={setBoard}
             setInput={(input) => setDraft(current => ({ ...current, input }))}
             setReason={(reason) => setDraft(current => ({ ...current, reason }))}
-            setRound={setRound}
           />
         )}
-        {section === 'import' && event.canDirect && (
+        {(section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
           <ImportPanel
-            key={formKey}
+            key={formKey + '-' + importType}
+            target={target}
+            setTarget={setTarget}
             busy={disabled}
             event={event}
             importReason={importReason}
@@ -436,7 +513,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             text={text}
           />
         )}
-        {(section === 'publish' || (section === 'import' && event.canDirect)) && (
+        {(section === 'publish' || (consoleOpen && tool === 'publication') || (section === 'import' && event.canDirect)) && (
           <PublicationPanel
             key={`${section}:${formKey}`}
             section={section === 'publish' ? 'information' : 'boards'}
@@ -445,8 +522,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             save={save}
           />
         )}
-        {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={{ ...event, audit: [] }} busy={disabled} save={save} />}
-        {section === 'penalty' && <PenaltyPanel key={formKey} busy={disabled} event={event} save={save} />}
+        {consoleOpen && <KnockoutPanel key={event.knockout ? conflicts : formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
+        {section === 'penalty' && <PenaltyPanel key={conflicts} busy={disabled} event={event} save={save} />}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
       </div>
     </section>

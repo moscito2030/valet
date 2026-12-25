@@ -381,6 +381,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
   const repo = createNormalizedRepository(sql);
   const event = fixture(), id = event.id;
   event.status = 'finished';
+  event.club!.finalized = [1];
   for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
   let saved = await insertTestStage(repo, event);
   const progress = () => readProgress(sql, id, null, false).then(response => response.json());
@@ -403,7 +404,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
     saved = await repo.mutateEvent(id, mutationSchema.parse({ ...payload, revision: saved.event.revision,
       requestId: randomUUID(), reason: '公開時機測試' }));
     const receipt = await progress();
-    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'receivedByParticipant', 'snapshotTag']);
+    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'receivedByParticipant', 'resultCounts', 'snapshotTag']);
     const next = receipt.snapshotTag.slice(1, -1);
     assert.notEqual(next, tag);
     assert.equal(publishes, before + 1);
@@ -725,7 +726,7 @@ test('board publication follows shared versions across warm and cold workers', a
   }
 });
 
-test('admin ignores unmarked full BAM projections even after a legacy worker overwrites the cache', async t => {
+test('admin ignores unmarked and outdated full BAM projections even after a legacy worker overwrites the cache', async t => {
   const { sql, close } = await createTestDb();
   t.after(close);
   const event = fixture('teams', 2), id = event.id;
@@ -739,19 +740,101 @@ test('admin ignores unmarked full BAM projections even after a legacy worker ove
   const legacy = project(saved);
   assert.equal(legacy.matches[0].provisional, true);
   legacy.matches[0].vpA = 19;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify(legacy)}::jsonb
+  for (const fullVersion of [undefined, 'v3', 'v4']) {
+    await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...legacy, fullVersion })}::jsonb
       WHERE event_id = ${id} AND audience = 'full' AND data_version = ${saved.revision}`;
     const response = await readAdmin(sql, id, old, true);
     assert.equal(response.status, 200);
     const tag = response.headers.get('etag');
-    assert.equal(tag, '"v2.' + old.slice(1));
+    assert.equal(tag, '"v6.' + old.slice(1));
     const body = await response.json();
     assert.equal(body.revision, saved.revision);
     assert.equal(body.projection.matches[0].vpA, legacy.matches[0].bamA);
     assert.equal((await readAdmin(sql, id, tag, true)).status, 304);
     const [cached] = await sql`SELECT projection->>'fullVersion' AS format FROM bridge_projection_cache
       WHERE event_id = ${id} AND audience = 'full'`;
-    assert.equal(cached.format, 'v2');
+    assert.equal(cached.format, 'v5');
   }
+});
+
+async function correctTablet(sql: Sql, event: BridgeEvent) {
+  const row = event.assignments[0];
+  const card = await pollTablet(sql, event.id, row.id, null, false);
+  assert.ok('boards' in card);
+  const correction = play(row);
+  correction.result!.tricks = 10;
+  correction.revision = card.boards[0].scoreVersion;
+  await submitTablet(sql, event.id, correction, false);
+}
+
+test('F1 manual contracts and VP follow tablet corrections', async t => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  for (const item of ['contract', 'vp'] as const) await t.test(item, async () => {
+    const event = fixture('teams', 2), { id } = event;
+    event.publicTiming = { ...manual, hands: item === 'vp' ? 'round' : 'manual' };
+    for (const row of event.assignments.filter(a => a.round === 1))
+      for (const board of row.boards) enter(event, row, board);
+    const initial = await insertTestStage(repo, event);
+    await repo.mutateEvent(id, mutationSchema.parse({ action: 'board-publication', board: 1,
+      item, published: true, revision: initial.event.revision, requestId: randomUUID(), reason: '提前公開' }));
+    const before = await readScoreboard(sql, id, null, false);
+    const old = await before.json();
+    await correctTablet(sql, event);
+    const response = await readScoreboard(sql, id, before.headers.get('etag'), false);
+    assert.equal(response.status, 200);
+    const { snapshotTag } = await (await readProgress(sql, id, null, false)).json();
+    assert.equal(response.headers.get('etag'), snapshotTag);
+    const current = await response.json();
+    const expected = publicSnapshot((await repo.getEvent(id)).event);
+    const key = resultKey(event.assignments[0].id, 1);
+    if (item === 'contract') {
+      assert.equal(old.results[key].tricks, 7);
+      assert.equal(current.results[key].tricks, 10);
+      assert.equal(visible(current, 'vp'), false);
+    } else {
+      assert.deepEqual(current.results, {});
+      assert.notEqual(current.projection.matches[0].vpA, old.projection.matches[0].vpA);
+      assert.equal(current.projection.matches[0].vpA, expected.projection.matches[0].vpA);
+    }
+    const fixed = await readScoreboard(sql, id, null, false, snapshotTag.slice(1, -1));
+    assert.equal(fixed.headers.get('cache-control'), immutable);
+    assert.deepEqual(await fixed.json(), current);
+  });
+});
+
+test('F2 penalty snapshot includes a tablet correction committed after its read', async t => {
+  const { sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const event = fixture('teams', 2), { id } = event;
+  event.publicTiming = { ...manual, contract: 'board', vp: 'board' };
+  for (const row of event.assignments.filter(a => a.round === 1)) enter(event, row, 1);
+  const initial = await insertTestStage(repo, event);
+  const delayed: Sql = (strings, ...values) => sql(strings, ...values);
+  let corrected = false;
+  delayed.transaction = async queries => {
+    if (!corrected && queries[0].text.includes('pg_advisory_xact_lock')) {
+      corrected = true;
+      await correctTablet(sql, event);
+    }
+    return sql.transaction!(queries);
+  };
+  const participantId = event.assignments[0].ns;
+  const saved = await createNormalizedRepository(delayed).mutateEvent(id, mutationSchema.parse({
+    action: 'penalty', round: 1, participantId, amount: 3, requestId: randomUUID(),
+    revision: initial.event.revision, reason: '判罰測試',
+  }));
+  const current = (await repo.getEvent(id)).event;
+  const response = await readScoreboard(sql, id, null, false);
+  const snapshot = await response.json();
+  const key = resultKey(event.assignments[0].id, 1);
+  assert.equal(saved.event.results[key].tricks, 10);
+  assert.equal(current.results[key].tricks, 10);
+  assert.equal(snapshot.revision, current.revision);
+  assert.equal(snapshot.results[key].tricks, 10);
+  assert.deepEqual(snapshot.penalties[participantId], [{ round: 1, amount: 3 }]);
+  assert.equal(snapshot.projection.matches[0].vpA, publicSnapshot(current).projection.matches[0].vpA);
+  assert.equal(response.headers.get('etag'), (await (await readProgress(sql, id, null, false)).json()).snapshotTag);
 });

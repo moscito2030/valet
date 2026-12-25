@@ -20,13 +20,17 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'knockout-overtime':
     case 'knockout-forfeit':
     case 'knockout-config':
-    case 'knockout-publish':
+    case 'knockout-round-name':
+    case 'knockout-release':
+    case 'knockout-carryover':
+    case 'knockout-replace':
     case 'knockout-decide':
     case 'knockout-reopen':
       return applyKnockoutCommand(context, command);
     case 'results':
     case 'results-import':
     case 'penalty':
+    case 'revoke-penalty':
     case 'split-contract':
     case 'clear-result':
     case 'adjusted-score':

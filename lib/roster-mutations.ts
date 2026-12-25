@@ -1,3 +1,4 @@
+import { MAX_KNOCKOUT_TEAMS } from './knockout-schema';
 import type { BridgeEvent, Mutation } from './model';
 import { DomainError } from './domain-error';
 import { validateInterleavedLineups } from './team-movement';
@@ -18,9 +19,11 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     if(e.status!=='live'||e.assignments.length||Object.keys(e.results).length||e.knockout||e.swiss||Object.keys(e.club?.tokens??{}).length)throw new DomainError('名單須在編排與簽發收分連結前設定；已有賽程請使用名稱修改功能');
     const count=command.names.length, mode=command.rankingMode??e.rankingMode??(e.participants.some(p=>p.group)?'double':'single');
     if(new Set(command.names).size!==count)throw new DomainError('名稱不可重複');
-    if(e.kind==='teams'&&(count===1||count>32||command.rankingMode))throw new DomainError('隊制賽需 2–32 隊，或留空稍後設定');
+    const limit = e.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : 32;
+    if(e.kind==='teams'&&(count===1||count>limit||command.rankingMode))throw new DomainError(`隊制賽需 2–${limit} 隊，或留空稍後設定`);
+    if(e.kind==='pairs' && count > 80) throw new DomainError('雙人賽最多 80 對');
     if(e.kind==='pairs'&&count>0&&(count<4||(mode==='double'&&(count<6||count%2))))throw new DomainError('雙人賽至少四對；Double Winner 須 NS/EW 各 3–40 對');
-    if(e.participants.some(p=>!command.names.includes(p.name)&&(p.players||p.captain||e.penalties?.[p.id])))throw new DomainError('移除的隊伍已有賽員或判罰資料，請先處理原有資料');
+    if(e.participants.some(p=>!command.names.includes(p.name)&&(p.players||p.captain||e.penalties?.[p.id]?.length)))throw new DomainError('移除的隊伍已有賽員或判罰資料，請先處理原有資料');
     let next=Math.max(0,...e.participants.map(p=>Number(p.id.slice(1))||0))+1;
     e.participants=command.names.map((name,i)=>{
       const previous=e.participants.find(p=>p.name===name);

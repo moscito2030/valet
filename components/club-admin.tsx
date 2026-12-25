@@ -1,8 +1,11 @@
 'use client';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
+import { boardRange } from '@/lib/board-groups';
+import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 import { TableScoreReview } from './table-score-review';
+import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
@@ -85,6 +88,9 @@ export function ClubAdmin({
   const [mode, setMode] = useState<'pair' | 'table'>(
     event.club?.mode ?? (event.kind === 'teams' ? 'table' : 'pair'),
   );
+  useEffect(() => {
+    if (event.club?.enabled) setMode(event.club.mode ?? 'pair');
+  }, [event.club?.enabled, event.club?.mode]);
   const tableMode = (event.club?.enabled ? event.club.mode : mode) === 'table';
   const devices = tableDevices(event);
   const { assignments: schedule, boards, canDirect, results } = event;
@@ -169,6 +175,8 @@ export function ClubAdmin({
     }
   }
   const round = event.currentRound ?? 0;
+  const slots = event.knockout ? knockoutSlots(event.knockout) : [];
+  const slotLabel = (n: number) => slots[n - 1]?.label ?? `第 ${roundLabel(event, n)} 圈`;
   const assignments = event.assignments.filter((a) => a.round === round);
   const finalized = event.club?.finalized.includes(round);
   const pending = assignments.filter((a) => !isAccepted(a));
@@ -176,12 +184,14 @@ export function ClubAdmin({
     forceRound === null
       ? []
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
+  const unsettled = unsettledRoundsBefore(event, round);
+  const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
   const advance =
     forceRound === round &&
     !roundStartProblem(event, nextScheduledRound(event, round)) &&
-    !unsettledRoundsBefore(event, round).length;
+    !unsettled.length;
   const forceLabel = advance
-    ? `結算並開始第 ${roundLabel(event, nextScheduledRound(event, round))} 圈`
+    ? `結算並開始${slotLabel(nextScheduledRound(event, round))}`
     : forceRound === event.rounds
       ? '確認結算並進入覆核'
       : '結算並發布成績';
@@ -228,7 +238,7 @@ export function ClubAdmin({
       )}
       {reviewAssignment && (
         <Modal
-          title={`第 ${roundLabel(event, reviewAssignment.round)} 圈 · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
+          title={`${slotLabel(reviewAssignment.round)} · ${tableDeviceLabel(event, reviewAssignment)} 成績核對`}
           onClose={() => setReviewId(null)}
         >
           {stageRefresh ?? (needsRefresh(reviewAssignment) ? (
@@ -238,7 +248,7 @@ export function ClubAdmin({
       )}
       {forceRound !== null && (
         <Modal
-          title={`第 ${roundLabel(event, forceRound)} 圈 · 強制結算`}
+          title={`${slotLabel(forceRound)} · 強制結算`}
           onClose={() => !working && setForceRound(null)}
         >
           {stageRefresh}
@@ -248,7 +258,7 @@ export function ClubAdmin({
             </p>
           )}
           <p>保留已有成績，由裁判確認以下桌次；尚未輸入的牌將記為取消，計入有效成績。</p>
-          <table className="club-force-table" aria-label="強制結算待處理桌次">
+          <table className={`club-force-table${event.knockout ? ' ko-review' : ''}`} aria-label="強制結算待處理桌次">
             <thead>
               <tr>
                 <th scope="col">桌號</th>
@@ -258,10 +268,12 @@ export function ClubAdmin({
             <tbody>
               {forceTables.map((a) => {
                 const missing = a.boards.filter((b) => !hasBoard(a, b));
+                const label = !missing.length ? '無，由裁判代為確認'
+                  : event.knockout ? boardRange(missing.map(n => displayedBoardNumber(n, event))) : missing.map(n => displayedBoardNumber(n, event)).join(', ');
                 return (
                   <tr key={a.id}>
                     <th scope="row">{tableDeviceLabel(event, a)}</th>
-                    <td>{missing.length ? missing.join(', ') : '無，由裁判代為確認'}</td>
+                    <td title={event.knockout ? label : undefined}>{label}</td>
                   </tr>
                 );
               })}
@@ -269,7 +281,7 @@ export function ClubAdmin({
           </table>
           <p>
             {advance
-              ? `成功後開啟第 ${roundLabel(event, nextScheduledRound(event, round))} 圈收分。`
+              ? `成功後開啟${slotLabel(nextScheduledRound(event, round))}收分。`
               : forceRound === event.rounds
                 ? '這是最後一圈。結算後將進入成績覆核，無法退回前一圈或重新開放收分；仍可由裁判更正成績。'
                 : forceRound === round
@@ -333,7 +345,20 @@ export function ClubAdmin({
             // Polling can reveal the button, but only the full screen authorizes settlement.
             return (
               <div className="alert" key={r}>
-                <span>第 {roundLabel(event, r)} 圈{r === round ? '全桌已確認，尚未結算。' : '尚未結算，成績尚未發布至排名。'}</span>
+                <span>{slotLabel(r)}{r === round ? '全桌已確認，尚未結算。' : '尚未結算，成績尚未發布至排名。'}</span>
+                {event.canDirect && save && !ready && replay === r && !roundStartProblem(event, r) && (
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={busy}
+                    onClick={() => void save({
+                      action: 'round-control', round: r, phase: 'playing',
+                      reason: '回到' + slotLabel(r) + '重打',
+                    })}
+                  >
+                    回到本節重打
+                  </button>
+                )}
                 <button
                   type="button"
                   className="button subtle"
@@ -350,7 +375,7 @@ export function ClubAdmin({
                       : setForceRound(r)
                   }
                 >
-                  {r === round ? '補結算' : `${ready ? '補結算' : '處理未完成桌次'} · 第 ${roundLabel(event, r)} 圈`}
+                  {r === round ? '補結算' : `${ready ? '補結算' : event.knockout ? '核對並強制結算' : '處理未完成桌次'} · ${slotLabel(r)}`}
                 </button>
               </div>
             );
@@ -359,7 +384,7 @@ export function ClubAdmin({
         <>
           {showTables && (
             <Modal
-              title={`第 ${roundLabel(event, round)} 圈 · ${pending.length ? '待處理 ' + pending.length + ' 桌' : '桌次成績'}`}
+              title={`${slotLabel(round)} · ${pending.length ? '待處理 ' + pending.length + ' 桌' : '桌次成績'}`}
               onClose={() => setShowTables(false)}
             >
               {!reviewAssignment && stageRefresh}
@@ -410,7 +435,7 @@ export function ClubAdmin({
                           {received < a.boards.length && (
                             <span>
                               缺牌：
-                              {a.boards.filter((b) => !hasBoard(a, b)).join(', ')}
+                              {a.boards.filter((b) => !hasBoard(a, b)).map(n => displayedBoardNumber(n, event)).join(', ')}
                             </span>
                           )}
                           <span>
@@ -463,10 +488,10 @@ export function ClubAdmin({
         <section>
           <h4>首引不符</h4>
           <div className="table-scroll">
-            <table className="club-force-table lead-mismatch-table" aria-label="首引不符">
+            <table className={`club-force-table lead-mismatch-table${event.knockout ? ' ko-review' : ''}`} aria-label="首引不符">
               <thead>
                 <tr>
-                  <th scope="col">圈</th>
+                  <th scope="col">{event.knockout ? '節次' : '圈'}</th>
                   <th scope="col">桌</th>
                   <th scope="col">牌號</th>
                   <th scope="col">合約</th>
@@ -478,19 +503,19 @@ export function ClubAdmin({
                 {leadMismatches.map(({ assignmentId, result, lead, leader, kind }) => {
                   const assignment = byId.get(assignmentId);
                   if (!assignment) return null;
-                  const round = roundLabel(event, assignment.round);
+                  const round = slots[assignment.round - 1]?.label ?? roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
                   return (
                     <tr key={resultKey(assignment.id, result.board)}>
-                      <td>{round}</td>
-                      <td>{table}</td>
+                      <td title={event.knockout ? round : undefined}>{round}</td>
+                      <td title={event.knockout ? table : undefined}>{table}</td>
                       <td>
                         <button
                           type="button"
                           className="club-progress-trigger"
                           aria-haspopup="dialog"
-                          aria-label={`第 ${round} 圈 · ${table} · 第 ${board} 副成績核對`}
+                          aria-label={`${slotLabel(assignment.round)} · ${table} · 第 ${board} 副成績核對`}
                           onClick={() => setReviewId(assignment.id)}
                         >
                           <strong>{board}</strong>
@@ -534,6 +559,7 @@ export function ClubAdmin({
                 {notice}
               </p>
             )}
+            {event.knockout ? <p>開室、閉室各用一個專屬連結。同桌跨輪沿用，重新簽發會使舊連結失效。</p> : <>
             <label className="field">
               收分模式
               <select
@@ -555,7 +581,7 @@ export function ClubAdmin({
                 : '一對搭檔共用一個連結。每桌由指定方輸入，另一方確認全部成績。'}
               全桌確認完成後自動結算並發布排名，由裁判開始下一圈。
             </p>
-            <p className="footnote">切換模式須先停用，且尚未收分；切換後舊連結失效，須重新簽發。</p>
+            <p className="footnote">切換模式須先停用，且尚未收分；切換後舊連結失效，須重新簽發。</p></>}
             <button
               className="button subtle"
               disabled={busy}
@@ -565,7 +591,9 @@ export function ClubAdmin({
                   !window.confirm('停用後，觀眾將可看到所有已收成績。確定停用？')
                 )
                   return;
-                void act({ action: 'enable', enabled: !event.club?.enabled, mode });
+                void act(event.club?.enabled
+                  ? { action: 'enable', enabled: false }
+                  : { action: 'enable', enabled: true, mode });
               }}
             >
               {event.club?.enabled
@@ -574,7 +602,7 @@ export function ClubAdmin({
                   ? '啟用大賽收分模式'
                   : '啟用俱樂部模式'}
             </button>
-            <h4>產生 QRCode/重新簽發</h4>
+            <h4>{event.knockout ? '桌次 QR 碼' : '產生 QRCode/重新簽發'}</h4>
             <label className="field">
               手機可連線的網站網址
               <input
@@ -586,9 +614,9 @@ export function ClubAdmin({
             </label>
             {tableMode && (
               <>
-                <p>
+                {!event.knockout && <p>
                   先建立或公布賽程，再為各桌簽發。交錯循環依實體桌號綁定，不隨比較用的開閉室標記變動。
-                </p>
+                </p>}
                 <div className="club-pair-links">
                   {devices.map((d) => (
                     <button
@@ -611,7 +639,7 @@ export function ClubAdmin({
                         void act({ action: 'issue-table', deviceKey: d.key });
                       }}
                     >
-                      {d.label}
+                      {d.label}{event.knockout && event.club?.tokens[d.key] ? ' · 已簽發' : ''}
                     </button>
                   ))}
                 </div>
@@ -699,19 +727,18 @@ export function ClubAdmin({
             <p className="footnote">
               個別桌次指定優先；改變分工會保留已輸入成績，並請新的確認方重新確認。
             </p>
-            <label className="field">
+            <div className="field">
               個別桌次 · 圈次
-              <select
-                value={settingsRound}
-                onChange={(e) => setSettingsRound(Number(e.target.value))}
-              >
-                {Array.from({ length: event.rounds }, (_, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    第 {roundLabel(event, i + 1)} 圈
-                  </option>
-                ))}
-              </select>
-            </label>
+              {event.knockout ? (
+                <RoundPicker unit="節" labels={slots.map((s) => s.label)} round={settingsRound} onSelect={setSettingsRound} />
+              ) : (
+                <RoundPicker
+                  labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
+                  round={settingsRound}
+                  onSelect={setSettingsRound}
+                />
+              )}
+            </div>
             {event.assignments
               .filter((a) => a.round === settingsRound)
               .map((a) => {

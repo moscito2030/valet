@@ -1,7 +1,10 @@
 import { isImpKnockout } from '@/lib/knockout-status';
+import { formatScore } from '@/lib/score-format';
 import { displayedTeamScore } from '@/lib/scoring';
+import { pairScoreDecimals } from '@/lib/score-format';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
+import { EmptyCompetition } from '../competition-widgets';
 import { WinAwards } from './WinAwards';
 import { awardPlacesFor } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
@@ -18,10 +21,14 @@ type Props = {
   setPerson: React.Dispatch<React.SetStateAction<string>>;
   setQuery: React.Dispatch<React.SetStateAction<string>>;
   setTab: React.Dispatch<React.SetStateAction<Tab>>;
+  selectedRound?: number | null;
+  setRound?: (slot: number) => void;
+  setPlayerRound?: (slot: number) => void;
   toggleFollow: (value: string) => void;
   autoRefresh?: boolean;
   autoRefreshDisabled?: boolean;
 };
+
 export function StandingsView({
   event,
   follow,
@@ -31,14 +38,27 @@ export function StandingsView({
   setQuery,
   setTab,
   toggleFollow,
+  selectedRound,
+  setRound,
+  setPlayerRound,
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
-  if (isImpKnockout(event) && !event.knockout) return <section className="panel empty">待設定淘汰賽對戰表；請由裁判設定名單與對局。</section>;
+  if (isImpKnockout(event) && !event.knockout)
+    return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)
     return (
       <>
-        <KnockoutView event={event} />
+        <KnockoutView
+          event={event}
+          selectedRound={selectedRound}
+          setRound={setRound}
+          onTeam={(id, slot) => {
+            setPerson(id);
+            setPlayerRound?.(slot);
+            setTab('players');
+          }}
+        />
         <WinAwards event={event} participantIds={event.participants.map((p) => p.id)} />
       </>
     );
@@ -61,7 +81,9 @@ export function StandingsView({
       popup.style.top = `${top}px`;
     });
   }
-  const competitionComplete = event?.status === 'finished';
+  const team = event.kind === 'teams';
+  if (team && !event.participants.length) return <EmptyCompetition title="參賽隊伍尚未公布" />;
+  const hasPairPenalty = !team && event.projection.standings.some((s) => s.penalty);
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
     ? event.projection.standings.filter((s) => {
@@ -88,152 +110,203 @@ export function StandingsView({
   }
   const tables = doubleWinner
     ? (['NS', 'EW'] as const).map((group) => ({
-        group,
+        direction: group === 'NS' ? '南北' : '東西',
         rows: visibleStandings.filter((s) => s.group === group),
       }))
-    : [{ group: undefined, rows: visibleStandings }];
+    : [{ direction: undefined, rows: visibleStandings }];
 
+  const finished = event.status === 'finished';
   return (
-    <section className={doubleWinner ? 'double-winner-ranking' : 'panel'}>
+    <section className="panel league-panel" aria-label="總排名">
       <div className="panel-heading">
         <div>
           <h3>
-            總排名 <span className="badge">{competitionComplete ? '最終成績' : event.status === 'review' ? '成績覆核中' : '暫定成績'}</span>
+            總排名
+            <span className="badge">
+              {finished ? '最終成績' : event.status === 'review' ? '成績覆核中' : '暫定成績'}
+            </span>
           </h3>
           <p>
-            {event.kind === 'teams'
+            {team
               ? 'VP 計入已完成對戰與已結算輪空；同分並列。'
-              : `${competitionComplete ? '依定案結果計分' : '依有效結果暫時計分'}，排名包含罰分計算，同分並列。`}
+              : `${finished ? '依定案結果計分' : '依有效結果暫時計分'}，排名包含罰分計算，同分並列。`}
           </p>
         </div>
         <label className="search">
-          <Search size={17} />
+          <Search size={17} aria-hidden />
           <input
-            aria-label="搜尋參賽者"
-            placeholder={event.kind === 'teams' ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…'}
+            aria-label={
+              team ? '搜尋參賽者（隊名、隊號、隊員或隊長）' : '搜尋參賽者（姓名、搭檔或搭檔編號）'
+            }
+            placeholder={team ? '搜尋隊名、隊員或隊長…' : '搜尋姓名或搭檔…'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </label>
       </div>
       <div className={doubleWinner ? 'ranking-tables double-winner-tables' : 'ranking-tables'}>
-      {tables.map(({ group, rows }) => (
-        <div className={group ? 'panel table-scroll' : 'table-scroll'} key={group ?? 'all'}>
-          <table className={`ranking-table${event.kind === 'teams' ? ' team-ranking-table' : ''}`}>
-            {group && (
-              <caption className="ranking-group-title">
-                {group === 'NS' ? '南北 NS 排名' : '東西 EW 排名'}
-              </caption>
-            )}
-            <thead>
-              <tr>
-                <th className="rank-col">排名</th>
-
-                <th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th>
-                <th>完成/安排牌數</th>
-                <th className="score-col">
-                  {event.kind === 'teams' ? '累計 VP' : pairMethod === 'mp' ? '總百分比' : '總 IMP'}
-                </th>
-                <th aria-label="追蹤" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((s) => (
-                <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
-                  <td>
-                    <span className={`rank rank-${s.rank}`}>
-                      {s.rank <= awardPlacesFor(event, s.group) ? (
-                        <>
-                          <Trophy size={13} />
-                          {rankLabel(s)}
-                        </>
-                      ) : (
-                        rankLabel(s)
-                      )}
-                    </span>
-                  </td>
-
-                  <td>
-                    <button
-                      className="participant-link"
-                      onClick={() => {
-                        setPerson(s.id);
-                        setTab('players');
-                      }}
-                    >
-                      <span>
-                        <span className="standing-name" title={s.name}>
-                          {s.name}
-                        </span>
-                        <small>
-                          {participantNumber(s.id, event.kind)}
-                          {event.kind !== 'teams' && s.players && ` · ${s.players}`}
-                        </small>
-                      </span>
-                    </button>
-                  </td>
-                  <td>
-                    <span className="mono">
-                      {receivedCount(event, s)} <span className="muted">/ {s.total}</span>
-                    </span>
-                  </td>
-                  <td className="big-score">
-                    <button
-                      className="contract-link"
-                      popoverTarget={`standing-${s.id}`}
-                      onClick={(e) => positionDetail(e.currentTarget)}
-                      aria-label={`查看 ${s.name} 總分明細`}
-                    >
-                      <ScoreValue value={displayedTeamScore(event, s.id, s.score)} decimals={pairMethod === 'butler' && event.kind === 'pairs' && Number.isInteger(s.score) ? 0 : 2} unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''} />
-                    </button>
-                    {s.provisional && <small className="muted">（含暫定）</small>}
-                    <div id={`standing-${s.id}`} popover="auto" className="player-detail-popover">
-                      <div>
-                        {event.kind === 'teams'
-                          ? '淨 IMP'
-                          : pairMethod === 'mp'
-                            ? '累計 MP'
-                            : '累計 IMP'}
-                        ：
-                        <ScoreValue value={displayedTeamScore(event, s.id, s.secondary)} decimals={pairMethod === 'butler' && event.kind === 'pairs' ? 0 : 2} />
-                      </div>
-                      {event.projection.byes
-                        ?.filter((b) => b.participantId === s.id)
-                        .map((b) => (
-                          <div key={b.round}>
-                            第 {b.round} 圈輪空：{number(b.awarded ? b.vp : null)} VP（
-                            {b.awarded ? '已計入' : '待收齊'}）
-                          </div>
-                        ))}
-                      <div>
-                        調整 {event.kind === 'teams' ? 'VP' : pairMethod === 'mp' ? 'MP' : 'IMP'}：
-                        <ScoreValue value={s.penalty ?? 0} decimals={pairMethod === 'butler' && Number.isInteger(s.penalty ?? 0) ? 0 : 2} />
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <button
-                      className={`icon-button follow-button ${follow === `${id}:${s.id}` ? 'on' : ''}`}
-                      aria-label={`追蹤 ${s.name}`}
-                      aria-pressed={follow === `${id}:${s.id}`}
-                      onClick={() => toggleFollow(`${id}:${s.id}`)}
-                    >
-                      <Star size={17} />
-                    </button>
-                  </td>
+        {tables.map(({ direction, rows }) => (
+          <div className="table-scroll" key={direction ?? 'all'}>
+            <table
+              aria-label={direction}
+              className={`ranking-table ${team ? 'team-ranking-table' : 'pair-ranking-table'}`}
+            >
+              <thead>
+                <tr>
+                  <th className="rank-col">{team ? '排名' : '名次'}</th>
+                  <th scope="col">
+                    {direction}
+                    {team ? '隊伍' : '搭檔'}
+                  </th>
+                  {!team && <th className="pair-progress">完成/安排牌數</th>}
+                  {hasPairPenalty && <th className="penalty-col">判罰</th>}
+                  <th className="score-col">
+                    {event.kind === 'teams'
+                      ? '累計 VP'
+                      : pairMethod === 'mp'
+                        ? '總百分比'
+                        : '總 IMP'}
+                  </th>
+                  <th aria-label="追蹤">
+                    <Star size={13} aria-hidden />
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          {rows.length === 0 && <div className="empty compact">沒有符合的參賽者</div>}
-        </div>
-      ))}
+              </thead>
+              <tbody>
+                {rows.map((s) => {
+                  // The public projection already includes the cumulative deduction.
+                  const score = displayedTeamScore(event, s.id, s.score);
+                  const penalty =
+                    score !== null && s.penalty ? (
+                      <>
+                        −<ScoreValue value={s.penalty} />
+                      </>
+                    ) : null;
+                  return (
+                    <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
+                      <td>
+                        {team && score === null ? (
+                          <span className="muted">—</span>
+                        ) : (
+                          <span className={`rank rank-${s.rank}`}>
+                            {s.rank <= awardPlacesFor(event, s.group) ? (
+                              <>
+                                <Trophy size={13} />
+                                {rankLabel(s)}
+                              </>
+                            ) : (
+                              rankLabel(s)
+                            )}
+                          </span>
+                        )}
+                      </td>
+
+                      <td>
+                        <button
+                          className="participant-link"
+                          onClick={() => {
+                            setPerson(s.id);
+                            setTab('players');
+                          }}
+                        >
+                          <span>
+                            <span className="tournament-name" title={s.name}>
+                              {s.name}
+                            </span>
+                            <small>
+                              {participantNumber(s.id, event.kind)}
+                              {team && penalty && `　判罰 −${formatScore(s.penalty)}`}
+                            </small>
+                          </span>
+                        </button>
+                      </td>
+                      {!team && (
+                        <td>
+                          <span className="mono">
+                            {receivedCount(event, s)} <span className="muted">/ {s.total}</span>
+                          </span>
+                        </td>
+                      )}
+                      {hasPairPenalty && <td className="mono penalty">{penalty}</td>}
+                      <td className="big-score">
+                        <button
+                          className="contract-link"
+                          popoverTarget={`standing-${s.id}`}
+                          onClick={(e) => positionDetail(e.currentTarget)}
+                          aria-label={`查看 ${s.name} 總分明細`}
+                        >
+                          <ScoreValue
+                            value={score}
+                            decimals={team ? 2 : pairScoreDecimals(score, pairMethod)}
+                            unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
+                          />
+                        </button>
+                        {s.provisional && <small className="muted">（含暫定）</small>}
+                        <div
+                          id={`standing-${s.id}`}
+                          popover="auto"
+                          className="player-detail-popover"
+                        >
+                          <div>
+                            {event.kind === 'teams'
+                              ? event.teamMethod === 'bam'
+                                ? 'VP 淨差'
+                                : 'IMP 淨差'
+                              : pairMethod === 'mp'
+                                ? '累計 MP'
+                                : '累計 IMP'}
+                            ：
+                            <ScoreValue
+                              value={displayedTeamScore(event, s.id, s.secondary)}
+                              decimals={team ? 2 : pairScoreDecimals(s.secondary, pairMethod)}
+                            />
+                          </div>
+                          {event.projection.byes
+                            ?.filter((b) => b.participantId === s.id)
+                            .map((b) => (
+                              <div key={b.round}>
+                                第 {b.round} 圈輪空：{number(b.awarded ? b.vp : null)} VP（
+                                {b.awarded ? '已計入' : '待收齊'}）
+                              </div>
+                            ))}
+                          {penalty && (
+                            <div>
+                              判罰 {penalty} {team ? 'VP' : pairMethod === 'mp' ? '百分點' : 'IMP'}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          className={`icon-button follow-button ${follow === `${id}:${s.id}` ? 'on' : ''}`}
+                          aria-label={`追蹤 ${s.name}`}
+                          aria-pressed={follow === `${id}:${s.id}`}
+                          onClick={() => toggleFollow(`${id}:${s.id}`)}
+                        >
+                          <Star size={17} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {rows.length === 0 && <div className="empty compact">沒有符合的參賽者</div>}
+          </div>
+        ))}
       </div>
       <WinAwards event={event} participantIds={visibleStandings.map((s) => s.id)} />
       <div className="table-footer">
         <span>
-          {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <i className="live-dot" />}
-          {standingsRefreshFooter(event.status, autoRefresh, autoRefreshDisabled, event.audienceRefreshSeconds ?? 30)} · v{event.revision}
+          {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && (
+            <i className="live-dot" />
+          )}
+          {standingsRefreshFooter(
+            event.status,
+            autoRefresh,
+            autoRefreshDisabled,
+            event.audienceRefreshSeconds ?? 30,
+          )}
         </span>
         <span>
           最後更新{' '}

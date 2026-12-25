@@ -5,10 +5,6 @@
   .stats-grid {
     margin-top: 25px;
   }
-  .ranking-table td {
-    padding-top: 21px;
-    padding-bottom: 21px;
-  }
 }
 @media (max-width: 1200px) {
   .sidebar {
@@ -124,9 +120,6 @@
   }
   .panel-heading {
     flex-wrap: wrap;
-  }
-  .search {
-    width: 100%;
   }
   .table-footer {
     flex-wrap: wrap;
@@ -298,21 +291,6 @@
   .badge {
     font-size: 8px;
   }
-  .ranking-table .rank-col {
-    width: 65px;
-  }
-  .ranking-table th,
-  .ranking-table td {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-  .ranking-table th {
-    font-size: 9px;
-  }
-  .ranking-table td {
-    padding-top: 16px;
-    padding-bottom: 16px;
-  }
   .participant-link {
     font-size: 12px;
     gap: 9px;
@@ -320,9 +298,6 @@
   .participant-emblem {
     width: 27px;
     height: 27px;
-  }
-  .big-score {
-    font-size: 21px;
   }
   .table-footer {
     padding: 13px 15px;

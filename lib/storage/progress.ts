@@ -1,4 +1,4 @@
-import { resultKey, type Assignment, type PublicEvent, type Result } from '../model';
+import { resultKey, type Assignment, type BridgeEvent, type PublicEvent, type Result } from '../model';
 import { eventProgress } from '../round-progress';
 import type { Sql } from './neon';
 import { publicCache } from './public-cache';
@@ -11,20 +11,21 @@ const progressCache = publicCache<ReturnType<typeof eventProgress>>(128);
 export async function publicHead(sql: Sql, id: string, director: boolean): Promise<Record<string, unknown>> {
   const [head] = await sql`SELECT sw.mode, sw.per_table_at, s.id, s.current_round, s.public_version, c.revision, s.archived OR c.archived AS archived,
       c.document->>'disableAutoRefresh' AS disable_auto_refresh,
-      s.settings->>'kind' AS kind, s.settings->'publicTiming' AS timing,
+      s.settings->>'kind' AS kind, s.settings->'knockout' AS knockout, s.settings->'publicTiming' AS timing,
       (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) AS version
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(head, director);
-  // Only legacy teams rebuild from raw scores outside board timing. Keep the
-  // normal board/pairs poll independent of the stored projection.
+  // Board timing always follows tablet writes. Otherwise check for manual releases.
   if (head.kind === 'teams' && Number(head.version) > Number(head.public_version) &&
       !Object.values(head.timing ?? {}).includes('board')) {
-    const [stored] = await sql`SELECT p.projection->>'publicVersion' AS format FROM bridge_stages s
+    const [stored] = await sql`SELECT p.projection->>'publicVersion' AS format,
+      p.projection->'manualScores' AS manual_scores FROM bridge_stages s
       LEFT JOIN bridge_projection_cache p ON p.event_id = s.id AND p.audience = 'public'
       WHERE s.id = ${id} AND s.public_version = ${head.public_version}`;
     if (!stored) return publicHead(sql, id, director);
     head.format = stored.format;
+    head.manualScores = stored.manual_scores;
   }
   return head;
 }
@@ -34,7 +35,7 @@ export const rebuiltSnapshots = publicCache<PublicEvent>(32);
 export function publicationState(head: Record<string, unknown>) {
   const base = publicTag(head.public_version, head.revision);
   const live = head.kind === 'teams' && Number(head.version) > Number(head.public_version) &&
-    (Object.values(head.timing ?? {}).includes('board') || head.format !== publicVersion);
+    (Object.values(head.timing ?? {}).includes('board') || head.manualScores === true || head.format !== publicVersion);
   return { publication: live ? `${base}.${head.version}` : base, live };
 }
 
@@ -48,7 +49,7 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
     'Cache-Control': head.archived ? 'private, no-store' : 'public, s-maxage=5, stale-while-revalidate=10',
   };
   if (headers.ETag === validator) return new Response(null, { status: 304, headers });
-  const key = JSON.stringify([id, version]);
+  const key = JSON.stringify([id, version, head.knockout ? publication : null]);
   const cached = progressCache(sql, key);
   if (cached) return Response.json({ ...cached, ...metadata }, { headers });
   const rows = await sql`SELECT a.assignment_id, a.round, a.room, a.ns, a.ew,
@@ -69,7 +70,7 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
     return { id, matchId, round: Number(row.round), room: row.room as Assignment['room'],
       ns: String(row.ns), ew: String(row.ew), boards: row.boards as number[] };
   });
-  const progress = eventProgress({ assignments, results, currentRound: Number(head.current_round) }, exempt, pending);
+  const progress = eventProgress({ assignments, results, knockout:head.knockout as BridgeEvent['knockout'], currentRound: Number(head.current_round) }, exempt, pending);
   progressCache(sql, key, progress);
   return Response.json({ ...progress, ...metadata }, { headers });
 }
