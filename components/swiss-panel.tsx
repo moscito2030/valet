@@ -4,8 +4,14 @@ import { Modal } from './event-dialogs';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { swissBasisChanged, swissPreview, swissRoundComplete } from '@/lib/swiss';
+import { boardRange } from '@/lib/board-groups';
 import { displayedBoardRange } from '@/lib/board-navigation';
+import { importedNumbers } from '@/lib/pbn-import';
 import { playerBoardError, playerBoardWarning } from '@/lib/schedule-limits';
+
+const taipeiTime = new Intl.DateTimeFormat('zh-TW', {
+  timeZone: 'Asia/Taipei', dateStyle: 'short', timeStyle: 'short', hour12: false,
+});
 
 export function SwissPanel({
   event,
@@ -26,10 +32,22 @@ export function SwissPanel({
     : [];
   const [round, setRound] = useState(published.indexOf(false) + 1 || event.rounds);
   const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState<ReturnType<typeof swissPreview> | null>(null);
   const [error, setError] = useState('');
   if (event.participants.length < 2 || event.kind !== 'teams' || (!event.swiss && event.assignments.length)) return null;
   const locked = event.status === 'finished';
+  const removedTimes = Object.entries(event.roundTimes ?? {}).filter(([n]) => Number(n) > rounds);
+  const removedBoards = editing ? event.boards.filter(b => b.number > rounds * boards) : [];
+  const blocked = importedNumbers(removedBoards);
+  const removesPublication = removedBoards.some(b => b.published || b.publishedContract || b.publishedVp);
+  function configure() {
+    setConfirming(false);
+    void save({
+      action: 'swiss-config', mode, rounds, boardsPerRound: boards, byeVp,
+      reason: '設定瑞士制逐圈配對',
+    });
+  }
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const changed = event.swiss?.publications.filter((p) => swissBasisChanged(event, p)) ?? [];
   const plannedBoards = Array.from(
@@ -95,31 +113,48 @@ export function SwissPanel({
               {playerBoardError(rounds, boards) || playerBoardWarning(rounds, boards)}
             </p>
           )}
+          {!!blocked.length && (
+            <p role="alert">牌號 {boardRange(blocked)} 已有牌型，超出新賽程的範圍。請增加牌數，原賽程和牌型會保留。</p>
+          )}
           <button
             className="button subtle"
             disabled={
               busy ||
               locked ||
+              !!blocked.length ||
               !!Object.keys(event.results).length ||
               rounds < 1 ||
               boards < 1 ||
               boards > 16 ||
               !!playerBoardError(rounds, boards)
             }
-            onClick={() =>
-              void save({
-                action: 'swiss-config',
-                mode,
-                rounds,
-                boardsPerRound: boards,
-                byeVp,
-                reason: '設定瑞士制逐圈配對',
-              })
-            }
+            onClick={removedTimes.length || removesPublication ? () => setConfirming(true) : configure}
           >
             {editing ? '儲存瑞士制設定' : '設定瑞士制'}
           </button>
           {editing && <button className="button subtle" onClick={() => setEditing(false)}>取消</button>}
+          {confirming && (
+            <Modal title="修改瑞士制設定？" onClose={() => setConfirming(false)}>
+              <p>{mode === 'current' ? '當圈安排' : '隔圈安排'} · {rounds} 圈，每圈 {boards} 副</p>
+              <ul>
+                {removedTimes.map(([n, time]) => (
+                  <li key={n}>
+                    清除第 {n} 圈的起訖時間（{taipeiTime.formatRange(new Date(time.startAt), new Date(time.endAt))}）。
+                  </li>
+                ))}
+                {!!removedBoards.length && (
+                  <li>
+                    移除範圍外的空白牌號 {boardRange(removedBoards.map(b => b.number))}
+                    {removesPublication && ' 和這些牌的公開設定'}。
+                  </li>
+                )}
+              </ul>
+              <div className="button-row">
+                <button className="button subtle" onClick={() => setConfirming(false)}>取消</button>
+                <button className="button primary" disabled={busy || locked} onClick={configure}>確認儲存</button>
+              </div>
+            </Modal>
+          )}
         </>
       ) : (
         <>

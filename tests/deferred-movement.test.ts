@@ -101,6 +101,47 @@ test('the director publishes full Swiss pairings only and cannot replace a round
   });
 });
 
+test('Swiss edits confirm only the scheduled times that would be removed', async () => {
+  const event = createEvent({ ...base, kind: 'teams' });
+  const configured = applyMutation({ event, projection: project(event), requests: [] },
+    command({ action: 'swiss-config', mode: 'current', rounds: 5, boardsPerRound: 8, byeVp: 12 }));
+  let stage = applyMutation(configured, command({
+    action: 'round-times-import', csv: 'round,startAt,endAt\n1,09:00,10:00\n3,11:00,12:00',
+  }, configured.event.revision));
+  await withRenderedView(async ({ render, button }) => {
+    const resize = async (value: string) => {
+      await render(createElement(SwissPanel, {
+        key: stage.event.revision, event: stage.event, busy: false, save: async input => {
+          stage = applyMutation(stage, command(input, stage.event.revision));
+          return true;
+        },
+      }));
+      await act(async () => { button('修改瑞士制設定')!.click(); });
+      const rounds = document.querySelector('input')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(rounds, value);
+        rounds.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+      await act(async () => { button('儲存瑞士制設定')!.click(); });
+    };
+    await resize('4');
+    assert.equal(stage.event.rounds, 4);
+    const before = stage;
+    await resize('2');
+    const dialog = document.querySelector('dialog[open]');
+    assert.ok(dialog);
+    assert.match(dialog.textContent!, /第 3 圈的起訖時間.*11:00.*12:00/);
+    assert.match(dialog.textContent!, /空白牌號 17-32/);
+    assert.doesNotMatch(dialog.textContent!, /第 [124] 圈|賽程說明/);
+    await act(async () => { dialog.querySelector<HTMLButtonElement>('button.subtle')!.click(); });
+    assert.equal(stage, before);
+    await act(async () => { button('儲存瑞士制設定')!.click(); });
+    await act(async () => { button('確認儲存')!.click(); });
+    assert.equal(stage.event.rounds, 2);
+    assert.deepEqual(stage.event.roundTimes, { 1: before.event.roundTimes![1] });
+  });
+});
+
 test('only multiple triangle or pentagon groups offer position swaps', async () => {
   await withRenderedView(async ({ render }) => {
     for (const size of [3, 5]) for (const groups of [1, 2]) {

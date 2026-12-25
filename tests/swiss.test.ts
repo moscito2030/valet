@@ -142,6 +142,27 @@ test('Swiss is director-only and excludes pairs/interleaved, preserves legacy mo
     /最多/,
   );
 });
+test('Swiss edits update the default description and keep custom text and in-range times', () => {
+  const s = setup(8, 'delayed');
+  const config = { action: 'swiss-config', rounds: 3, boardsPerRound: 8, byeVp: 12, mode: 'current' };
+  assert.match(s.e.movementDescription!, /隔圈安排/);
+  assert.match(s.apply(config).movementDescription!, /當圈安排/);
+  const { roundTimes } = s.apply({
+    action: 'round-times-import', csv: 'round,startAt,endAt\n1,09:00,10:00\n2,10:00,11:00\n3,11:00,12:00',
+  });
+  const movementDescription = '第三圈結束後頒獎';
+  s.apply({ action: 'settings', status: 'live', movementDescription });
+  s.apply({ ...config, mode: 'delayed' });
+  assert.equal(s.e.swiss?.mode, 'delayed');
+  assert.deepEqual(s.e.roundTimes, roundTimes);
+  assert.equal(s.e.movementDescription, movementDescription);
+  s.apply({ ...config, rounds: 4, boardsPerRound: 6 });
+  assert.deepEqual(s.e.roundTimes, roundTimes);
+  s.apply({ ...config, rounds: 2 });
+  assert.deepEqual(s.e.roundTimes, { 1: roundTimes![1], 2: roundTimes![2] });
+  assert.equal(s.e.movementDescription, movementDescription);
+});
+
 test('current Swiss requires results, avoids rematches, preserves published pairings and snapshots', () => {
   const s = setup();
   assert.equal(s.e.assignments.length, 0);
