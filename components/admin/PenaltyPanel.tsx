@@ -17,7 +17,7 @@ type Props = {
 
 export function PenaltyPanel({ busy, event, save }: Props) {
   const [participantId, setParticipantId] = useState<string>();
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<{ id: string; key: string } | null>(null);
   if (isImpKnockout(event)) return <p>淘汰賽請至「淘汰賽」分頁選擇對局，由裁判調整 IMP 或處理棄權。</p>;
   const locked = busy || event.status === 'finished';
   const unit = penaltyUnit(event);
@@ -31,7 +31,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
       ...entry, participantId: id, name: `${participantNumber(id, event.kind)} ${name}`,
     })),
   ).sort((a, b) => b.round - a.round);
-  const target = rows.find(row => canonical([row.id, draftKey(row.participantId)]) === selected);
+  const target = selected && rows.find(row => row.id === selected.id && draftKey(row.participantId) === selected.key);
   return (
     <div className="penalty-panel">
       <form key={draftKey(participant?.id)} className="penalty-form" onSubmit={e => {
@@ -39,7 +39,6 @@ export function PenaltyPanel({ busy, event, save }: Props) {
         const form = new FormData(e.currentTarget);
         void save({
           action: 'penalty', pairMethod,
-          ...(event.kind === 'pairs' && { pairMethod: event.pairMethod ?? 'mp' }),
           participantId: form.get('participantId'),
           round: Number(form.get('round')),
           amount: Number(form.get('amount')),
@@ -83,7 +82,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
               <span title={row.name}>{row.name}</span>
               <span className="mono">−{formatScore(row.amount)}</span>
               <span title={row.reason}>{row.reason}</span>
-              <button className="button subtle" disabled={locked} onClick={() => setSelected(canonical([row.id, draftKey(row.participantId)]))}>撤銷</button>
+              <button className="button subtle" disabled={locked} onClick={() => setSelected({ id: row.id, key: draftKey(row.participantId) })}>撤銷</button>
             </li>
           ))}
         </ul>

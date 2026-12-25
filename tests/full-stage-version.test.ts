@@ -875,6 +875,10 @@ for (const kind of ['local', 'normalized'] as const) {
         command(revision, { action: 'settings', status: 'live', pairMethod }));
       const initial = await change(event.revision, 'butler');
       const before = await repo.mutateEvent(event.id, penalty(initial.event, 4));
+      for (const pairMethod of ['mp', 'crossimp', undefined]) {
+        const stale = { ...revoke(before.event), pairMethod };
+        assert.equal((await send('patch', event.id, stale)).status, 409);
+      }
       const imp = await change(before.event.revision, 'crossimp');
       const restored = await change(imp.event.revision, 'butler');
       await assert.rejects(repo.mutateEvent(event.id, revoke(before.event)), conflict);
