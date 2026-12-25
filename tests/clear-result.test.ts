@@ -37,7 +37,7 @@ for (const kind of ['pairs', 'teams'] as const) for (const mode of ['pair', 'tab
     assert.throws(()=>run({action:'clear-result',assignmentId:a.id,board}),/本圈已結算/);
     state.event.club!.finalized=[];
     state.event.status='finished';
-    assert.throws(()=>run({action:'clear-result',assignmentId:a.id,board}),/重新開放賽事/);
+    assert.throws(()=>run({action:'clear-result',assignmentId:a.id,board}),/成績已定案，不能更正/);
     state.event.status='live';
     assert.throws(()=>run({action:'clear-result',assignmentId:a.id,board:9999}),/不符合賽程/);
     assert.throws(()=>applyMutation(state,{...command,requestId:randomUUID()}),/賽段版本已更新/);

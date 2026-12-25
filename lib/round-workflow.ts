@@ -1,6 +1,7 @@
 import { knockoutExemptAssignments } from './knockout-status';
 import type { BridgeEvent } from './model';
-import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey } from './club-confirmation';
+import { roundsWithActivity } from './stage-lifecycle';
+import { clubAccepted, clubAssignmentFinalized } from './club-confirmation';
 import { segments, knockoutRoundReady } from './knockout';
 import { swissRoundComplete } from './swiss';
 
@@ -55,17 +56,5 @@ export function roundHasActivity(
   event: RoundEvent & Partial<Pick<BridgeEvent, 'audit'>>,
   round: number,
 ): boolean {
-  const tables = event.assignments.filter((a) => a.round === round);
-  const ids = new Set(tables.map((a) => a.id));
-  return (
-    !!event.club?.finalized.includes(round) ||
-    Object.values(event.results).some((r) => ids.has(r.assignmentId)) ||
-    tables.some((a) => !!event.club?.confirmations[clubConfirmationKey(event, a)]) ||
-    !!event.audit?.some((entry) =>
-      entry.changes?.some(
-        (change) =>
-          ids.has(change.before?.assignmentId ?? '') || ids.has(change.after?.assignmentId ?? ''),
-      ),
-    )
-  );
+  return roundsWithActivity(event).has(round);
 }

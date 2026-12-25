@@ -1,3 +1,4 @@
+import { stagePhase, type StagePhase } from './stage-lifecycle';
 import type { BridgeEvent, Projection } from './model';
 export type IndexEvent = Pick<
   BridgeEvent,
@@ -24,6 +25,7 @@ export type IndexEvent = Pick<
   | 'stageOrder'
   | 'revision'
 > & {
+  phase: StagePhase;
   participants: { id: string }[];
   boards: { number: number }[];
 };
@@ -52,6 +54,7 @@ export function eventIndex(stored: { event: BridgeEvent; projection: EventIndex[
       venueOverride: e.venueOverride,
       organizerId: e.organizerId,
       status: e.status,
+      phase: stagePhase(e, stored.projection),
       demo: e.demo,
       rounds: e.rounds,
       parentEventId: e.parentEventId,

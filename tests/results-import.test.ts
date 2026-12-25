@@ -43,7 +43,7 @@ for (const kind of ['pairs', 'teams'] as const) test(`${kind}: mixed cancelled C
     assert.deepEqual(stored.event.results, {});
   }
   assert.throws(() => mutationSchema.parse({ action: 'results', revision: 1, requestId: randomUUID(), reason: '不得繞過', results: parseResultsCsv(csv) }));
-  assert.throws(() => applyMutation({ ...stored, event: { ...event, status: 'finished' } }, command(csv)), /重新開放/);
+  assert.throws(() => applyMutation({ ...stored, event: { ...event, status: 'finished' } }, command(csv)), /成績已定案，不能更正/);
   for (const status of ['average', 'Average', ' AVERAGE ']) {
     assert.throws(() => parseResultsCsv(header + `${id},1,,,,,,,${status}`), /cancelled/);
   }

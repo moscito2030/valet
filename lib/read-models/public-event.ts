@@ -5,7 +5,8 @@ import { boardsStillInPlay } from '../board-in-play';
 import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
-import { eventProgress, isInReview } from '../round-progress';
+import { eventProgress } from '../round-progress';
+import { stagePhase } from '../stage-lifecycle';
 import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
 export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const { club } = event;
@@ -165,7 +166,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     currentRound: event.currentRound,
     roundPhase: event.roundPhase,
     roundTimes: event.roundTimes,
-    status: isInReview(original) ? 'review' as const : event.status,
+    status: stagePhase(original) === 'review' ? 'review' as const : event.status,
     pairMethod: event.pairMethod,
     neuberg: event.neuberg,
     adjustedSession: event.adjustedSession,

@@ -49,13 +49,6 @@ export function allRoundsComplete(event: RoundCompletionEvent, entered = entered
   );
 }
 
-export function isInReview(
-  event: RoundCompletionEvent & Pick<BridgeEvent, 'status'>,
-  entered?: Record<string, number>,
-) {
-  return event.status === 'review' || (event.status === 'live' && allRoundsComplete(event, entered));
-}
-
 export function roundProgress(
   event: Pick<BridgeEvent, 'currentRound' | 'assignments' | 'results'> & Partial<Pick<BridgeEvent, 'knockout'>>,
   entered = enteredBoardCounts(event),

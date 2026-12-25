@@ -1,7 +1,9 @@
 'use client';
+import { stageRules } from '@/lib/stage-lifecycle';
+import type { AdminEvent } from './scoreboard-shared';
 import { useState } from 'react';
 import { pairPenaltyConflict } from '@/lib/scoring-context';
-import type { BridgeEvent, PairMethod, Trim } from '@/lib/model';
+import type { PairMethod, Trim } from '@/lib/model';
 
 const labels: Record<PairMethod, string> = { mp: 'MP 百分比', crossimp: 'CrossIMP', butler: 'ButlerIMP' };
 
@@ -10,14 +12,15 @@ export function PairScoringSettings({
   busy,
   save,
 }: {
-  event: Pick<BridgeEvent, 'kind' | 'pairMethod' | 'trim' | 'neuberg' | 'penalties' | 'results' | 'status'>;
+  event: AdminEvent;
   busy: boolean;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
   const method = (event.pairMethod ?? 'mp') as PairMethod;
   const [selected, setSelected] = useState<PairMethod>(method);
   if (event.kind !== 'pairs') return null;
-  const locked = Object.keys(event.results).length > 0 || event.status === 'finished';
+  const { scoringLock } = stageRules(event);
+  const locked = !!scoringLock;
   const methods = (Object.keys(labels) as PairMethod[]).map(value => ({
     value, conflict: pairPenaltyConflict(event, value),
   }));
@@ -27,6 +30,7 @@ export function PairScoringSettings({
       className="setting-row event-description-settings"
       onSubmit={(e) => {
         e.preventDefault();
+        if (locked || busy) return;
         const form = new FormData(e.currentTarget);
         const pairMethod = String(form.get('pairMethod')) as PairMethod;
         void save({
@@ -67,7 +71,7 @@ export function PairScoringSettings({
         </label>
       )}
       {!locked && warning && <p className="footnote">{warning}</p>}
-      {locked ? <p className="footnote">已有成績，計分規則已鎖定。</p> : <button className="button subtle" disabled={busy}>儲存雙人計分</button>}
+      {locked ? <p className="footnote">{scoringLock}，計分規則已鎖定。</p> : <button className="button subtle" disabled={busy}>儲存雙人計分</button>}
     </form>
   );
 }

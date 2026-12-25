@@ -47,8 +47,8 @@ test('scored team rounds retain result IDs and lineups and reject schedule chang
   assert.deepEqual(imported.event.results, stored.event.results);
   assert.deepEqual(imported.event.assignments[0], stored.event.assignments[0]);
   const changed = { ...stored.event, assignments: stored.event.assignments.map(a => a.round === 1 ? { ...a, ns: a.ew, ew: a.ns } : a) };
-  assert.throws(() => applyMutation(stored, command(exportMovement(changed), stored.event.revision)), /已有成績/);
+  assert.throws(() => applyMutation(stored, command(exportMovement(changed), stored.event.revision)), /已開始/);
   assert.equal(stored.event.assignments[0].ns, event.assignments[0].ns);
   const finished = { ...stored, event: { ...stored.event, status: 'finished' as const } };
-  assert.throws(() => applyMutation(finished, command(exportMovement(finished.event), finished.event.revision)), /重新開放/);
+  assert.throws(() => applyMutation(finished, command(exportMovement(finished.event), finished.event.revision)), /成績已定案，不能更正/);
 });

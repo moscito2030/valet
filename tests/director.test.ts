@@ -66,8 +66,8 @@ test('imported results imply a progress round when no round has been selected', 
   s.apply({ action: 'results', results: [{ assignmentId: a.id, board: a.boards[0], level: 0, strain: 'NT', doubled: 1, declarer: 'N', tricks: 0, lead: '' }] });
   assert.equal(roundProgress(s.stored.event).round, 3);
   assert.equal(roundProgress(s.stored.event).received, 1);
-  s.apply({ action: 'round-control', round: 1, phase: 'playing' });
-  assert.equal(roundProgress(s.stored.event).round, 1);
+  assert.throws(() => s.apply({ action: 'round-control', round: 1, phase: 'playing' }), /不能退圈/);
+  assert.equal(roundProgress(s.stored.event).round, 3);
 });
 const first = header + '1,A1,p1,p2,1;2\n1,2o,p3,p4,1;2';
 
@@ -100,7 +100,7 @@ test('Swiss movement accepts complete individual rounds and preserves scored rou
   const before = structuredClone(s.stored);
   assert.throws(
     () => s.apply({ action: 'movement', csv: header + '1,A1,p1,p3,1;2\n1,2o,p2,p4,1;2' }),
-    /已有成績/,
+    /已開始/,
   );
   assert.throws(
     () => s.apply({ action: 'movement', csv: header + '3,A1,p1,p4,1;2\n3,2o,p2,p3,1;2' }),
@@ -131,7 +131,7 @@ test('first custom movement import retains already scored default assignments', 
   s.apply({ action: 'movement', csv: header + '2,A1,p1,p3,3;4\n2,2o,p2,p4,3;4' });
   assert.ok(s.stored.event.assignments.some((item) => item.id === a.id));
   assert.ok(s.stored.event.results[`${a.id}:1`]);
-  assert.equal(s.stored.event.assignments.length, 4);
+  assert.equal(s.stored.event.assignments.length, 6);
 });
 
 test('PBN automatically groups unlabelled boards and publication is atomic for each group', () => {
@@ -199,6 +199,7 @@ test('director can set current round and break state without changing score proj
   assert.equal(s.stored.event.roundPhase, 'break');
   assert.deepEqual(s.stored.projection, projection);
   assert.throws(() => s.apply({ action: 'round-control', round: 4, phase: 'playing' }), /範圍/);
+  s.apply({ action: 'round-control', round: 1, phase: 'break' });
   s.apply({ action: 'round-control', round: 0, phase: 'playing' });
   assert.equal(s.stored.event.currentRound, 0);
 });

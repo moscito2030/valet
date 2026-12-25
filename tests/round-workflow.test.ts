@@ -975,7 +975,7 @@ test('director polling opens the review dialog after final table settlement; onl
   });
 });
 
-test('director polling opens review and enables the manual button when tablet settlement leaves status live', async (t) => {
+for (const status of ['review', 'live'] as const) test(`director polling opens review and enables the manual button after tablet settlement with status ${status}`, async (t) => {
   const s = beforeFinalSettlement('table');
   await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
     const label = '公開全部成績與牌型';
@@ -985,8 +985,7 @@ test('director polling opens review and enables the manual button when tablet se
     await click('比賽資訊');
 
     s.complete(3);
-    // The normalized tablet path settles separately and leaves the stored status live.
-    s.state.event.status = 'live';
+    s.state.event.status = status;
     await poll();
     assert.ok(dialog());
     assert.deepEqual(writes, []);
@@ -1253,6 +1252,7 @@ test('reapplying a movement confirms actual losses and keeps deals and roster', 
   s.apply({ action: 'lineups-import', csv: `assignmentId,N,E,S,W\n${first},小青,,,`, confirmAdditions: true });
   s.apply({ action: 'round-times-import', csv: 'round,startAt,endAt\n1,09:00,10:00' });
   s.start(1);
+  s.apply({ action: 'round-control', round: 0, phase: 'playing' });
   const before = s.state.event;
   await withReviewAdmin(t, s, true, async ({ click, dialog, container, writes }) => {
     await click('賽程與牌局管理');
@@ -1264,7 +1264,7 @@ test('reapplying a movement confirms actual losses and keeps deals and roster', 
     });
     await click('預覽完整賽程');
     await click('重新套用編排');
-    assert.match(dialog()!.textContent!, /1 筆入座名單.*1 圈的起訖時間.*5, 6.*尚未開始/);
+    assert.match(dialog()!.textContent!, /1 筆入座名單.*1 圈的起訖時間.*5, 6/);
     assert.doesNotMatch(dialog()!.textContent!, /確認紀錄|個別公開/);
     await click('取消', dialog()!);
     assert.deepEqual(writes, []);
@@ -1551,7 +1551,6 @@ test('a single-room correction poll cannot authorize an adjustment of the unobse
 
 test('reassigning the same table ID clears correction and adjustment drafts for the previous teams', async t => {
   const s = setup('table', 'teams');
-  s.start(1);
   await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
     await click('裁判更正成績');
     const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
@@ -1573,7 +1572,7 @@ for (const change of ['pair name', 'scoring method', 'team roster', 'other room 
   test(`a late full read reconciles correction and adjustment drafts after changing the ${change}`, async t => {
     const teams = change === 'team roster' || change === 'other room lineup';
     const s = teams ? setup('table', 'teams') : setup();
-    s.start(1);
+    if (change !== 'scoring method') s.start(1);
     const [selected, other] = s.state.event.assignments;
     if (change === 'other room lineup')
       s.apply({ action: 'team-roster', participantId: other.ns, players: ['賽員甲'], captain: '' });

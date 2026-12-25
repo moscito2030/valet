@@ -1,3 +1,4 @@
+import { changesScoring } from './stage-lifecycle';
 import type { InteractiveMutation, Mutation } from './model';
 import type { SessionRole } from './session-token';
 // Every mutation must declare its role requirement; new actions fail type checking until classified.
@@ -52,12 +53,7 @@ export function canMutate(role: SessionRole | null, command: InteractiveMutation
   if (
     command.action === 'settings' &&
     (command.status === 'finished' ||
-      command.teamMethod !== undefined ||
-      command.bam !== undefined ||
-      command.pairMethod !== undefined ||
-      command.trim !== undefined ||
-      command.neuberg !== undefined ||
-      command.adjustedSession !== undefined ||
+      changesScoring(command) ||
       command.maxBoardNumber !== undefined ||
       command.removeProvisionalVp !== undefined ||
       command.audienceRefreshSeconds !== undefined ||

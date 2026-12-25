@@ -144,11 +144,11 @@ for (const n of [3, 5])
     );
     assert.throws(
       () => apply(store(event), { action: 'movement', csv: exportMovement(event) }),
-      /已有成績/,
+      /不能匯入賽程/,
     );
     assert.throws(
       () => apply(store(event), { action: 'movement-plan', plan: 'team-interleaved' }),
-      /尚未收分/,
+      /開賽前/,
     );
     assert.equal(audienceEvent(event).teamMovement, 'interleaved');
   });
@@ -377,7 +377,7 @@ test('regrouping is validated atomically and CSV cannot mix cycles or incomplete
         plan: 'team-interleaved-3',
         interleavedGroups: groups,
       }),
-    /尚未收分/,
+    /開賽前/,
   );
 });
 

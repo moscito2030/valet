@@ -124,7 +124,7 @@ test('BAM schema, settings locks, audience and competition summaries preserve me
   assert.equal(audienceEvent(saved.event).teamMethod, 'bam');
   assert.equal(stageSummary(eventIndex(saved).event).teamMethod, 'bam');
   fill(e);
-  assert.throws(() => apply(e, { bam: { win: 4, draw: 2, loss: 0 } }), /不能變更/);
+  assert.throws(() => apply(e, { bam: { win: 4, draw: 2, loss: 0 } }), /計分規則已鎖定/);
   const input = {
     name: 'test',
     kind: 'pairs',
@@ -181,7 +181,7 @@ test('Swiss pairing reads BAM VP and allows explicitly configured BAM bye above 
   fill(e);
   const next = swissPreview(e, 2, false);
   assert.ok(next.scores.every((s) => s.score === 3));
-  assert.throws(() => apply(e, { teamMethod: 'imp' }), /不能變更/);
+  assert.throws(() => apply(e, { teamMethod: 'imp' }), /計分規則已鎖定/);
   const imp = { ...fixture(false), teamMethod: 'imp' as const };
   assert.throws(
     () =>

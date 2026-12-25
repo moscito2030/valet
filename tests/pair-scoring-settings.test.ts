@@ -7,7 +7,7 @@ import { applyMutation } from '../lib/mutations/apply';
 import { mutationSchema, type Mutation, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 
-test('pair scoring and trim can change until a result exists', () => {
+test('pair scoring and trim can change before play', () => {
   const event = createEvent({
     name: '計分設定',
     kind: 'pairs',
@@ -50,7 +50,7 @@ test('pair scoring and trim can change until a result exists', () => {
     nsScore: 90,
     updatedAt: stored.event.updatedAt,
   };
-  assert.throws(() => applyMutation(stored, command({ pairMethod: 'crossimp' })), /成績/);
+  assert.throws(() => applyMutation(stored, command({ pairMethod: 'crossimp' })), /計分規則已鎖定/);
   assert.throws(
     () => applyMutation({ ...stored, event: { ...stored.event, kind: 'teams', results: {} } }, command({ pairMethod: 'mp' })),
     /雙人/,

@@ -4,6 +4,7 @@ import { boardRange } from '@/lib/board-groups';
 import { importedNumbers } from '@/lib/pbn-import';
 import { displayedBoardRange } from '@/lib/board-navigation';
 
+import { stageRules } from '@/lib/stage-lifecycle';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { defaultInterleavedGroups, roundLabel, type InterleavedGroups } from '@/lib/team-movement';
@@ -18,6 +19,9 @@ export function MovementPanel({
 }: {
   event: Pick<
     BridgeEvent,
+    | 'swiss'
+    | 'knockout'
+    | 'teamFormat'
     | 'kind'
     | 'participants'
     | 'assignments'
@@ -122,9 +126,10 @@ export function MovementPanel({
   const times = Object.keys(event.roundTimes ?? {}).length;
   const confirmations = Object.keys(event.club?.confirmations ?? {}).length;
   const published = event.club?.publishedAssignments?.length;
-  const locked = event.status === 'finished' || Object.keys(event.results).length > 0 || !!event.club?.finalized.length;
+  const rules = stageRules(event);
+  const locked = !rules.canReplaceMovement;
   async function applyPlan() {
-    if (!plan) return;
+    if (!plan || locked) return;
     setConfirming(false);
     if (await save({
       action: 'movement-plan',
@@ -146,6 +151,13 @@ export function MovementPanel({
         {event.participants.length} {event.kind === 'teams' ? '隊' : '對'} ·{' '}
         {event.rounds ? `目前 ${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌` : '待設定賽程'}
       </p>
+      {locked && (
+        <p className="footnote">
+          {rules.canImportMovement
+            ? '賽段已開始，不能重新套用編排。未開始的圈次仍可用賽程編排 CSV 修改。'
+            : '賽程已鎖定，不能重新套用編排或匯入賽程。'}
+        </p>
+      )}
       <div className="form-grid">
         <label className="field">
           圈數
@@ -516,7 +528,6 @@ export function MovementPanel({
                         {removed.some(b => b.published || b.publishedContract || b.publishedVp) && ' 和這些牌的公開設定'}。
                       </li>
                     )}
-                    {!!event.currentRound && <li>圈次進度回到尚未開始。</li>}
                   </ul>
                   <div className="button-row">
                     <button className="button subtle" onClick={() => setConfirming(false)}>取消</button>

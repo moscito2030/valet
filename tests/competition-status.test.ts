@@ -5,34 +5,35 @@ import { competitionCatalog, competitionStatusLabel } from '../lib/competitions'
 import { eventIndex } from '../lib/event-index';
 import { createEvent } from '../lib/events';
 import type { BridgeEvent } from '../lib/model';
+import { stagePhase, type StagePhase } from '../lib/stage-lifecycle';
 import { project } from '../lib/scoring';
 
 const stage = (
-  status: BridgeEvent['status'],
+  phase: StagePhase,
   rounds: number,
   stageArchived?: boolean,
-) => ({ status, rounds, ...(stageArchived ? { stageArchived } : {}) });
+) => ({ phase, rounds, ...(stageArchived ? { stageArchived } : {}) });
 
 test('aggregated event status ignores archived stages', () => {
   const finished = stage('finished', 8);
   const rehearsal = stage('review', 2, true);
   assert.equal(competitionStatusLabel({}, [finished, rehearsal]), '已結束');
   assert.equal(
-    competitionStatusLabel({}, [finished, stage('live', 2, true)]),
+    competitionStatusLabel({}, [finished, stage('playing', 2, true)]),
     '已結束',
     'an archived live stage does not keep a finished event in progress',
   );
-  assert.equal(competitionStatusLabel({}, [stage('live', 8), rehearsal]), '進行中');
+  assert.equal(competitionStatusLabel({}, [stage('playing', 8), rehearsal]), '進行中');
   assert.equal(
     competitionStatusLabel({}, [stage('review', 8), finished, rehearsal]),
     '成績覆核中',
   );
   assert.equal(
-    competitionStatusLabel({}, [stage('live', 0), stage('review', 8, true)]),
+    competitionStatusLabel({}, [stage('preparing', 0), stage('review', 8, true)]),
     '待設定賽程',
   );
   assert.equal(
-    competitionStatusLabel({}, [stage('finished', 8), stage('live', 0)]),
+    competitionStatusLabel({}, [stage('finished', 8), stage('preparing', 0)]),
     '進行中',
   );
   assert.equal(competitionStatusLabel({}, []), '尚未安排賽段');
@@ -42,11 +43,11 @@ test('aggregated event status ignores archived stages', () => {
     'every stage archived: same label as archiving the competition, not the stages own statuses',
   );
   assert.equal(
-    competitionStatusLabel({ archived: true }, [stage('live', 8)]),
+    competitionStatusLabel({ archived: true }, [stage('playing', 8)]),
     '已封存 · 僅裁判可見',
   );
   assert.equal(
-    competitionStatusLabel({}, [{ status: 'finished', rounds: 8 }]),
+    competitionStatusLabel({}, [{ phase: 'finished', rounds: 8 }]),
     '已結束',
     'a missing archive flag still counts the stage',
   );
@@ -89,7 +90,7 @@ test('catalog status skips an archived rehearsal and does not rewrite stage docu
   assert.equal(audience.statusLabel, '已結束');
   assert.equal(audience.statusLabel, competitionStatusLabel(audience, [final, rehearsal].map((event) => ({
     stageArchived: event.stageArchived,
-    status: event.status,
+    phase: stagePhase(event),
     rounds: event.rounds,
   }))));
   assert.ok(director.stages.some((s) => s.id === rehearsal.id && s.stageArchived && s.status === 'review'));

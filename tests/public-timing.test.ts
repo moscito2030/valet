@@ -417,7 +417,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
   assert.deepEqual((await repo.getEvent(id, false, false)).event.publicTiming, manual);
 });
 
-test('only pending groups prompt for review publication and confirmation advances the public snapshot', async t => {
+test('only pending groups remain after tablet settlement and review publication advances the public snapshot', async t => {
   const db = await createTestDb();
   t.after(db.close);
   const repo = createNormalizedRepository(db.sql);
@@ -439,44 +439,39 @@ test('only pending groups prompt for review publication and confirmation advance
     }
     const { event: saved } = await repo.getEvent(id);
     assert.deepEqual(saved.club?.finalized, [1, 2]);
-    assert.equal(saved.status, 'live');
-    const enterReview = mutationSchema.parse({ action: 'settings', status: 'review', revision: saved.revision,
-      requestId: randomUUID(), reason: '進入覆核' });
-    const prompt = { ...enterReview, reviewPublication: 'prompt' as const };
-    const confirmed = { ...enterReview, reviewPublication: { publishGroups: [3] } };
-    assert.equal(canMutate('admin', prompt), false);
+    assert.equal(saved.status, 'review');
+    const confirmed = mutationSchema.parse({ action: 'review-publication', publishGroups: [3],
+      revision: saved.revision, requestId: randomUUID(), reason: '公開全部成績與牌型' });
     assert.equal(canMutate('admin', confirmed), false);
     assert.equal(canMutate('director', confirmed), true);
     const progress = () => readProgress(db.sql, id, null, false).then(response => response.json());
     const hiddenTag: string = (await progress()).snapshotTag;
     assert.deepEqual(reviewBoardGroups(saved).map(group => group.map(board => board.number)), [[3, 4]]);
-    await assert.rejects(repo.mutateEvent(id, prompt), {
-      status: 409, code: 'review-publication-required', groups: [[3, 4]],
-    });
     await assert.rejects(repo.mutateEvent(id, { ...confirmed, revision: saved.revision - 1 }), {
       status: 409, code: 'stage-revision',
     });
-    assert.equal((await repo.getEvent(id)).event.status, 'live');
+    assert.equal((await repo.getEvent(id)).event.status, 'review');
     assert.equal((await progress()).snapshotTag, hiddenTag);
     const snapshotAt = async (tag: string) => (await readScoreboard(db.sql, id, null, false, tag.slice(1, -1))).json();
     const hidden = await snapshotAt(hiddenTag);
     assert.deepEqual(items.map(item => visibleInRound(hidden, item, 1)), [true, true, true]);
     assert.deepEqual(items.map(item => visibleInRound(hidden, item, 2)), [false, false, false]);
 
-    let reviewed = await repo.mutateEvent(id, skip
-      ? { ...enterReview, reviewPublication: { publishGroups: [] } } : confirmed);
-    assert.equal(reviewed.event.status, 'review');
     let previousTag = hiddenTag;
     if (skip) {
+      // The director can defer publication and keep editing display settings.
+      const updated = await repo.mutateEvent(id, mutationSchema.parse({
+        action: 'settings', status: 'review', revision: saved.revision, requestId: randomUUID(),
+        reason: '調整更新頻率', audienceRefreshSeconds: 60,
+      }));
       previousTag = (await progress()).snapshotTag;
       const stillHidden = await snapshotAt(previousTag);
       assert.deepEqual(items.map(item => visibleInRound(stillHidden, item, 2)), [false, false, false]);
-      assert.deepEqual(reviewed.event.boards.slice(2), saved.boards.slice(2));
-      const standalone = mutationSchema.parse({ action: 'review-publication', publishGroups: [3],
-        revision: reviewed.event.revision, requestId: randomUUID(), reason: '公開全部成績與牌型' });
-      assert.equal(canMutate('admin', standalone), false);
-      reviewed = await repo.mutateEvent(id, standalone);
+      assert.deepEqual(updated.event.boards.slice(2), saved.boards.slice(2));
+      confirmed.revision = updated.event.revision;
     }
+    const reviewed = await repo.mutateEvent(id, confirmed);
+    assert.equal(reviewed.event.status, 'review');
     assert.deepEqual(reviewed.event.boards.slice(0, 2), saved.boards.slice(0, 2));
     for (const board of reviewed.event.boards.slice(2))
       assert.deepEqual([board.publishedVp, board.publishedContract, board.published], [true, true, true]);

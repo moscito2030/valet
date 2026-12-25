@@ -1,3 +1,4 @@
+import { enterReviewIfComplete } from '../stage-lifecycle';
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
 import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
@@ -316,6 +317,7 @@ async function settleRound(sql: Sql, id: string, round: number, director: boolea
     const settled = structuredClone(event);
     settled.club!.finalized.push(round);
     if (settled.currentRound === round) settled.roundPhase = 'break';
+    enterReviewIfComplete(settled);
     settled.updatedAt = at;
     settled.audit.push({ at, revision: settled.revision, action: '圈次結算', reason: '全桌確認',
       detail: `第 ${round} 圈全桌確認完成，自動結算並發布成績` });

@@ -1,8 +1,11 @@
+import { roundProgress } from '../round-progress';
+import { stageRules } from '../stage-lifecycle';
+import { planMovementImport } from '../movement-import';
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { scheduleBoards } from '../domain/board-slots';
-import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { type BridgeEvent, type Mutation, type SwissConfig, resultKey } from '../model';
+import { exportMovement, parseMovement } from '../imports';
+import { type BridgeEvent, type Mutation, type SwissConfig } from '../model';
 import { buildMovement } from '../movement-plans';
 import { participantNumber } from '../participant-number';
 import { parseRoundTimes } from '../round-times-import';
@@ -47,24 +50,22 @@ export function applyScheduleCommand(
   let detail: string | undefined;
   if (e.teamFormat === 'knockout' && ['swiss-config', 'movement', 'movement-plan'].includes(command.action)) throw new DomainError('純 IMP 淘汰賽請至「淘汰賽」設定對戰表');
   if (command.action === 'round-control') {
-    if (e.status !== 'live') throw new DomainError('賽段已進入覆核或結束，請直接由裁判更正成績，不能調整圈次。');
-    if (e.club?.enabled) {
-      const current = e.currentRound ?? 0;
-      if (command.round > current) {
-        if (command.round !== nextScheduledRound(e, current)) throw new DomainError('請依序開始下一圈，不可跳圈。');
-        if (unsettledRoundsBefore(e, command.round).length)
-          throw new DomainError('尚有前圈未結算，請先處理未完成桌次並結算；不能直接開始下一圈。');
-      }
-      // A substitution can reopen an earlier slot while keeping every other table locked.
-      const replay = e.knockout && e.roundPhase === 'break' && command.phase === 'playing' &&
-        unsettledRoundsBefore(e, current)[0] === command.round;
-      if (command.round < current && !replay &&
-        (command.round !== previousScheduledRound(e, current) || roundHasActivity(e, current) ||
-          (command.round > 0 && command.phase !== 'break')))
-        throw new DomainError('本圈已有登分或處理紀錄，不能退圈；請暫停收分或由裁判更正。');
-      if (command.round > 0 && command.phase === 'playing' && e.club.finalized.includes(command.round))
-        throw new DomainError('本圈已結算，請開始下一圈；更正成績不需要重新開圈。');
+    if (!stageRules(e).canControlRounds) throw new DomainError('賽段已進入覆核或結束，請直接由裁判更正成績，不能調整圈次。');
+    const current = e.currentRound || (command.round === 0 ? roundProgress(e).round : 0);
+    if (e.club?.enabled && command.round > current) {
+      if (command.round !== nextScheduledRound(e, current)) throw new DomainError('請依序開始下一圈，不可跳圈。');
+      if (unsettledRoundsBefore(e, command.round).length)
+        throw new DomainError('尚有前圈未結算，請先處理未完成桌次並結算；不能直接開始下一圈。');
     }
+    // A substitution can reopen an earlier slot while keeping every other table locked.
+    const replay = e.knockout && e.roundPhase === 'break' && command.phase === 'playing' &&
+      unsettledRoundsBefore(e, current)[0] === command.round;
+    if (command.round < current && !replay &&
+      (command.round !== previousScheduledRound(e, current) || roundHasActivity(e, current) ||
+        (command.round > 0 && command.phase !== 'break')))
+      throw new DomainError('本圈已有登分或處理紀錄，不能退圈；請暫停收分或由裁判更正。');
+    if (e.club?.enabled && command.round > 0 && command.phase === 'playing' && e.club.finalized.includes(command.round))
+      throw new DomainError('本圈已結算，請開始下一圈；更正成績不需要重新開圈。');
     if (!knockoutRoundReady(e, command.round))
       throw new DomainError('這一圈仍有對戰雙方未確定，請先確認前一輪勝負');
     if (
@@ -123,7 +124,7 @@ export function applyScheduleCommand(
     assertSwissTeams(e);
     if (e.teamMethod !== 'bam' && command.byeVp > 20)
       throw new DomainError('IMP/VP 輪空分不可超過 20');
-    if (e.status !== 'live' || Object.keys(e.results).length || e.swiss?.publications.length)
+    if (!stageRules(e).canConfigureSwiss)
       throw new DomainError('Swiss 模式須在收分與公布對戰前設定');
     const error = playerBoardError(command.rounds, command.boardsPerRound);
     if (error) throw new DomainError(error);
@@ -154,8 +155,8 @@ export function applyScheduleCommand(
   } else if (command.action === 'swiss-publish') {
     detail = publishSwiss(e, command.round, command.partial, at);
   } else if (command.action === 'movement-plan') {
-    if (e.status === 'finished' || Object.keys(e.results).length || e.club?.finalized.length)
-      throw new DomainError('僅能在尚未收分且未結束的賽段套用賽程編排');
+    if (!stageRules(e).canReplaceMovement)
+      throw new DomainError('僅能在開賽前套用賽程編排。');
     setRoundCount(e, command.rounds ?? e.rounds);
     try {
       e.boardsPerRound = command.boardsPerRound ?? e.boardsPerRound;
@@ -196,63 +197,13 @@ export function applyScheduleCommand(
       throw new DomainError((error as Error).message);
     }
   } else if (command.action === 'movement') {
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
     try {
-      const incoming = parseMovement(command.csv, e);
-      const byeVp = e.kind === 'teams' ? parseByeVp(command.csv) : undefined;
+      const { assignments, byeVp } = planMovementImport(e, command.csv);
       if (byeVp !== undefined) {
-        if (byeVp !== (e.byeVp ?? 12) && Object.keys(e.results).length)
-          throw new Error('已有成績，不可變更輪空 VP');
         detail = `輪空 VP：${e.byeVp ?? 12} → ${byeVp}`;
         e.byeVp = byeVp;
       }
-      if (
-        (isInterleaved(incoming) || isInterleaved(e.assignments)) &&
-        Object.keys(e.results).length
-      )
-        throw new Error('交錯循環已有成績，不可重新匯入賽程');
-      const rounds = new Set(incoming.map((a) => a.round));
-      const scoredRounds = new Set(
-        e.assignments
-          .filter((a) => a.boards.some((b) => e.results[resultKey(a.id, b)]))
-          .map((a) => a.round),
-      );
-      const seatedRounds = new Set(e.assignments.filter(a => a.seating).map(a => a.round));
-      for (const a of incoming) {
-        const scored = scoredRounds.has(a.round);
-        if (!scored && !seatedRounds.has(a.round)) continue;
-        const old = e.assignments.find(
-          (item) =>
-            item.round === a.round &&
-            String(item.table) === String(a.table) &&
-            item.room === a.room,
-        );
-        if (!scored && !old?.seating) continue;
-        if (!old || old.ns !== a.ns || old.ew !== a.ew ||
-            [...old.boards].sort((x, y) => x - y).join(',') !== [...a.boards].sort((x, y) => x - y).join(',')) {
-          if (scored) throw new Error(`第 ${a.round} 圈已有成績，不可改動其賽程`);
-          continue;
-        }
-        a.id = old.id;
-        // Keep the CSV pairing for both rooms until the round has scores, even if only one room is seated.
-        if (scored || a.room === 'pairs') a.matchId = old.matchId;
-        a.playerNames = old.playerNames;
-        if (old.seating) a.seating = old.seating;
-      }
-      const combined = [
-        ...e.assignments.filter(
-          (a) =>
-            !rounds.has(a.round) &&
-            (e.kind === 'teams' || e.movementImported || scoredRounds.has(a.round)),
-        ),
-        ...incoming,
-      ];
-      parseMovement(exportMovement({ ...e, assignments: combined }), e);
-      e.assignments = combined.sort(
-        (a, b) =>
-          a.round - b.round ||
-          String(a.table).localeCompare(String(b.table), 'en', { numeric: true }),
-      );
+      e.assignments = assignments;
       e.movementImported = true;
       e.teamMovement = isInterleaved(e.assignments) ? 'interleaved' : undefined;
     } catch (error) {

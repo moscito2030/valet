@@ -1,3 +1,4 @@
+import { canCorrectScores } from '@/lib/stage-lifecycle';
 import { useState } from 'react';
 import { isImpKnockout } from '@/lib/knockout-status';
 import { canonical } from '@/lib/canonical-json';
@@ -19,7 +20,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
   const [participantId, setParticipantId] = useState<string>();
   const [selected, setSelected] = useState<{ id: string; key: string } | null>(null);
   if (isImpKnockout(event)) return <p>淘汰賽請至「淘汰賽」分頁選擇對局，由裁判調整 IMP 或處理棄權。</p>;
-  const locked = busy || event.status === 'finished';
+  const locked = busy || !canCorrectScores(event);
   const unit = penaltyUnit(event);
   const pairMethod = event.kind === 'pairs' ? event.pairMethod ?? 'mp' : undefined;
   const participant = event.participants.find(p => p.id === participantId) ?? event.participants[0];

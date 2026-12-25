@@ -2,7 +2,8 @@ import { checkKnockoutWrite } from './knockout';
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { InteractiveMutation, Result, StoredEvent } from '../model';
-import { allRoundsComplete, roundProgress } from '../round-progress';
+import { canCorrectScores, changesScoring, enterReviewIfComplete, finalScoreError } from '../stage-lifecycle';
+import { roundProgress } from '../round-progress';
 import { storedWithProjection } from '../scoring';
 import { swissRoundComplete } from '../swiss';
 import { validDeviceSchedule } from '../table-device';
@@ -29,7 +30,7 @@ export function applyMutation(
         clientRevision <= (stored.event.pairMethodChangedAfter ?? 0)))
     throw new DomainError('請重新載入並核對雙人計分方式後，再提交判罰。', 409, 'stage-revision');
   // Final scores are immutable, including alternate import/reset/schedule paths.
-  if (stored.event.status === 'finished' && (
+  if (!canCorrectScores(stored.event) && (
     ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
       'split-contract', 'penalty', 'revoke-penalty', 'movement', 'movement-plan', 'participants-setup',
       'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
@@ -37,9 +38,8 @@ export function applyMutation(
       'knockout-adjust', 'knockout-overtime', 'knockout-forfeit',
       'club-play', 'club-finalize', 'club-complete-table'].includes(command.action) ||
     (command.action === 'settings' && (command.status !== 'finished' ||
-      command.teamMethod !== undefined || command.bam !== undefined ||
-      command.pairMethod !== undefined || command.trim !== undefined || command.neuberg !== undefined || command.adjustedSession !== undefined))
-  )) throw new DomainError('賽段已結束，成績已定案，不可更正或重新開放賽事。');
+      changesScoring(command) || command.maxBoardNumber !== undefined || command.removeProvisionalVp !== undefined))
+  )) throw new DomainError(finalScoreError);
   const e = structuredClone(stored.event),
     at = new Date().toISOString();
   if (e.swiss && ['movement', 'movement-plan'].includes(command.action))
@@ -73,6 +73,11 @@ export function applyMutation(
   dispatchMutation(context, command);
   checkKnockoutWrite(context,command.action);
   detail = context.detail;
+  // Rulings count as play without moving the current collection window.
+  // If the last such entry is cleared, retain the round it already started.
+  if (e.status === 'live' && !e.currentRound && !Object.keys(e.results).length && changes.some(c => c.before && !c.after)) {
+    e.currentRound = roundProgress(stored.event).round;
+  }
   // Check only on writes that can complete a table, never on reads or a polling job.
   // Settlement and the final confirmation share one revision, projection and storage transaction.
   if (e.status === 'live' && e.club?.enabled &&
@@ -114,9 +119,7 @@ export function applyMutation(
         .join('；');
     }
   }
-  if (e.status === 'live' && allRoundsComplete(e)) {
-    e.status = 'review';
-    e.roundPhase = 'break';
+  if (enterReviewIfComplete(e)) {
     detail = [detail, '全部圈次完成，進入成績覆核中'].filter(Boolean).join('；');
   }
   const publication = applyReviewPublication(stored.event, e, command, clientRevision);

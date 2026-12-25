@@ -33,12 +33,17 @@ import { submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey } from '../lib/table-device';
 import { createTestDb } from './helpers/sql';
 
-function fixture(tables = 2) {
+function preparing(tables = 2) {
   const event = createEvent({
     name: '版本核對', kind: 'pairs', date: '2026-12-01', venue: '',
     names: Array.from({ length: tables * 2 }, (_, i) => '搭檔' + i),
     rounds: 1, boardsPerRound: 2,
   });
+  return event;
+}
+
+function fixture(tables = 2) {
+  const event = preparing(tables);
   event.currentRound = 1;
   event.roundPhase = 'playing';
   return event;
@@ -595,7 +600,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('B2 combined settings persist the new box metadata', async () => {
-      const { event } = await insertTestStage(repo, fixture());
+      const { event } = await insertTestStage(repo, preparing());
       await repo.mutateEvent(event.id, command(event.revision, {
         action: 'settings', status: 'live', maxBoardNumber: 1, adjustedSession: false,
       }));
@@ -680,7 +685,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('F3 a pending MP penalty cannot become a Butler IMP deduction after collection', async () => {
-      const { event } = await insertTestStage(repo, fixture());
+      const { event } = await insertTestStage(repo, preparing());
       const stale = penalty(event, 3);
       const changed = await repo.mutateEvent(event.id, command(event.revision, {
         action: 'settings', status: 'live', pairMethod: 'butler',
@@ -748,7 +753,7 @@ for (const kind of ['local', 'normalized'] as const) {
     }
 
     await t.test('F3 an existing penalty blocks switching units until withdrawn', async () => {
-      const { event } = await insertTestStage(repo, fixture());
+      const { event } = await insertTestStage(repo, preparing());
       const { id } = event;
       const change = (revision: number, pairMethod: string) => send('patch', id,
         command(revision, { action: 'settings', status: 'live', pairMethod }));
@@ -775,7 +780,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('F3 stale first penalty stays invalid after switching back to MP', async () => {
-      const { event } = await insertTestStage(repo, fixture());
+      const { event } = await insertTestStage(repo, preparing());
       const { id } = event;
       const stale = penalty(event, 3);
       const change = (revision: number, pairMethod: string) => repo.mutateEvent(id,
@@ -789,7 +794,7 @@ for (const kind of ['local', 'normalized'] as const) {
 
     if (!db) await t.test('each scoring change invalidates local scores, awards and penalties, even after switching back', async () => {
       for (const [initial, changes] of [
-        [fixture(), [{ pairMethod: 'crossimp' }, { pairMethod: 'butler' }, { trim: 'one' },
+        [preparing(), [{ pairMethod: 'crossimp' }, { pairMethod: 'butler' }, { trim: 'one' },
           { pairMethod: 'mp' }, { neuberg: true }, { adjustedSession: false }]],
         [teams(), [{ teamMethod: 'bam' }, { bam: { win: 4, draw: 2, loss: 0 } }, { teamMethod: 'imp' }]],
       ] as const) {
@@ -908,7 +913,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     await t.test('F3 a change back to Butler cannot revive a stale withdrawal of an existing IMP penalty', async () => {
-      const { event } = await insertTestStage(repo, fixture());
+      const { event } = await insertTestStage(repo, preparing());
       const change = (revision: number, pairMethod: string) => repo.mutateEvent(event.id,
         command(revision, { action: 'settings', status: 'live', pairMethod }));
       const initial = await change(event.revision, 'butler');
@@ -926,7 +931,7 @@ for (const kind of ['local', 'normalized'] as const) {
     });
 
     if (!db) await t.test('regrouping pairs invalidates old penalty forms and KO cannot erase a league schedule', async () => {
-      const pairs = fixture(3);
+      const pairs = preparing(3);
       pairs.assignments = [];
       await insertTestStage(repo, pairs);
       await repo.mutateEvent(pairs.id, command(pairs.revision, {

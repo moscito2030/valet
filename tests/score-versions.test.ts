@@ -170,7 +170,11 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
       row.ns = swap(row.ns);
       row.ew = swap(row.ew);
     }
-    await mutate({ action: 'movement', csv: exportMovement(event) });
+    const change = { action: 'movement', csv: exportMovement(event) };
+    await assert.rejects(mutate(change), /第 1 圈已開始/);
+    await mutate({ action: 'round-control', round: 0, phase: 'playing' });
+    await mutate(change);
+    await mutate({ action: 'round-control', round: 1, phase: 'playing' });
     const fresh = await read();
     assert.equal(card.assignment!.id, fresh.assignment!.id);
     assert.notEqual(card.assignment!.ew, fresh.assignment!.ew);
