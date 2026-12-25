@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 import { boardsStillInPlay, unfinishedHands } from '@/lib/board-in-play';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { publicationGroups } from '@/lib/board-publication-ready';
@@ -57,50 +57,93 @@ function PublicationTimingForm({ knockout, timing, busy, save }: Pick<Props, 'bu
 
 type Group = AdminEvent['boards'];
 type Publication = ReturnType<typeof teamBoardPublication>;
+type Item = typeof items[number][0];
+type Entry = { item: Item; boards: Group; automatic?: boolean };
+type Page = { round: number; label: string; entries: Entry[] };
 
-function pagesFor(event: AdminEvent, groups: Group[]) {
-  if (event.kind === 'pairs') return groups.map(group => ({
-    label: displayedBoardRange(group.map(b => b.number), event, true),
-    groups: [group],
+function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
+  const groups = publicationGroups(event);
+  if (!publication) return groups.map((boards, index) => ({
+    round: index + 1,
+    label: displayedBoardRange(boards.map(b => b.number), event, true),
+    entries: [{ item: 'hands', boards }],
   }));
 
-  // Use the planned segments even before both teams have advanced. Keep each
-  // publication group intact, including PBN groups spanning multiple rounds.
+  // Use planned segments even before both teams have advanced.
   const slots = event.knockout && knockoutSlots(event.knockout);
   const rounds = slots
     ? slots.map(s => ({ round: s.slot, boards: s.items.flatMap(item => item.boards) }))
     : boardRounds(event);
   const scheduled = new Set(rounds.flatMap(r => r.boards));
-  return rounds.map(({ round, boards }) => {
-    const numbers = new Set(boards);
-    return {
-      label: slots?.[round - 1]?.label ?? roundLabel(event, round),
-      groups: groups.filter(group => group.some(({ number }) =>
-        numbers.has(number) || (!scheduled.has(number) && Math.ceil(number / event.boardsPerRound) === round),
-      )),
-    };
-  });
+  const pages = rounds.map(({ round, boards }) => ({
+    round,
+    label: slots?.[round - 1]?.label ?? roundLabel(event, round),
+    numbers: new Set(boards),
+    entries: [] as Entry[],
+  }));
+  for (const { number } of event.boards) {
+    if (!scheduled.has(number))
+      pages[Math.ceil(number / event.boardsPerRound) - 1]?.numbers.add(number);
+  }
+
+  const shared = new Map<string, Page>();
+  for (const group of groups) {
+    const owners = pages.filter(page => group.some(b => page.numbers.has(b.number)));
+    for (const [item] of items) {
+      // Status can be scoped to a round. A button, however, changes the
+      // entire flag group resolved by the server from its first board.
+      for (const page of owners) {
+        const boards = group.filter(b => page.numbers.has(b.number) && !publication.requiresFlag(b.number, item));
+        if (boards.length) page.entries.push({ item, boards, automatic: true });
+      }
+      for (const boards of publication.flagGroups(group, item)) {
+        const matches = owners.filter(page => boards.every(b => page.numbers.has(b.number)));
+        if (matches.length) {
+          for (const page of matches) page.entries.push({ item, boards });
+          continue;
+        }
+        // A manual PBN group can span otherwise disjoint rounds. Give it
+        // a single, explicitly shared selection instead of a partial label.
+        const affected = owners.filter(page => boards.some(b => page.numbers.has(b.number)));
+        if (!affected.length) continue;
+        const key = affected.map(page => page.round).join(',');
+        let page = shared.get(key);
+        if (!page) {
+          const label = affected.map(page => page.label).join('、');
+          page = { round: affected.at(-1)!.round, label, entries: [] };
+          shared.set(key, page);
+        }
+        page.entries.push({ item, boards });
+      }
+    }
+  }
+  if (!shared.size) return pages;
+  return [...pages.filter(p => p.entries.length), ...shared.values()].sort((a, b) => a.round - b.round);
 }
 
-function defaultPage(event: AdminEvent, pages: ReturnType<typeof pagesFor>, publication?: Publication) {
+function defaultPage(event: AdminEvent, pages: Page[], publication?: Publication) {
   const current = roundProgress(event).round || 1;
   const waiting = boardsStillInPlay(event);
-  const pending = (group: Group) => group.some(board => publication
-    ? items.some(([item]) => publication.requiresFlag(board.number, item) &&
-        publication.eligible(board.number, item) && !publication.isPublic(board, item))
+  const pending = ({ item, boards, automatic }: Entry) => !automatic && boards.some(board => publication
+    ? publication.eligible(board.number, item) && !publication.isPublic(board, item)
     : !board.published);
-  const completed = pages.findLastIndex(({ groups }, index) =>
-    (!publication || index < current) && groups.some(pending) &&
-    groups.every(group => group.every(b => !waiting.has(b.number))));
-  return completed >= 0 ? completed + 1 : Math.min(current, pages.length);
+  const completed = pages.findLastIndex(({ round, entries }) =>
+    (!publication || round <= current) && entries.some(pending) &&
+    entries.every(entry => entry.boards.every(b => !waiting.has(b.number))));
+  if (completed >= 0) return completed + 1;
+  const active = pages.findIndex(page => page.round >= current);
+  return active >= 0 ? active + 1 : pages.length;
 }
 
+// Switching publication timing can add or remove shared pages before this one.
+const pageKey = (page: Page) => `${page.round}:${page.label}`;
+
 export function PublicationPanel({ busy, event, save }: Props) {
-  const [selection, setSelection] = useState<number>();
+  const [selection, setSelection] = useState<string>();
   if (!event.canDirect) return null;
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
-  const pages = pagesFor(event, publicationGroups(event));
-  const page = selection && selection <= pages.length ? selection : defaultPage(event, pages, publication);
+  const pages = pagesFor(event, publication);
+  const page = pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
   const current = pages[page - 1];
   return (
     <section className="publication-panel" aria-label="公開">
@@ -121,18 +164,18 @@ export function PublicationPanel({ busy, event, save }: Props) {
           unit={!publication ? '牌組' : event.knockout ? '節' : '圈'}
           labels={pages.map(p => p.label)}
           round={page}
-          onSelect={setSelection}
+          onSelect={index => setSelection(pageKey(pages[index - 1]))}
           disabled={busy}
         />
         <PublicationControls
-          key={event.revision}
+          key={`${event.revision}-${page}`}
           event={event}
           busy={busy}
           publication={publication}
-          groups={current.groups}
+          entries={current.entries}
           segment={event.knockout ? current.label : undefined}
           save={payload => {
-            setSelection(page);
+            setSelection(pageKey(current));
             return save(payload);
           }}
         />
@@ -141,15 +184,15 @@ export function PublicationPanel({ busy, event, save }: Props) {
   );
 }
 
-function PublicationControls({ busy, event, save, publication, groups, segment }: Props & {
+function PublicationControls({ busy, event, save, publication, entries, segment }: Props & {
   segment?: string;
   publication?: Publication;
-  groups: Group[];
+  entries: Entry[];
 }) {
   const [warning, setWarning] = useState<{ label: string; payload: Record<string, unknown> }>();
   const waiting = unfinishedHands(event);
   const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
-  const columns = items.filter(([item]) => publication || item === 'hands');
+  const columns = items.filter(([item]) => entries.some(entry => entry.item === item));
 
   // Keep the complete knockout label in warnings and audit entries. The picker
   // already names the segment, but an individual match or shared set still matters.
@@ -157,7 +200,7 @@ function PublicationControls({ busy, event, save, publication, groups, segment }
     return segment && label.startsWith(segment + ' · ') ? label.slice(segment.length + 3) : label;
   }
 
-  function renderTarget(part: Group, item: typeof items[number][0], itemLabel: string, range: (boards: Group) => string) {
+  function renderTarget(part: Group, item: Item, itemLabel: string, range: (boards: Group) => string) {
     const flag = boardPublicationFlag[item];
     const manual = !publication || publication.timing[item] === 'manual';
     const b = part[0];
@@ -210,22 +253,16 @@ function PublicationControls({ busy, event, save, publication, groups, segment }
           <div key={item} role="group" aria-label={itemLabel}>
             <h4>{itemLabel}</h4>
             <div className="publication-grid">
-              {groups.map(group => {
-                const automatic = publication ? group.filter(b => !publication.requiresFlag(b.number, item)) : [];
-                const visible = automatic.filter(b => publication?.isPublic(b, item)).length;
-                const targets = publication ? publication.flagGroups(group, item) : [group];
-                const prefix = schedule.find(g => g.boards.includes(group[0].number))?.label;
-                const range = (boards: Group) => (prefix ? prefix + ' · ' : '') +
-                  displayedBoardRange(boards.map(b => b.number), event, !event.knockout);
+              {entries.filter(entry => entry.item === item).map(({ boards, automatic }) => {
+                const prefix = schedule.find(g => g.boards.includes(boards[0].number))?.label;
+                const range = (part: Group) => (prefix ? prefix + ' · ' : '') +
+                  displayedBoardRange(part.map(b => b.number), event, !event.knockout);
+                if (!automatic) return renderTarget(boards, item, itemLabel, range);
+                const visible = boards.filter(b => publication?.isPublic(b, item)).length;
                 return (
-                  <Fragment key={group[0].number}>
-                    {!!automatic.length && (
-                      <span className="publication-status">
-                        {visibleRange(range(automatic))} · {visible === automatic.length ? '已公開' : visible ? '部分公開' : '待公開'}
-                      </span>
-                    )}
-                    {targets.map(part => renderTarget(part, item, itemLabel, range))}
-                  </Fragment>
+                  <span key={boards[0].number} className="publication-status">
+                    {visibleRange(range(boards))} · {visible === boards.length ? '已公開' : visible ? '部分公開' : '待公開'}
+                  </span>
                 );
               })}
             </div>

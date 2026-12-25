@@ -1,4 +1,3 @@
-import { directionLabels } from './direction-labels';
 import { matchRecords } from '@/lib/match-records';
 import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
@@ -13,9 +12,16 @@ type Props = {
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
 
+// Textareas normalize line endings to LF. Keep the stored prefix verbatim
+// when a director appends a note, and omit untouched fields from the patch.
+function editedText(value: FormDataEntryValue | null, original = '') {
+  const text = String(value ?? '');
+  const normalized = original.replace(/\r\n?/g, '\n');
+  if (text === normalized) return undefined;
+  return text.startsWith(normalized) ? original + text.slice(normalized.length) : text;
+}
+
 export function InformationPanel({ busy, event, save }: Props) {
-  const description = event.movementDescription ?? '';
-  const displayedDescription = directionLabels(description);
   return (
     <>
       {event.canDirect && (
@@ -95,10 +101,8 @@ export function InformationPanel({ busy, event, save }: Props) {
             action: 'settings',
             status: event.status,
             ...(hasDirectionalAwards(event) ? { awardPlacesNS: Number(form.get('awardPlacesNS')), awardPlacesEW: Number(form.get('awardPlacesEW')) } : { awardPlaces: Number(form.get('awardPlaces')) }),
-            awardDescription: String(form.get('awardDescription') ?? ''),
-            // Saving awards alone must not rewrite a stored schedule note.
-            movementDescription: form.get('movementDescription') === displayedDescription
-              ? description : String(form.get('movementDescription') ?? ''),
+            awardDescription: editedText(form.get('awardDescription'), event.awardDescription),
+            movementDescription: editedText(form.get('movementDescription'), event.movementDescription),
             reason: '設定給獎與賽程說明',
           });
         }}
@@ -122,7 +126,7 @@ export function InformationPanel({ busy, event, save }: Props) {
           <textarea
             name="movementDescription"
             maxLength={4000}
-            defaultValue={displayedDescription}
+            defaultValue={event.movementDescription ?? ''}
           />
         </label>
         <button className="button subtle" disabled={busy}>
