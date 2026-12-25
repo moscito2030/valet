@@ -9,6 +9,7 @@ import { Assignment, Board, BridgeEvent, Mutation, type Penalty, Result, ResultI
 import { isCancelled, isPlayed } from '../result-status';
 import { isImpKnockout } from '../knockout-status';
 import type { MutationContext } from './context';
+import { acceptCompleteTables } from './knockout';
 import { rescoreResult, scoredInput } from './scored-input';
 
 export function importConfirmation(event: BridgeEvent, csv: string) {
@@ -150,6 +151,10 @@ export function applyScoresCommand(
       if (command.revision !== e.revision ||
           ((overwrites.length || command.confirmOverwrite) && command.confirmOverwrite !== confirmation))
         throw new ResultOverwriteRequired({ revision: e.revision, confirmation, overwrites });
+      if (e.knockout) {
+        const imported = new Set(rows.map(r => r.assignmentId));
+        acceptCompleteTables(context, e.assignments.filter(a => imported.has(a.id)));
+      }
     }
   } else if (command.action === 'penalty' || command.action === 'revoke-penalty') {
     if (isImpKnockout(e)) throw new DomainError('淘汰賽請由裁判使用對局 IMP 調整，不使用累積 VP 判罰');

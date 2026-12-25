@@ -19,7 +19,7 @@ import { boardPublicationItems, teamBoardPublication } from '../lib/board-public
 import { displayedBoardNumber } from '../lib/board-navigation';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
 import { exportPublicPbn } from '../lib/public-pbn';
-import { exportPbn, exportResultsCsv, parsePbn } from '../lib/imports';
+import { exportPbn, exportResultsCsv, parsePbn, parseResultsCsv } from '../lib/imports';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { knockoutScore, sourceTeam } from '../lib/knockout';
 import { project } from '../lib/scoring';
@@ -269,6 +269,25 @@ test('a shared whole-round replay resets publication and automatic release waits
   assert.equal(publicSnapshot(e).boards.at(-1)!.published, true);
   assert.match(exportPublicPbn(e), /Board "1"/);
   assert.match(exportPublicPbn(e), /BridgeboardGroup "r1-s1-b3"/);
+});
+
+test('a segment import accepts matching unconfirmed tablet scores without rewriting them', () => {
+  let e = enable(fixture(4, [[4, 4], [4]]));
+  const batch = csv(e, 1);
+  const table = e.assignments[0];
+  for (const result of parseResultsCsv(batch.csv).filter((r) => r.assignmentId === table.id))
+    e = apply(e, { action: 'club-play', tokenHash, round: 1, confirm: false, result });
+
+  const omitted = apply(e, csv(e, 1, table.boards.length));
+  assert.equal(Object.keys(omitted.club!.confirmations).length, 3);
+  assert.deepEqual(omitted.club!.finalized, []);
+  assert.deepEqual(apply(omitted, batch).club!.finalized, [1]);
+
+  e = apply(e, batch);
+  assert.equal(Object.keys(e.club!.confirmations).length, 4);
+  assert.equal(e.audit.at(-1)!.changes!.length, 12);
+  assert.deepEqual(e.club!.finalized, [1]);
+  assert.equal(apply(e, { action: 'round-control', round: 2, phase: 'playing' }).currentRound, 2);
 });
 
 test('one tablet plus 39 imported rows settles without forced cancellations, same room token works in final', () => {
