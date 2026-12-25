@@ -7,20 +7,28 @@ import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { audienceEvent } from '../lib/club-view';
 import { applyMutation, createEvent, makeBoard } from '../lib/events';
 import { exportMovement, exportPbn } from '../lib/imports';
-import { mutationSchema, type StoredEvent } from '../lib/model';
+import { mutationSchema, type ReviewPublication, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { withRenderedView } from './helpers/render-view';
 
+const teamSetup = {
+  name: '跨圈牌組',
+  kind: 'teams' as const,
+  date: '2026-10-18',
+  venue: '',
+  names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+};
+
 function stageFor(event: StoredEvent['event']) {
   let state: StoredEvent = { event, projection: project(event), requests: [] };
-  function apply(payload: object) {
+  function apply(payload: object, reviewPublication?: ReviewPublication) {
     const command = mutationSchema.parse({
       revision: state.event.revision,
       requestId: randomUUID(),
       reason: '後台測試',
       ...payload,
     });
-    state = applyMutation(state, command);
+    state = applyMutation(state, { ...command, reviewPublication });
   }
   return {
     apply,
@@ -43,20 +51,16 @@ function stageFor(event: StoredEvent['event']) {
   };
 }
 
-function groupedTeams(groups: string) {
-  const stage = stageFor(
-    createEvent({
-      name: '跨圈牌組',
-      kind: 'teams',
-      date: '2026-10-18',
-      venue: '',
-      names: ['甲隊', '乙隊', '丙隊', '丁隊'],
-      rounds: 2,
-      boardsPerRound: groups.length / 2,
-    }),
-  );
+function importGroups(stage: ReturnType<typeof stageFor>, groups: string) {
   const boards = [...groups].map((group, i) => ({ ...makeBoard(i + 1), group }));
   stage.apply({ action: 'pbn', pbn: exportPbn({ boards }) });
+}
+
+function prepareTeams(groups: string) {
+  const stage = stageFor(
+    createEvent({ ...teamSetup, rounds: 2, boardsPerRound: groups.length / 2 }),
+  );
+  importGroups(stage, groups);
   if (groups.length === 6)
     stage.apply({
       action: 'movement-plan',
@@ -64,22 +68,51 @@ function groupedTeams(groups: string) {
       rounds: 3,
       boardsPerRound: 2,
     });
-  stage.apply({
-    action: 'results',
-    results: stage.event.assignments.flatMap((a) =>
-      a.boards.map((board) => ({
-        assignmentId: a.id,
-        board,
-        level: 1,
-        declarer: 'N',
-        strain: 'NT',
-        tricks: 7,
-        doubled: 1,
-        lead: '',
-      })),
-    ),
-  });
+  return stage;
+}
+
+function scoreTables(assignments: StoredEvent['event']['assignments']) {
+  return assignments.flatMap((a) =>
+    a.boards.map((board) => ({
+      assignmentId: a.id,
+      board,
+      level: 1,
+      declarer: 'N',
+      strain: 'NT',
+      tricks: 7,
+      doubled: 1,
+      lead: '',
+    })),
+  );
+}
+
+function finish(stage: ReturnType<typeof stageFor>, publishGroups?: number[]) {
+  stage.apply(
+    { action: 'results', results: scoreTables(stage.event.assignments) },
+    publishGroups && { publishGroups },
+  );
   assert.equal(stage.event.status, 'review');
+  return stage;
+}
+
+function groupedTeams(groups: string) {
+  return finish(prepareTeams(groups));
+}
+
+function reimportRoundRobin(groups: string) {
+  const stage = stageFor(
+    createEvent({
+      ...teamSetup,
+      names: [...teamSetup.names, '戊隊', '己隊'],
+      rounds: 2,
+      boardsPerRound: 2,
+    }),
+  );
+  const csv = exportMovement(stage.event);
+  stage.apply({ action: 'movement-plan', plan: 'team-interleaved-3' });
+  importGroups(stage, groups);
+  stage.apply({ action: 'movement', csv });
+  stage.apply({ action: 'public-timing', vp: 'board', contract: 'round', hands: 'manual' });
   return stage;
 }
 
@@ -185,6 +218,111 @@ test('mixed timing keeps shared hands separate from the selected round’s VP an
     await show();
     await click('[aria-label="牌型"] button');
     assert.deepEqual(hands(stage), []);
+  });
+});
+
+for (const publish of [true, false]) {
+  test(`round two can ${publish ? 'retract' : 'publish'} a group with spare boards after CSV import`, async () => {
+    const stage = finish(reimportRoundRobin('AAABBB'), publish ? [1, 4] : []);
+    assert.deepEqual(hands(stage), publish ? [1, 2, 3, 4] : []);
+    await withRenderedView(async ({ render }) => {
+      const show = () => render(createElement(PublicationPanel, stage.props));
+      await show();
+      const grid = document.querySelector<HTMLElement>('.round-picker-grid')!;
+      grid.hidePopover = () => {}; // JSDOM lacks the popover API.
+      const options = [...grid.querySelectorAll('button')];
+      const handButtons = () =>
+        [...document.querySelectorAll('[aria-label="牌型"] button')].map((b) => b.textContent);
+      await click('[aria-label="第 1 圈"]');
+      assert.deepEqual(handButtons(), []);
+      await click('[aria-label="下一圈"]');
+      assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 2 圈');
+      const target = publish ? '4-6 · 部分公開' : '4-6 · 隱藏中';
+      assert.deepEqual(handButtons(), [target]);
+      assert.deepEqual(
+        options.map((b) => b.textContent),
+        ['1', '2', '1、2'],
+      );
+      await click('[aria-label="第 1、2 圈"]');
+      assert.deepEqual(handButtons(), [publish ? '1-3 · 已公開' : '1-3 · 隱藏中']);
+      await click('[aria-label="第 2 圈"]');
+      assert.deepEqual(handButtons(), [target]);
+      await click('[aria-label="牌型"] button');
+      assert.deepEqual(hands(stage), publish ? [1, 2, 3] : [4, 5, 6]);
+      await show();
+      assert.deepEqual(handButtons(), [publish ? '4-6 · 隱藏中' : '4-6 · 已公開']);
+    });
+  });
+}
+
+test('an entirely unscheduled manual group stays reachable after CSV import', async () => {
+  const stage = finish(reimportRoundRobin('AABBCC'), [1, 3]);
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 2 圈');
+    await click('[aria-label="下一圈"]');
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '未排程');
+    assert.equal(
+      document.querySelector('[aria-label="牌型"] button')!.textContent,
+      '5, 6 · 隱藏中',
+    );
+    await click('[aria-label="牌型"] button');
+    assert.deepEqual(hands(stage), [1, 2, 3, 4, 5, 6]);
+    await render(createElement(PublicationPanel, stage.props));
+    await click('[aria-label="牌型"] button');
+    assert.deepEqual(hands(stage), [1, 2, 3, 4]);
+  });
+});
+
+test('skipped serials in a CSV do not add a fictitious round to a manual group', async () => {
+  const stage = reimportRoundRobin('AAABBB');
+  const assignments = stage.event.assignments.map((a) => ({
+    ...a,
+    boards: a.round === 1 ? [5, 6] : [3, 4],
+  }));
+  stage.apply({ action: 'movement', csv: exportMovement({ ...stage.event, assignments }) });
+  finish(stage, [3, 4]);
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 2 圈');
+    assert.equal(
+      document.querySelector('[aria-label="牌型"] button')?.textContent,
+      '1-3 · 部分公開',
+    );
+    await click('[aria-label="牌型"] button');
+    assert.deepEqual(hands(stage), [4, 5, 6]);
+    await click('[aria-label="下一圈"]');
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 1、2 圈');
+    assert.equal(document.querySelector('[aria-label="牌型"] button')!.textContent, '4-6 · 已公開');
+  });
+});
+
+test('a Swiss round owns its reserved boards even before pairing', async () => {
+  const stage = stageFor(createEvent(teamSetup));
+  stage.apply({ action: 'swiss-config', mode: 'current', rounds: 2, boardsPerRound: 2, byeVp: 12 });
+  stage.apply({ action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'manual' });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    checkRound('第 1 圈', ['BUTTON 1, 2 · 隱藏中']);
+    await click('[aria-label="下一圈"]');
+    checkRound('第 2 圈', ['BUTTON 3, 4 · 隱藏中']);
+  });
+});
+
+test('AAAB defaults to the shared group during round one and the individual page in round two', async () => {
+  const stage = prepareTeams('AAAB');
+  stage.apply({ action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'manual' });
+  stage.apply({ action: 'round-control', round: 1, phase: 'playing' });
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    checkRound('第 1、2 圈', ['BUTTON 1-3 · 隱藏中']);
+    stage.apply({
+      action: 'results',
+      results: scoreTables(stage.event.assignments.filter((a) => a.round === 1)),
+    });
+    stage.apply({ action: 'round-control', round: 2, phase: 'playing' });
+    await render(createElement(PublicationPanel, stage.props));
+    checkRound('第 2 圈', ['BUTTON 4 · 隱藏中']);
   });
 });
 

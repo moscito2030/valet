@@ -29,7 +29,7 @@ export function RoundPicker({
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const named = unit !== '圈';
-  const title = (label: string) => (named ? label : `第 ${label} 圈`);
+  const title = (label: string) => (named || !/^\d/.test(label) ? label : `第 ${label} 圈`);
   const last = labels.length;
   const clamp = (n: number) => Math.max(1, Math.min(last, n));
 

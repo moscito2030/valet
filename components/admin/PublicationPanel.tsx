@@ -59,12 +59,15 @@ type Group = AdminEvent['boards'];
 type Publication = ReturnType<typeof teamBoardPublication>;
 type Item = typeof items[number][0];
 type Entry = { item: Item; boards: Group; automatic?: boolean };
-type Page = { round: number; label: string; entries: Entry[] };
+type Page = { rounds: number[]; label: string; entries: Entry[] };
+
+// A group with no scheduled round sorts last and is never a completed round.
+const lastRound = (page: Page) => page.rounds.at(-1) ?? Infinity;
 
 function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
   const groups = publicationGroups(event);
   if (!publication) return groups.map((boards, index) => ({
-    round: index + 1,
+    rounds: [index + 1],
     label: displayedBoardRange(boards.map(b => b.number), event, true),
     entries: [{ item: 'hands', boards }],
   }));
@@ -74,15 +77,16 @@ function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
   const rounds = slots
     ? slots.map(s => ({ round: s.slot, boards: s.items.flatMap(item => item.boards) }))
     : boardRounds(event);
-  const scheduled = new Set(rounds.flatMap(r => r.boards));
   const pages = rounds.map(({ round, boards }) => ({
-    round,
+    rounds: [round],
     label: slots?.[round - 1]?.label ?? roundLabel(event, round),
     numbers: new Set(boards),
     entries: [] as Entry[],
   }));
-  for (const { number } of event.boards) {
-    if (!scheduled.has(number))
+  // Swiss reserves consecutive boards before pairing. In a CSV, a gap
+  // in the serial numbers says nothing about which round owns a board.
+  if (event.swiss) {
+    for (const { number } of event.boards)
       pages[Math.ceil(number / event.boardsPerRound) - 1]?.numbers.add(number);
   }
 
@@ -102,15 +106,20 @@ function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
           for (const page of matches) page.entries.push({ item, boards });
           continue;
         }
-        // A manual PBN group can span otherwise disjoint rounds. Give it
-        // a single, explicitly shared selection instead of a partial label.
+        // Spare boards stay on the one round that uses the group.
         const affected = owners.filter(page => boards.some(b => page.numbers.has(b.number)));
-        if (!affected.length) continue;
-        const key = affected.map(page => page.round).join(',');
+        if (affected.length === 1) {
+          affected[0].entries.push({ item, boards });
+          continue;
+        }
+        // Keep a single selection for each set of rounds, including the
+        // empty set when none of the boards appear in the new schedule.
+        const ownerRounds = affected.flatMap(page => page.rounds);
+        const key = ownerRounds.join(',');
         let page = shared.get(key);
         if (!page) {
-          const label = affected.map(page => page.label).join('、');
-          page = { round: affected.at(-1)!.round, label, entries: [] };
+          const label = affected.map(page => page.label).join('、') || '未排程';
+          page = { rounds: ownerRounds, label, entries: [] };
           shared.set(key, page);
         }
         page.entries.push({ item, boards });
@@ -118,7 +127,8 @@ function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
     }
   }
   if (!shared.size) return pages;
-  return [...pages.filter(p => p.entries.length), ...shared.values()].sort((a, b) => a.round - b.round);
+  return [...pages.filter(p => p.entries.length), ...shared.values()]
+    .sort((a, b) => lastRound(a) - lastRound(b));
 }
 
 function defaultPage(event: AdminEvent, pages: Page[], publication?: Publication) {
@@ -127,16 +137,18 @@ function defaultPage(event: AdminEvent, pages: Page[], publication?: Publication
   const pending = ({ item, boards, automatic }: Entry) => !automatic && boards.some(board => publication
     ? publication.eligible(board.number, item) && !publication.isPublic(board, item)
     : !board.published);
-  const completed = pages.findLastIndex(({ round, entries }) =>
-    (!publication || round <= current) && entries.some(pending) &&
-    entries.every(entry => entry.boards.every(b => !waiting.has(b.number))));
+  const completed = pages.findLastIndex(page =>
+    (!publication || lastRound(page) <= current) && page.entries.some(pending) &&
+    page.entries.every(entry => entry.boards.every(b => !waiting.has(b.number))));
   if (completed >= 0) return completed + 1;
-  const active = pages.findIndex(page => page.round >= current);
-  return active >= 0 ? active + 1 : pages.length;
+  const active = pages.findIndex(page => page.rounds.includes(current));
+  if (active >= 0) return active + 1;
+  const next = pages.findIndex(page => lastRound(page) >= current);
+  return next >= 0 ? next + 1 : pages.length;
 }
 
 // Switching publication timing can add or remove shared pages before this one.
-const pageKey = (page: Page) => `${page.round}:${page.label}`;
+const pageKey = (page: Page) => `${page.rounds.join(',')}:${page.label}`;
 
 export function PublicationPanel({ busy, event, save }: Props) {
   const [selection, setSelection] = useState<string>();
