@@ -489,7 +489,8 @@ for (const size of [4, 8, 32]) {
     await expectFits(page);
     await page.goto(`/?event=${id}&view=standings`);
     const trigger = page.locator('.bracket-panel .round-picker-trigger');
-    const title = page.locator('.stat-round-title');
+    await expect(page.locator('.stat-round-title')).toContainText('第 1 節');
+    const title = page.locator('.stat-round-title > span');
     await expect(title).toHaveText(custom);
     expect(await title.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     await title.click();
