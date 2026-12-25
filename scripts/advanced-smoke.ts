@@ -1,3 +1,4 @@
+import { createSmokeStage } from './smoke-stage.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { makeBoard } from '../lib/events';
@@ -21,7 +22,7 @@ async function main() {
   assert.equal((await call('/api/session')).body.storage, 'local');
   await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
   for (const pairMethod of ['crossimp', 'butler']) {
-    const created = await call('/api/events', 'POST', {
+    const { id } = await createSmokeStage(call, {
       name: `進階驗收 ${pairMethod} ${Date.now()}`,
       kind: 'pairs',
       pairMethod,
@@ -32,8 +33,6 @@ async function main() {
       rounds: 1,
       boardsPerRound: 2,
     });
-    assert.equal(created.status, 201);
-    const id = created.body.id;
     let revision = 1;
     const patch = async (data: object, expected = 200) => {
       const r = await call(`/api/events/${id}`, 'PATCH', {
@@ -53,7 +52,7 @@ async function main() {
     const publicData = (await call(`/api/events/${id}`)).body;
     assert.equal(publicData.pairMethod, pairMethod);
     assert.equal(publicData.trim, 'one');
-    assert.ok('deal' in publicData.boards[0]);
+    assert.ok(!('deal' in publicData.boards[0]));
     assert.ok(!('deal' in publicData.boards[1]));
     const assignments = publicData.assignments;
     const results = assignments.flatMap((a: { id: string; boards: number[] }, i: number) =>
@@ -79,7 +78,10 @@ async function main() {
     assert.equal((await call('/api/session')).body.director, true);
     await patch({ action: 'ruling', assignmentId: assignments[0].id, board: 1, cancelled: true });
     let doc = (await call(`/api/events/${id}`)).body;
-    assert.equal(doc.projection.received, 6);
+    assert.ok('deal' in doc.boards[0]);
+    assert.ok(!('deal' in doc.boards[1]));
+    assert.equal(doc.projection.received, 3);
+    assert.equal((await call(`/api/admin/events/${id}`)).body.projection.received, 6);
     assert.equal(doc.projection.pairScores[`${assignments[0].id}:1`].cancelled, true);
     await patch({ action: 'results', results: [results[0]] }, 403);
     await patch({ action: 'penalty', participantId: 'p1', amount: 2 });
@@ -96,8 +98,8 @@ async function main() {
     doc = (await call(`/api/events/${id}`)).body;
     assert.ok(!('deal' in doc.boards[0]));
     await patch({ action: 'board-publication', board: 1, published: true });
-    const admin = (await call(`/api/admin/events/${id}`)).body;
-    assert.ok(admin.audit.some((a: { action: string }) => a.action === '裁判 Penalty'));
+    const audit = (await call(`/api/admin/events/${id}/audit`)).body;
+    assert.ok(audit.some((a: { action: string }) => a.action === '判罰扣分'));
     console.log(
       `${pairMethod}: scoring, independent publication, director-only API, cancellation/restoration, penalty and audit passed. Event ${id}`,
     );

@@ -41,7 +41,6 @@ test('last round enters review, allows corrections, and only director finalizati
     { action: 'results', results: f.rows },
     { action: 'results-import', csv: '' },
     { action: 'clear-result', assignmentId: f.rows[0].assignmentId, board: f.rows[0].board },
-    { action: 'clear-results', confirmName: f.state.event.name },
     { action: 'penalty', participantId: 'p1', amount: 3 },
     { action: 'knockout-reopen', nodeId: 'any' },
     { action: 'round-control', round: 1, phase: 'playing' },

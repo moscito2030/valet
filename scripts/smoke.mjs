@@ -1,3 +1,4 @@
+import { createSmokeStage } from './smoke-stage.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 const origin = 'http://127.0.0.1:3000';
@@ -12,19 +13,19 @@ async function req(path, method = 'GET', body, auth = true) {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  return { response, json: await response.json() };
+  return { status: response.status, headers: response.headers, body: await response.json() };
 }
 const session = await req('/api/session');
-assert.equal(session.json.storage, 'local', 'Smoke tests only run against local storage.');
-const noauth = await req('/api/events', 'POST', { name: 'test' }, false);
-assert.equal(noauth.response.status, 401);
+assert.equal(session.body.storage, 'local', 'Smoke tests only run against local storage.');
+const noauth = await req('/api/competitions', 'POST', { name: 'test' }, false);
+assert.equal(noauth.status, 401);
 const login = await req('/api/session', 'POST', {
   password: process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026',
 });
-assert.equal(login.response.status, 200);
-cookie = login.response.headers.get('set-cookie').split(';')[0];
+assert.equal(login.status, 200);
+cookie = login.headers.get('set-cookie').split(';')[0];
 for (const kind of ['teams', 'pairs']) {
-  const created = await req('/api/events', 'POST', {
+  const { id } = await createSmokeStage(req, {
     kind,
     name: `驗收測試 ${kind} ${Date.now()}`,
     date: '2026-10-12',
@@ -33,15 +34,13 @@ for (const kind of ['teams', 'pairs']) {
     rounds: 1,
     boardsPerRound: 1,
   });
-  assert.equal(created.response.status, 201);
-  const id = created.json.id;
-  let data = (await req(`/api/events/${id}`)).json;
+  const data = (await req(`/api/events/${id}`)).body;
   assert.ok(data.boards.every((b) => !('deal' in b)));
   assert.ok(!('audit' in data));
   assert.equal(data.projection.received, 0);
   const admin = await req(`/api/admin/events/${id}`);
-  assert.equal(admin.response.headers.get('cache-control'), 'no-store');
-  assert.ok('audit' in admin.json);
+  assert.equal(admin.headers.get('cache-control'), 'private, no-cache');
+  assert.ok(!('audit' in admin.body));
   const requestId = randomUUID();
   const body = {
     action: 'results',
@@ -60,39 +59,39 @@ for (const kind of ['teams', 'pairs']) {
     })),
   };
   const write = await req(`/api/events/${id}`, 'PATCH', body);
-  assert.equal(write.response.status, 200);
-  assert.equal(write.json.revision, 2);
+  assert.equal(write.status, 200);
+  assert.equal(write.body.revision, 2);
   const duplicate = await req(`/api/events/${id}`, 'PATCH', body);
-  assert.equal(duplicate.json.revision, 2);
+  assert.equal(duplicate.body.revision, 2);
   const stale = await req(`/api/events/${id}`, 'PATCH', { ...body, requestId: randomUUID() });
-  assert.equal(stale.response.status, 409);
+  assert.equal(stale.status, 409);
   const invalid = await req(`/api/events/${id}`, 'PATCH', {
     ...body,
     revision: 2,
     requestId: randomUUID(),
     results: [{ ...body.results[0], tricks: 14 }],
   });
-  assert.equal(invalid.response.status, 400);
-  data = (await req(`/api/events/${id}`)).json;
-  assert.equal(data.projection.received, data.projection.expected);
-  assert.equal(data.revision, 2);
+  assert.equal(invalid.status, 400);
+  const scored = (await req(`/api/admin/events/${id}`)).body;
+  assert.equal(scored.projection.received, scored.projection.expected);
+  assert.equal(scored.revision, 2);
+  assert.deepEqual((await req(`/api/events/${id}`)).body.results, {});
   const settings = await req(`/api/events/${id}`, 'PATCH', {
     action: 'settings',
     revision: 2,
     requestId: randomUUID(),
     reason: '完成驗收',
     status: 'finished',
-    publishBoards: false,
   });
-  assert.equal(settings.response.status, 200);
-  const final = (await req(`/api/admin/events/${id}`)).json;
+  assert.equal(settings.status, 200);
+  const final = (await req(`/api/admin/events/${id}`)).body;
   assert.equal(final.status, 'finished');
-  assert.equal(final.audit.length, 3);
+  assert.equal((await req(`/api/admin/events/${id}/audit`)).body.length, 3);
   console.log(
     `${kind}: authentication, privacy, create, scores, persistence, deduplication, conflict, validation, finalization passed (${id})`,
   );
 }
-const blocked = await fetch(origin + '/api/events', {
+const blocked = await fetch(origin + '/api/competitions', {
   method: 'POST',
   headers: {
     Origin: 'https://untrusted.example',

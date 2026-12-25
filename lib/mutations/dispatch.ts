@@ -24,7 +24,6 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'knockout-decide':
     case 'knockout-reopen':
       return applyKnockoutCommand(context, command);
-    case 'clear-results':
     case 'results':
     case 'results-import':
     case 'penalty':

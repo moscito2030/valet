@@ -689,14 +689,6 @@ export default function Scoreboard() {
                           setNotice(message + '重新載入失敗，請手動更新。');
                         });
                       }}
-                      onDeleted={async () => {
-                        resetEvent();
-                        location.assign(
-                          `/?competition=${encodeURIComponent(event.competition?.id ?? event.parentEventId ?? event.id)}`,
-                        );
-                        setTab('standings');
-                        setNotice('賽段已刪除。');
-                      }}
                     />
                   )}
                   {tab === 'standings' && (

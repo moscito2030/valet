@@ -16,7 +16,6 @@ import {
   saveCompetitionRecord,
   stageCompetitionId,
   updateCompetition,
-  type StageVersion,
   type StoredCompetition,
   type StoredDocument,
 } from '../competition-record';
@@ -75,9 +74,8 @@ function trackVersions(before: BridgeEvent, after: BridgeEvent, versions: LocalW
       return { revision, stage: versions.stage, tables, penalties };
   }
 
-  // Derive dependencies from the locked snapshots. Clearing also changes empty
-  // rows. A rule or identity change affects BOTH deductions and table edits.
-  const reset = command.action === 'clear-results' || scoringRulesKey(before) !== scoringRulesKey(after) ||
+  // A rule or identity change affects both deductions and table edits.
+  const reset = scoringRulesKey(before) !== scoringRulesKey(after) ||
     before.stageArchived !== after.stageArchived || (before.status !== after.status && after.status === 'finished');
   const changedParticipants = new Set<string>();
   const participants = new Map(before.participants.map(p => [p.id, p]));
@@ -196,28 +194,12 @@ export function createLocalRepository(directory: string): EventRepository & {
       );
     });
   }
-  async function deleteCompetitions(input: CompetitionDeletion) {
+  async function deleteCompetition(input: CompetitionDeletion) {
     return localLock(async () => {
       const data = await localRead();
       const targets = deletionTargets(data, input);
       const ids = new Set(targets.map((t) => t.id));
       await localSave(data.filter((s) => !ids.has(documentKey(s))));
-      return input.competitions.length;
-    });
-  }
-  async function insertEvent(event: BridgeEvent) {
-    const stored = { event, projection: project(event), requests: [] };
-    const metadata = findCompetition([stored], event.id);
-    return localLock(async () => {
-      const data = await localRead();
-      if (
-        new Set(data.map((d) => (isStage(d) ? stageCompetitionId(d.event) : d.competition.id)))
-          .size >= 50
-      )
-        throw new DomainError('最多 50 場賽事');
-      data.push(metadata, stored);
-      await localSave(data);
-      return stored;
     });
   }
   async function mutateEvent(id: string, command: InteractiveMutation): Promise<StoredEvent> {
@@ -308,14 +290,13 @@ export function createLocalRepository(directory: string): EventRepository & {
       return next;
     });
   }
-  async function insertStage(parentId: string, stage: BridgeEvent, revision: number, source?: StageVersion) {
+  async function insertStage(parentId: string, stage: BridgeEvent, revision: number) {
     const child = { ...stage, parentEventId: parentId, stageName: stage.name };
     delete child.competition;
     const stored = { event: child, projection: project(child), requests: [] };
     return localLock(async () => {
       const data = await localRead(),
         previous = findCompetition(data, parentId);
-      if (source) assertStageVersions(data.filter(isStage).filter(s => s.event.id === source.id), [source]);
       if (data.filter(isStage).filter((s) => stageCompetitionId(s.event) === parentId).length >= 32)
         throw new DomainError('每場最多 32 個賽段');
       const next = advanceCompetition(previous, revision, '新增賽段');
@@ -339,8 +320,7 @@ export function createLocalRepository(directory: string): EventRepository & {
     },
     getEvent,
     deleteEvent,
-    deleteCompetitions,
-    insertEvent,
+    deleteCompetition,
     mutateEvent,
     appendClubConfirmationFailure,
     listCompetitionRecords,

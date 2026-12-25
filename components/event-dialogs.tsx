@@ -55,7 +55,7 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
   </form></Modal>;
 }
 
-export function CreateDialog({
+export function CreateStageDialog({
   onClose,
   onCreated,
   onRefresh,
@@ -63,8 +63,8 @@ export function CreateDialog({
 }: {
   onClose: () => void;
   onCreated: (id: string) => Promise<void>;
-  onRefresh?: (signal?: AbortSignal) => Promise<void>;
-  competition?: import('@/lib/model').CompetitionInfo;
+  onRefresh: (signal?: AbortSignal) => Promise<void>;
+  competition: import('@/lib/model').CompetitionInfo;
 }) {
   const [kind, setKind] = useState<Kind>('teams'),
     [error, setError] = useState(''),
@@ -93,34 +93,23 @@ export function CreateDialog({
         name: form.get('name'),
         date: form.get('date'),
         ...(form.get('endDate') ? { endDate: form.get('endDate') } : {}),
-        venue: competition ? '' : form.get('venue'),
-        ...(competition && String(form.get('venueOverride') ?? '').trim() ? { venueOverride: String(form.get('venueOverride')).trim() } : {}),
+        venue: '',
+        ...(String(form.get('venueOverride') ?? '').trim() ? { venueOverride: String(form.get('venueOverride')).trim() } : {}),
         names: [],
       };
-      const res = await api<{ id: string }>(
-        competition ? `/api/competitions/${competition.id}/stages` : '/api/events',
-        {
-          method: 'POST',
-          body: JSON.stringify(
-            competition
-              ? {
-                  stage,
-                  revision: competition.revision,
-                }
-              : stage,
-          ),
-        },
-      );
+      const res = await api<{ id: string }>(`/api/competitions/${competition.id}/stages`, {
+        method: 'POST',
+        body: JSON.stringify({ stage, revision: competition.revision }),
+      });
       await onCreated(res.id);
     } catch (e) {
-      if (onRefresh) await reportWriteError(e, onRefresh, setError);
-      else setError((e as Error).message);
+      await reportWriteError(e, onRefresh, setError);
     } finally {
       setBusy(false);
     }
   }
   return (
-    <Modal title={competition ? '新增賽段' : '建立新賽事'} onClose={onClose}>
+    <Modal title="新增賽段" onClose={onClose}>
       <form onSubmit={submit}>
         <label className="field">
           橋牌模式
@@ -133,13 +122,11 @@ export function CreateDialog({
           </select>
         </label>
         {gameMode === 'minibridge' && <p>五種花色 × 一線/成局，共 10 種合約；無身價、不加倍。</p>}
-        {competition && (
-          <p>
-            {competition.name} · {competition.venue || '未填地點'}
-            <br />
-            此賽段使用獨立日期、名單、賽制與成績。
-          </p>
-        )}
+        <p>
+          {competition.name} · {competition.venue || '未填地點'}
+          <br />
+          此賽段使用獨立日期、名單、賽制與成績。
+        </p>
         <div className="segmented">
           <button
             type="button"
@@ -241,13 +228,13 @@ export function CreateDialog({
           </div>
         )}
         <label className="field">
-          {competition ? '新賽段名稱' : '賽事名稱'}
+          新賽段名稱
           <input
             name="name"
             required
             minLength={2}
             maxLength={80}
-            placeholder="例如：秋季俱樂部邀請賽"
+            placeholder="例如：上午場"
           />
         </label>
         <div className="form-grid create-details-grid">
@@ -261,16 +248,10 @@ export function CreateDialog({
             <input name="endDate" type="date" min={eventDate} aria-describedby="create-date-help" />
           </label>
           <p className="footnote create-details-help" id="create-date-help">單日比賽只需填開始日期。</p>
-          {!competition && (
-            <label className="field create-details-wide">
-              場館（選填）
-              <input name="venue" maxLength={80} placeholder="例如：臺灣大學 第二學生活動中心" />
-            </label>
-          )}
-          {competition && <label className="field create-details-wide">
+          <label className="field create-details-wide">
             賽場位置（選填）
             <input name="venueOverride" maxLength={80} placeholder="例如：704" />
-          </label>}
+          </label>
         </div>
         {kind === 'pairs' && <label className="field">排名方式
           <select value={rankingMode} onChange={e => setRankingMode(e.target.value as 'single' | 'double')}>
@@ -288,7 +269,7 @@ export function CreateDialog({
           </p>
         )}
         <button className="button primary full" disabled={busy}>
-          {busy ? '建立中…' : competition ? '建立賽段' : '建立賽事'}
+          {busy ? '建立中…' : '建立賽段'}
         </button>
       </form>
     </Modal>

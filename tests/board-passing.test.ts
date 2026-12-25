@@ -14,7 +14,7 @@ function movement(id: string, tables: number, rounds: number, settings?: PairMov
     rounds,
     boardsPerRound: 2,
   });
-  const { assignments, participants } = buildMovement(event, id, undefined, undefined, undefined, settings);
+  const { assignments, participants } = buildMovement(event, id, undefined, undefined, settings);
   return { assignments, participants, rounds };
 }
 

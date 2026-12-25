@@ -186,7 +186,6 @@ export const bamSchema = z
   .strict();
 export const createSchema = z
   .object({
-    firstStageName: z.string().trim().min(1).max(80).optional(),
     name: z.string().trim().min(2).max(80),
     kind: z.enum(['teams', 'pairs']),
     gameMode: z.enum(['bridge', 'minibridge']).optional(),
@@ -383,15 +382,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('clear-results'),
-      revision: z.number().int().min(1),
-      requestId: z.string().uuid(),
-      reason: z.string().trim().min(2).max(200),
-      confirmName: z.string().min(1).max(80),
-    })
-    .strict(),
-  z
-    .object({
       action: z.literal('results-import'),
       revision: z.number().int().min(1),
       requestId: z.string().uuid(),
@@ -438,7 +428,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
         })
         .strict()
         .optional(),
-      movementFile: z.array(z.number().int().min(0).max(255)).min(707).max(20000).optional(),
       arrowSwitchRound: z.number().int().min(0).max(MAX_PLAYER_BOARDS).optional(),
       interleavedGroups: z
         .array(

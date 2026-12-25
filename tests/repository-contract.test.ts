@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -96,7 +97,7 @@ for (const kind of ['local', 'normalized'] as const)
         e.currentRound = 1;
         e.roundPhase = 'playing';
         e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const [a, b] = e.assignments.filter(row => row.round === 1);
         const poll = async () => (await pollStatus(e.id)).json();
         const before = await poll();
@@ -134,7 +135,7 @@ for (const kind of ['local', 'normalized'] as const)
           e.currentRound = 1;
           e.roundPhase = 'playing';
           e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-          await repo.insertEvent(e);
+          await insertTestStage(repo, e);
           const [a, other] = e.assignments.filter(row => row.round === 1);
           const write = (revision: number) => repo.mutateEvent(e.id, command(operation === 'complete-table'
             ? { action: 'club-complete-table', assignmentId: a.id, round: 1 }
@@ -161,7 +162,7 @@ for (const kind of ['local', 'normalized'] as const)
         e.currentRound = 1;
         e.roundPhase = 'playing';
         e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const first = await repo.getEvent(e.id);
         const phase = (phase: string, revision: number) =>
           repo.mutateEvent(e.id, command({ action: 'round-control', round: 1, phase }, revision));
@@ -179,7 +180,7 @@ for (const kind of ['local', 'normalized'] as const)
         e.currentRound = 1;
         e.roundPhase = 'playing';
         e.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const before = await repo.getEvent(e.id);
         const [a, other] = e.assignments;
         const saved = await repo.mutateEvent(e.id, command({ action: 'results', results: [{
@@ -198,7 +199,7 @@ for (const kind of ['local', 'normalized'] as const)
       });
       await t.test('PATCH snapshot matches the admin read after a penalty', async () => {
         const e = stage();
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const before = await repo.getEvent(e.id);
         const saved = await repo.mutateEvent(e.id, command({}, before.event.revision));
         const response = mutationResponse(saved, true, before.event.competition);
@@ -218,7 +219,7 @@ for (const kind of ['local', 'normalized'] as const)
         e.boards[0].published = true;
         e.boards[0].publishedVp = false;
         e.boards[0].publishedContract = false;
-        const initial = await repo.insertEvent(e);
+        const initial = await insertTestStage(repo, e);
         const scores = e.assignments.flatMap((a) => a.boards.map((board) => ({
           assignmentId: a.id, board, level: 3, strain: 'NT', doubled: 1,
           declarer: 'N', tricks: 9, lead: '',
@@ -299,7 +300,7 @@ for (const kind of ['local', 'normalized'] as const)
         'score and audit commit together; replay preserves the read projection',
         async () => {
           const e = stage();
-          const initial = await repo.insertEvent(e);
+          const initial = await insertTestStage(repo, e);
           const a = e.assignments[0];
           const c = command({
             action: 'results',
@@ -328,7 +329,7 @@ for (const kind of ['local', 'normalized'] as const)
       );
       await t.test('competing writes produce one commit and one conflict', async () => {
         const e = stage();
-        const initial = await repo.insertEvent(e);
+        const initial = await insertTestStage(repo, e);
         const writes = await Promise.allSettled([
           repo.mutateEvent(e.id, command({ amount: 2 }, initial.event.revision)),
           repo.mutateEvent(e.id, command({ amount: 3 }, initial.event.revision)),
@@ -339,7 +340,7 @@ for (const kind of ['local', 'normalized'] as const)
       });
       await t.test('last table completion persists settlement and audit; replay preserves the read projection', async () => {
         const e = stage();
-        const initial = await repo.insertEvent(e);
+        const initial = await insertTestStage(repo, e);
         let saved = await repo.mutateEvent(e.id, command({ action: 'club-config', enabled: true, mode: 'table' }, initial.event.revision));
         saved = await repo.mutateEvent(e.id, command({ action: 'round-control', round: 1, phase: 'playing' }, saved.event.revision));
         const tables = saved.event.assignments.filter(a => a.round === 1);
@@ -362,7 +363,7 @@ for (const kind of ['local', 'normalized'] as const)
       });
       await t.test('failed batch cannot persist partial results or an audit record', async () => {
         const e = stage();
-        await repo.insertEvent(e);
+        await insertTestStage(repo, e);
         const before = await repo.getEvent(e.id),
           a = e.assignments[0];
         await assert.rejects(
@@ -419,19 +420,12 @@ for (const kind of ['local', 'normalized'] as const)
           );
           assert.ok(!(await repo.listEvents()).some((s) => s.event.id === e.id));
           const current = await repo.getCompetition(c.competition.id);
-          assert.equal(
-            await repo.deleteCompetitions({
-              competitions: [
-                {
-                  id: c.competition.id,
-                  revision: current.competition.revision,
-                  confirmName: '空賽事測試',
-                  stages: [],
-                },
-              ],
-            }),
-            1,
-          );
+          await repo.deleteCompetition({
+            id: c.competition.id,
+            revision: current.competition.revision,
+            confirmName: '空賽事測試',
+            stages: [],
+          });
           await assert.rejects(repo.getCompetition(c.competition.id));
         },
       );
@@ -485,12 +479,12 @@ for (const kind of ['local', 'normalized'] as const)
         'catalog reads expose only stage summaries and keep metadata separate',
         async () => {
           const e = stage();
-          await repo.insertEvent(e);
+          await insertTestStage(repo, e);
           const index = (await repo.listEventIndex()).find((s) => s.event.id === e.id)!;
           assert.ok(!('results' in index.event));
           assert.ok(!('audit' in index.event));
           assert.ok(!('club' in index.event));
-          assert.ok((await repo.listCompetitionRecords()).some((c) => c.competition.id === e.id));
+          assert.ok((await repo.listCompetitionRecords()).some((c) => c.competition.id === index.event.parentEventId));
         },
       );
     } finally {
@@ -526,7 +520,7 @@ test('normalized tablet settlement allows explicit review publication while stor
   const { id } = event;
   const publishGroups = event.boards.map((board) => board.number);
   const publish = (revision: number) => command({ action: 'review-publication', publishGroups }, revision);
-  let { event: saved } = await repo.insertEvent(event);
+  let { event: saved } = await insertTestStage(repo, event);
   let stageRevisionBeforeLastConfirmation: number | undefined;
   const last = event.assignments.filter((a) => a.round === event.rounds).at(-1)!;
   for (let round = 1; round <= event.rounds; round++) {

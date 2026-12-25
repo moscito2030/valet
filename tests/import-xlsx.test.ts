@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { resultKey, mutationSchema } from '../lib/model';
@@ -459,7 +460,7 @@ test('guards CLI and dry-run, imports atomically, and preserves every pre-existi
       boardsPerRound: 1,
     });
     existing.boards = [{ ...makeBoard(1), published: true }];
-    await repository.insertEvent(existing);
+    await insertTestStage(repository, existing);
 
     const tableRows = await db.db.query<{ tablename: string }>(
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'bridge_%'",

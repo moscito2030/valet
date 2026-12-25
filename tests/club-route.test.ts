@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -44,7 +45,7 @@ for (const storage of ['local', 'PGlite'] as const)
         enabled: true, mode: 'table', tokens: { [tableDevices(event)[0].key]: tokenHash(deviceToken) },
         confirmations: {}, finalized: [],
       };
-      await repo.insertEvent(event);
+      await insertTestStage(repo, event);
       return event.id;
     };
     const id = await insertStage(token);
@@ -118,7 +119,7 @@ for (const mode of ['pair', 'table'] as const)
       enabled: true, mode, confirmations: {}, finalized: [],
       tokens: Object.fromEntries(devices.map(key => [key, createHash('sha256').update(tokens[key]).digest('hex')])),
     };
-    await repo.insertEvent(event);
+    await insertTestStage(repo, event);
     const { id, assignments: [first, other] } = event;
     const origin = 'https://valet.test';
     const url = `${origin}/api/club/${id}`;
@@ -218,7 +219,7 @@ test('PGlite confirmation survives a failed settlement and can be recovered by t
         tokens: Object.fromEntries(devices.map(({ key }) => [key, hash(tokens[key])])),
         confirmations: {}, finalized: [],
       };
-      await repo.insertEvent(event);
+      await insertTestStage(repo, event);
       const send = (token: string, body: Record<string, unknown>) => post(new Request(`${origin}/api/club/${id}`, {
         method: 'POST',
         headers: { Host: 'valet.test', Origin: origin, Authorization: `Bearer ${token}` },

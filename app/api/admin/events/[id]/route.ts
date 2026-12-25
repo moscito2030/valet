@@ -28,10 +28,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     const stored = await getEvent(id);
     if (body?.revision !== stored.event.revision)
       throw new DomainError('賽事已更新，請重新載入後再刪除', 409);
-    if (body?.confirmStageName !== undefined
-      ? body.confirmStageName !== (stored.event.stageName ?? stored.event.name)
-      : body?.confirmName !== stored.event.name)
-      throw new DomainError('請輸入完整賽事名稱以確認刪除');
+    if (body.confirmStageName !== (stored.event.stageName ?? stored.event.name))
+      throw new DomainError('請輸入完整賽段名稱以確認刪除');
     await deleteEvent(id, body.revision);
     return NextResponse.json({ deleted: true }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {

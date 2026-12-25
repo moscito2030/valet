@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createEvent } from '../lib/domain/event-factory';
@@ -110,7 +111,7 @@ test('a private page reads legacy and normalized events without storing the emai
       if (mode === 'normalized') {
         await saveStage(db.sql, { event, projection: project(event), requests: [] }, seedResultWrites(event));
       } else {
-        await createNeonRepository(db.sql).insertEvent(event);
+        await insertTestStage(createNeonRepository(db.sql), event);
       }
       await savePlayerRecords(db.sql, {
         players: [{ ...lin.player, visibility: 'private' }],

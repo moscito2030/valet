@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -29,7 +30,7 @@ async function fixture() {
   event.organizerId = 'fixture-organizer';
   event.currentRound = 1;
   event.boards[0].published = true;
-  await repo.insertEvent(event);
+  await insertTestStage(repo, event);
   async function code(role: 'referee' | 'scoring' | 'read' = 'scoring', overrides = {}) {
     const issued = issueCode('bootstrap', {
       name: '代理測試', scope: 'event', eventId: event.id,

@@ -1,3 +1,4 @@
+import { addStage } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
@@ -49,21 +50,15 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const response = await page.request.post('/api/events', {
-    headers: { origin },
-    data: {
-      name: `IMP 端到端 ${info.project.name}`,
-      kind: 'teams',
-      teamMethod: 'imp',
-      teamFormat: 'knockout',
-      names: [],
-      date: '2026-10-28',
-      venue: '',
-    },
+  const id = await addStage(page.request, origin, {
+    name: `IMP 端到端 ${info.project.name}`,
+    kind: 'teams',
+    teamMethod: 'imp',
+    teamFormat: 'knockout',
+    names: [],
+    date: '2026-10-28',
+    venue: '',
   });
-  expect(response.status(), await response.text()).toBe(201);
-  expect(response.headers()['cache-control']).toBe('no-store');
-  const { id } = await response.json();
   await openAdmin(page, id);
   await page.getByRole('button', { name: '賽程與牌局管理', exact: true }).click();
   await page.getByLabel('隊伍名稱', { exact: false }).fill('Alpha\nBeta');
@@ -175,21 +170,16 @@ test('director configures a pure IMP final, adds overtime, applies a deciding pe
 test('unfinished match can forfeit through UI without fabricated scores and staff cannot decide', async ({
   page,
 }) => {
-  const response = await page.request.post('/api/events', {
-    headers: { origin },
-    data: {
-      name: '棄權本機驗證',
-      kind: 'teams',
-      teamFormat: 'knockout',
-      names: ['甲', '乙'],
-      date: '2026-10-28',
-      venue: '',
-      rounds: 2,
-      boardsPerRound: 2,
-    },
+  const id = await addStage(page.request, origin, {
+    name: '棄權本機驗證',
+    kind: 'teams',
+    teamFormat: 'knockout',
+    names: ['甲', '乙'],
+    date: '2026-10-28',
+    venue: '',
+    rounds: 2,
+    boardsPerRound: 2,
   });
-  expect(response.ok(), await response.text()).toBeTruthy();
-  const { id } = await response.json();
   await mutate(page.request, id, { action: 'knockout-publish' });
   await openKo(page, id);
   const forfeit = page

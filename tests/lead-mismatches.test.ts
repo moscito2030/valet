@@ -149,7 +149,7 @@ test('admin polling updates lead issues from status alone and refreshes stale re
   const container = window.document.getElementById('root')!;
   const root = createRoot(container);
   const render = () => act(async () => root.render(createElement(AdminPanel, {
-    key: String(canDirect), eventId: event.id, onSaved() {}, async onDeleted() {},
+    key: String(canDirect), eventId: event.id, onSaved() {},
   })));
   const poll = () => act(async () => { t.mock.timers.tick(10_000); });
   const visibility = (hidden: boolean) => act(async () => {

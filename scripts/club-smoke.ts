@@ -1,3 +1,4 @@
+import { createSmokeStage, removeSmokeCompetition } from './smoke-stage.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 const origin = 'http://127.0.0.1:3000';
@@ -14,8 +15,7 @@ async function main() {
   assert.equal((await call('/api/session')).body.storage, 'local');
   await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
   const name = 'Club smoke ' + randomUUID();
-  const created = await call('/api/events', 'POST', { name, kind: 'pairs', pairMethod: 'crossimp', trim: 'none', date: '2026-10-14', venue: '', names: ['QA A', 'QA B', 'QA C', 'QA D'], rounds: 1, boardsPerRound: 2 });
-  assert.equal(created.status, 201); const id = created.body.id;
+  const { id, competitionId } = await createSmokeStage(call, { name, kind: 'pairs', pairMethod: 'crossimp', trim: 'none', date: '2026-10-14', venue: '', names: ['QA A', 'QA B', 'QA C', 'QA D'], rounds: 1, boardsPerRound: 2 });
   const admin = async () => (await call(`/api/admin/events/${id}`)).body;
   const command = async (body: object) => call(`/api/admin/club/${id}`, 'POST', { ...body, revision: (await admin()).revision });
   try {
@@ -64,6 +64,12 @@ async function main() {
     assert.equal((await call(`/api/admin/club/${id}`, 'POST', { action: 'enable', enabled: false, revision: 1 })).status, 403);
     await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
     assert.equal((await command({ action: 'finalize', round: 1, force: true, reason: 'QA 強制結算' })).status, 200);
+    assert.deepEqual((await call(`/api/events/${id}`)).body.results, {});
+    const publish = await call(`/api/events/${id}`, 'PATCH', {
+      action: 'board-publication', board: 1, published: true,
+      revision: (await admin()).revision, requestId: randomUUID(), reason: 'QA 公開已結算牌組',
+    });
+    assert.equal(publish.status, 200);
     assert.ok(Object.keys((await call(`/api/events/${id}`)).body.results).length > 0);
     assert.equal((await submit(a.ew, { confirm: false, result: payload(1) })).status, 409);
     const replacement = await command({ action: 'issue', pair: a.ew }); assert.equal(replacement.status, 200);
@@ -72,9 +78,7 @@ async function main() {
     console.log('Club API smoke passed: token scope, concurrency, lock, publication, permissions, rotation, page.');
   } finally {
     await login(process.env.DIRECTOR_PASSWORD ?? 'local-bridge-director-2026');
-    const e = await admin();
-    const deleted = await call(`/api/admin/events/${id}`, 'DELETE', { revision: e.revision, confirmName: name });
-    assert.equal(deleted.status, 200);
+    await removeSmokeCompetition(call, competitionId, name, id);
   }
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

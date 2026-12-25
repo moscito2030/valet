@@ -1,4 +1,3 @@
-import { ArrangementPanel } from './ArrangementPanel';
 import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
@@ -7,18 +6,13 @@ import { boardGroups, boardRange } from '@/lib/board-groups';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
 import { Fragment, useState } from 'react';
 
-import { AdminEvent, api } from '../scoreboard-shared';
+import { AdminEvent } from '../scoreboard-shared';
 
 type Props = {
   section?: 'information' | 'boards' | 'all';
   busy: boolean;
   event: AdminEvent;
-  eventId: string;
-  onDeleted: () => Promise<void>;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
-  setBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  setError: React.Dispatch<React.SetStateAction<string>>;
-  writeFailed: (error: unknown) => Promise<void>;
 };
 
 const items = [['vp', 'VP'], ['contract', '合約'], ['hands', '牌型']] as const;
@@ -63,14 +57,8 @@ export function PublicationPanel({
   section = 'all',
   busy,
   event,
-  eventId,
-  onDeleted,
   save,
-  setBusy,
-  setError,
-  writeFailed,
 }: Props) {
-  const [deleteName, setDeleteName] = useState('');
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const groups = boardGroups(event.boards, event.boardsPerRound);
   const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
@@ -287,56 +275,13 @@ export function PublicationPanel({
       </form>
       </>}
       {section !== 'information' && event.canDirect && (
-        <section className="import-export-section" aria-label="賽段管理">
-          <h3>賽段管理</h3>
-          <h4>封存賽段</h4>
+        <section className="import-export-section" aria-label="封存賽段">
+          <h3>封存賽段</h3>
           <p>{event.stageArchived ? '此賽段已封存，僅裁判可見。' : '封存後僅裁判可見，觀眾、賽務與收分裝置無法存取；不影響同賽事其他賽段。'}</p>
           <button type="button" className="button subtle" disabled={busy} onClick={() => {
             if (!event.stageArchived && !window.confirm('封存此賽段？觀眾、賽務與收分裝置將無法存取，裁判可隨時解除封存。')) return;
             void save({action:'stage-archive', archived:!event.stageArchived, reason:event.stageArchived ? '解除封存賽段' : '封存賽段'});
           }}>{event.stageArchived ? '解除封存賽段' : '封存賽段'}</button>
-          <h4>清除所有成績</h4>
-          <p>清除全部成績、判罰扣分、收分確認與結算狀態，回到尚未開始收分；保留賽程、入座名單、牌型與操作紀錄。</p>
-          <ArrangementPanel key={event.revision} busy={busy} event={event} save={save} />
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (busy || deleteName !== (event.stageName ?? event.name)) return;
-            setBusy(true);
-            setError('');
-            try {
-              await api(`/api/admin/events/${eventId}`, {
-                method: 'DELETE',
-                body: JSON.stringify({ confirmStageName: deleteName, revision: event.revision }),
-              });
-              await onDeleted();
-            } catch (error) {
-              await writeFailed(error);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <h4>刪除賽段</h4>
-          <p>
-            永久刪除此賽段的賽程、成績與操作紀錄，賽事共用資訊仍會保留。請輸入完整賽段名稱「
-            {event.stageName ?? event.name}」確認。
-          </p>
-          <label className="field">
-            確認賽段名稱
-            <input
-              value={deleteName}
-              onChange={(e) => setDeleteName(e.target.value)}
-              autoComplete="off"
-            />
-          </label>
-          <button
-            className="button primary"
-            disabled={busy || deleteName !== (event.stageName ?? event.name)}
-          >
-            永久刪除賽段
-          </button>
-        </form>
         </section>
       )}
     </>

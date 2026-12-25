@@ -254,14 +254,13 @@ for (const operation of ['archive', 'delete'] as const) {
       else {
         await click('登入身分');
         await click('刪除比賽');
-        await click('全選搜尋結果');
-        await click('刪除所選 1 場');
+        await click(event.name);
         const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
         await act(async () => {
           Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
           input.dispatchEvent(new window.Event('input', { bubbles: true }));
         });
-        await click('確認刪除 1 場');
+        await click('確認刪除比賽');
       }
       assert.equal(reads, 2);
       assert.match(document.querySelector('[role=alert]')?.textContent ?? '', /清單暫時無法取得/);
@@ -399,7 +398,7 @@ for (const newer of ['competition', 'stage'] as const) {
   });
 }
 
-for (const operation of ['paste', 'delete'] as const) {
+for (const operation of ['delete stage', 'delete competition'] as const) {
   test(`a late catalog refresh cannot upgrade the selected revisions for ${operation}`, async t => {
     const event = fixture();
     const gate = Promise.withResolvers<void>();
@@ -413,43 +412,34 @@ for (const operation of ['paste', 'delete'] as const) {
         if (++reads === 2) await gate.promise;
         return Response.json({ competitions: competitionCatalog([{ event, projection: project(event) }]) });
       }
-      assert.equal(url, operation === 'paste' ? '/api/competitions/' + event.id + '/stages/paste' : '/api/admin/competitions');
+      assert.equal(url, operation === 'delete stage' ? '/api/admin/events/' + event.id : '/api/admin/competitions');
       writes.push(JSON.parse(String(options!.body)));
       return Response.json({ error: '賽事已更新' }, { status: 409 });
     });
     await withRenderedView(async ({ render, button }) => {
       await render(createElement(StrictMode, null, createElement(CompetitionHub, {
-        competitionId: operation === 'paste' ? event.id : undefined,
+        competitionId: operation === 'delete stage' ? event.id : undefined,
       })));
       assert.equal(reads, 2);
       const click = (label: string) => act(async () => button(label)!.click());
-      if (operation === 'paste') {
-        await click('貼上賽段');
-        const select = document.querySelector<HTMLSelectElement>('dialog select')!;
-        await act(async () => {
-          select.value = event.id;
-          select.dispatchEvent(new window.Event('change', { bubbles: true }));
-        });
-      } else {
-        await click('登入身分');
-        await click('刪除比賽');
-        await click('全選搜尋結果');
-        await click('刪除所選 1 場');
-        const input = document.querySelector<HTMLInputElement>('dialog input[aria-label^=確認比賽名稱]')!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
-          input.dispatchEvent(new window.Event('input', { bubbles: true }));
-        });
-      }
+      await click('登入身分');
+      await click(operation === 'delete stage' ? '刪除賽段' : '刪除比賽');
+      await click(event.name);
+      const input = document.querySelector<HTMLInputElement>('dialog input')!;
+      const submit = document.querySelector<HTMLButtonElement>('dialog .button.danger')!;
+      assert.equal(submit.disabled, true);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, event.name);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
       const reviewed = event.revision++;
       await act(async () => { gate.resolve(); });
-      const submit = document.querySelector<HTMLButtonElement>('dialog .button.primary, dialog .button.danger')!;
       assert.equal(submit.disabled, false);
       await act(async () => submit.click());
       assert.equal(writes.length, 1);
-      if (operation === 'paste') {
+      if (operation === 'delete stage') {
         assert.equal(writes[0].revision, reviewed);
-        assert.equal(writes[0].sourceRevision, reviewed);
+        assert.equal(writes[0].confirmStageName, event.name);
       } else {
         assert.deepEqual(writes[0].competitions, [{
           id: event.id, revision: reviewed, confirmName: event.name, stages: [{ id: event.id, revision: reviewed }],
@@ -561,7 +551,7 @@ for (const navigation of [
         assert.match(alert(), /賽事已有新進度，已重新載入最新資料，請確認後再操作。/);
       }
       if (navigation === 'stay in admin') {
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 8');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '8');
         await click('總排名');
       }
       assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
@@ -666,7 +656,7 @@ for (const source of [
         await click('判罰調整');
       }
       if (!partial && source !== 'manual refresh')
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '9');
       if (source === 'reopening and leaving again') {
         await click('圈次與裝置收分');
         await click('完成覆核並結束賽段');
@@ -687,7 +677,7 @@ for (const source of [
       }
       assert.equal(writes, 1);
       if (source !== 'reopening and leaving again') {
-        assert.equal(document.querySelector('.admin-version')!.textContent, '版本 9');
+        assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '9');
         if (source !== 'retry') assert.match(document.body.textContent!, /已重新載入最新資料/);
         await click('總排名');
       }
@@ -768,7 +758,7 @@ for (const source of ['read', 'save'] as const) {
     });
     await withRenderedView(async ({ render, button }) => {
       const show = (active: boolean) => render(createElement(AdminPanel, {
-        eventId: stored.event.id, active, onSaved: noop, onDeleted: async () => {},
+        eventId: stored.event.id, active, onSaved: noop,
       }));
       await show(true);
       assert.ok(button('操作紀錄'));
@@ -780,8 +770,8 @@ for (const source of ['read', 'save'] as const) {
       await act(async () => gate.resolve(adminResponse({
         ...stored, event: { ...stored.event, revision: 8 },
       }, true, null)));
-      assert.equal(document.querySelector('.admin-version')?.textContent, '版本 8');
-      assert.equal(document.querySelector('.admin-panel-heading h3')?.textContent, '賽務後台');
+      assert.equal(document.querySelector('.admin-panel')?.getAttribute('data-revision'), '8');
+      assert.equal(document.querySelector('.admin-panel-heading')?.textContent, '賽務後台');
       assert.equal(button('操作紀錄'), undefined);
     });
   });
@@ -1750,8 +1740,8 @@ test('switching a manual item to either automatic timing warns before saving and
     const panel = () => createElement(PublicationPanel, {
       section: 'boards',
       event: { ...event, projection: project(event), canDirect: true },
-      busy: false, eventId: event.id, onDeleted: async () => {}, setBusy: noop, setError: noop,
-      save: async payload => { writes.push(payload); return true; }, writeFailed: async () => {},
+      busy: false,
+      save: async payload => { writes.push(payload); return true; },
     });
     await render(panel());
     const select = (item: string, value: string) => act(async () => {
@@ -1785,7 +1775,7 @@ test('switching a manual item to either automatic timing warns before saving and
   });
 });
 
-test('publication panel keeps director-only identity and deletion controls out of staff UI', () => {
+test('publication panel keeps director-only identity and archive controls out of staff UI', () => {
   const raw = fixture(),
     event = audienceEvent(raw, project(raw));
   const render = (canDirect: boolean, section: 'information' | 'boards' | 'all' = 'all', overrides: Partial<Parameters<typeof PublicationPanel>[0]['event']> = {}) =>
@@ -1794,17 +1784,12 @@ test('publication panel keeps director-only identity and deletion controls out o
         section,
         event: { ...event, canDirect, ...overrides },
         busy: false,
-        eventId: event.id,
-        onDeleted: async () => {},
         save: async () => true,
-        setBusy: noop,
-        setError: noop,
-        writeFailed: async () => {},
       }),
     );
   assert.match(render(true), /儲存賽段資訊/);
   assert.match(render(true, 'information'), /儲存賽段資訊/);
-  assert.doesNotMatch(render(true, 'information'), /儲存公開時機|永久刪除賽段/);
+  assert.doesNotMatch(render(true, 'information'), /儲存公開時機|封存賽段/);
   const controls = (html: string) => new JSDOM(html).window.document;
   const team = controls(render(true, 'boards'));
   const selects = [...team.querySelectorAll<HTMLSelectElement>('select')];
@@ -1830,10 +1815,11 @@ test('publication panel keeps director-only identity and deletion controls out o
   assert.match(pairs, /各桌成績/);
   assert.equal(controls(pairs).querySelectorAll('.publication-grid').length, 1);
   assert.doesNotMatch(render(true, 'boards'), /排名已隨結算/);
-  assert.match(render(true, 'boards'), /永久刪除賽段/);
+  assert.match(render(true, 'boards'), /封存賽段/);
+  assert.doesNotMatch(render(true, 'boards'), /刪除賽段/);
   assert.doesNotMatch(render(true, 'boards'), /儲存賽段資訊|儲存給獎與賽程說明|結束賽事/);
-  assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|永久刪除賽段/);
-  assert.doesNotMatch(render(false), /儲存賽段資訊|刪除賽段/);
+  assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|封存賽段/);
+  assert.doesNotMatch(render(false), /儲存賽段資訊|封存賽段/);
   assert.doesNotMatch(render(true), /賽段狀態|完成覆核並結束賽段/);
 });
 

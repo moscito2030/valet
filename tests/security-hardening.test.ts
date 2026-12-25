@@ -110,7 +110,6 @@ test('mutation policy denies anonymous, club bypass and staff imports while pres
     'rosters-import',
     'pbn',
     'split-contract',
-    'clear-results',
     'movement',
     'board-publication',
   ]) {

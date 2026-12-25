@@ -171,7 +171,6 @@ export function applyScheduleCommand(
         command.plan,
         command.interleavedGroups,
         command.arrowSwitchRound,
-        command.movementFile,
         command.pairMovement,
       );
       e.boards = scheduleBoards(e, plan.boardCount, previousSize);

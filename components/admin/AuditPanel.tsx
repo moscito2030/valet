@@ -21,9 +21,7 @@ export function AuditPanel({ eventId }: { eventId: string }) {
         <div className="audit-item" key={`${a.revision}-${a.at}-${index}`}>
           <span className="audit-dot" />
           <div>
-            <strong>
-              {a.action} <small>v{a.revision}</small>
-            </strong>
+            <strong>{a.action}</strong>
             <p>{a.reason}</p>
             {a.detail && <p className="mono">{a.detail}</p>}
             <small>

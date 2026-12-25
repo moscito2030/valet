@@ -52,7 +52,6 @@ type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
 type AdminProps = {
   eventId: string;
   onSaved: (reload?: Promise<void>) => void;
-  onDeleted: () => Promise<void>;
   onSnapshot?: UpdateAudience;
   onAccessLost?: () => void;
   active?: boolean;
@@ -77,7 +76,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
   </>;
 }
 
-function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
+function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
   const { load, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
@@ -317,10 +316,9 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
   // the preview and destructive confirmations even if reloading fails.
   const formKey = `${event.revision}:${conflicts}`;
   return (
-    <section className="panel admin-panel">
+    <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
-        <span className="badge admin-version">版本 {correction?.revision ?? event.revision}</span>
       </div>
       <div className="admin-tabs">
         {[
@@ -444,12 +442,7 @@ function AdminEditor({ eventId, onSaved, onDeleted, resource }: AdminProps & {
             section={section === 'publish' ? 'information' : 'boards'}
             busy={disabled}
             event={event}
-            eventId={eventId}
-            onDeleted={onDeleted}
             save={save}
-            setBusy={setBusy}
-            setError={setError}
-            writeFailed={writeFailed}
           />
         )}
         {section === 'knockout' && event.canDirect && <KnockoutPanel key={`ko-${event.id}-${event.revision}`} event={{ ...event, audit: [] }} busy={disabled} save={save} />}

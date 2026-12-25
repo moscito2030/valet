@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Module } from 'node:module';
@@ -72,7 +73,7 @@ test('Swiss PBN uploads and public HTTP responses', async t => {
   const routes = loadRoutes(t, sql);
   const { session, repo } = routes;
   for (const timing of ['round', 'board'] as const) await t.test(timing, async () => {
-    const { event } = await repo.insertEvent(createEvent({
+    const { event } = await insertTestStage(repo, createEvent({
       name: '預載逐圈匯入', kind: 'teams', names: ['甲', '乙', '丙', '丁'],
       rounds: 3, boardsPerRound: 6, date: '2026-12-21', venue: '',
     }));
@@ -206,7 +207,7 @@ test('removing a hidden cancellation retracts other round-timed boards from the 
       tricks: 0, lead: '', nsScore: 0, updatedAt: raw.updatedAt, status: board === 2 ? 'cancelled' : 'played',
     };
   }
-  const { event } = await repo.insertEvent(raw);
+  const { event } = await insertTestStage(repo, raw);
   const { id } = event;
   const request = new Request('https://valet.test/api/events/' + id);
   const ctx = { params: Promise.resolve({ id }) };

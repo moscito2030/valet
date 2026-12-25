@@ -15,7 +15,6 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   'participants-setup': 'director',
   'rosters-import': 'director',
   'lineups-import': 'director',
-  'clear-results': 'director',
   'results-import': 'director',
   'round-times-import': 'director',
   'movement-plan': 'director',

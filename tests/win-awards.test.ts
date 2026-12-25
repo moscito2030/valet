@@ -5,7 +5,6 @@ import { createEvent, applyMutation } from '../lib/events';
 import { mutationSchema, resultKey, type BridgeEvent, type Result } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent } from '../lib/read-models/public-event';
-import { pasteStage } from '../lib/domain/paste-stage';
 import { winAwardStats } from '../lib/win-awards';
 function fixture(kind: 'teams' | 'pairs' = 'pairs') {
   const e = createEvent({
@@ -142,7 +141,7 @@ test('club visibility withholds unpublished round awards and corrections update 
   rows = winAwardStats(audienceEvent(e));
   assert.ok(rows.every((r) => r.draw === 1 && r.pending === 2));
 });
-test('win award settings persist, clone and validate without changing rankings', () => {
+test('win award settings persist and validate without changing rankings', () => {
   const e = fixture();
   fill(e, () => 100);
   const projection = project(e);
@@ -158,7 +157,6 @@ test('win award settings persist, clone and validate without changing rankings',
   const saved = applyMutation({ event: e, projection, requests: [] }, cmd);
   assert.deepEqual(saved.projection.standings, projection.standings);
   assert.deepEqual(audienceEvent(saved.event).winAward, cmd.winAward);
-  assert.deepEqual(pasteStage(saved.event, { name: '貼上', sameCompetition: true, include: { setup: true, roster: true, boards: false, results: false } }).winAward, cmd.winAward);
   for (const value of [-1, Infinity, NaN, 10001])
     assert.equal(
       mutationSchema.safeParse({ ...cmd, winAward: { ...cmd.winAward, win: value } }).success,

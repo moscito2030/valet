@@ -22,7 +22,7 @@ export function applyMutation(
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   // Final scores are immutable, including alternate import/reset/schedule paths.
   if (stored.event.status === 'finished' && (
-    ['results', 'results-import', 'clear-result', 'clear-results', 'ruling', 'adjusted-score',
+    ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
       'split-contract', 'penalty', 'movement', 'movement-plan', 'participants-setup',
       'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
       'knockout-publish', 'knockout-decide', 'knockout-reopen',
@@ -129,7 +129,6 @@ export function applyMutation(
       'team-roster': '隊伍賽員名單',
       'rosters-import': '匯入隊伍賽員名單',
       'lineups-import': '匯入入座名單',
-      'clear-results': '清除所有成績',
       'table-lineup': '桌次上場名單',
       'club-config': '裝置收分設定',
       'pair-name': '修改搭檔名稱',

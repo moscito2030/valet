@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { KnockoutMatchSummary } from '../components/knockout-match-summary';
@@ -327,7 +328,7 @@ test('local repository round-trip preserves overtime and decisions, audit and op
     const repo = createLocalRepository(directory);
     let e = fixture(2);
     fill(e, 's1m1', 0);
-    await repo.insertEvent(e);
+    await insertTestStage(repo, e);
     const command = mutationSchema.parse({
       action: 'knockout-overtime',
       nodeId: 's1m1',

@@ -415,7 +415,6 @@ main {
 }
 .button.danger { background: var(--danger); border-color: var(--danger); color: var(--text-on-action); }
 .button.danger:hover { background: var(--action-primary-hover); }
-.admin-version { justify-self: end; margin-left: 24px; }
 .button.subtle {
   background: var(--surface-bg);
   border-color: var(--border-control);

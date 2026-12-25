@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { boardsStillInPlay } from '../lib/board-in-play';
@@ -110,7 +111,7 @@ test('normalized public PBN requires the current stage and the public cache to a
   const [visible, reopened, hidden, replaced, newlyPublished] = event.boards.filter(board => !waiting.has(board.number));
   newlyPublished.published = false;
   event.boards = [visible, reopened, hidden, replaced, newlyPublished];
-  await createNormalizedRepository(sql).insertEvent(event);
+  await insertTestStage(createNormalizedRepository(sql), event);
 
   // Keep the public cache stale while changing the source rows.
   const assignment = event.assignments.find(row => row.boards.includes(reopened.number))!;

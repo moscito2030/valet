@@ -43,8 +43,6 @@
   .team-butler-scope { padding: 0 16px; }
   .team-butler-notes { padding: 12px 16px; }
 }
-.clear-results-control > div > .button { color: var(--danger); background: var(--theme-surface-muted, #f8eeee); border-color: var(--theme-border, #e6cbcb); }
-.clear-results-control > div > .button:hover { background: var(--theme-surface-muted, #f2dfdf); }
 .bridge-ranks .hand-card.played-card:disabled {
   color: var(--theme-muted, #9aa49f);
   background: transparent;

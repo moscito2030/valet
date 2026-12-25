@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -34,7 +35,7 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
     rounds: howell ? 7 : 2,
     boardsPerRound: howell ? 2 : 1,
   });
-  if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, undefined, { phantom }).assignments;
+  if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, { phantom }).assignments;
   if (interleaved) {
     e.assignments = interleavedAssignments(e, 3);
     e.teamMovement = 'interleaved';
@@ -376,7 +377,7 @@ test('normalized tablet poll returns destinations and settlement state without h
     assert.ok('v' in response);
     return response;
   };
-  await repo.insertEvent(s.e);
+  await insertTestStage(repo, s.e);
   const entered = await poll();
   assert.equal(entered.departures, undefined);
   assert.equal(entered.boardPassing, undefined);
@@ -436,7 +437,7 @@ test('failed tablet confirmations reach the admin audit without changing polling
   const repo = createNormalizedRepository(sql);
   const id = s.e.id;
   const hash = s.hash(a);
-  await repo.insertEvent(s.e);
+  await insertTestStage(repo, s.e);
   const confirm = async (reviewVersion: string, round = 1, tokenHash = hash) => {
     const body = { requestId: randomUUID(), round, confirm: true, reviewVersion };
     try {

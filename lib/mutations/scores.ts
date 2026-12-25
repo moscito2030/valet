@@ -13,7 +13,7 @@ export function applyScoresCommand(
     Mutation,
     {
       action:
-        'adjusted-score' | 'clear-result' | 'clear-results' | 'results' | 'results-import' | 'penalty' | 'split-contract' | 'ruling';
+        'adjusted-score' | 'clear-result' | 'results' | 'results-import' | 'penalty' | 'split-contract' | 'ruling';
     }
   >,
 ) {
@@ -67,21 +67,6 @@ export function applyScoresCommand(
     delete e.results[key];
     if (e.club) delete e.club.confirmations[clubConfirmationKey(e, a)];
     detail = key + ': 清除成績，恢復為未收分';
-  } else if (command.action === 'clear-results') {
-    if (command.confirmName !== (e.stageName || e.name)) throw new DomainError('確認名稱不符');
-    for (const [key, before] of Object.entries(e.results))
-      changes.push({ key, before, after: null });
-    detail = `清除 ${changes.length} 筆成績；原扣分 ${JSON.stringify(e.penalties ?? {})}；原進度 ${e.currentRound ?? 0} / ${e.roundPhase ?? 'playing'} / ${e.status}；原結算圈次 ${JSON.stringify(e.club?.finalized ?? [])}`;
-    e.results = {};
-    e.penalties = {};
-    e.status = 'live';
-    e.currentRound = 0;
-    e.roundPhase = 'break';
-    if (e.club) {
-      e.club.confirmations = {};
-      e.club.finalized = [];
-      delete e.club.publishedAssignments;
-    }
   } else if (command.action === 'results' || command.action === 'results-import') {
     if (e.status === 'finished') throw new DomainError('請先重新開放賽事，再更正成績。');
     const seen = new Set<string>();

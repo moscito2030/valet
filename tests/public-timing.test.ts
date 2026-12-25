@@ -1,3 +1,4 @@
+import { insertTestStage } from './helpers/insert-stage';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -254,7 +255,7 @@ test('legacy team caches are reprojected once per version without writes or old 
     for (const row of event.assignments.filter(a => a.round === 1))
       for (const board of timing === 'board' ? [1] : row.boards) enter(event, row, board);
     const repo = createNormalizedRepository(db.sql);
-    await repo.insertEvent(event);
+    const saved = await insertTestStage(repo, event);
     const legacy = publicSnapshot({ ...event, boards: event.boards.map(b => ({
       ...b, publishedContract: true, publishedVp: true,
     })) });
@@ -265,7 +266,7 @@ test('legacy team caches are reprojected once per version without writes or old 
     assert.ok(visible(legacy, 'contract') && visible(legacy, 'vp'));
     const [{ data_version }] = await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify(legacy)}::jsonb
       WHERE event_id = ${id} AND audience = 'public' RETURNING data_version`;
-    const [{ revision }] = await db.sql`SELECT revision FROM bridge_competitions WHERE id = ${id}`;
+    const [{ revision }] = await db.sql`SELECT revision FROM bridge_competitions WHERE id = ${saved.event.parentEventId}`;
     const old = `${data_version}.${revision}`;
     const oldProgress = `"${data_version}.${old}"`;
     const progress = await readProgress(sql, id, oldProgress, false);
@@ -300,7 +301,7 @@ test('plain events retain progress and versioned standings cache headers', async
   t.after(db.close);
   const event = fixture('pairs');
   const repo = createNormalizedRepository(db.sql);
-  const { event: saved } = await repo.insertEvent(event);
+  const { event: saved } = await insertTestStage(repo, event);
   const command = mutationSchema.parse({ action: 'public-timing', ...manual, vp: 'board',
     revision: saved.revision, requestId: randomUUID(), reason: '設定公開時機' });
   assert.equal(canMutate('director', command), true);
@@ -381,7 +382,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
   const event = fixture(), id = event.id;
   event.status = 'finished';
   for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
-  let saved = await repo.insertEvent(event);
+  let saved = await insertTestStage(repo, event);
   const progress = () => readProgress(sql, id, null, false).then(response => response.json());
   let tag = (await progress()).snapshotTag.slice(1, -1);
   for (const [payload, shown, flags] of [
@@ -431,7 +432,7 @@ test('only pending groups prompt for review publication and confirmation advance
       : { vp: 'round', contract: 'round', hands: 'round' };
     for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
     if (skip) event.boards.slice(0, 2).forEach(board => { board.published = true; });
-    await repo.insertEvent(event);
+    await insertTestStage(repo, event);
     for (const row of event.assignments.filter(row => row.round === 2)) {
       const tokenHash = event.club!.tokens[tableDeviceKey(event, row)];
       const card = await pollTablet(db.sql, id, tokenHash, null, false);
@@ -514,7 +515,7 @@ test('board timing rebuilds lazily by assignment version without projecting on t
     const event = fixture('teams', rounds), id = event.id;
     const assignments = event.assignments.filter(row => row.round === 1);
     if (timing) event.publicTiming = { ...manual, vp: timing };
-    await repo.insertEvent(event);
+    await insertTestStage(repo, event);
     const progress = () => readProgress(sql, id, null, false).then(response => response.json());
     const old = (await progress()).snapshotTag;
     const before = publishes;
@@ -622,7 +623,7 @@ test('director corrections rebuild only for eligible team publication items', as
     if (finalized) event.club!.finalized.push(1);
     const assignment = event.assignments[0];
     for (const row of event.assignments) for (const board of row.boards) enter(event, row, board);
-    const { event: saved } = await repo.insertEvent(event);
+    const { event: saved } = await insertTestStage(repo, event);
     const tag = async () => (await (await readProgress(db.sql, event.id, null, false)).json()).snapshotTag;
     const before = await tag();
     await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'results', revision: saved.revision,
@@ -671,7 +672,7 @@ test('board publication follows shared versions across warm and cold workers', a
     const a = worker(), b = worker();
     const event = fixture('teams', 2), id = event.id;
     event.publicTiming = { ...manual, contract: 'board' };
-    await createNormalizedRepository(db.sql).insertEvent(event);
+    await insertTestStage(createNormalizedRepository(db.sql), event);
     await db.sql`UPDATE bridge_stages SET public_version = 10, updated_at = now() WHERE id = ${id}`;
     await db.sql`UPDATE bridge_assignments SET version = 10 WHERE event_id = ${id}`;
     await db.sql`UPDATE bridge_projection_cache SET data_version = 10,
@@ -732,7 +733,7 @@ test('admin ignores unmarked full BAM projections even after a legacy worker ove
   event.publicTiming = { ...manual, vp: 'board' };
   for (const row of event.assignments.filter(row => row.round === 1)) enter(event, row, 1);
   const repo = createNormalizedRepository(sql);
-  await repo.insertEvent(event);
+  await insertTestStage(repo, event);
   const saved = (await repo.getEvent(id)).event;
   const old = `"${saved.revision}.${saved.competition!.revision}"`;
   const legacy = project(saved);
