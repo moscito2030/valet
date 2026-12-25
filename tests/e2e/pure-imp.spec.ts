@@ -137,7 +137,7 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
   await expect(page.locator('[data-place="3"], .winner-tick')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
   await expect(page.getByRole('button', { name: '圈次與對戰', exact: true })).toHaveCount(0);
-  await page.goto(`/?event=${id}&view=rounds&round=${extra.round}`);
+  await page.goto(`/?event=${id}&view=standings&round=${extra.round}`);
   await expect(page.locator('.knockout-card .match-meta')).toHaveText('冠軍賽 已結束');
   await expect(page.locator('.knockout-card .match-bottom')).toContainText('加賽 1');
   await page.getByRole('button', { name: /分節明細/ }).click();
@@ -450,7 +450,7 @@ test('finals align awards and three-digit totals and keep the original team link
 });
 
 for (const size of [4, 8, 32]) {
-  test(`${size} teams use only the bracket, preserve old slot links and fit the available width`, async ({
+  test(`${size} teams use only the bracket, open the requested bracket segment and fit the available width`, async ({
     page,
   }) => {
     const mobile = page.viewportSize()!.width === 390;
@@ -475,7 +475,7 @@ for (const size of [4, 8, 32]) {
       thirdPlace: true,
     });
     await mutate(page.request, id, { action: 'round-control', round: 1, phase: 'playing' });
-    await page.goto(`/?event=${id}&view=rounds&round=${depth * 2}`);
+    await page.goto(`/?event=${id}&view=standings&round=${depth * 2}`);
     await expect(page).toHaveURL(new RegExp('view=standings&round=' + depth * 2 + '$'));
     await expect(page.locator('.mobile-tabs button')).toHaveText([
       '對戰表',

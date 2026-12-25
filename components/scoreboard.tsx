@@ -97,7 +97,7 @@ export default function Scoreboard() {
   const [resultSelection, setResultSelection] = useState(0);
   const [events, setEvents] = useState<EventSummary[]>([]),
     [id, setId] = useState('');
-  const [tab, setTab] = useState<Tab>('standings'),
+  const [requestedTab, setTab] = useState<Tab>('standings'),
     [board, setBoard] = useState(1),
     [person, setPerson] = useState('');
   const [selectedRound, setSelectedRound] = useState<number | null>(null);
@@ -134,8 +134,17 @@ export default function Scoreboard() {
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
   const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
-    useEventResource(id, tab, setError, events.find((entry) => entry.id === id));
+    useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
+  const navItems: [Tab, string, typeof Trophy][] = [
+    ['standings', knockout ? '對戰表' : '總排名', Trophy],
+    ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
+    ['boards', '逐副成績', Spade],
+    ['players', event?.kind === 'pairs' ? '搭檔成績' : '隊伍成績', Users],
+  ];
+  const tab = requestedTab === 'admin' || navItems.some(([key]) => key === requestedTab)
+    ? requestedTab : 'standings';
+  const roundTab = knockout ? 'standings' : 'rounds';
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
   const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
   const selectedBoard = event?.boards.find(b => b.number === board) ??
@@ -229,8 +238,7 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
     const params = requestedResults.current;
-    // Old rounds links address a collection slot, including inserted overtime.
-    if (params.get('view') === 'rounds' || (knockout && params.get('view') === 'standings')) {
+    if (params.get('view') === roundTab) {
       const slot = Number(params.get('round'));
       if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
     }
@@ -240,16 +248,12 @@ export default function Scoreboard() {
       setPerson(selection.person);
       if (!knockout || params.has('round')) setPlayerRound(selection.round);
     }
-  }, [event, id, knockout]);
+  }, [event, id, knockout, roundTab]);
   useEffect(() => {
-    if (knockout && tab === 'rounds') setTab('standings');
-  }, [knockout, tab]);
-  useEffect(() => {
-    if (!id || !event || event.id !== id || (knockout && tab === 'rounds')) return;
+    if (!id || !event || event.id !== id) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
     if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
-    if ((tab === 'rounds' || (knockout && tab === 'standings')) && selectedRound)
-      params.set('round', String(selectedRound));
+    if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players') {
       if (person) params.set('person', person);
       params.set('round', String(playerRound));
@@ -259,7 +263,7 @@ export default function Scoreboard() {
       currentParams.get('board') === String(board) && location.hash.startsWith('#comment-')
       ? location.hash : '';
     history.replaceState(null, '', `?${params}${commentHash}`);
-  }, [id, tab, board, person, playerRound, event?.id, knockout, selectedRound, selectedBoard?.number]);
+  }, [id, tab, board, person, playerRound, event?.id, roundTab, selectedRound, selectedBoard?.number]);
   const leaveAdmin = useCallback((role?: 'staff') => {
     setAdmin(role === 'staff');
     setAdminOpened(false);
@@ -350,12 +354,6 @@ export default function Scoreboard() {
       currentProgress.received === currentProgress.expected);
   const currentTiming = event?.roundTimes?.[progressRound];
   const pairMethod = event?.pairMethod ?? 'mp';
-  const navItems: [Tab, string, typeof Trophy][] = [
-    ['standings', knockout ? '對戰表' : '總排名', Trophy],
-    ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
-    ['boards', '逐副成績', Spade],
-    ['players', event?.kind === 'pairs' ? '搭檔成績' : '隊伍成績', Users],
-  ];
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -729,7 +727,7 @@ export default function Scoreboard() {
                       }}
                     />
                   )}
-                  {(tab === 'standings' || (knockout && tab === 'rounds')) && (
+                  {tab === 'standings' && (
                     <StandingsView
                       event={event}
                       follow={follow}
