@@ -17,7 +17,7 @@ import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
 import { clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
 import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
-import { clubRoundReady, nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
+import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 
@@ -181,15 +181,6 @@ export function ClubAdmin({
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
   const unsettled = unsettledRoundsBefore(event, round);
   const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
-  const advance =
-    forceRound === round &&
-    !roundStartProblem(event, nextScheduledRound(event, round)) &&
-    !unsettled.length;
-  const forceLabel = advance
-    ? `結算並開始${slotLabel(nextScheduledRound(event, round))}`
-    : forceRound === event.rounds
-      ? '確認結算並進入覆核'
-      : '結算並發布成績';
   if (!event.participants.length || !event.assignments.length)
     return (
       <>
@@ -252,7 +243,7 @@ export function ClubAdmin({
               {error}
             </p>
           )}
-          <p>保留已有成績，由裁判確認以下桌次；尚未輸入的牌將記為取消，計入有效成績。</p>
+          <p>保留已有成績，由裁判確認以下桌次。尚未輸入的牌將記為取消。</p>
           <table className={`club-force-table${event.knockout ? ' ko-review' : ''}`} aria-label="強制結算待處理桌次">
             <thead>
               <tr>
@@ -275,12 +266,10 @@ export function ClubAdmin({
             </tbody>
           </table>
           <p>
-            {advance
-              ? `成功後開啟${slotLabel(nextScheduledRound(event, round))}收分。`
-              : forceRound === event.rounds
-                ? '這是最後一圈。結算後將進入成績覆核，無法退回前一圈或重新開放收分；仍可由裁判更正成績。'
-                : forceRound === round
-                ? '結算後不開啟下一圈；全部圈次完成時進入成績覆核。'
+            {forceRound === event.rounds
+              ? '這是最後一圈。結算後將進入成績覆核，無法退回前一圈或重新開放收分；仍可由裁判更正成績。'
+              : forceRound === round
+                ? '結算後進入圈間休息，由裁判開始下一圈。'
                 : '僅補結算這一圈，保持目前圈數與收分狀態。'}
           </p>
           {forceRound === event.rounds && (
@@ -308,12 +297,11 @@ export function ClubAdmin({
                   action: 'finalize',
                   round: forceRound,
                   force: true,
-                  advance,
                   reason: '裁判核對待處理桌次後強制結算',
                 }, force?.revision)
               }
             >
-              {forceLabel}
+              {forceRound === event.rounds ? '確認結算並進入覆核' : forceRound === round ? '結算並休息' : '確認補結算'}
             </button>
           </div>
         </Modal>
@@ -364,7 +352,6 @@ export function ClubAdmin({
                           action: 'finalize',
                           round: r,
                           force: false,
-                          advance: false,
                           reason: r === round ? '補結算已確認圈次' : '補結算已完成圈次，保留目前收分狀態',
                         })
                       : setForceRound(r)
@@ -549,7 +536,12 @@ export function ClubAdmin({
                 {notice}
               </p>
             )}
-            {event.knockout ? <p>開室、閉室各用一個專屬連結。同桌跨輪沿用，重新簽發會使舊連結失效。</p> : <>
+            {event.kind === 'teams' ? (
+              <p>
+                {!event.teamMovement && '開室、閉室各用一個專屬連結。'}
+                同桌跨輪沿用，重新簽發會使舊連結失效。
+              </p>
+            ) : <>
             <label className="field">
               收分模式
               <select
@@ -561,13 +553,13 @@ export function ClubAdmin({
                   setQr('');
                 }}
               >
-                {event.kind === 'pairs' && <option value="pair">俱樂部模式 · 裝置跟著搭檔</option>}
+                <option value="pair">俱樂部模式 · 裝置跟著搭檔</option>
                 <option value="table">大賽收分模式 · 裝置固定桌次</option>
               </select>
             </label>
             <p>
               {tableMode
-                ? '每個桌次共用一個連結，裝置留在桌上；一般隊制賽的開室、閉室各有獨立連結。換圈後自動載入該桌對戰。成績填齊後由對方核對並鎖定。'
+                ? '每個桌次共用一個連結，裝置留在桌上。換圈後自動載入該桌對戰。成績填齊後由對方核對並鎖定。'
                 : '一對搭檔共用一個連結。南北輸入，東西確認。'}
               全桌確認完成後自動結算並發布排名，由裁判開始下一圈。
             </p>
@@ -578,7 +570,7 @@ export function ClubAdmin({
               onClick={() => {
                 if (
                   event.club?.enabled &&
-                  !window.confirm('停用後，觀眾將可看到所有已收成績。確定停用？')
+                  !window.confirm('停用後，平板會停止收分，觀眾將可看到所有已收成績。只是想停一下，請用「暫停」。確定停用？')
                 )
                   return;
                 void act(event.club?.enabled

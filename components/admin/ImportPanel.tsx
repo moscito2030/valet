@@ -185,6 +185,9 @@ export function ImportPanel({
   return (
     <>
       {event.canDirect && <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} />}
+      {event.kind === 'teams' && event.teamFormat !== 'knockout' && !event.swiss && !event.assignments.length && event.participants.length > 0 && (
+        <p className="footnote">請選擇瑞士制或循環賽。排好賽程後，若要換賽制，請另建賽段。</p>
+      )}
       {!event.knockout && event.teamFormat !== 'knockout' && (
         <SwissPanel
           key={`swiss-${event.id}-${event.revision}`}
@@ -440,7 +443,7 @@ export function ImportPanel({
             }
           >
             <ArrowDownToLine size={16} />
-            賽事資料 JSON
+            賽段資料匯出
           </button>
         </div>
       </section>

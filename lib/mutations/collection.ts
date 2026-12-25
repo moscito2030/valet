@@ -13,7 +13,6 @@ import { swissRoundComplete } from '../swiss';
 import { deviceAssignment, tableDevices, validDeviceSchedule } from '../table-device';
 import type { MutationContext } from './context';
 import { scoredInput } from './scored-input';
-import { nextScheduledRound, roundStartProblem, unsettledRoundsBefore } from '../round-workflow';
 
 export function applyCollectionCommand(
   context: MutationContext,
@@ -165,14 +164,6 @@ export function applyCollectionCommand(
     };
     detail = `第 ${command.round} 圈桌次 ${a.id}：取消 ${cancelled} 副未輸入牌並由裁判確認；保留已有成績`;
   } else if (command.action === 'club-finalize') {
-    const nextRound = nextScheduledRound(e, command.round);
-    if (command.advance) {
-      if (command.round !== e.currentRound) throw new DomainError('補結算不得移動目前圈次。');
-      const problem = roundStartProblem(e, nextRound);
-      if (problem) throw new DomainError(problem);
-      if (unsettledRoundsBefore(e, command.round).length)
-        throw new DomainError('尚有更早圈次未結算，請先補結算。');
-    }
     if (!knockoutRoundReady(e, command.round))
       throw new DomainError('這一圈仍有對戰雙方未確定，請先確認前一輪勝負');
     const club = e.club;
@@ -224,22 +215,9 @@ export function applyCollectionCommand(
     club.publishedAssignments = club.publishedAssignments?.filter((id) => !assignments.some((a) => a.id === id));
     const isCurrentRound = command.round === e.currentRound;
     if (isCurrentRound) e.roundPhase = 'break';
-    if (
-      isCurrentRound &&
-      (command.advance ?? command.force) &&
-      !unsettledRoundsBefore(e, nextRound).length &&
-      command.round < e.rounds &&
-      e.assignments.some((a) => a.round === nextRound) &&
-      (!e.swiss || swissRoundComplete(e, nextRound)) &&
-      knockoutRoundReady(e, nextRound)
-    ) {
-      e.currentRound = nextRound;
-      e.roundPhase = 'playing';
-    }
     detail =
       '第 ' + command.round + ' 圈結算並發布' + (command.force ? '（強制確認並取消未收牌）' : '');
     if (!isCurrentRound) detail += `；保留目前第 ${e.currentRound} 圈狀態`;
-    else if (e.currentRound !== command.round) detail += `；第 ${e.currentRound} 圈開始進行`;
   }
   context.detail = detail;
 }

@@ -24,7 +24,7 @@ import { swissPreview } from '../lib/swiss';
 import { loadRoute } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
 
-function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom }: { howell?: boolean; phantom?: number } = {}) {
+function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom, swiss = false }: { howell?: boolean; phantom?: number; swiss?: boolean } = {}) {
   const e = createEvent({
     name: 'Table device QA',
     kind,
@@ -32,8 +32,7 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
       : Array.from({ length: count }, (_, i) => `Participant ${i + 1}`),
     date: '2026-10-17',
     venue: '',
-    rounds: howell ? 7 : 2,
-    boardsPerRound: howell ? 2 : 1,
+    ...(!swiss && { rounds: howell ? 7 : 2, boardsPerRound: howell ? 2 : 1 }),
   });
   if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, { phantom }).assignments;
   if (interleaved) {
@@ -51,8 +50,12 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
     state = applyMutation(state, command);
     return state.event;
   };
+  if (swiss) {
+    apply({ action: 'swiss-config', mode: 'current', rounds: 2, boardsPerRound: 1, byeVp: 12 });
+    apply({ action: 'swiss-publish', round: 1, partial: false });
+  }
   apply({ action: 'club-config', enabled: true, mode: 'table' });
-  tableDevices(e).forEach((d, i) =>
+  tableDevices(state.event).forEach((d, i) =>
     apply({
       action: 'club-config',
       enabled: true,
@@ -165,7 +168,8 @@ for (const kind of ['pairs', 'teams'] as const)
       /切換|隊制/,
     );
     s.apply({ action: 'club-finalize', round: 1, force: true });
-    assert.equal(s.e.currentRound, 2);
+    assert.equal(s.e.currentRound, 1);
+    s.apply({ action: 'round-control', round: 2, phase: 'playing' });
     const next = deviceAssignment(s.e, s.key(a), 2)!;
     assert.equal(clubView(s.e, s.key(a)).assignment!.id, next.id);
     assert.equal(clubView(s.e, s.key(a)).departures, undefined);
@@ -237,6 +241,7 @@ test('interleaved table stays bound when logical room switches; pending is not a
   s.confirm(a);
   assert.equal(clubView(s.e, s.key(a)).tableGuide?.kind, 'table');
   s.apply({ action: 'club-finalize', round: 1, force: true });
+  s.apply({ action: 'round-control', round: 2, phase: 'playing' });
   assert.equal(clubView(s.e, s.key(a)).assignment!.id, b.id);
   s.enter(b);
   const noTable = clubView({ ...s.e, currentRound: 3 }, s.key(a));
@@ -245,17 +250,7 @@ test('interleaved table stays bound when logical room switches; pending is not a
 });
 
 test('Swiss collection waits for both rooms approval and force-finalize never opens an unpublished round', () => {
-  const s = setup('teams');
-  s.apply({ action: 'swiss-config', mode: 'current', rounds: 2, boardsPerRound: 1, byeVp: 12 });
-  s.apply({ action: 'swiss-publish', round: 1, partial: false });
-  tableDevices(s.e).forEach((d, i) =>
-    s.apply({
-      action: 'club-config',
-      enabled: true,
-      deviceKey: d.key,
-      tokenHash: (i + 1).toString(16).padStart(64, '0'),
-    }),
-  );
+  const s = setup('teams', 4, false, { swiss: true });
   s.apply({ action: 'round-control', round: 1, phase: 'playing' });
   for (const a of s.e.assignments) s.enter(a);
   assert.throws(() => swissPreview(s.e, 2, false), /未收齊/);
@@ -406,10 +401,10 @@ test('normalized tablet poll returns destinations and settlement state without h
   assert.deepEqual(await pollTablet(sql, id, hash, v, false), { unchanged: true });
 
   const { event } = await repo.getEvent(id);
-  const finalize = (round: number, advance: boolean, revision: number) => repo.mutateEvent(id, {
-    action: 'club-finalize', requestId: randomUUID(), revision, reason: '結算測試', round, force: true, advance,
+  const finalize = (round: number, revision: number) => repo.mutateEvent(id, {
+    action: 'club-finalize', requestId: randomUUID(), revision, reason: '結算測試', round, force: true,
   });
-  const { event: settledEvent } = await finalize(1, false, event.revision);
+  const { event: settledEvent } = await finalize(1, event.revision);
   const settled = await poll(v);
   assert.equal(settled.round, 1);
   assert.equal(settled.phase, 'break');
@@ -420,7 +415,11 @@ test('normalized tablet poll returns destinations and settlement state without h
     action: 'round-control', requestId: randomUUID(), revision: settledEvent.revision,
     reason: '開始下一圈', round: 2, phase: 'playing',
   });
-  await finalize(2, true, nextEvent.revision);
+  const third = await finalize(2, nextEvent.revision);
+  await repo.mutateEvent(id, {
+    action: 'round-control', requestId: randomUUID(), revision: third.event.revision,
+    reason: '開始下一圈', round: 3, phase: 'playing',
+  });
   const advanced = await poll(settled.v);
   assert.equal(advanced.round, 3);
   assert.equal(advanced.phase, 'playing');

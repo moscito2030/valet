@@ -173,7 +173,6 @@ export type BridgeEvent = {
   danmakuDefaultEnabled?: boolean;
   showScoreCandles?: boolean;
   awardDescription?: string;
-  winAward?: { enabled: boolean; win: number; loss: number; draw: number };
   movementDescription?: string;
   movementImported?: boolean;
   teamMovement?: 'interleaved';
@@ -529,7 +528,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       reason: z.string().min(2).max(200),
       round: z.number().int().min(1),
       force: z.boolean(),
-      advance: z.boolean().optional(),
     })
     .strict(),
   z
@@ -692,15 +690,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       danmakuDefaultEnabled: z.boolean().optional(),
       showScoreCandles: z.boolean().optional(),
       awardDescription: z.string().trim().max(2000).optional(),
-      winAward: z
-        .object({
-          enabled: z.boolean(),
-          win: z.number().min(0).max(10000),
-          loss: z.number().min(0).max(10000),
-          draw: z.number().min(0).max(10000),
-        })
-        .strict()
-        .optional(),
       movementDescription: z.string().trim().max(4000).optional(),
       date: dateSchema.optional(),
       endDate: dateSchema.nullable().optional(),

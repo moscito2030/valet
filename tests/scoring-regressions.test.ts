@@ -11,9 +11,9 @@ import { mutationSchema, resultKey } from '../lib/model';
 import { project } from '../lib/scoring';
 import { tableDeviceKey } from '../lib/table-device';
 
-function fixture(kind: 'pairs' | 'teams' = 'teams') {
+function fixture(kind: 'pairs' | 'teams' = 'teams', scheduled = true) {
   let event = createEvent({ name: '測試賽', kind, names: ['A', 'B', 'C', 'D'],
-    date: '2026-12-01', venue: '', rounds: 3, boardsPerRound: 6 });
+    date: '2026-12-01', venue: '', ...(scheduled && { rounds: 3, boardsPerRound: 6 }) });
   function apply(body: object) {
     const command = mutationSchema.parse({ revision: event.revision, requestId: randomUUID(), reason: '測試操作', ...body });
     event = applyMutation({ event, requests: [], projection: project(event) }, command).event;
@@ -167,13 +167,14 @@ for (const plan of [
   { action: 'movement-plan', plan: 'team-round-robin' },
   { action: 'swiss-config', mode: 'current', byeVp: 12 },
 ]) test('B2 preserves deals and wraps new slots on ' + plan.action, () => {
-  const { apply } = fixture();
+  const { apply } = fixture('teams', false);
+  apply({ ...plan, rounds: 3, boardsPerRound: 6 });
   const original = apply({ action: 'pbn', pbn: exportPbn({ boards: [makeBoard(17)] }) });
   assert.throws(() => apply({ ...plan, rounds: 3, boardsPerRound: 5 }), /17/);
   apply(limit(16));
   const enlarged = apply({ ...plan, rounds: 3, boardsPerRound: 7 });
   assert.deepEqual(enlarged.boards[16], original.boards[16]);
-  const { apply: empty } = fixture();
+  const { apply: empty } = fixture('teams', false);
   empty(limit(5));
   const scheduled = empty({ ...plan, rounds: 3, boardsPerRound: 7 });
   assert.equal(scheduled.boards[20].dealer, 'N');

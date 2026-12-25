@@ -141,7 +141,7 @@ export function MovementPanel({
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   return (
     <section className="import-export-section">
-      <h4>指定賽程編排</h4>
+      <h4>{event.kind === 'teams' ? '循環賽' : '指定賽程編排'}</h4>
       <p>
         {event.participants.length} {event.kind === 'teams' ? '隊' : '對'} ·{' '}
         {event.rounds ? `目前 ${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌` : '待設定賽程'}
@@ -354,7 +354,7 @@ export function MovementPanel({
               <p>{plan.option.sessionNote}</p>
             </div>
           )}
-          {groups && size && (
+          {groups && size && event.participants.length > size && (
             <div>
               <p className="footnote">
                 分組預設依名單順序。各循環可獨立調整；選擇隊伍時會與原位置互換。跨循環可重遇對手，系統不自動避開。圈次顯示為「循環－圈次」，CSV

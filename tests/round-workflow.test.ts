@@ -140,25 +140,16 @@ test('director confirms last table once, publishes cancelled outcomes, pauses, a
   assert.ok(released.projection.standings.some((row) => row.played > 0));
 });
 
-test('force settle and advance is atomic; an unready next round leaves all state untouched', () => {
+test('early settlement waits at the break for a separate start, even with the next round ready', () => {
   const s = setup();
   s.start(1);
-  const later = s.state.event.assignments.filter((a) => a.round === 2);
-  s.state.event.assignments = s.state.event.assignments.filter((a) => a.round !== 2);
-  const before = structuredClone(s.state);
-  assert.throws(
-    () => s.apply({ action: 'club-finalize', round: 1, force: true, advance: true }),
-    /安排/,
-  );
-  assert.deepEqual(s.state, before);
-  s.state.event.assignments.push(...later);
-  s.apply({ action: 'club-finalize', round: 1, force: true, advance: true });
+  s.apply({ action: 'club-finalize', round: 1, force: true });
   assert.deepEqual(s.state.event.club!.finalized, [1]);
+  assert.equal(s.state.event.currentRound, 1);
+  assert.equal(s.state.event.roundPhase, 'break');
+  s.start(2);
   assert.equal(s.state.event.currentRound, 2);
   assert.equal(s.state.event.roundPhase, 'playing');
-  s.apply({ action: 'club-finalize', round: 2, force: true, advance: false });
-  assert.equal(s.state.event.currentRound, 2);
-  assert.equal(s.state.event.roundPhase, 'break');
 });
 
 test('a stale concurrent transition cannot overwrite settlement or publish boards', () => {
@@ -244,7 +235,7 @@ function beforeFinalSettlement(mode?: 'pair' | 'table') {
   return s;
 }
 
-const settleFinal = { action: 'club-finalize', round: 3, force: true, advance: false };
+const settleFinal = { action: 'club-finalize', round: 3, force: true };
 
 test('final settlement prompts before writing and publishes every completed group in one revision', () => {
   const s = beforeFinalSettlement();
@@ -364,7 +355,7 @@ async function withReviewAdmin(
       assert.equal(url, `/api/admin/club/${eventId}`);
       const { action, ...payload } = JSON.parse(String(options.body));
       try {
-        s.apply({ ...payload, action: `club-${action}` });
+        s.apply({ ...payload, action: action === 'enable' ? 'club-config' : `club-${action}` });
       } catch (error) {
         if (error instanceof ReviewPublicationRequired)
           return Response.json({ code: error.code, reviewPublicationGroups: error.groups }, { status: 409 });
@@ -450,7 +441,7 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
     await click('補結算');
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[1], {
-      action: 'finalize', round: 1, force: false, advance: false,
+      action: 'finalize', round: 1, force: false,
       reason: '補結算已確認圈次', revision: confirmed,
       reviewPublication: 'prompt',
     });
@@ -1483,7 +1474,7 @@ test('the team next-round prompt publishes only the deals and leaves contracts a
     await click('開始第 2 圈');
     assert.match(dialog()!.textContent!, /只公開牌型。合約與 VP/);
     assert.doesNotMatch(dialog()!.textContent!, /各桌成績|計入排名/);
-    await click('公開並進入下一圈');
+    await click('公開牌型並開始下一圈');
     assert.equal(s.state.event.currentRound, 2);
     for (const board of s.state.event.boards.slice(0, 2)) {
       assert.equal(board.published, true);
@@ -1503,7 +1494,7 @@ test('a delayed tab refresh closes next-round publication before the stage can a
     s.apply({ action: 'penalty', pairMethod: 'mp', round: 2, participantId: 'p1', amount: 2 });
     await click('圈次與裝置收分');
     await click('開始第 2 圈');
-    assert.match(dialog()!.textContent!, /公開並進入下一圈/);
+    assert.match(dialog()!.textContent!, /公開成績與牌型並開始下一圈/);
     assert.match(dialog()!.textContent!, /各桌成績，並計入排名/);
     await act(async () => { gate.resolve(); });
     assert.equal(dialog(), null);
@@ -1526,7 +1517,7 @@ test('forced settlement keeps the version from opening the checklist through a f
     const latest = structuredClone(s.state);
     await poll();
     assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(latest.event.revision));
-    await click('結算並開始第 2 圈');
+    await click('結算並休息');
     assert.deepEqual(writes.map(w => w.revision), [displayed]);
     assert.deepEqual(s.state, latest);
     assert.equal(dialog(), null);
@@ -1768,7 +1759,7 @@ test('forced settlement does not authorize cancellation from a partial poll and 
     s.apply({ action: 'penalty', pairMethod: 'mp', round: 1, participantId: 'p1', amount: 4 });
     await poll();
     const latest = structuredClone(s.state);
-    await click('結算並開始第 2 圈');
+    await click('結算並休息');
     assert.deepEqual(s.state, latest);
     assert.equal(dialog(), null);
     assert.match(container.querySelector('[role=alert]')!.textContent!, reloadedProgress);
@@ -1819,5 +1810,51 @@ test('F3 scoring settings explain why an MP penalty locks IMP options', async t 
     const select = container.querySelector<HTMLSelectElement>('select[name=pairMethod]')!;
     assert.match(select.form!.textContent!, /判罰.*撤銷/);
     assert.deepEqual([...select.options].map(option => option.disabled), [false, true, true]);
+  });
+});
+
+test('disabling a live team tablet requires a warning and can be cancelled', async t => {
+  const s = setup('table', 'teams');
+  s.start(1);
+  await withReviewAdmin(t, s, true, async ({ click, dialog, writes }) => {
+    await click('圈次與裝置收分');
+    await click('收分詳細設定');
+    assert.doesNotMatch(dialog()!.textContent!, /收分模式|切換模式/);
+    let warning = '';
+    let accept = false;
+    t.mock.method(window, 'confirm', (text: string) => { warning = text; return accept; });
+    await click('停用裝置收分');
+    assert.match(warning, /平板會停止收分.*觀眾將可看到所有已收成績.*暫停/);
+    assert.equal(writes.length, 0);
+    accept = true;
+    await click('停用裝置收分');
+    assert.equal(s.state.event.club?.enabled, false);
+  });
+});
+
+for (const kind of ['pairs', 'teams'] as const) test(kind + ' admin saves preserve API-only scoring and refresh settings', async t => {
+  const s = setup('table', kind);
+  const bam = { win: 3, draw: 0.5, loss: 0.25 };
+  s.apply({ action: 'settings', status: 'live', audienceRefreshSeconds: 47,
+    ...(kind === 'pairs' ? { adjustedSession: false } : { teamMethod: 'bam', bam }) });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('比賽資訊');
+    assert.equal(container.querySelector('[name=adjustedSession], [name^=bam], [name=audienceRefreshSeconds], [name^=winAward]'), null);
+    assert.equal(container.querySelectorAll('.match-records tbody tr').length, 4);
+    if (kind === 'pairs') {
+      const neuberg = container.querySelector<HTMLSelectElement>('[name=neuberg]')!;
+      neuberg.value = 'true';
+      await click('儲存雙人計分');
+      assert.equal(s.state.event.neuberg, true);
+      assert.equal(s.state.event.adjustedSession, false);
+    } else {
+      await click('儲存隊制計分');
+      assert.deepEqual(s.state.event.bam, bam);
+    }
+    await click('儲存 K 棒與彈幕設定');
+    await click('儲存給獎與賽程說明');
+    assert.equal(writes.length, 3);
+    assert.ok(writes.every(w => !('adjustedSession' in w || 'bam' in w || 'audienceRefreshSeconds' in w || 'winAward' in w)));
+    assert.equal(s.state.event.audienceRefreshSeconds, 47);
   });
 });

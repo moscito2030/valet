@@ -295,7 +295,7 @@ test('PGlite confirmation survives a failed settlement and can be recovered by t
       if (recovery === 'director finalize') {
         await repo.mutateEvent(id, {
           action: 'club-finalize', requestId: randomUUID(), revision: status.revision,
-          round: 1, force: false, advance: false, reason: '補結算已完成圈次',
+          round: 1, force: false, reason: '補結算已完成圈次',
         });
       } else {
         const retry = recovery === 'same request' ? last : {

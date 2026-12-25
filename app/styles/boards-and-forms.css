@@ -347,7 +347,8 @@
 .admin-content {
   padding: 24px;
 }
-.admin-content > form {
+.admin-content > form,
+.admin-content > .match-records {
   max-width: 850px;
 }
 .penalty-panel {

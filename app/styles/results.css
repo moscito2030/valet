@@ -535,14 +535,6 @@ table a:focus-visible {
   }
 }
 
-.win-awards {
-  padding: 24px;
-  border-top: 1px solid var(--theme-border, #e3e7df);
-}
-.win-awards h3 {
-  margin: 0 0 12px;
-}
-
 .movement-session-note {
   margin-block: 1rem;
   padding: 1rem;

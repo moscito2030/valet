@@ -2,7 +2,7 @@ import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { scheduleBoards } from '../domain/board-slots';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { type BridgeEvent, type Mutation, resultKey } from '../model';
+import { type BridgeEvent, type Mutation, type SwissConfig, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
 import { participantNumber } from '../participant-number';
 import { parseRoundTimes } from '../round-times-import';
@@ -13,6 +13,10 @@ import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettled
 import { readyBoardGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
+
+function defaultSwissDescription(mode: SwissConfig['mode']) {
+  return `Swiss · ${mode === 'current' ? '當圈安排' : '隔圈安排'} · 依未扣判罰的累計 VP 配對，不重複對手`;
+}
 
 function setRoundCount(event: BridgeEvent, rounds: number) {
   for (const [id, entries] of Object.entries(event.penalties ?? {})) {
@@ -129,6 +133,9 @@ export function applyScheduleCommand(
     setRoundCount(e, command.rounds);
     e.boardsPerRound = command.boardsPerRound;
     e.byeVp = command.byeVp;
+    detail = defaultSwissDescription(command.mode);
+    if (!e.swiss || e.movementDescription === defaultSwissDescription(e.swiss.mode))
+      e.movementDescription = detail;
     e.swiss = { mode: command.mode, publications: [] };
     // These board slots are reservations. Only swiss-publish creates tables.
     e.assignments = [];
@@ -140,10 +147,10 @@ export function applyScheduleCommand(
     e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound);
     e.currentRound = 0;
     e.roundPhase = 'break';
-    e.roundTimes = {};
+    e.roundTimes = Object.fromEntries(
+      Object.entries(e.roundTimes ?? {}).filter(([round]) => Number(round) <= e.rounds),
+    );
     e.movementImported = true;
-    e.movementDescription = `Swiss · ${command.mode === 'current' ? '當圈安排' : '隔圈安排'} · 依未扣判罰的累計 VP 配對，不重複對手`;
-    detail = e.movementDescription;
   } else if (command.action === 'swiss-publish') {
     detail = publishSwiss(e, command.round, command.partial, at);
   } else if (command.action === 'movement-plan') {

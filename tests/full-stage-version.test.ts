@@ -79,9 +79,9 @@ function club(tables = 2) {
   return e;
 }
 
-function teams() {
+function teams(scheduled = true) {
   return createEvent({ name: '編排版本', kind: 'teams', date: '2026-12-01', venue: '',
-    names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 2, boardsPerRound: 2 });
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'], ...(scheduled && { rounds: 2, boardsPerRound: 2 }) });
 }
 
 const adjustment = (a: Assignment, revision: number) => command(revision, {
@@ -710,7 +710,7 @@ for (const kind of ['local', 'normalized'] as const) {
 
     for (const action of ['movement-plan', 'swiss-config'] as const) {
       await t.test(`${action} cannot remove a round with an active penalty`, async () => {
-        let { event } = await insertTestStage(repo, teams());
+        let { event } = await insertTestStage(repo, teams(false));
         const { id } = event;
         const schedule = (rounds: number) => action === 'movement-plan'
           ? { action, plan: 'team-round-robin', rounds, boardsPerRound: 1 }

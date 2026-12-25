@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createEvent, applyMutation } from '../lib/events';
+import { createEvent } from '../lib/events';
 import { mutationSchema, resultKey, type BridgeEvent, type Result } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent } from '../lib/read-models/public-event';
-import { winAwardStats } from '../lib/win-awards';
+import { matchRecords } from '../lib/match-records';
+
 function fixture(kind: 'teams' | 'pairs' = 'pairs') {
-  const e = createEvent({
-    name: 'Win awards',
+  return createEvent({
+    name: '勝和負場數',
     kind,
     names: ['A', 'B', 'C', 'D', 'E', 'F'],
     date: '2026-10-19',
@@ -16,8 +17,6 @@ function fixture(kind: 'teams' | 'pairs' = 'pairs') {
     rounds: 3,
     boardsPerRound: 1,
   });
-  e.winAward = { enabled: true, win: 2, loss: 0, draw: 1 };
-  return e;
 }
 function fill(e: BridgeEvent, values: (a: BridgeEvent['assignments'][number]) => number) {
   for (const a of e.assignments)
@@ -37,14 +36,15 @@ function fill(e: BridgeEvent, values: (a: BridgeEvent['assignments'][number]) =>
       e.results[resultKey(a.id, board)] = r;
     }
 }
-const stats = (e: BridgeEvent) => winAwardStats({ ...e, projection: project(e) });
+const stats = (e: BridgeEvent) => matchRecords({ ...e, projection: project(e) });
 test('pair MP counts win/draw/loss per round, supports Neuberg and ignores ranking penalties', () => {
   const e = fixture();
   fill(e, (a) => (a.table === 1 ? 400 : a.table === 2 ? 100 : -100));
   const rows = stats(e);
-  for (const a of e.assignments) {
-    const entry = rows.find((r) => r.id === a.ns)!.entries.find((r) => r.round === a.round)!;
-    assert.equal(entry.outcome, a.table === 1 ? 'win' : a.table === 2 ? 'draw' : 'loss');
+  for (const row of rows) {
+    const games = e.assignments.filter(a => a.ns === row.id || a.ew === row.id);
+    assert.equal(row.win, games.filter(a => a.table === (a.ns === row.id ? 1 : 3)).length);
+    assert.equal(row.win + row.draw + row.loss, games.length);
   }
   assert.equal(
     rows.reduce((n, r) => n + r.win, 0),
@@ -54,12 +54,9 @@ test('pair MP counts win/draw/loss per round, supports Neuberg and ignores ranki
     rows.reduce((n, r) => n + r.draw, 0),
     6,
   );
-  for (const r of rows) assert.equal(r.units, r.win * 2 + r.draw);
   e.penalties = Object.fromEntries(e.participants.map((p) => [p.id, [{ id: p.id, round: 1, amount: 99, reason: '測試判罰' }]]));
   e.neuberg = true;
   assert.deepEqual(stats(e), rows);
-  e.winAward!.draw = 0;
-  for (const r of stats(e)) assert.equal(r.units, r.win * 2);
 });
 test('pairs IMP uses round sum and Double Winner groups retain individual statistics', () => {
   const e = fixture();
@@ -84,17 +81,17 @@ test('pairs IMP uses round sum and Double Winner groups retain individual statis
 });
 test('incomplete and singleton comparisons are not wins; cancelled rounds are not draws', () => {
   const e = fixture();
-  assert.ok(stats(e).every((r) => r.pending === 3 && r.units === 0));
+  assert.ok(stats(e).every((r) => r.win + r.draw + r.loss === 0));
   fill(e, () => 100);
   const a = e.assignments[0];
   delete e.results[resultKey(a.id, a.boards[0])];
-  assert.ok(stats(e).every((r) => r.pending === 1));
+  assert.ok(stats(e).every((r) => r.draw === 2));
   fill(e, () => 100);
   for (const r of Object.values(e.results)) r.status = 'cancelled';
-  assert.ok(stats(e).every((r) => r.excluded === 3 && r.draw === 0));
+  assert.ok(stats(e).every((r) => r.win + r.draw + r.loss === 0));
   const r = e.results[resultKey(a.id, a.boards[0])];
   r.status = 'played';
-  assert.ok(stats(e).every((row) => row.excluded === 3));
+  assert.ok(stats(e).every((row) => row.win + row.draw + row.loss === 0));
 });
 test('teams count completed matches by each side IMP, including split scores and no bye awards', () => {
   const e = fixture('teams');
@@ -119,7 +116,7 @@ test('teams count completed matches by each side IMP, including split scores and
     10,
   );
   for (const r of Object.values(e.results)) r.status = 'cancelled';
-  assert.ok(stats(e).every((r) => r.excluded === 3 && r.draw === 0));
+  assert.ok(stats(e).every((r) => r.win + r.draw + r.loss === 0));
   const bye = fixture('teams');
   bye.participants.pop();
   bye.assignments = bye.assignments.filter((a) => a.ns !== 't6' && a.ew !== 't6');
@@ -130,38 +127,21 @@ test('teams count completed matches by each side IMP, including split scores and
     12,
   );
 });
-test('club visibility withholds unpublished round awards and corrections update statistics', () => {
-  const e = fixture();
-  fill(e, (a) => Number(a.table) * 100);
-  e.club = { enabled: true, tokens: {}, confirmations: {}, finalized: [1] };
-  for (const board of e.boards) board.published = true;
-  let rows = winAwardStats(audienceEvent(e));
-  assert.ok(rows.every((r) => r.pending === 2 && r.win + r.loss + r.draw === 1));
-  fill(e, () => 100);
-  rows = winAwardStats(audienceEvent(e));
-  assert.ok(rows.every((r) => r.draw === 1 && r.pending === 2));
-});
-test('win award settings persist and validate without changing rankings', () => {
+test('records use private results, while public data and settings omit awards', () => {
   const e = fixture();
   fill(e, () => 100);
-  const projection = project(e);
-  const cmd = mutationSchema.parse({
-    action: 'settings',
-    status: 'live',
-    revision: e.revision,
-    requestId: randomUUID(),
-    reason: '設定勝場獎',
-    winAward: { enabled: true, win: 2, loss: 0, draw: 0 },
-  });
-  if (cmd.action !== 'settings') throw new Error('Unexpected command');
-  const saved = applyMutation({ event: e, projection, requests: [] }, cmd);
-  assert.deepEqual(saved.projection.standings, projection.standings);
-  assert.deepEqual(audienceEvent(saved.event).winAward, cmd.winAward);
-  for (const value of [-1, Infinity, NaN, 10001])
-    assert.equal(
-      mutationSchema.safeParse({ ...cmd, winAward: { ...cmd.winAward, win: value } }).success,
-      false,
-    );
+  e.club = { enabled: true, tokens: {}, confirmations: {}, finalized: [] };
+  assert.ok(stats(e).every(r => r.draw === 3));
+  const winAward = { enabled: true, win: 2, loss: 0, draw: 1 };
+  const legacy = { ...e, winAward };
+  const view = audienceEvent(legacy);
+  assert.deepEqual(view.results, {});
+  assert.ok(!('winAward' in view));
+  assert.ok(!('matchRecords' in view));
+  assert.equal(mutationSchema.safeParse({
+    action: 'settings', status: 'live', revision: e.revision, requestId: randomUUID(),
+    reason: '設定勝場獎', winAward,
+  }).success, false);
 });
 
 test('multi-board pairs aggregate the full round and partial cancellations keep valid boards', () => {
@@ -172,7 +152,7 @@ test('multi-board pairs aggregate the full round and partial cancellations keep 
   for (const a of e.assignments)
     e.results[resultKey(a.id, a.boards[1])].nsScore =
       a.table === 1 ? -200 : a.table === 2 ? 100 : 400;
-  assert.ok(stats(e).every((r) => r.draw === 3 && r.units === 3));
+  assert.ok(stats(e).every((r) => r.draw === 3));
   for (const a of e.assignments) e.results[resultKey(a.id, a.boards[1])].status = 'cancelled';
   assert.equal(
     stats(e).reduce((n, r) => n + r.win, 0),
@@ -180,7 +160,7 @@ test('multi-board pairs aggregate the full round and partial cancellations keep 
   );
 });
 
-test('interleaved teams count each two-room match once at the later round', async () => {
+test('interleaved teams count each two-room match once', async () => {
   const { interleavedAssignments } = await import('../lib/team-movement');
   const e = createEvent({
     name: 'triangle',
@@ -199,5 +179,4 @@ test('interleaved teams count each two-room match once at the later round', asyn
     rows.reduce((n, r) => n + r.win + r.loss + r.draw, 0),
     6,
   );
-  assert.ok(rows.every((r) => r.entries.every((entry) => entry.round === 2)));
 });

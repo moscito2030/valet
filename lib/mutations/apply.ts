@@ -43,7 +43,9 @@ export function applyMutation(
   const e = structuredClone(stored.event),
     at = new Date().toISOString();
   if (e.swiss && ['movement', 'movement-plan'].includes(command.action))
-    throw new DomainError('Swiss 賽程請使用逐圈配對，不能以整場編排覆寫');
+    throw new DomainError('已設定瑞士制，無法改為循環賽。若選錯賽制，請另建賽段。');
+  if (command.action === 'swiss-config' && e.kind === 'teams' && !e.knockout && !e.swiss && e.assignments.length)
+    throw new DomainError('已排好循環賽程，無法改為瑞士制。若選錯賽制，請另建賽段。');
   if (
     !e.rounds &&
     ([

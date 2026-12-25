@@ -1,3 +1,4 @@
+import { defaultBam } from '../team-method';
 import { applyBoardNumber } from './board-number';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { hasDirectionalAwards } from '../awards';
@@ -99,8 +100,7 @@ export function applySettingsCommand(
       if (command.bam && method !== 'bam') throw new DomainError('請選擇 Board-A-Match 計分');
       if (method !== (e.teamMethod ?? 'imp')) e.byeVp = method === 'bam' ? 0 : 12;
       e.teamMethod = method;
-      if (method === 'bam') e.bam = command.bam ?? e.bam ?? { win: 2, draw: 1, loss: 0 };
-      else delete e.bam;
+      if (method === 'bam') e.bam = command.bam ?? e.bam ?? { ...defaultBam };
     }
     if (command.pairMethod !== undefined || command.trim !== undefined || command.neuberg !== undefined) {
       if (e.kind !== 'pairs') throw new DomainError('雙人計分僅適用雙人賽');
@@ -123,7 +123,6 @@ export function applySettingsCommand(
       e.adjustedSession = command.adjustedSession;
     }
     if (command.awardPlaces !== undefined) e.awardPlaces = command.awardPlaces;
-    if (command.winAward !== undefined) e.winAward = command.winAward;
     if (command.awardDescription !== undefined) e.awardDescription = command.awardDescription;
     if (command.movementDescription !== undefined)
       e.movementDescription = command.movementDescription;

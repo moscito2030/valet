@@ -1,3 +1,4 @@
+import { defaultBam } from '../team-method';
 import { z } from 'zod';
 import { DomainError } from '../domain-error';
 import { BridgeEvent, createSchema } from '../model';
@@ -27,7 +28,7 @@ export function createEvent(
       publicTiming: { vp: 'board', contract: 'round', hands: 'round' },
     } : {}),
     ...(data.kind==='pairs'?{rankingMode:data.rankingMode??(data.movementPlan?'double':'single')}:{ }),
-    ...(data.kind === 'teams' ? { teamMethod: data.teamMethod ?? 'imp', ...(data.teamMethod === 'bam' ? { bam: data.bam ?? {win:2,draw:1,loss:0} } : {}) } : {}),
+    ...(data.kind === 'teams' ? { teamMethod: data.teamMethod ?? 'imp', ...(data.teamMethod === 'bam' ? { bam: data.bam ?? { ...defaultBam } } : {}) } : {}),
     ...(data.kind === 'teams' && data.teamFormat !== 'knockout' && participants.length % 2 ? { byeVp: data.teamMethod === 'bam' ? 0 : 12 } : {}),
     maxBoardNumber: data.kind === 'pairs' || data.teamFormat === 'knockout' ? 0 : 32,
     gameMode: data.gameMode ?? 'bridge',

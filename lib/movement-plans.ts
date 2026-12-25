@@ -166,7 +166,9 @@ export function movementOptions(event: Input): MovementPlan[] {
             size +
             ' 隊，共 ' +
             cycles +
-            ' 個循環。各循環可重新分組；循環內固定南北/東西搭檔，依預覽移動。正反方向兩桌收齊後完成比較，' +
+            ' 個循環。' +
+            (n > size ? '各循環可重新分組。' : '') +
+            '循環內固定南北/東西搭檔，依預覽移動。正反方向兩桌收齊後完成比較，' +
             (event.teamMethod === 'bam'
               ? '每牌依勝/和/負直接累計 VP；全賽每隊 '
               : '每場按每圈牌數換算 20–0 VP；全賽每隊 ') +
@@ -505,7 +507,7 @@ export function buildMovement(
   }
   const copyPlan = boardCopyPlan(assignments, event.boardsPerRound);
   if (settings.barometer) option.note += ' 各圈改用全場共牌。';
-  if (phantom) option.note += ` 編排位置 ${phantom} 輪空，其餘依搭檔對照入座。`;
+  if (event.kind === 'pairs' && phantom) option.note += ` 編排位置 ${phantom} 輪空，其餘依搭檔對照入座。`;
   if (settings.groupOrder) option.note += ` 牌組對照：${settings.groupOrder.join('、')}。`;
   return {
     option,

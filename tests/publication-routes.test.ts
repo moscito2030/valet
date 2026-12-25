@@ -76,7 +76,7 @@ test('Swiss PBN uploads and public HTTP responses', async t => {
   for (const timing of ['round', 'board'] as const) await t.test(timing, async () => {
     const { event } = await insertTestStage(repo, createEvent({
       name: '預載逐圈匯入', kind: 'teams', names: ['甲', '乙', '丙', '丁'],
-      rounds: 3, boardsPerRound: 6, date: '2026-12-21', venue: '',
+      date: '2026-12-21', venue: '',
     }));
     const { id } = event;
     let revision = event.revision;

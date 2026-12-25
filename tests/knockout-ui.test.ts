@@ -689,16 +689,15 @@ test('pairs keep directional headers and summaries below names with the shared l
 });
 
 test('Swiss counts only teams missing from this round, excluding a pending bye', () => {
-  const stage = createEvent({
-    kind: 'teams',
+  const input = {
+    kind: 'teams' as const,
     name: '瑞士賽',
     venue: '',
     date: '2026-12-24',
-    rounds: 2,
-    boardsPerRound: 2,
     names: ['甲', '乙', '丙', '丁', '戊'],
-  });
-  const swiss = apply(stage, {
+  };
+  const stage = createEvent({ ...input, rounds: 2, boardsPerRound: 2 });
+  const swiss = apply(createEvent(input), {
     action: 'swiss-config',
     mode: 'current',
     rounds: 2,

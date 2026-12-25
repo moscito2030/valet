@@ -5,7 +5,6 @@ import { pairScoreDecimals } from '@/lib/score-format';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
-import { WinAwards } from './WinAwards';
 import { awardPlacesFor } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
@@ -48,19 +47,16 @@ export function StandingsView({
     return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)
     return (
-      <>
-        <KnockoutView
-          event={event}
-          selectedRound={selectedRound}
-          setRound={setRound}
-          onTeam={(id, slot) => {
-            setPerson(id);
-            setPlayerRound?.(slot);
-            setTab('players');
-          }}
-        />
-        <WinAwards event={event} participantIds={event.participants.map((p) => p.id)} />
-      </>
+      <KnockoutView
+        event={event}
+        selectedRound={selectedRound}
+        setRound={setRound}
+        onTeam={(id, slot) => {
+          setPerson(id);
+          setPlayerRound?.(slot);
+          setTab('players');
+        }}
+      />
     );
   function positionDetail(trigger: HTMLButtonElement) {
     const target = trigger.getAttribute('popovertarget');
@@ -295,7 +291,6 @@ export function StandingsView({
           </div>
         ))}
       </div>
-      <WinAwards event={event} participantIds={visibleStandings.map((s) => s.id)} />
       <div className="table-footer">
         <span>
           {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && (

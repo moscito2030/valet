@@ -1,3 +1,4 @@
+import { matchRecords } from '@/lib/match-records';
 import { Modal } from '../event-dialogs';
 import { unfinishedHands } from '@/lib/board-in-play';
 import { PairNames } from '../pair-names';
@@ -96,20 +97,6 @@ export function PublicationPanel({
         <p className="footnote">牌型公開後播放，觀眾可自行關閉。</p>
         <button className="button subtle" disabled={busy}>儲存 K 棒與彈幕設定</button>
       </form>}
-      {event.canDirect && <form className="import-export-section" onSubmit={(e) => {
-        e.preventDefault();
-        void save({ action: 'settings', status: event.status, audienceRefreshSeconds: Number(new FormData(e.currentTarget).get('audienceRefreshSeconds')), reason: '設定觀眾端刷新頻率' });
-      }}>
-        <h4>觀眾端自動更新</h4>
-        <label className="field">基本刷新間隔
-          <select name="audienceRefreshSeconds" key={event.audienceRefreshSeconds ?? 30} defaultValue={event.audienceRefreshSeconds ?? 30} disabled={busy}>
-            {[15, 30, 60, 120].map(seconds => <option key={seconds} value={seconds}>{seconds} 秒{seconds === 30 ? '（預設）' : ''}</option>)}
-          </select>
-        </label>
-        <p className="footnote">套用於此賽段的觀眾計分版。</p>
-        <button className="button subtle" disabled={busy}>儲存刷新間隔</button>
-      </form>}
-
       {event.canDirect && (
         <form
           className="event-identity-form"
@@ -244,6 +231,21 @@ export function PublicationPanel({
         </>
       )}
       {section !== 'boards' && <>
+      {event.participants.length > 0 && (
+        <table className="match-records" aria-label="勝和負場數">
+          <thead>
+            <tr><th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th><th>勝</th><th>和</th><th>負</th></tr>
+          </thead>
+          <tbody>
+            {matchRecords(event).map(row => (
+              <tr key={row.id}>
+                <td title={row.name}>{row.group && (row.group === 'NS' ? '南北 · ' : '東西 · ')}{row.name}</td>
+                <td>{row.win}</td><td>{row.draw}</td><td>{row.loss}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <form
         className="setting-row event-description-settings"
         onSubmit={(e) => {
@@ -254,7 +256,6 @@ export function PublicationPanel({
             status: event.status,
             ...(hasDirectionalAwards(event) ? { awardPlacesNS: Number(form.get('awardPlacesNS')), awardPlacesEW: Number(form.get('awardPlacesEW')) } : { awardPlaces: Number(form.get('awardPlaces')) }),
             awardDescription: String(form.get('awardDescription') ?? ''),
-            winAward: { enabled: form.get('winAwardEnabled') === 'true', win: Number(form.get('winAwardWin')), loss: Number(form.get('winAwardLoss')), draw: Number(form.get('winAwardDraw')) },
             movementDescription: String(form.get('movementDescription') ?? ''),
             reason: '設定給獎與賽程說明',
           });
@@ -266,20 +267,6 @@ export function PublicationPanel({
             <input key={awardPlacesFor(event, side)} name={'awardPlaces' + side} type="number" min="0" max="32" required defaultValue={awardPlacesFor(event, side)} />
           </label>
         ))}
-        <label className="field">
-          勝場獎統計
-          <select name="winAwardEnabled" key={String(event.winAward?.enabled)} defaultValue={String(event.winAward?.enabled ?? false)}>
-            <option value="false">關閉</option><option value="true">開啟</option>
-          </select>
-        </label>
-        <div className="form-grid">
-          {([['Win', '勝', event.winAward?.win ?? 2], ['Draw', '和', event.winAward?.draw ?? 1], ['Loss', '負', event.winAward?.loss ?? 0]] as const).map(([key, label, value]) => (
-            <label className="field" key={key}>每{label}一圈的獎勵倍數
-              <input key={value} name={'winAward' + key} type="number" min="0" max="10000" step="any" required defaultValue={value} />
-            </label>
-          ))}
-        </div>
-        <p className="footnote">勝場獎與總排名無關。例：勝/和/負設為 2/1/0，或 2/0/0。</p>
         <label className="field">
           給獎內容
           <textarea

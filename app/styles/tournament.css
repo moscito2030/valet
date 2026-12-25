@@ -35,7 +35,7 @@
 .knockout-match-summary th,
 .ko-review td,
 .round-panel .interleaved-round td,
-.win-awards td:first-child {
+.match-records td:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -186,7 +186,7 @@
 .ko-review,
 .round-panel .interleaved-round table,
 .knockout-match-summary table,
-.win-awards table {
+.match-records {
   min-width: 0;
   table-layout: fixed;
 }
@@ -199,16 +199,12 @@
 .ko-review.lead-mismatch-table :is(th, td) {
   padding-inline: 3px;
 }
-.win-awards th:first-child {
-  width: 36%;
+.match-records th:first-child {
+  width: 55%;
 }
-.win-awards th:last-child {
-  width: 18%;
+.match-records :is(th, td) {
+  padding: 10px 6px;
 }
-.win-awards .text-button {
-  max-width: 100%;
-}
-.win-awards :is(td, th),
 .round-panel .interleaved-round :is(td, th),
 .knockout-match-summary :is(th, td) {
   padding-inline: 6px;
@@ -522,7 +518,7 @@
 }
 @media print {
   .tournament-name,
-  .win-awards td:first-child,
+  .match-records td:first-child,
   .ko-review td,
   .knockout-match-summary th,
   .round-panel .interleaved-round td {
