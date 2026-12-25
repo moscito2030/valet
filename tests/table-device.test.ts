@@ -558,6 +558,46 @@ function tabletPage(t: TestContext) {
   return { window, container, button, click, render, openTab, reload, tick, close };
 }
 
+test('shared tablet starts with partial CSV seats, remembers an offline choice and replays without names', async t => {
+  const s = setup('teams', 2);
+  const a = s.e.assignments[0];
+  s.apply({ action: 'lineups-import', confirmAdditions: true,
+    csv: `assignmentId,N,E,S,W\n${a.id},,裝死貓,躺平蝦,潛水羊` });
+  s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+  const page = tabletPage(t);
+  t.after(page.close);
+  page.window.history.replaceState(null, '', '/club?event=' + s.e.id + '#local-table');
+  const view = () => clubView(s.e, s.key(a));
+  const posts: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (options.method !== 'POST') return Response.json(view());
+    posts.push(String(options.body));
+    if (posts.length === 1) throw new TypeError('Failed to fetch');
+    s.apply({ ...JSON.parse(posts[1]), action: 'club-seat', tokenHash: s.hash(a), revision: s.e.revision });
+    return Response.json({ ok: true });
+  });
+  await page.render();
+  assert.equal(page.button('請點選負責輸入的人')?.disabled, true);
+  assert.ok(page.button('南家 躺平蝦，指定為輸入者'));
+  await page.click('北家 未登記，指定為輸入者');
+  await page.click('入座完成');
+  assert.ok(page.button('輸入'));
+  assert.match(page.container.textContent!, /入座待送/);
+  await page.click('更改入座');
+  await page.click('東西重選');
+  await page.click('取消東西重選');
+  assert.ok(page.button('北家 未登記，輸入者'));
+  await page.click('取消更改');
+  await page.reload();
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1], posts[0]);
+  assert.doesNotMatch(posts[0], /躺平蝦|裝死貓|潛水羊|local-table/);
+  assert.equal(s.e.assignments[0].seating?.recorderSeat, 'N');
+  assert.equal(readOutbox(outboxKey(view()))?.seating, undefined);
+  assert.ok(page.button('更改入座'));
+  assert.doesNotMatch(page.container.textContent!, /輸入者|入座待送/);
+});
+
 type ScorePost = { requestId: string; round: number; baseVersion: number; result: ResultInput };
 const saveScore = '儲存這副成績';
 const updatedScore = '第 1 副成績已由裁判或其他裝置更新，已載入最新成績。';
@@ -728,6 +768,7 @@ for (const mode of ['table', 'pair'] as const) {
       date: '2026-12-19', venue: '', rounds: 2, boardsPerRound: 1,
     });
     const a = event.assignments[0];
+    if (mode === 'table') a.seating = { recorderSeat: 'N', swapped: { ns: false, ew: false } };
     const device = mode === 'table' ? tableDeviceKey(event, a) : a.ns;
     event.club = { mode, enabled: true, confirmations: {}, finalized: [],
       tokens: { [device]: createHash('sha256').update(token).digest('hex') } };
@@ -872,6 +913,7 @@ for (const source of ['initial save', 'replay']) {
   test(`S7/S8 a 200 on ${source} followed by failed readback and polling still allows the next offline score`, async t => {
     const { first, card, render, click, row, server, accept, save, online, tick, button, posts, box } = queuedTablet(t);
     first.result = null;
+    card.seating!.completed = true;
     await render();
     await click('輸入', row(0));
     await click('Pass');
@@ -2530,6 +2572,11 @@ test('tablet page shows departures and board passing together after confirmation
     assert.equal(tableGuide(), null);
     assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
     assert.equal(view.assignment?.id, 'r2t1');
+    assert.equal(container.querySelector('#seating-title')?.textContent, '入座');
+    assert.equal(container.querySelector('.club-board-list'), null);
+    s.apply({ action: 'club-seat', tokenHash: s.hash(a), round: 2, assignmentId: view.assignment!.id,
+      recorderSeat: 'N', seating: { swapped: { ns: false, ew: false } } });
+    await poll();
     const matchup = container.querySelector('.club-round-start .club-matchup')!;
     assert.match(matchup.textContent!, /丙 · 丁/);
     assert.deepEqual([...matchup.querySelectorAll('.club-seat-label')].map((label) => label.textContent), ['南北', '東西']);

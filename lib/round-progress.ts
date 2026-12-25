@@ -63,7 +63,7 @@ export function roundProgress(
   return collectionProgress(event, entered, knockoutExemptAssignments(event));
 }
 
-function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round'>>(
+function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round' | 'seating'>>(
   event: Pick<BridgeEvent, 'currentRound'> & { assignments: A[] },
   entered: Record<string, number>,
   exempt: Set<string>,
@@ -79,6 +79,11 @@ function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round'
     .map((assignment) => {
       const received = entered[assignment.id] ?? 0;
       const expected = exempt.has(assignment.id) ? received : assignment.boards.length;
+      // Progress is public even when the underlying event is a director snapshot.
+      if ('seating' in assignment) {
+        assignment = { ...assignment };
+        delete assignment.seating;
+      }
       return { assignment, received, expected, ratio: expected ? received / expected : 1 };
     });
   const unfinished = tables.filter((table) => table.received < table.expected);

@@ -1,3 +1,4 @@
+import { seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
@@ -59,6 +60,8 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const assignment = tableMode
     ? device ? device.assignment : deviceAssignment(event, pair, round)
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
+  const cardTable = assignment && { ...assignment };
+  if (cardTable) delete cardTable.seating;
   const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
   const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
@@ -170,15 +173,17 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           ? ('input' as const)
           : ('confirm' as const)
       : null,
+    ...(tableMode && event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
+      ? { seating: seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0) } : {}),
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,
     // Keep the stored lock for the next result, but let the tablet and its
     // outbox re-enter a board the director cleared.
-    assignment: assignment?.lockedBoards ? {
-      ...assignment,
-      lockedBoards: assignment.lockedBoards.filter(n => event.results[resultKey(assignment.id, n)]),
-    } : assignment,
+    assignment: cardTable?.lockedBoards ? {
+      ...cardTable,
+      lockedBoards: cardTable.lockedBoards.filter(n => event.results[resultKey(cardTable.id, n)]),
+    } : cardTable,
     names: assignment
       ? {
           ns: event.participants.find((p) => p.id === assignment.ns)?.name,

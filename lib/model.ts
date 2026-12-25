@@ -63,6 +63,7 @@ export type Assignment = {
   /** Results that remain settled when substituting other boards at this table. */
   lockedBoards?: number[];
   playerNames?: Partial<Record<Seat, string>>;
+  seating?: { recorderSeat?: Seat; swapped?: { ns: boolean; ew: boolean } };
 };
 export const resultSchema = z
   .object({
@@ -284,6 +285,19 @@ export const reviewPublicationRequestSchema = z.looseObject({
 });
 export type ReviewPublication = z.infer<typeof reviewPublicationSchema>;
 
+export const seatingSubmission = z.strictObject({
+  requestId: z.string().uuid(),
+  round: z.number().int().positive(),
+  assignmentId: z.string().min(1).max(100),
+  revision: z.number().int().nonnegative(),
+  recorderSeat: z.enum(seats),
+  seating: z.union([
+    z.strictObject({ swapped: z.strictObject({ ns: z.boolean(), ew: z.boolean() }) }),
+    z.strictObject({ players: z.record(z.enum(seats), z.number().int().nonnegative().nullable()) }),
+  ]),
+});
+export type SeatingSubmission = z.infer<typeof seatingSubmission>;
+
 export const mutationSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('adjusted-score'),
@@ -476,6 +490,11 @@ export const mutationSchema = z.discriminatedUnion('action', [
         .optional(),
     })
     .strict(),
+  seatingSubmission.extend({
+    action: z.literal('club-seat'),
+    reason: z.string().min(2).max(200),
+    tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
   z
     .object({
       action: z.literal('club-play'),

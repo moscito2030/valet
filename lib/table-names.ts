@@ -1,6 +1,6 @@
 import type { Assignment, Kind, Participant, Seat } from './model';
 
-function splitPairNames(value: string) {
+export function splitPairNames(value: string) {
   const text = value.trim();
   const names = text
     .split(/\s*[/／、,，;；\n&＆]\s*/)

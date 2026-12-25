@@ -22,6 +22,7 @@ export function independentWrite(command: InteractiveMutation) {
   switch (command.action) {
     case 'results':
       return command.results.every(row => row.assignmentId === command.results[0].assignmentId);
+    case 'club-seat':
     case 'club-play':
     case 'club-complete-table':
     case 'table-lineup':
@@ -44,7 +45,7 @@ function adjustedTables(event: BridgeEvent, command: Extract<Mutation, { action:
   return other ? [command.assignmentId, other.id] : [command.assignmentId];
 }
 
-function clubTable(event: BridgeEvent, command: Extract<Mutation, { action: 'club-play' }>) {
+function clubTable(event: BridgeEvent, command: Extract<Mutation, { action: 'club-play' | 'club-seat' }>) {
   const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === command.tokenHash)?.[0];
   if (!device) return;
   return event.club?.mode === 'table' ? deviceAssignment(event, device, command.round)
@@ -78,7 +79,7 @@ function collectionKey(event: BridgeEvent, table: Assignment) {
 
 // The same dependencies invalidate a director's table and a tablet's individual
 // cells. Only revision numbers leave storage. Deal keys are compared in memory.
-export function scoreChanges(before: BridgeEvent, after: BridgeEvent) {
+export function scoreChanges(before: BridgeEvent, after: BridgeEvent, action?: Mutation['action']) {
   const reset = scoringRulesKey(before) !== scoringRulesKey(after) ||
     before.stageArchived !== after.stageArchived || (before.status !== after.status && after.status === 'finished');
   const participants = new Map(before.participants.map(p => [p.id, p]));
@@ -101,6 +102,8 @@ export function scoreChanges(before: BridgeEvent, after: BridgeEvent) {
     const old = previous.get(a.id);
     const identityChanged = !old || identities.has(a.ns) || identities.has(a.ew) || canonical(old) !== canonical(a);
     if (identityChanged) tableIdentities.add(a.id);
+    // Tablet seating updates the lineup for review, never the base of an offline score.
+    if (action === 'club-seat') continue;
     const all = reset || identityChanged || before.teamMovement !== after.teamMovement ||
       collectionKey(before, old) !== collectionKey(after, a) ||
       canonical(before.provisionalVp?.[a.matchId]) !== canonical(after.provisionalVp?.[a.matchId]);
@@ -154,6 +157,12 @@ export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
 ) {
   if (!independentWrite(command)) return applyMutation(stored, command, durableRequests);
+  if (command.action === 'club-seat') {
+    const table = clubTable(stored.event, command);
+    if (table?.id === command.assignmentId && command.revision !== (versions.tableIdentities[table.id] ?? 0))
+      throw new DomainError('本桌入座已變更，請重新核對', 409);
+    return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests);
+  }
   const tabletScore = command.action === 'club-play' && command.result;
   if (tabletScore) checkScoreVersion(versions.scores, command, clubTable(stored.event, command));
   const tables = tabletScore ? [] : affectedTables(stored.event, command);

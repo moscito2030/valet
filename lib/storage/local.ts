@@ -85,7 +85,7 @@ function trackVersions(
     for (const id of affectedTables(before, command)) tables[id] = revision;
     // A last score can also settle the round. A deduction or a lineup edit
     // remains local even though it appears in the status poll's settings tag.
-    if (isPenaltyWrite(command) || command.action === 'table-lineup' || stageContents(before) === stageContents(after))
+    if (isPenaltyWrite(command) || command.action === 'table-lineup' || command.action === 'club-seat' || stageContents(before) === stageContents(after))
       return { revision, stage: versions.stage, tables, penalties, tableIdentities };
   }
 
@@ -222,7 +222,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const versions = current.writeVersions;
       const scores = { ...current.resultWrites };
       const next = applyVersionedMutation(before, command, false, { ...versions, scores });
-      const changes = scoreChanges(before.event, next.event);
+      const changes = scoreChanges(before.event, next.event, command.action);
       for (const [id, boards] of changes.tables)
         for (const board of boards) scores[resultKey(id, board)] = next.event.revision;
       const writeVersions = trackVersions(before.event, next.event, versions, command, changes);

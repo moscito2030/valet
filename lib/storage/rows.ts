@@ -69,7 +69,8 @@ export function queueStage(
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
-  const clientRevision = command?.revision;
+  // Seating was checked against the lineup in this snapshot, independently of scores.
+  const clientRevision = command?.action === 'club-seat' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {
@@ -103,7 +104,7 @@ export function queueStage(
     if (before && stageCompetitionId(before) !== stageCompetitionId(event))
       queueCompetitionOrganizer(sql, stageCompetitionId(before));
   }
-  const changes = before && scoreChanges(before, event);
+  const changes = before && scoreChanges(before, event, command?.action);
   // The guarded write must follow this snapshot. Its sequence value can
   // skip numbers, so use the first revision the old snapshot cannot cover.
   const nextVersion = before && before.revision + 1;
@@ -143,7 +144,9 @@ export function queueStage(
     }
   }
   const publicChanged = stageChanged || canonical(before?.penalties) !== canonical(event.penalties) ||
-    canonical(before?.assignments) !== canonical(event.assignments) ||
+    // Pair seating is private. It cannot change the shared standings snapshot.
+    (!(command?.action === 'club-seat' && event.kind === 'pairs') &&
+      canonical(before?.assignments) !== canonical(event.assignments)) ||
     visibleScoresChanged();
   if (prior && command && !stageChanged) {
     // Recheck under the event lock, including writes without changed score cells.

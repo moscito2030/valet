@@ -7,7 +7,7 @@ import { appendClubConfirmationFailure, mutateEvent, normalizedSql } from '@/lib
 import { getAccessibleEvent as getEvent } from '@/lib/event-access';
 import { checkOrigin, errorResponse, readJson } from '@/lib/http';
 import { DomainError } from '@/lib/domain-error';
-import { resultSchema } from '@/lib/model';
+import { resultSchema, seatingSubmission } from '@/lib/model';
 import { clubView } from '@/lib/club-view';
 import { recordClubConfirmationFailure } from '@/lib/club-submit';
 export const dynamic = 'force-dynamic';
@@ -46,8 +46,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     checkOrigin(request);
     if (!tokenHash) throw new DomainError('請使用裁判提供的專屬連結', 401);
     readingBody = readJson(request);
-    const { localRevision, baseVersion, ...play } = bodySchema.parse(await readingBody);
+    const body = await readingBody;
     const id = (await params).id;
+    if (body && typeof body === 'object' && 'seating' in body) {
+      await mutateEvent(id, { ...seatingSubmission.parse(body), action: 'club-seat', tokenHash, reason: '平板入座' }, await isDirector());
+      return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    const { localRevision, baseVersion, ...play } = bodySchema.parse(body);
     const sql = normalizedSql();
     const revision = play.confirm ? (sql ? 0 : localRevision) : baseVersion;
     if (revision === undefined)

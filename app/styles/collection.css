@@ -3,6 +3,11 @@
   margin: 0 auto;
   padding: 24px 16px 48px;
 }
+.club-page.club-seating { max-width: 544px; padding: 32px 16px; overflow-wrap: anywhere; }
+@media (max-width: 599px) { .club-page.club-seating { padding: 14px 12px; } }
+@media (max-width: 375px) { .club-page.club-seating { padding-inline: 8px; } }
+.club-round-start .club-change-seating { float: right; min-height: 44px; margin: -8px 0 0 8px; padding: 8px 10px; }
+.club-change-seating ~ .club-matchup { clear: both; }
 .club-page header { margin-bottom: 24px; }
 .club-page .alert { font-size: 12px; }
 .club-page h1 { font-size: 26px; }
