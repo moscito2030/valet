@@ -39,7 +39,13 @@ export type LoadedStage = {
   penaltyVersions: Record<string, number>;
 };
 
-type StageRow = { id: string; revision: unknown; public_version: number | null; settings: BridgeEvent; updated_at: string };
+type StageRow = { id: string; revision: unknown; public_version: number | null; settings: BridgeEvent; updated_at: string | Date };
+
+// The finished-event cache compares the index and snapshot timestamps exactly.
+// String(Date) would lose the fractional second returned by the SQL driver.
+export function stageUpdatedAt(value: unknown) {
+  return (value instanceof Date ? value : new Date(String(value))).toISOString();
+}
 
 export function boardJson(board: Board) {
   return JSON.stringify(board);
@@ -381,7 +387,7 @@ function hydrateStages(stages: StageRow[], children: Record<string, unknown>[][]
     const event: BridgeEvent = {
       ...settings,
       id,
-      updatedAt: new Date(stage.updated_at).toISOString(),
+      updatedAt: stageUpdatedAt(stage.updated_at),
       revision: Math.max(Number(stage.revision), ...Object.values(assignmentVersions), ...Object.values(penaltyVersions)),
       participants: (participantRows.get(id) ?? []).map((row) => (row as unknown as { document: Participant }).document),
       assignments: (assignmentRows.get(id) ?? []).map((row) => (row as unknown as { document: Assignment }).document),

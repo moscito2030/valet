@@ -40,6 +40,7 @@ import {
   queueDeleteStage,
   queueStage,
   queueStageChecks,
+  stageUpdatedAt,
 } from './rows';
 
 async function writeOnce(sql: Sql, run: (cap: Sql) => void) {
@@ -86,7 +87,7 @@ export function createNormalizedRepository(query: Sql) {
         ...settings,
         id,
         revision: Number(row.revision),
-        updatedAt: new Date(String(row.updated_at)).toISOString(),
+        updatedAt: stageUpdatedAt(row.updated_at),
         participants: participants
           .filter((item) => item.event_id === id)
           .map((item) => ({ id: String(item.participant_id), name: '', players: '' })),

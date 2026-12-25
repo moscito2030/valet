@@ -1831,7 +1831,32 @@ test('publication panel keeps director-only identity and archive controls out of
   assert.doesNotMatch(render(true), /賽段狀態|完成覆核並結束賽段/);
 });
 
- test('double winner standings render separate directional tables and search each group', () => {
+test('pair standings use roster directions and display the snapshot time to the second', () => {
+  const { event } = reviewedPairs();
+  event.status = 'finished';
+  event.awardPlaces = 1;
+  event.updatedAt = '2026-10-01T01:02:03.789Z';
+  const render = (data: typeof event) => renderToStaticMarkup(createElement(StandingsView, {
+    event: audienceEvent(data), query: '', id: data.id, follow: '',
+    setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop,
+  }));
+  for (const mode of ['single', 'double'] as const) {
+    if (mode === 'double') {
+      for (const p of event.participants)
+        p.group = event.assignments.some(a => a.ns === p.id) ? 'NS' : 'EW';
+    }
+    const prior = { ...event, rankingMode: undefined };
+    const converted = { ...event, rankingMode: mode };
+    const html = render(converted);
+    assert.equal(html, render(prior));
+    assert.deepEqual(project(converted), project(prior));
+    assert.equal(html.match(/<table/g)?.length, mode === 'double' ? 2 : 1);
+    assert.equal(html, render({ ...converted, updatedAt: '2026-10-01T01:02:03.000Z' }));
+    assert.notEqual(html, render({ ...converted, updatedAt: '2026-10-01T01:02:04.000Z' }));
+  }
+});
+
+test('double winner standings render separate directional tables and search each group', () => {
   const raw = createEvent({name:'Double',kind:'pairs',rankingMode:'double',names:['北甲','北乙','北丙','東甲','東乙','東丙'],boardsPerRound:2,date:'2026-10-18',venue:''});
   const event = audienceEvent(raw, project(raw));
   const render = (query: string) => renderToStaticMarkup(createElement(StandingsView,{event,query,id:event.id,follow:'',setPerson:noop,setQuery:noop,setTab:noop,toggleFollow:noop}));

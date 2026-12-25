@@ -4,6 +4,8 @@ import { upgradeDatabase, upgradeExport } from '../scripts/upgrade-stage-setting
 import { createCompetition } from '../lib/competition-record';
 import { createEvent, makeBoard } from '../lib/events';
 import { storedWithProjection } from '../lib/scoring';
+import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
+import { readProgress } from '../lib/storage/progress';
 import { saveCompetition, saveStage } from '../lib/storage/rows';
 import { createTestDb } from './helpers/sql';
 
@@ -29,7 +31,8 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
     await saveStage(sql, storedWithProjection(event, []), {});
   }
   await db.exec(`UPDATE bridge_stages SET settings = (settings - 'rankingMode') ||
-    '{"prefix":"","revision":7,"updatedAt":"2026-10-01T01:02:03.000Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
+    '{"prefix":"","revision":7,"status":"finished","updatedAt":"2026-10-01T01:02:03.789Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
+    UPDATE bridge_projection_cache SET projection = projection - 'publicVersion' WHERE audience = 'public';
     INSERT INTO bridge_events(id,revision,document) VALUES ('target',1,'{"event":{"prefix":"past"}}');`);
   const tables = [
     'bridge_storage_switch',
@@ -128,4 +131,21 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   assert.equal((await upgradeDatabase(db, 'other')).bridge_stages, 1);
   await assert.rejects(upgradeDatabase(db, 'missing', true));
   assert.deepEqual(await capture(), after);
+
+  // Finished-event caching requires the catalog and immutable snapshot to
+  // agree exactly. A Date -> String -> Date round trip drops milliseconds.
+  sql.readOnly = true;
+  const id = String(target);
+  const repo = createNormalizedRepository(sql);
+  const entry = (await repo.listEventIndex()).find(({ event }) => event.id === id)!.event;
+  const { snapshotTag } = await (await readProgress(sql, id, null, false)).json();
+  const snapshot = await readScoreboard(sql, id, null, false, snapshotTag.slice(1, -1));
+  assert.match(snapshot.headers.get('Cache-Control')!, /immutable/);
+  assert.equal(entry.updatedAt, '2026-10-01T01:02:03.789Z');
+  assert.equal(entry.status, 'finished');
+  for (const response of [snapshot, await readScoreboard(sql, id, null, false), await readAdmin(sql, id, null, true)]) {
+    const payload = await response.json();
+    assert.equal(payload.updatedAt, entry.updatedAt);
+    assert.equal(payload.rankingMode, 'double');
+  }
 });
