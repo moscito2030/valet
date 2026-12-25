@@ -23,7 +23,10 @@ export type StoredDocument = StoredEvent | StoredCompetition;
 export const isStage = (d: StoredDocument): d is StoredEvent => 'event' in d;
 export const competitionKey = (id: string) => `competition:${id}`;
 export const documentKey = (d: StoredDocument) => isStage(d) ? d.event.id : competitionKey(d.competition.id);
-export const stageCompetitionId = (e: { id: string; parentEventId?: string }) => e.parentEventId ?? e.id;
+export function stageCompetitionId(event: { parentEventId?: string }) {
+  if (!event.parentEventId) throw new DomainError('賽段缺少賽事 ID', 409);
+  return event.parentEventId;
+}
 
 export function assertStageVersions(stages: StoredEvent[], expected: StageVersion[] | undefined) {
   if (!expected || stages.length !== expected.length || new Set(expected.map(s => s.id)).size !== expected.length ||
@@ -31,30 +34,18 @@ export function assertStageVersions(stages: StoredEvent[], expected: StageVersio
     throw new DomainError('賽事或賽段已更新，請重新載入清單後再確認。', 409, 'stage-revision');
 }
 
-// Fence concurrent legacy-stage writes when its metadata is first extracted.
-// Results, IDs and credentials stay byte-for-byte unchanged.
 export function saveCompetitionRecord(data: StoredDocument[], next: StoredCompetition): StoredDocument[] {
-  const key = competitionKey(next.competition.id);
-  const exists = data.some(d => documentKey(d) === key);
-  return [...data.filter(d => documentKey(d) !== key).map(d =>
-    !exists && isStage(d) && d.event.id === next.competition.id
-      ? { event: { ...d.event, revision: d.event.revision + 1 }, requests: d.requests, get projection() { return d.projection; } } : d), next];
+  return [...data.filter(d => isStage(d) || d.competition.id !== next.competition.id), next];
 }
 
 export function createCompetition(input: z.input<typeof competitionSchema>, id: string = randomUUID()): StoredCompetition {
   return { competition: { ...competitionSchema.parse(input), id, hasStages: true, revision: 1, updatedAt: new Date().toISOString(), audit: [] }, requests: [] };
 }
 
-// A read-only fallback keeps every legacy event/competition URL valid. The first
-// competition write materializes this record without moving or renumbering a stage.
 export function findCompetition(data: StoredDocument[], id: string): StoredCompetition {
   const saved = data.find(d => !isStage(d) && d.competition.id === id);
   if (saved && !isStage(saved)) return saved;
-  const legacy = data.find(d => isStage(d) && d.event.id === id && !d.event.parentEventId);
-  if (!legacy || !isStage(legacy)) throw new DomainError('找不到賽事', 404);
-  const e = legacy.event;
-  return { competition: { id, name: e.name, venue: e.venue, hasStages: true,
-    revision: e.revision, updatedAt: e.updatedAt, audit: [] }, requests: [] };
+  throw new DomainError('找不到賽事', 404);
 }
 export function advanceCompetition(previous: StoredCompetition, revision: number, action: string): StoredCompetition {
   if (previous.competition.revision !== revision) throw new DomainError('賽事已更新，請重新載入', 409);

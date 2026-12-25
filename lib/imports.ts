@@ -97,7 +97,7 @@ export function exportResultsCsv(e: BridgeEvent) {
           r.declarer,
           r.tricks,
           r.lead,
-          r.status === 'average' ? 'cancelled' : r.status ?? 'played',
+          r.status ?? 'played',
           ...(hasSplit ? [r.split ? JSON.stringify(r.split.ns) : '', r.split ? JSON.stringify(r.split.ew) : ''] : []),
           ...(hasHcp ? seats.map(s => r.hcp?.[s] ?? '') : []),
         ]

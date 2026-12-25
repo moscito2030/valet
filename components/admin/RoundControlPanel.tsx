@@ -270,7 +270,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
           {event.projection.standings.map(row => (
             <tr key={row.id}>
               <td>{row.group === 'NS' ? '南北 ' : row.group === 'EW' ? '東西 ' : ''}{row.rank}</td>
-              <th scope="row">{participantNumber(row.id, event.kind)} · {row.name}</th>
+              <th scope="row">{participantNumber(row.id)} · {row.name}</th>
               <td><ScoreValue value={row.penalty ?? 0} /></td>
               <td>
                 <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />

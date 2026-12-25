@@ -68,7 +68,7 @@ function fixtureScore(text: string) {
 
 function fixture(
   fault?:
-    'named-team' | 'scoring' | 'deal' | 'cop' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
+    'named-team' | 'scoring' | 'cancelled' | 'deal' | 'cop' | 'swiss' | 'round-mismatch' | 'summary-mismatch' | 'double-round-robin',
   boardsPerRound = 2,
 ) {
   const sheets: Record<string, Cells> = {
@@ -158,6 +158,8 @@ function fixture(
     if (fault === 'deal') hands.E3 = 'AA';
     for (const [tableIndex, pair] of pairs.entries()) {
       const table = tableIndex + 1;
+      const cancelFirst = fault === 'cancelled' && round === 0 && table === 1;
+      const scoredBoards = boardsPerRound - Number(cancelFirst);
       const boardIMP = imps(fixtureScore(contracts[0]) - fixtureScore(contracts[1]));
       for (const [viewIndex, team] of pair.entries()) {
         const opponent = pair[1 - viewIndex],
@@ -187,11 +189,17 @@ function fixture(
             ['G', 'M', 'P'],
             ['S', 'Y', 'AB'],
           ].entries()) {
-            const text = contracts[(i + viewIndex) % 2];
+            const room = (i + viewIndex) % 2;
+            const text = cancelFirst && board === 0 && room === 1 ? 'A' : contracts[room];
             const score = fixtureScore(text);
             set(contractCol, offset, text);
-            set(ns, offset, Math.max(0, score));
+            set(ns, offset, text === 'A' ? 'Average' : Math.max(0, score));
             set(ew, offset, Math.max(0, -score));
+          }
+          if (cancelFirst && board === 0) {
+            set('AK', offset, 0);
+            set('AN', offset, 0);
+            continue;
           }
           set(
             'AK',
@@ -202,25 +210,25 @@ function fixture(
           );
           set('AN', offset, lost);
         }
-        set('AK', 54, boardsPerRound * won);
-        set('AN', 54, boardsPerRound * lost);
+        set('AK', 54, scoredBoards * won);
+        set('AN', 54, scoredBoards * lost);
         const opponentCol = column(1 + opponent);
         const robinRow = 1 + 2 * team;
-        const matchVP = vp(boardsPerRound * (won - lost), boardsPerRound);
+        const matchVP = vp(scoredBoards * (won - lost), boardsPerRound);
         robin[opponentCol + robinRow] =
           fault === 'scoring' && round === 0 && table === 1 && viewIndex === 0
             ? matchVP - 0.25
             : matchVP;
-        robin[opponentCol + (robinRow + 1)] = `${boardsPerRound * won}:${boardsPerRound * lost}`;
+        robin[opponentCol + (robinRow + 1)] = `${scoredBoards * won}:${scoredBoards * lost}`;
         totals[team].vp += matchVP;
-        totals[team].won += boardsPerRound * won;
-        totals[team].lost += boardsPerRound * lost;
+        totals[team].won += scoredBoards * won;
+        totals[team].lost += scoredBoards * lost;
         for (const name of ['Swiss R', 'Swiss T']) {
           const swiss = sheets[name],
             swissRow = team + 2,
             base = 2 + 6 * round;
           swiss[`A${swissRow}`] = team;
-          [opponent, table, boardsPerRound * won, matchVP].forEach((value, i) => {
+          [opponent, table, scoredBoards * won, matchVP].forEach((value, i) => {
             swiss[column(base + i) + swissRow] = value;
           });
         }
@@ -343,7 +351,7 @@ test('parses every observed contract style and supports redoubles', () => {
     ['3HXS-3', 3, 'H', 2, 'S', 6, 'played'],
     ['3NXXE3', 3, 'NT', 4, 'E', 9, 'played'],
     ['P', 0, 'NT', 1, 'N', 0, 'played'],
-    ['A', 0, 'NT', 1, 'N', 0, 'average'],
+    ['A', 0, 'NT', 1, 'N', 0, 'cancelled'],
   ]) {
     const parsed = parseContract(String(text))!;
     assert.deepEqual(
@@ -353,6 +361,18 @@ test('parses every observed contract style and supports redoubles', () => {
   }
   for (const text of ['', 'A+', '3NS8', '2HE-0', '5CS1'])
     assert.equal(parseContract(text), undefined);
+});
+
+test('an XLSX A in one room cancels only that board and totals survive a fresh projection', () => {
+  const data = buildImport(fixture('cancelled'), {}, identity);
+  assert.deepEqual(data.differences, []);
+  const closed = data.event.assignments.find(a => a.matchId === 'r1m1' && a.room === 'closed')!;
+  assert.equal(data.event.results[resultKey(closed.id, closed.boards[0])].status, 'cancelled');
+  const fresh = project(data.event);
+  const match = fresh.matches.find(m => m.id === closed.matchId)!;
+  assert.equal(match.marginA, 12);
+  assert.equal(match.vpA, vp(12, 2));
+  assert.deepEqual(fresh.standings, data.projection.standings);
 });
 
 test('validates decks, renumbers original boards and checks IMP and VP', () => {

@@ -18,28 +18,41 @@ import {
   type StoredCompetition,
   type StoredDocument,
 } from '../competition-record';
-import { materializeStoredPublication } from '../board-publication';
 import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
+import { demoRecords } from './demo';
 import { seedEvents } from '../domain/demo-events';
 import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type StoredEvent } from '../model';
 import {
-  affectedTables, applyVersionedMutation, independentWrite, isAdjustedScoreWrite, isPenaltyWrite, localWriteVersions,
+  affectedTables, applyVersionedMutation, independentWrite, isPenaltyWrite,
   scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
 } from './cell-write';
-import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 import { tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import { archivedWriteError, type EventRepository } from './repository';
 
 type LocalEvent = StoredEvent & {
-  resultWrites?: ResultWrites;
-  writeVersions?: Partial<LocalWriteVersions>;
+  resultWrites: ResultWrites;
+  writeVersions: LocalWriteVersions;
 };
+
+export function localEvent(stored: StoredEvent): LocalEvent {
+  const { event } = stored;
+  const { revision } = event;
+  return {
+    ...stored,
+    resultWrites: seedResultWrites(event),
+    writeVersions: {
+      revision, stage: revision, tableIdentities: {},
+      tables: Object.fromEntries(event.assignments.map(a => [a.id, revision])),
+      penalties: Object.fromEntries(event.participants.map(p => [p.id, revision])),
+    },
+  };
+}
 
 function archived(data: StoredDocument[], event: BridgeEvent) {
   return event.stageArchived || findCompetition(data, stageCompetitionId(event)).competition.archived;
@@ -124,9 +137,19 @@ export function createLocalRepository(directory: string): EventRepository & {
   }
   async function localRead(): Promise<StoredDocument[]> {
     try {
-      return JSON.parse(await readFile(file, 'utf8'));
+      const data: StoredDocument[] = JSON.parse(await readFile(file, 'utf8'));
+      for (const stored of data.filter(isStage)) {
+        const { writeVersions: v, resultWrites } = stored as LocalEvent;
+        if (!resultWrites || !v || v.revision !== stored.event.revision || !v.stage ||
+            !v.tables || !v.tableIdentities || !v.penalties)
+          throw new DomainError('本機賽段缺少完整的寫入版本', 409);
+      }
+      return data;
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return seedEvents();
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
+        const events = seedEvents();
+        return [...events.map(localEvent), ...demoRecords(events)];
+      }
       throw e;
     }
   }
@@ -139,12 +162,12 @@ export function createLocalRepository(directory: string): EventRepository & {
     const { resultWrites, writeVersions, ...rest } = stored as LocalEvent;
     void writeVersions;
     void resultWrites;
-    return materializeStoredPublication(rest);
+    return rest;
   }
   async function getRawEvent(id: string): Promise<LocalEvent> {
     const e = (await localRead()).filter(isStage).find((x) => x.event.id === id);
     if (!e) throw new DomainError('找不到賽事', 404);
-    return e;
+    return e as LocalEvent;
   }
   async function listEvents(): Promise<StoredEvent[]> {
     return (await localRead()).filter(isStage).map(present);
@@ -158,8 +181,8 @@ export function createLocalRepository(directory: string): EventRepository & {
     const root = await getCompetition(stageCompetitionId(stored.event));
     return Object.assign(hydrateEvent(stored, root.competition), {
       stageRevision: localStageRevision(stored.event),
-      scoreVersions: seedResultWrites(raw.event, raw.resultWrites),
-      tableIdentities: localWriteVersions(raw.event, raw.writeVersions).tableIdentities,
+      scoreVersions: raw.resultWrites,
+      tableIdentities: raw.writeVersions.tableIdentities,
     });
   }
   async function deleteEvent(id: string, revision: number) {
@@ -187,15 +210,6 @@ export function createLocalRepository(directory: string): EventRepository & {
     });
   }
   async function mutateEvent(id: string, command: InteractiveMutation, director = false): Promise<StoredEvent> {
-    if (command.action === 'competition-settings') {
-      await mutateCompetition(id, {
-        name: command.name,
-        venue: command.venue,
-        revision: command.revision,
-        requestId: command.requestId,
-      });
-      return getEvent(id);
-    }
     return localLock(async () => {
       const data = await localRead();
       const index = data.findIndex((x) => isStage(x) && x.event.id === id);
@@ -205,29 +219,14 @@ export function createLocalRepository(directory: string): EventRepository & {
       const before = present(current);
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });
-      const versions = localWriteVersions(current.event, current.writeVersions);
-      const scores = seedResultWrites(current.event, current.resultWrites);
+      const versions = current.writeVersions;
+      const scores = { ...current.resultWrites };
       const next = applyVersionedMutation(before, command, false, { ...versions, scores });
       const changes = scoreChanges(before.event, next.event);
       for (const [id, boards] of changes.tables)
         for (const board of boards) scores[resultKey(id, board)] = next.event.revision;
-      const publishes = typeof command.reviewPublication === 'object' && command.reviewPublication.publishGroups.length > 0;
-      // A session setting and a new box limit can arrive in the same command.
-      const raw = current.event;
-      const keepLegacyBoards = 'publishBoards' in raw && isAdjustedScoreWrite(command) &&
-        !publishes && canonical(before.event.boards) === canonical(next.event.boards);
-      const saved = keepLegacyBoards
-        ? {
-            ...next,
-            event: {
-              ...next.event,
-              boards: raw.boards,
-              publishBoards: raw.publishBoards,
-            },
-          }
-        : next;
       const writeVersions = trackVersions(before.event, next.event, versions, command, changes);
-      data[index] = { ...saved, resultWrites: scores, writeVersions } as LocalEvent;
+      data[index] = { ...next, resultWrites: scores, writeVersions } as LocalEvent;
       await localSave(data);
       return Object.assign(present(next), { stageRevision: localStageRevision(next.event) });
     });
@@ -260,10 +259,7 @@ export function createLocalRepository(directory: string): EventRepository & {
   async function insertCompetition(stored: StoredCompetition) {
     return localLock(async () => {
       const data = await localRead();
-      if (
-        new Set(data.map((d) => (isStage(d) ? stageCompetitionId(d.event) : d.competition.id)))
-          .size >= 50
-      )
+      if (data.filter(d => !isStage(d)).length >= 50)
         throw new DomainError('最多 50 場賽事');
       data.push(stored);
       await localSave(data);
@@ -293,7 +289,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (data.filter(isStage).filter((s) => stageCompetitionId(s.event) === parentId).length >= 32)
         throw new DomainError('每場最多 32 個賽段');
       const next = advanceCompetition(previous, revision, '新增賽段');
-      await localSave([...data.filter((item) => isStage(item) || item.competition.id !== parentId), next, stored]);
+      await localSave([...data.filter((item) => isStage(item) || item.competition.id !== parentId), next, localEvent(stored)]);
       return stored;
     });
   }
@@ -305,9 +301,9 @@ export function createLocalRepository(directory: string): EventRepository & {
       const headers = { ETag: `"${raw.event.revision}"`, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
       if (headers.ETag === validator) return new Response(null, { status: 304, headers });
       const { event } = present(raw);
-      const versions = localWriteVersions(event, raw.writeVersions);
+      const versions = raw.writeVersions;
       const status = localClubStatus(
-        { ...event, results: normalizeResults(event.results) }, correctionId, reviewId,
+        event, correctionId, reviewId,
         localStageRevision(event), versions.tables, versions.tableIdentities,
       );
       return Response.json(status, { headers });

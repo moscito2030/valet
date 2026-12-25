@@ -1,3 +1,4 @@
+import { createCompetition } from '../lib/competition-record';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -35,10 +36,12 @@ test('stage ranges validate real dates and order; updates preserve scores and ca
 test('stage date ranges remain independent and catalog includes full extent without filling gaps', () => {
   const root = store();
   const stage = store(createEvent({ ...input, date: '2026-12-01', endDate: '2026-12-03' }));
+  root.event.parentEventId = root.event.id;
   stage.event.parentEventId = root.event.id;
   const next = { root, stage };
-  assert.equal(inheritCompetition(next.stage, next.root.event).event.endDate, '2026-12-03');
-  const c = competitionCatalog([eventIndex(next.root), eventIndex(next.stage)])[0];
+  const record = createCompetition({ name: input.name }, root.event.id);
+  assert.equal(inheritCompetition(next.stage, record.competition).event.endDate, '2026-12-03');
+  const c = competitionCatalog([eventIndex(next.root), eventIndex(next.stage)], [record])[0];
   assert.equal(c.date, '2026-10-30');
   assert.equal(c.endDate, '2026-12-03');
   for (const date of ['2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02', '2026-12-03'])

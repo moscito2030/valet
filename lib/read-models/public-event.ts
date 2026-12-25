@@ -4,7 +4,6 @@ import { boardsStillInPlay } from '../board-in-play';
 import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards } from '../public-event';
-import { normalizeResults } from '../result-status';
 import { eventProgress, isInReview } from '../round-progress';
 import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
 export function audienceScoring(event: BridgeEvent, projection?: Projection) {
@@ -22,7 +21,7 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
     event.boards.filter((b) => b.published === true).map((b) => b.number),
   );
   const results = Object.fromEntries(
-    Object.entries(normalizeResults(event.results)).filter(
+    Object.entries(event.results).filter(
       ([, r]) =>
         publishedBoards.has(r.board) &&
         !waiting.has(r.board) &&
@@ -46,8 +45,7 @@ export function publicBoardsForExport(event: BridgeEvent) {
   return publicBoards(event).filter(board => !waiting.has(board.number));
 }
 
-// Also normalize older public snapshots on output without changing the cache.
-export function publicTeamTotals(
+function publicTeamTotals(
   event: Pick<BridgeEvent, 'kind' | 'teamMethod' | 'teamFormat' | 'knockout'>,
   projection: Projection,
 ): Projection {
@@ -63,9 +61,7 @@ export function publicTeamTotals(
     byes: projection.byes?.map(bye => bye.awarded ? bye : { ...bye, vp: null }),
     matches: event.teamMethod === 'bam'
       ? projection.matches.map(match => {
-          // Snapshots predating bamBoards can still contain a settled match.
-          const settled = match.completed === match.total && match.vpA != null && match.vpB != null;
-          return match.bamBoards || settled ? match : { ...match, bamA: null, bamB: null };
+          return match.bamBoards ? match : { ...match, bamA: null, bamB: null };
         })
       : projection.matches,
   };
@@ -75,7 +71,7 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
   const publication = teamBoardPublication(original);
   const { requiresFlag, isPublic } = publication;
   const assignments = new Map(event.assignments.map(a => [a.id, a]));
-  const results = Object.entries(normalizeResults(event.results)).filter(
+  const results = Object.entries(event.results).filter(
     ([key, r]) => key === resultKey(r.assignmentId, r.board) &&
       assignments.get(r.assignmentId)?.boards.includes(r.board),
   );
@@ -196,7 +192,6 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     })),
     parentEventId: event.parentEventId,
     stageName: event.stageName,
-    hasStages: event.hasStages,
     competition: publicCompetition,
     revision: event.revision,
     updatedAt: event.updatedAt,

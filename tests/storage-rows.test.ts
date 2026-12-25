@@ -13,11 +13,8 @@ import { buildMovement, movementOptions } from '../lib/movement-plans';
 import { mutationSchema, resultKey, type BridgeEvent, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { project } from '../lib/scoring';
-import { competitionCatalog } from '../lib/competitions';
-import { eventIndex } from '../lib/event-index';
-import { canonical, seedResultWrites } from '../lib/storage/cell-write';
+import { seedResultWrites } from '../lib/storage/cell-write';
 import { createLocalRepository } from '../lib/storage/local';
-import { assertMergePreserved, commitStageMerge, mergeReport, planStageMerge, stageMerge } from '../lib/storage/merge-stages';
 import { createNeonRepository } from '../lib/storage/neon';
 import { createNormalizedRepository } from '../lib/storage/normalized';
 import { loadStage, saveStage, saveCompetition } from '../lib/storage/rows';
@@ -104,6 +101,8 @@ test('request ids stay durable past 500', async () => {
   assert.equal(replayed.event.revision, current.event.revision);
   const db = await normalizedRepo();
   try {
+    current.event.parentEventId = event.id;
+    await saveCompetition(db.sql, createCompetition({ name: event.name, venue: event.venue }, event.id));
     await saveStage(db.sql, current, seedResultWrites(current.event));
     const loaded = await loadStage(db.sql, current.event.id);
     assert.equal(loaded?.stored.requests.length, 501);
@@ -306,6 +305,10 @@ test('normalized rows round-trip mitchell, howell, teams, knockout, and stages',
     for (const fixture of documents) {
       const document: StoredEvent | StoredCompetition = JSON.parse(JSON.stringify(fixture));
       if (isStage(document)) {
+        if (!document.event.parentEventId) {
+          document.event.parentEventId = document.event.id;
+          await saveCompetition(db.sql, createCompetition({ name: document.event.name, venue: document.event.venue }, document.event.id));
+        }
         await saveStage(db.sql, document, seedResultWrites(document.event));
         const loaded = await loadStage(db.sql, document.event.id);
         assert.ok(loaded);
@@ -355,90 +358,6 @@ test('Neon reads and writes fail closed when normalized storage is unavailable',
   }
 });
 
-test('merge keeps ids, deal bytes, results and archived rehearsal, and orders stages by date', () => {
-  const competition = createCompetition({ name: '老少盃', venue: '舊館' }, stageMerge.competitionId);
-  const rehearsal = withDeals(
-    createEvent(
-      { name: '預演', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-10-20', venue: '舊館', rounds: 1, boardsPerRound: 1 },
-      stageMerge.stages[0].id,
-    ),
-  );
-  rehearsal.parentEventId = stageMerge.competitionId;
-  rehearsal.stageArchived = true;
-  rehearsal.stageName = '預演';
-  const final = withDeals(
-    createEvent(
-      { name: '正賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-10-20', venue: '舊館', rounds: 1, boardsPerRound: 2 },
-      stageMerge.stages[1].id,
-    ),
-  );
-  final.parentEventId = stageMerge.competitionId;
-  final.stageName = '正賽';
-  const november = withDeals(
-    createEvent(
-      { name: '11月社內賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-11-17', venue: '704室', rounds: 5, boardsPerRound: 3 },
-      stageMerge.retiredId,
-    ),
-  );
-  assert.equal(november.boards.length, 15);
-  let novemberStored = stored(november);
-  novemberStored = applyMutation(
-    novemberStored,
-    score(november.assignments[0].id, november.assignments[0].boards[0], 9, 1),
-  );
-  const retired = createCompetition({ name: '11月社內賽', venue: '臺灣大學 二活705' }, stageMerge.retiredId);
-  retired.competition.audit.push({ at: '2026-11-01T00:00:00.000Z', action: '舊紀錄', reason: '舊紀錄', revision: 1 });
-  retired.requests.push(randomUUID());
-  const documents = [stored(rehearsal), stored(final), novemberStored, competition, retired];
-  const deals = Object.fromEntries(
-    documents.filter((document) => 'event' in document).map((document) => [
-      document.event.id,
-      document.event.boards.map((board) => JSON.stringify(board.deal)),
-    ]),
-  );
-  const plan = planStageMerge(documents);
-  assert.equal(plan.changed, true);
-  assert.equal(plan.redirect.from, stageMerge.retiredId);
-  assert.equal(plan.redirect.to, stageMerge.competitionId);
-  assertMergePreserved(
-    documents.filter((document) => 'event' in document),
-    plan.documents.filter((document) => 'event' in document),
-  );
-  for (const [id, hands] of Object.entries(deals)) {
-    const event = plan.documents.find((document) => 'event' in document && document.event.id === id);
-    assert.ok(event && 'event' in event);
-    assert.deepEqual(event.event.boards.map((board) => JSON.stringify(board.deal)), hands);
-  }
-  const mergedNovember = plan.documents.find((document) => 'event' in document && document.event.id === stageMerge.retiredId);
-  assert.ok(mergedNovember && 'event' in mergedNovember);
-  assert.equal(mergedNovember.event.parentEventId, stageMerge.competitionId);
-  assert.equal(mergedNovember.event.stageName, '11月社內賽');
-  assert.equal(mergedNovember.event.venue, '臺灣大學 二活705');
-  assert.equal(mergedNovember.event.venueOverride, '臺灣大學 二活705');
-  assert.match(mergeReport(plan, true), /venue=臺灣大學 二活705/);
-  assert.equal(mergedNovember.event.audit.length, novemberStored.event.audit.length);
-  const rehearsalAfter = plan.documents.find((document) => 'event' in document && document.event.id === stageMerge.stages[0].id);
-  assert.ok(rehearsalAfter && 'event' in rehearsalAfter);
-  assert.equal(rehearsalAfter.event.stageArchived, true);
-  const catalog = competitionCatalog(
-    plan.documents.filter(isStage).map((document) => eventIndex(document)),
-    plan.documents.filter((document): document is StoredCompetition => !isStage(document)),
-  );
-  const root = catalog.find((item) => item.id === stageMerge.competitionId);
-  assert.deepEqual(
-    root?.stages.map((stage) => stage.id),
-    stageMerge.stages.map((stage) => stage.id),
-  );
-  assert.ok(root && !('prefix' in root));
-  assert.equal(root?.name, stageMerge.name);
-  const mergedCompetition = plan.documents.find((document): document is StoredCompetition => !isStage(document) && document.competition.id === stageMerge.competitionId);
-  assert.ok(mergedCompetition);
-  assert.ok(mergedCompetition.competition.audit.some((entry) => entry.action === '合併賽段'));
-  assert.ok(mergedCompetition.competition.audit.some((entry) => entry.action === '舊紀錄'));
-  assert.ok(mergedCompetition.requests.includes(retired.requests[0]));
-  assert.equal(planStageMerge(plan.documents).changed, false);
-});
-
 test('local document mutations keep only the last 500 request ids', () => {
   const event = createEvent({
     name: '上限',
@@ -465,52 +384,10 @@ test('local document mutations keep only the last 500 request ids', () => {
   assert.equal(next.requests.includes(ids[0]), false);
 });
 
-test('normalized merge retires the competition, keeps the stage, and resolves the redirect', async () => {
+test('retired competition URLs still redirect without moving the stage', async t => {
   const db = await createTestDb();
-  try {
-    const competition = createCompetition({ name: '老少盃', venue: '舊館' }, stageMerge.competitionId);
-    const rehearsal = withDeals(createEvent({
-      name: '預演', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-10-20', venue: '舊館', rounds: 1, boardsPerRound: 1,
-    }, stageMerge.stages[0].id));
-    rehearsal.parentEventId = stageMerge.competitionId;
-    rehearsal.stageArchived = true;
-    rehearsal.stageName = '預演';
-    const final = withDeals(createEvent({
-      name: '正賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-10-20', venue: '舊館', rounds: 1, boardsPerRound: 1,
-    }, stageMerge.stages[1].id));
-    final.parentEventId = stageMerge.competitionId;
-    final.stageName = '正賽';
-    const november = withDeals(createEvent({
-      name: '11月社內賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-11-17', venue: '704室', rounds: 1, boardsPerRound: 1,
-    }, stageMerge.retiredId));
-    november.penalties = { p1: [
-      { id: 'first', round: 1, amount: 1, reason: '遲到' },
-      { id: 'new', round: 1, amount: 2, reason: '程序違規' },
-    ] };
-    const deals = canonical(november.boards.map((board) => board.deal));
-    const retired = createCompetition({ name: '11月社內賽', venue: '臺灣大學 二活705' }, stageMerge.retiredId);
-    for (const document of [stored(rehearsal), stored(final), stored(november), competition, retired]) {
-      if (isStage(document)) await saveStage(db.sql, document, seedResultWrites(document.event));
-      else await saveCompetition(db.sql, document);
-    }
-    await db.sql`UPDATE bridge_competitions
-      SET document = jsonb_set(document, '{prefix}', '"舊前綴"'::jsonb)
-      WHERE id = ${competition.competition.id}`;
-    await db.sql`INSERT INTO bridge_discussions (id, revision, document) VALUES ('limit:ip:test', 1, '{"minute":1}')`;
-    await commitStageMerge(db.sql);
-    const [merged] = await db.sql`SELECT document ? 'prefix' AS has_prefix
-      FROM bridge_competitions WHERE id = ${competition.competition.id}`;
-    assert.equal(merged?.has_prefix, false);
-    assert.equal(await competitionRedirect(db.sql, stageMerge.retiredId), stageMerge.competitionId);
-    assert.deepEqual(await db.sql`SELECT id FROM bridge_competitions WHERE id = ${stageMerge.retiredId}`, []);
-    const { event } = await createNeonRepository(db.sql).getEvent(stageMerge.retiredId);
-    assert.deepEqual(event.penalties, november.penalties);
-    assert.equal(event.venueOverride, '臺灣大學 二活705');
-    assert.equal(event.venue, '舊館 臺灣大學 二活705');
-    assert.equal(canonical(event.boards.map((board) => board.deal)), deals);
-    const limit = await db.sql`SELECT id FROM bridge_discussions WHERE id = 'limit:ip:test'`;
-    assert.equal(limit.length, 1);
-  } finally {
-    await db.close();
-  }
+  t.after(db.close);
+  await db.db.exec("INSERT INTO bridge_competition_redirects VALUES ('previous', 'current')");
+  assert.equal(await competitionRedirect(db.sql, 'previous'), 'current');
+  assert.equal(await competitionRedirect(db.sql, 'current'), null);
 });

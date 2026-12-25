@@ -13,7 +13,7 @@ type ScoringRules = Pick<BridgeEvent,
   'kind' | 'gameMode' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' |
   'teamMethod' | 'bam' | 'teamFormat' | 'knockout' | 'byeVp'>;
 
-// Compare the effective rules, including defaults in older files. Both table
+// Compare effective rules including optional settings. Both table
 // scores and deductions depend on these, even before the first result exists.
 export function scoringRulesKey(event: ScoringRules) {
   const rules = event.kind === 'pairs'

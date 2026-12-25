@@ -12,7 +12,7 @@ export function ParticipantsSetup({
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
   const [mode, setMode] = useState<'single' | 'double'>(
-    event.rankingMode ?? (event.participants.some((p) => p.group) ? 'double' : 'single'),
+    event.rankingMode ?? 'single',
   );
   const [names, setNames] = useState(event.participants.map((p) => p.name).join('\n'));
   const [ns, setNs] = useState(

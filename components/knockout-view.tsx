@@ -71,7 +71,7 @@ function BracketCard({
     decision?.method === 'director' && (match.place ? '裁判決勝' : '裁決晉級'),
     decision?.loser &&
       (decision.method === 'forfeit' || decision.method === 'withdrawal') &&
-      participantNumber(decision.loser, event.kind) +
+      participantNumber(decision.loser) +
         (decision.method === 'forfeit' ? ' 棄權' : ' 退賽'),
   ].filter(Boolean);
   const title = place === 1 ? '冠軍賽' : place === 3 ? '季軍賽' : `第 ${match.table} 桌`;
@@ -121,7 +121,7 @@ function BracketCard({
           >
             {id && (
               <>
-                {participantNumber(id, event.kind)}
+                {participantNumber(id)}
                 {!ended && before !== null && ` / 本節之前 ${before} IMP`}
                 {!!adjustment && ` / 調整 ${formatImp(adjustment, 2)} IMP`}
               </>

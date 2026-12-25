@@ -3,12 +3,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { Session } from 'node:inspector/promises';
-import { findCompetition } from '../lib/competition-record';
 import { project } from '../lib/scoring';
 import { audienceEvent } from '../lib/read-models/public-event';
-import { hydrateEvent } from '../lib/storage/hydrate-event';
 import { migratePerTable } from '../lib/storage/migrate-per-table';
-import { saveCompetition } from '../lib/storage/rows';
 import { clubConfirmationKey, clubReviewVersion } from '../lib/club-confirmation';
 import { clubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
@@ -18,7 +15,6 @@ import { compactLeadMismatches, openingLeadMismatches } from '../lib/lead-mismat
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation } from '../lib/model';
 import { createNormalizedRepository, mutationResponse, readAdmin, readAdminAudit, readScoreboard } from '../lib/storage/normalized';
 import type { Sql } from '../lib/storage/neon';
-import { mergeEventProgress } from '../lib/round-progress';
 import { localClubStatus, readClubStatus } from '../lib/storage/club-status';
 import { readProgress } from '../lib/storage/progress';
 import { cachedProjection } from '../lib/storage/projection';
@@ -261,18 +257,7 @@ test('per-table storage', async t => {
     await assert.rejects(repo.mutateEvent(e.id, lineup('乙')), { status: 409 });
     assert.equal((await repo.getEvent(e.id)).event.assignments[0].playerNames?.N, a.ns + '甲');
   });
-  await t.test('legacy average is cancelled in admin, local and SQL corrections', async () => {
-    const e = fixture(), a = e.assignments[0];
-    const key = resultKey(a.id, a.boards[0]);
-    e.results[key] = { ...play(a).result!, nsScore: 0, updatedAt: e.updatedAt, status: 'average' };
-    await insertTestStage(repo, e);
-    const admin = await (await readAdmin(sql, e.id, null, true)).json();
-    const status = await (await readClubStatus(sql, e.id, null, a.id)).json();
-    assert.equal(admin.results[key].status, 'cancelled');
-    assert.deepEqual(status.correction.results, admin.results);
-    assert.deepEqual(localClubStatus(e, a.id).correction?.results, admin.results);
-  });
-  await t.test('SQL lead prefilter agrees with the shared comparison for all seats and legacy formats', async () => {
+  await t.test('SQL lead prefilter agrees with the shared comparison for all seats', async () => {
     const e = fixture();
     e.boards = e.boards.map(b => makeBoard(b.number));
     const a = e.assignments[0], board = e.boards[0], key = resultKey(a.id, board.number);
@@ -290,7 +275,7 @@ test('per-table storage', async t => {
       }
     }
     const mismatch = { ...e.results[key], lead: 'Ｓ１' };
-    for (const status of ['cancelled', 'average', 'adjusted'] as const) await compare({ ...mismatch, status });
+    for (const status of ['cancelled', 'adjusted'] as const) await compare({ ...mismatch, status });
     await compare({ ...mismatch, level: 0, tricks: 0 });
   });
   async function checkCandidates(e: ReturnType<typeof fixture>, expected: number) {
@@ -548,64 +533,16 @@ test('per-table storage', async t => {
   });
 });
 
-test('migration preserves fifteen board documents, scores, audit, tokens, confirmations and views', async t => {
+test('per-table installation only initializes empty storage and is repeatable', async t => {
   const { sql, close } = await createTestDb(false);
   t.after(close);
-  const event = createEvent({ name: 'Migration fixture', kind: 'pairs', date: '2026-11-28', venue: 'Club',
-    names: ['A','B','C','D','E','F'], rounds: 5, boardsPerRound: 3 });
-  const id = event.id, a = event.assignments[0];
-  event.currentRound = 1;
-  event.club = { enabled: true, tokens: { [a.ns]: 'hash' }, confirmations: {}, finalized: [] };
-  event.penalties = { [a.ns]: [{ id: 'fine', round: 1, amount: 2, reason: '遲到' }] };
-  for (const board of a.boards) event.results[`${a.id}:${board}`] = { ...play(a).result!, board, nsScore: 90, updatedAt: event.updatedAt };
-  event.club.confirmations[clubConfirmationKey(event, a)] = { at: event.updatedAt, forced: false, reviewVersion: clubReviewVersion(event, a) };
-  const { boards, results, assignments, participants, penalties, audit, ...settings } = event;
-  assert.equal(boards.length, 15);
-  await sql`INSERT INTO bridge_stages(id,revision,competition_id,settings,projection) VALUES
-    (${id},${event.revision},${id},${JSON.stringify(settings)}::jsonb,${JSON.stringify(project(event))}::jsonb)`;
-  for (const [i,b] of boards.entries()) await sql`INSERT INTO bridge_boards VALUES (${id},${b.number},${i},${JSON.stringify(b, null, 1)})`;
-  for (const [i,row] of assignments.entries()) await sql`INSERT INTO bridge_assignments VALUES (${id},${row.id},${i},${JSON.stringify(row)}::jsonb)`;
-  for (const [i,p] of participants.entries()) await sql`INSERT INTO bridge_participants VALUES (${id},${p.id},${i},${JSON.stringify(p)}::jsonb)`;
-  for (const result of Object.values(results)) await sql`INSERT INTO bridge_results VALUES
-    (${id},${a.id},${result.board},1,1,${JSON.stringify(result)}::jsonb)`;
-  for (const [i,row] of audit.entries()) await sql`INSERT INTO bridge_audit VALUES (${id},${i},${JSON.stringify(row)}::jsonb)`;
-  await sql`INSERT INTO bridge_penalties VALUES (${id},${a.ns},${JSON.stringify(penalties[a.ns])}::jsonb)`;
-  await sql`INSERT INTO bridge_requests(event_id,request_id) VALUES (${id},'first')`;
-  const snapshot = () => Promise.all([sql`SELECT * FROM bridge_boards ORDER BY ordinal`, sql`SELECT event_id,assignment_id,board,revision,written_at_event_revision,document FROM bridge_results ORDER BY board`,
-    sql`SELECT * FROM bridge_audit ORDER BY seq`, sql`SELECT * FROM bridge_requests`, sql`SELECT settings FROM bridge_stages`]);
-  const before = await snapshot();
-  const full = project(event);
-  const root = findCompetition([{event, requests: ['first'], projection: full}], id);
-  await saveCompetition(sql, root);
-  const legacy = hydrateEvent({ event: JSON.parse(JSON.stringify(event)), requests: ['first'], projection: full }, root.competition);
-  const expected = [{ stage: id, assignments: assignments.length, tokens: 1, confirmations: 1 }];
+  const expected = [{ stages: 0, competitions: 0 }];
   assert.deepEqual(await migratePerTable(sql, false), expected);
-  assert.deepEqual(await sql`SELECT to_regclass('bridge_club_tokens') AS name`, [{ name: null }]);
+  await sql`INSERT INTO bridge_competitions(id, revision, document) VALUES ('fixture', 1, '{}'::jsonb)`;
+  await assert.rejects(migratePerTable(sql, true), /空賽事/);
+  await sql`DELETE FROM bridge_competitions WHERE id = 'fixture'`;
   assert.deepEqual(await migratePerTable(sql, true), expected);
   assert.deepEqual(await migratePerTable(sql, true), []);
-  assert.deepEqual(await snapshot(), before);
-  const repo = createNormalizedRepository(sql);
-  const migrated = await repo.getEvent(id);
-  assert.ok(migrated.event.revision > event.revision);
-  const { revision: _new, ...newEvent } = migrated.event, { revision: _old, ...legacyEvent } = legacy.event;
-  const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
-  assert.deepEqual(plain(newEvent), plain(legacyEvent));
-  assert.deepEqual(migrated.requests, legacy.requests);
-  const poll = await pollTablet(sql, id, 'hash', null, false);
-  assert.ok('v' in poll);
-  const { v: _v, ...view } = poll;
-  assert.deepEqual(plain(view), plain(clubView(legacy.event, a.ns)));
-  const publicView = await (await readScoreboard(sql, id, null, false)).json();
-  const progress = await (await readProgress(sql, id, null, false)).json();
-  assert.deepEqual(plain({ ...mergeEventProgress(publicView, progress), revision: legacy.event.revision }), plain(audienceEvent(legacy.event, full)));
-  assert.deepEqual(publicView.penalties[a.ns], [{ round: 1, amount: 2 }]);
-  const added = await repo.mutateEvent(id, mutationSchema.parse({
-    action: 'penalty', pairMethod: 'mp', participantId: a.ns, round: 1, amount: 0.25,
-    requestId: randomUUID(), reason: '追加判罰', revision: migrated.event.revision,
-  }));
-  const [row] = await sql`SELECT amount FROM bridge_penalties WHERE event_id = ${id} AND participant_id = ${a.ns}`;
-  assert.deepEqual(row.amount, [...penalties[a.ns], added.event.penalties![a.ns][1]]);
-  assert.equal(added.projection.standings.find(s => s.id === a.ns)!.penalty, 2.25);
 });
 
 test('F6 a parent archive between tablet confirmation and automatic settlement blocks settlement', async t => {

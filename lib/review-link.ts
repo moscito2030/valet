@@ -27,7 +27,7 @@ export async function reviewUrl(board: Board, destination: URL, event?: ReviewCo
       table: `第 ${a.round} 圈 · 第 ${a.table} 桌${a.room === 'pairs' ? '' : a.room === 'open' ? ' · 開室' : ' · 閉室'}`,
       level: r.level, strain: r.strain, doubled: r.doubled, declarer: r.declarer, tricks: r.tricks,
       lead: /^[SHDC][AKQJT98765432]$/.test(r.lead) ? r.lead : '',
-      status: r.status === 'cancelled' || r.status === 'average' ? 'cancelled' : 'played',
+      status: r.status === 'cancelled' ? 'cancelled' : 'played',
       nsScore: r.nsScore, split: r.split, playerNames: tableNames(event.kind, event.participants, a),
       updatedAt: r.updatedAt, miniBridge: r.miniBridge ?? event.gameMode === 'minibridge',
     }];

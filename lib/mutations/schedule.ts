@@ -18,7 +18,7 @@ function setRoundCount(event: BridgeEvent, rounds: number) {
   for (const [id, entries] of Object.entries(event.penalties ?? {})) {
     const penalty = entries.find(entry => entry.round > rounds);
     if (penalty)
-      throw new DomainError(`${participantNumber(id, event.kind)} 第 ${penalty.round} 圈仍有判罰，請先撤銷該筆判罰，再將賽程縮短為 ${rounds} 圈。`);
+      throw new DomainError(`${participantNumber(id)} 第 ${penalty.round} 圈仍有判罰，請先撤銷該筆判罰，再將賽程縮短為 ${rounds} 圈。`);
   }
   event.rounds = rounds;
 }
@@ -39,8 +39,7 @@ export function applyScheduleCommand(
     }
   >,
 ) {
-  const { event: e, at, changes } = context;
-  const previousSize = e.boardsPerRound;
+  const { event: e, at } = context;
   let detail: string | undefined;
   if (e.teamFormat === 'knockout' && ['swiss-config', 'movement', 'movement-plan'].includes(command.action)) throw new DomainError('純 IMP 淘汰賽請至「淘汰賽」設定對戰表');
   if (command.action === 'round-control') {
@@ -139,7 +138,7 @@ export function applyScheduleCommand(
       e.club.finalized = [];
       delete e.club.publishedAssignments;
     }
-    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound, previousSize);
+    e.boards = scheduleBoards(e, e.rounds * e.boardsPerRound);
     e.currentRound = 0;
     e.roundPhase = 'break';
     e.roundTimes = {};
@@ -171,7 +170,7 @@ export function applyScheduleCommand(
         command.arrowSwitchRound,
         command.pairMovement,
       );
-      e.boards = scheduleBoards(e, plan.boardCount, previousSize);
+      e.boards = scheduleBoards(e, plan.boardCount);
       e.participants = plan.participants;
       if(e.kind==='pairs') e.rankingMode=plan.participants.some(p=>p.group)?'double':'single';
       parseMovement(exportMovement({ ...e, assignments: plan.assignments }), e);

@@ -9,7 +9,7 @@ import { project } from '../lib/scoring';
 import { audienceEvent } from '../lib/club-view';
 import { eventIndex } from '../lib/event-index';
 import { canMutate } from '../lib/mutation-permissions';
-import type { Mutation, Result } from '../lib/model';
+import type { Mutation } from '../lib/model';
 
 const config = {
   secret: 's'.repeat(32),
@@ -42,7 +42,7 @@ function event(kind: 'pairs' | 'teams' = 'pairs') {
     boardsPerRound: 1,
   });
 }
-test('legacy average and cancelled produce identical team and pair scores without mutating input', () => {
+test('cancelled matches earn no VP and fully cancelled pairs retain their default score', () => {
   for (const kind of ['teams', 'pairs'] as const) {
     const e = event(kind);
     for (const a of e.assignments)
@@ -57,14 +57,11 @@ test('legacy average and cancelled produce identical team and pair scores withou
         lead: '',
         nsScore: 0,
         updatedAt: '',
-        status: 'average',
+        status: 'cancelled',
       };
-    const legacy = project(e);
-    assert.ok(Object.values(e.results).every((r) => r.status === 'average'));
-    for (const r of Object.values(e.results)) r.status = 'cancelled';
-    assert.deepEqual(project(e), legacy);
-    if (kind === 'pairs') assert.ok(legacy.standings.every((s) => s.score === (e.pairMethod && e.pairMethod !== 'mp' ? 0 : 50)));
-    else assert.ok(legacy.matches.every((m) => m.vpA === null));
+    const projection = project(e);
+    if (kind === 'pairs') assert.ok(projection.standings.every((s) => s.score === (e.pairMethod && e.pairMethod !== 'mp' ? 0 : 50)));
+    else assert.ok(projection.matches.every((m) => m.vpA === null));
   }
 });
 test('CSV formulas and apostrophe-prefixed names round trip and lineups use the same protection', () => {

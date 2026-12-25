@@ -1,12 +1,9 @@
 import type { Board, BridgeEvent } from '../model';
-import { normalizeResults } from '../result-status';
 import { project } from '../scoring';
 
 // Only call after director authorization. Never merge this snapshot into public event data.
 export function privateBoardPreview(event: BridgeEvent, board: Board) {
-  const results = normalizeResults(
-    Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.board === board.number)),
-  );
+  const results = Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.board === board.number));
   const pairScores =
     event.kind === 'teams'
       ? {}

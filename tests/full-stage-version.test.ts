@@ -24,12 +24,11 @@ import { knockoutAssignments } from '../lib/knockout-status';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type PublicEvent, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { publicSnapshot } from '../lib/read-models/public-event';
-import { project, storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
+import { storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import { adminResponse, createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
 import type { EventRepository } from '../lib/storage/repository';
-import { saveStage } from '../lib/storage/rows';
 import { submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey } from '../lib/table-device';
 import { createTestDb } from './helpers/sql';
@@ -1327,120 +1326,6 @@ test('penalties require a scheduled integer round and a positive amount with at 
   assert.throws(() => applyMutation(storedWithProjection(event, []), invalid), /圈次/);
 });
 
-for (const format of ['master', 'no receipts', 'partial receipts'] as const) {
-  test('legacy local file with ' + format + ' protects existing and cleared penalties and missing table history', async t => {
-    const event = teams();
-    const first = applyMutation(storedWithProjection(event, []), penalty(event, 2));
-    const latest = applyMutation(first, penalty(first.event, 4));
-    const { id, revision, assignments, participants } = latest.event;
-    const [a, , b] = assignments;
-    const doc = {
-      ...latest,
-      // master stored only stage and sparse table receipts. Older files may lack both.
-      ...(format === 'master' && { writeVersions: { stage: revision, tables: {} }, resultWrites: {} }),
-      ...(format === 'partial receipts' && { writeVersions: { penalties: { [participants[1].id]: revision } } }),
-    };
-    const repo = await localFile(t, [doc]);
-    const send = routes(t, repo, null);
-    const before = await snapshot(repo, id);
-    const stale = penalty(first.event, 1);
-    const response = await send('patch', id, stale);
-    assert.equal(response.status, 409);
-    assert.equal((await response.json()).code, 'stage-revision');
-    assert.deepEqual(await snapshot(repo, id), before);
-    await assert.rejects(repo.mutateEvent(id, adjustment(a, first.event.revision)), conflict);
-    // Persist the baseline once. The first unrelated write cannot erase it or
-    // make previously current commands for other participants/tables stale.
-    await repo.mutateEvent(id, command(revision, { action: 'penalty', round: 1, participantId: participants[1].id, amount: 2 }));
-    await assert.rejects(repo.mutateEvent(id, stale), conflict);
-    await assert.rejects(repo.mutateEvent(id, adjustment(a, first.event.revision)), conflict);
-    await repo.mutateEvent(id, adjustment(a, revision));
-    await repo.mutateEvent(id, adjustment(b, revision));
-    const fresh = await repo.mutateEvent(id, penalty(latest.event, 3));
-    assert.deepEqual(fresh.event.penalties!.t1.map(p => p.amount), [2, 4, 3]);
-    assert.deepEqual(fresh.event.penalties!.t2.map(p => p.amount), [2]);
-    assert.equal(Object.keys(fresh.event.results).length, 4);
-  });
-}
-
-test('a missing local score receipt is seeded once without invalidating the same snapshot after an unrelated edit', async t => {
-  const event = teams();
-  const [a, , b] = event.assignments;
-  const written = applyMutation(storedWithProjection(event, []), command(event.revision, { action: 'results', results: [score(a)] }));
-  const revision = written.event.revision;
-  const repo = await localFile(t, [{
-    ...written, resultWrites: {}, writeVersions: { stage: event.revision, tables: { [a.id]: event.revision } },
-  }]);
-  const edit = (base: number) => repo.mutateEvent(event.id, command(base, { action: 'results', results: [score(a, 8)] }));
-  await assert.rejects(edit(event.revision), conflict);
-  await repo.mutateEvent(event.id, adjustment(b, revision));
-  await assert.rejects(edit(event.revision), conflict);
-  const saved = await edit(revision);
-  assert.equal(saved.event.results[resultKey(a.id, 1)].tricks, 8);
-});
-
-test('a legacy receipt for an existing table does not certify its later participant identity', async t => {
-  const event = fixture();
-  const [a, b] = event.assignments;
-  const scored = applyMutation(storedWithProjection(event, []), command(event.revision, {
-    action: 'results', results: [score(a)],
-  }));
-  const renamed = applyMutation(scored, command(scored.event.revision, {
-    action: 'pair-name', participantId: a.ns, name: '新搭檔',
-  }));
-  const { id, revision } = renamed.event;
-  const old = scored.event.revision;
-  for (const tracked of [undefined, old]) {
-    const repo = await localFile(t, [{
-      ...renamed, resultWrites: { [resultKey(a.id, a.boards[0])]: old },
-      writeVersions: { revision: tracked, stage: revision, tables: { [a.id]: old }, penalties: { [a.ns]: old } },
-    }]);
-    await assert.rejects(repo.mutateEvent(id, adjustment(a, old)), conflict);
-    await assert.rejects(repo.mutateEvent(id, penalty(scored.event)), conflict);
-    await repo.mutateEvent(id, adjustment(b, revision));
-    await assert.rejects(repo.mutateEvent(id, adjustment(a, old)), conflict);
-    await repo.mutateEvent(id, adjustment(a, revision));
-  }
-});
-
-test('extracting legacy competition metadata fences old edits only once, then shared information is independent', async t => {
-  const event = fixture();
-  const { id, revision, assignments } = event;
-  const repo = await localFile(t, [storedWithProjection(event, [])]);
-  const update = (revision: number, name: string) => repo.mutateCompetition(id, {
-    revision, name, venue: '新場館', disableAutoRefresh: true, requestId: randomUUID(),
-  });
-  const first = await update(revision, '賽事資訊獨立');
-  const extracted = await snapshot(repo, id);
-  assert.equal(extracted.event.revision, revision + 1);
-  await assert.rejects(repo.mutateEvent(id, adjustment(assignments[0], revision)), conflict);
-  await assert.rejects(repo.mutateEvent(id, penalty(event)), conflict);
-  await update(first.competition.revision, '新賽事名稱');
-  assert.equal((await snapshot(repo, id)).event.revision, extracted.event.revision);
-  await repo.mutateEvent(id, penalty(extracted.event));
-  await repo.mutateEvent(id, adjustment(assignments[0], extracted.event.revision));
-  const latest = await snapshot(repo, id);
-  assert.equal(latest.event.competition?.name, '新賽事名稱');
-  assert.equal(latest.event.competition?.disableAutoRefresh, true);
-  assert.equal(latest.event.venue, '新場館');
-});
-
-test('local files without penalty history also protect removed values and reused participant IDs', async t => {
-  const event = teams();
-  event.assignments = [];
-  const penalized = applyMutation(storedWithProjection(event, []), penalty(event, 2));
-  const cleared = applyMutation(penalized, revoke(penalized.event));
-  // Older files can omit zero penalties and their write history.
-  cleared.event.penalties = {};
-  const repo = await localFile(t, [{ ...cleared, writeVersions: { stage: cleared.event.revision, tables: {} } }]);
-  await assert.rejects(repo.mutateEvent(event.id, penalty(penalized.event)), conflict);
-  const removed = await repo.mutateEvent(event.id, command(cleared.event.revision, { action: 'participants-setup', names: [] }));
-  const replaced = await repo.mutateEvent(event.id, command(removed.event.revision, { action: 'participants-setup', names: ['新甲隊', '新乙隊'] }));
-  assert.equal(replaced.event.participants[0].id, event.participants[0].id);
-  await assert.rejects(repo.mutateEvent(event.id, penalty(cleared.event)), conflict);
-  assert.deepEqual((await repo.getEvent(event.id)).event.penalties, {});
-});
-
 test('normalized writes check the full version after waiting for the lock, in the original transaction', async t => {
   const db = await createTestDb();
   t.after(db.close);
@@ -1462,21 +1347,6 @@ test('normalized writes check the full version after waiting for the lock, in th
   };
   const repo = createNormalizedRepository(sql);
   const send = routes(t, repo, sql);
-  await t.test('a migrated publication number cannot mask the first shared metadata update', async () => {
-    const event = fixture();
-    await saveStage(db.sql, storedWithProjection(event, []), {});
-    const { competition } = await writer.getCompetition(event.id);
-    // As in migratePerTable, allocate a publication number separately from
-    // the underlying data and leave the legacy root record implicit.
-    await db.sql`UPDATE bridge_stages SET public_version = nextval('bridge_data_version') WHERE id = ${event.id}`;
-    const before = await (await readScoreboard(db.sql, event.id, null, false)).json();
-    assert.equal(before.competition.revision, competition.revision);
-    await writer.mutateCompetition(event.id, { revision: competition.revision, requestId: randomUUID(),
-      name: '新賽事', venue: '新場館', disableAutoRefresh: true });
-    const after = await (await readScoreboard(db.sql, event.id, null, false)).json();
-    assert.ok(after.competition.revision > before.competition.revision);
-    assert.equal(after.competition.name, '新賽事');
-  });
   await t.test('a deletion between the read and the lock conflicts without recreating the stage', async () => {
     const { event } = await insertTestStage(writer, review());
     interleave = () => writer.deleteEvent(event.id, event.revision);
@@ -1485,19 +1355,6 @@ test('normalized writes check the full version after waiting for the lock, in th
     await assert.rejects(writer.getEvent(event.id), { status: 404 });
   });
 
-  await t.test('deleting a legacy competition cannot miss a concurrently added first child', async () => {
-    const e = fixture();
-    await saveStage(db.sql, storedWithProjection(e, []), {});
-    const { id, name, revision } = (await writer.getEvent(e.id)).event;
-    const child = fixture();
-    interleave = async () => { await writer.insertStage(id, child, revision); };
-    const res = await send('deleteCompetition', id, {
-      competitions: [{ id, confirmName: name, revision, stages: [{ id, revision }] }],
-    });
-    assert.equal(res.status, 409);
-    assert.equal((await writer.getEvent(id)).event.revision, revision);
-    assert.equal((await writer.getEvent(child.id)).event.parentEventId, id);
-  });
   for (const action of [finish, { action: 'round-control', round: 1, phase: 'break' },
       { action: 'finalize', force: true, round: 1, reason: '提前結束' }]) {
     for (const race of ['penalty', 'score']) {

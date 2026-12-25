@@ -461,9 +461,7 @@ export function BoardsView({
                               >
                                 <Contract result={awarded} />
                                 <small className="block mono team-raw-score">
-                                  {awarded?.status === 'average'
-                                    ? '取消'
-                                    : isPlayed(awarded)
+                                  {isPlayed(awarded)
                                       ? signed(side === 'ns' ? awarded.nsScore : -awarded.nsScore)
                                       : '—'}
                                   {butlerHint(result, side)}

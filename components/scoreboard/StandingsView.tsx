@@ -91,7 +91,7 @@ export function StandingsView({
           event.kind === 'teams' ? event.participants.find((p) => p.id === s.id) : undefined;
         return [
           s.name,
-          participantNumber(s.id, event.kind),
+          participantNumber(s.id),
           participant?.players,
           participant?.captain,
         ].some((value) => value?.toLowerCase().includes(query.trim().toLowerCase()));
@@ -214,7 +214,7 @@ export function StandingsView({
                               {s.name}
                             </span>
                             <small>
-                              {participantNumber(s.id, event.kind)}
+                              {participantNumber(s.id)}
                               {team && penalty && `　判罰 −${formatScore(s.penalty)}`}
                             </small>
                           </span>
@@ -321,7 +321,7 @@ export function StandingsView({
 }
 
 // Receipt count from stored results, including an unconfirmed club entry.
-// Missing on an older payload, so published `played` remains the fallback.
+// Standalone snapshots can arrive before the separate progress receipt.
 function receivedCount(event: PublicEvent, standing: Pick<Standing, 'id' | 'played'>) {
   if (!event.receivedByParticipant) return standing.played;
   return event.receivedByParticipant[standing.id] ?? 0;

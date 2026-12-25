@@ -28,7 +28,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
   const round = event.club?.enabled ? event.currentRound : roundProgress(event).round;
   const rows = event.participants.flatMap(({ id, name }) =>
     (event.penalties?.[id] ?? []).map(entry => ({
-      ...entry, participantId: id, name: `${participantNumber(id, event.kind)} ${name}`,
+      ...entry, participantId: id, name: `${participantNumber(id)} ${name}`,
     })),
   ).sort((a, b) => b.round - a.round);
   const target = selected && rows.find(row => row.id === selected.id && draftKey(row.participantId) === selected.key);
@@ -49,7 +49,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
           對象
           <select name="participantId" required value={participant?.id ?? ''} onChange={e => setParticipantId(e.target.value)}>
             {event.participants.map(p => (
-              <option key={p.id} value={p.id}>{participantNumber(p.id, event.kind)} {p.name}</option>
+              <option key={p.id} value={p.id}>{participantNumber(p.id)} {p.name}</option>
             ))}
           </select>
         </label>

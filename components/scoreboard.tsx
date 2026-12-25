@@ -334,6 +334,7 @@ export default function Scoreboard() {
       setLoggingIn(false);
     }
   }
+  const competitionHref = event?.parentEventId ? `/?competition=${encodeURIComponent(event.parentEventId)}` : '/';
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
@@ -366,7 +367,7 @@ export default function Scoreboard() {
         <div className="sidebar-label">賽事工作區</div>
         <a
           className="workspace-button"
-          href={`/?competition=${encodeURIComponent(event?.competition?.id ?? event?.parentEventId ?? id)}`}
+          href={competitionHref}
         >
           <LayoutDashboard size={18} />
           <span>賽事主頁</span>
@@ -414,9 +415,9 @@ export default function Scoreboard() {
                 ? [
                     {
                       label: event.competition?.name ?? event.name,
-                      href: `/?competition=${encodeURIComponent(event.competition?.id ?? event.parentEventId ?? event.id)}`,
+                      href: competitionHref,
                     },
-                    { label: event.stageName ?? '賽事成績' },
+                    { label: event.stageName },
                   ]
                 : [{ label: '賽事成績' }]
             }
@@ -487,7 +488,7 @@ export default function Scoreboard() {
                           onClick={(e) => positionDetail(e.currentTarget)}
                           aria-label="查看比賽資訊"
                         >
-                          {(event.stageName ?? event.name).split(/\s+/).map((part, index) => (
+                          {event.stageName.split(/\s+/).map((part, index) => (
                             <span className="event-name-part" key={index}>
                               {index > 0 ? ' ' : ''}
                               {part}

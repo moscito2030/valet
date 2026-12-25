@@ -46,6 +46,7 @@ export function seedEvents(): StoredEvent[] {
   );
   return [team, pairs].map((e) => {
     e.demo = true;
+    e.parentEventId = e.id;
     e.boards = e.boards.map((b) => ({
       ...makeBoard(b.number), published: true,
       ...(e.kind === 'teams' ? { publishedContract: true, publishedVp: true } : {}),

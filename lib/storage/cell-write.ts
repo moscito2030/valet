@@ -8,28 +8,6 @@ import { deviceAssignment } from '../table-device';
 
 export { canonical } from '../canonical-json';
 
-// Reading older stages materializes per-board visibility and score aliases.
-// Keep the original representation for cells the command did not change.
-export function preserveStoredValues(raw: BridgeEvent, before: BridgeEvent, after: BridgeEvent) {
-  const persisted = { ...after, results: { ...after.results } };
-  if ('publishBoards' in raw) {
-    Object.assign(persisted, { publishBoards: raw.publishBoards });
-    const materialized = new Map(before.boards.map(board => [board.number, board]));
-    const original = new Map(raw.boards.map(board => [board.number, board]));
-    persisted.boards = persisted.boards.map(board =>
-      canonical(board) === canonical(materialized.get(board.number)) ? original.get(board.number)! : board);
-  }
-  for (const [key, old] of Object.entries(raw.results))
-    if (old.status === 'average' && canonical({ ...old, status: 'cancelled' }) === canonical(persisted.results[key]))
-      persisted.results[key] = old;
-  return persisted;
-}
-
-export function isAdjustedScoreWrite(command: Mutation) {
-  return command.action === 'adjusted-score' ||
-    (command.action === 'settings' && command.adjustedSession !== undefined);
-}
-
 export function isPenaltyWrite(command: InteractiveMutation) {
   return command.action === 'penalty' || command.action === 'revoke-penalty';
 }
@@ -88,10 +66,8 @@ export function affectedTables(event: BridgeEvent, command: InteractiveMutation)
   return 'assignmentId' in command && command.assignmentId ? [command.assignmentId] : [];
 }
 
-export function seedResultWrites(event: BridgeEvent, writes?: ResultWrites): ResultWrites {
-  const seeded = { ...writes };
-  for (const key of Object.keys(event.results)) seeded[key] ??= event.revision;
-  return seeded;
+export function seedResultWrites(event: BridgeEvent): ResultWrites {
+  return Object.fromEntries(Object.keys(event.results).map(key => [key, event.revision]));
 }
 
 function collectionKey(event: BridgeEvent, table: Assignment) {
@@ -177,19 +153,6 @@ export type WriteVersions = {
 };
 
 export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIdentities'> & { revision: number };
-
-// Older receipts covered only some dependencies, even when a table had an
-// entry. Establish a conservative floor once at migration. The revision also
-// catches a later write by an older server that did not maintain this history.
-export function localWriteVersions(event: BridgeEvent, saved?: Partial<LocalWriteVersions>): LocalWriteVersions {
-  const history = saved?.revision === event.revision ? saved : undefined;
-  const tables = { ...history?.tables };
-  const penalties = { ...history?.penalties };
-  for (const { id } of event.assignments) tables[id] ??= event.revision;
-  for (const { id } of event.participants) penalties[id] ??= event.revision;
-  return { revision: event.revision, stage: history?.stage ?? event.revision,
-    tables, penalties, tableIdentities: { ...history?.tableIdentities } };
-}
 
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,

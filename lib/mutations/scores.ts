@@ -138,7 +138,7 @@ export function applyScoresCommand(
       if (index === -1) throw new DomainError('找不到這筆判罰');
       [entry] = entries.splice(index, 1);
     }
-    detail = `${participantNumber(participant.id, e.kind)} ${participant.name} · ${penaltyRound(entry.round)} · ${entry.amount} ${penaltyUnit(e)}`;
+    detail = `${participantNumber(participant.id)} ${participant.name} · ${penaltyRound(entry.round)} · ${entry.amount} ${penaltyUnit(e)}`;
   } else if (command.action === 'split-contract') {
     if (e.kind !== 'teams') throw new DomainError('不平衡合約僅限隊制賽');
     if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
@@ -147,7 +147,7 @@ export function applyScoresCommand(
     if (!a || !b || !a.boards.includes(b.number)) throw new DomainError('桌次與牌號不符合賽程');
     const key = resultKey(a.id, b.number);
     const before = e.results[key];
-    if (!before || before.status === 'cancelled' || before.status === 'average' || before.status === 'adjusted')
+    if (!before || before.status === 'cancelled' || before.status === 'adjusted')
       throw new DomainError('請先登記或恢復本桌實際合約');
     const after: Result = { ...before, updatedAt: at };
     if (command.contracts) {

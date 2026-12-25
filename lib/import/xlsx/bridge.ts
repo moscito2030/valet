@@ -6,7 +6,7 @@ const pass = { level: 0, strain: 'NT', doubled: 1, declarer: 'N', tricks: 0, lea
 
 export function parseContract(text: string) {
   if (text === 'P') return { ...pass, status: 'played' as const, style: 'P' };
-  if (text === 'A') return { ...pass, status: 'average' as const, style: 'A' };
+  if (text === 'A') return { ...pass, status: 'cancelled' as const, style: 'A' };
   const match = /^([1-7])([CDHSN])(XX|X)?([NESW])(-?\d+)$/.exec(text);
   if (!match) return undefined;
   const [, levelText, strain, double, declarer, result] = match;

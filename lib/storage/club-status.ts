@@ -1,7 +1,6 @@
 import { compactLeadMismatches } from '../lead-mismatches';
 import { clubAccepted, clubConfirmationKey } from '../club-confirmation';
 import { resultKey, type BridgeEvent } from '../model';
-import { normalizeResults } from '../result-status';
 import type { Sql } from './neon';
 import { checkStage } from './projection';
 import { missingStorage } from './switch';
@@ -12,8 +11,6 @@ const leadLetters = 'SHDCAKQJTshdcakqjt0123456789';
 const fullWidth = [...leadLetters].map(c => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join('');
 const leadFrom = leadLetters + fullWidth + '♠♤♥♡♦♢♣♧\uFE0E\uFE0F';
 const leadTo = leadLetters.toUpperCase().repeat(2) + 'SSHHDDCC';
-// JS string length counts supplementary characters as two UTF-16 code units.
-const supplementary = '[\u{10000}-\u{10ffff}]';
 const trimChars = ' \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 
 export type ClubStatus = {
@@ -55,7 +52,7 @@ export function localClubStatus(
     ...(Object.keys(event.club?.inputOverrides ?? {}).length && { inputOverrides: event.club?.inputOverrides }),
     leadMismatches: compactLeadMismatches(event),
     ...(correctionId && { correction: { assignmentId: correctionId,
-      results: normalizeResults(Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.assignmentId === correctionId))) } }),
+      results: Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.assignmentId === correctionId)) } }),
     assignments: Object.fromEntries(event.assignments
       .filter(a => a.id === reviewId || a.round === currentRound || (a.round < currentRound && !finalized.includes(a.round)))
       .map(a => [a.id, { version: versions.get(a.id) ?? 0, boards: a.boards.filter(b => event.results[resultKey(a.id, b)]),
@@ -77,11 +74,7 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
       ), complete AS MATERIALIZED (
         SELECT * FROM deals WHERE NOT EXISTS (
           SELECT FROM (VALUES (deal->'N'), (deal->'E'), (deal->'S'), (deal->'W')) AS hands(hand)
-          -- Match hasLeadComparisonDeal, including legacy string hands.
-          WHERE CASE jsonb_typeof(hand)
-            WHEN 'array' THEN jsonb_array_length(hand) = 13
-            WHEN 'string' THEN length(regexp_replace((hand #>> '{}') COLLATE "C", ${supplementary}, 'xx', 'g')) = 13
-          END IS NOT TRUE)
+          WHERE CASE WHEN jsonb_typeof(hand) = 'array' THEN jsonb_array_length(hand) = 13 END IS NOT TRUE)
       ), cards AS MATERIALIZED (
         SELECT r.assignment_id, r.board, r.document,
           b.deal->(CASE r.document->>'declarer'
@@ -91,10 +84,10 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
         WHERE r.event_id = head.id AND r.document->>'lead' <> ''
       ), leads AS MATERIALIZED (
         SELECT assignment_id, board, document FROM cards
-        WHERE (jsonb_typeof(hand) = 'array' AND CASE
+        WHERE CASE
           WHEN card COLLATE "C" ~ '^[SHDC][AKQJT2-9]$' THEN hand ? card
           WHEN card COLLATE "C" ~ '^[AKQJT2-9][SHDC]$' THEN hand ? reverse(card)
-          ELSE false END) IS NOT TRUE)
+          ELSE false END IS NOT TRUE)
       SELECT CASE WHEN ${correctionId}::text IS NULL THEN '{}'::jsonb ELSE
         jsonb_build_object('correction', jsonb_build_object('assignmentId', ${correctionId}::text,
           'results', coalesce((SELECT jsonb_object_agg(r.assignment_id || ':' || r.board, r.document)
@@ -126,6 +119,5 @@ export async function readClubStatus(sql: Sql, id: string, validator: string | n
   const { comparison, ...status } = row.status as Omit<ClubStatus, 'leadMismatches'> & {
     comparison: Parameters<typeof compactLeadMismatches>[0];
   };
-  if (status.correction) status.correction.results = normalizeResults(status.correction.results);
   return Response.json({ ...status, leadMismatches: compactLeadMismatches(comparison) }, { headers });
 }

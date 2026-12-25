@@ -14,11 +14,11 @@ import {
   Vulnerability,
   resultKey,
 } from './model';
-import { expectedResultCount, normalizeResults, teamBoardReceived } from './result-status';
+import { expectedResultCount, teamBoardReceived } from './result-status';
 import { teamByes } from './team-movement';
 // Assigned scores remain in NS coordinates; the side selects the awarded contract.
 export function awardedResult(result: Result | undefined, side: 'ns' | 'ew'): Result | undefined {
-  return result?.split && result.status !== 'cancelled' && result.status !== 'average'
+  return result?.split && result.status !== 'cancelled'
     ? { ...result, ...result.split[side] }
     : result;
 }
@@ -38,9 +38,7 @@ function independentBoardImps(open: Result, closed: Result): [number, number] {
   if (award) return [adjustedImps(award.ns), adjustedImps(award.ew)];
   if (
     open.status === 'cancelled' ||
-    closed.status === 'cancelled' ||
-    open.status === 'average' ||
-    closed.status === 'average'
+    closed.status === 'cancelled'
   )
     return [0, 0];
   return [
@@ -235,7 +233,6 @@ export function pairStandingsBeforeRound(event: ProjectionInput, round: number):
 }
 
 export function teamMatchScores(e: ProjectionInput) {
-  e = { ...e, results: normalizeResults(e.results) };
   const matches: MatchScore[] = [];
   const byes = teamByes(e).map((bye) => {
     const tables = e.assignments.filter((a) => a.round === bye.round);
@@ -276,7 +273,7 @@ export function teamMatchScores(e: ProjectionInput) {
         continue;
       }
       // The public projection uses VP-visible results, independently of visible contracts.
-      if (x.status !== 'average' && y.status !== 'average') match.hasComparedScore = true;
+      match.hasComparedScore = true;
       const [imp, otherImp] = teamBoardImps(x, y, e);
       if (e.teamMethod === 'bam') {
         const [a, b] = bamBoardPoints(x, y, e);
@@ -324,7 +321,6 @@ export function storedWithProjection(event: BridgeEvent, requests: string[]) {
 }
 
 export function project(e: ProjectionInput): Projection {
-  e = { ...e, results: normalizeResults(e.results) };
   const standing: Standing[] = e.participants.map((p) => ({
     ...p,
     rank: 0,
@@ -509,7 +505,7 @@ export function project(e: ProjectionInput): Projection {
     row.penalty = penaltyTotal(e.penalties?.[row.id]);
     if (row.score !== null) row.score -= row.penalty;
   }
-  // Fixed-direction events rank each group independently; legacy events stay combined.
+  // Only fixed-direction events rank each group independently.
   const grouped = e.kind === 'pairs' && standing.length > 0 && standing.every((s) => s.group);
   const groups = grouped ? (['NS', 'EW'] as const) : [undefined];
   projection.standings = groups.flatMap((group) => {

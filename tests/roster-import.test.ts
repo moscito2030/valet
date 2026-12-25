@@ -11,7 +11,7 @@ function setup() {
   return {event, projection:project(event), requests:[] as string[]};
 }
 
-test('new teams use t IDs while pairs and legacy team IDs remain compatible', () => {
+test('new teams use t IDs and pairs use p IDs', () => {
   const { event } = setup();
   assert.deepEqual(event.participants.map(p => p.id), ['t1', 't2', 't3', 't4']);
   assert.ok(event.assignments.every(a => a.ns.startsWith('t') && a.ew.startsWith('t')));
@@ -19,20 +19,6 @@ test('new teams use t IDs while pairs and legacy team IDs remain compatible', ()
   assert.deepEqual(parseMovement(exportMovement(event), event), event.assignments);
   const pairs = createEvent({ name: '雙人賽', kind: 'pairs', date: '2026-10-17', venue: '', names: ['A', 'B', 'C', 'D'], rounds: 1, boardsPerRound: 2 });
   assert.deepEqual(pairs.participants.map(p => p.id), ['p1', 'p2', 'p3', 'p4']);
-
-  // Existing stored events keep their IDs so scores and imported files still refer to the same teams.
-  const legacy = structuredClone(event);
-  legacy.participants.forEach(p => { p.id = p.id.replace(/^t/, 'p'); });
-  legacy.assignments.forEach(a => {
-    a.ns = a.ns.replace(/^t/, 'p');
-    a.ew = a.ew.replace(/^t/, 'p');
-  });
-  assert.deepEqual(parseMovement(exportMovement(legacy), legacy), legacy.assignments);
-  const stored = { event: legacy, projection: project(legacy), requests: [] as string[] };
-  const updated = applyMutation(stored, mutationSchema.parse({ action: 'rosters-import', revision: 1, requestId: randomUUID(), csv: 'teamId,captain,players\np1,隊長,甲、乙' }));
-  assert.equal(updated.event.participants[0].id, 'p1');
-  assert.equal(updated.event.participants[0].captain, '隊長');
-  assert.equal(parseRosters(exportRosters(updated.event), updated.event)[0].participantId, 'p1');
 });
 test('roster CSV updates listed teams atomically and preserves scores and unlisted teams', () => {
   const original=setup(), id=original.event.participants[0].id;

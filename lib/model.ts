@@ -41,7 +41,7 @@ export type Board = {
   /** Restore an approved nonstandard deal if its original box is used again. */
   originalBox?: BoardBox;
   group?: string;
-  /** Explicit PBN group tag. Legacy defaults had no source marker. */
+  /** Explicit PBN group tag. */
   explicitGroup?: true;
   dealer: Seat;
   vulnerability: Vulnerability;
@@ -91,7 +91,7 @@ export type Result = ResultInput & {
   /** A fixed raw score can coincide with the contract score after renumbering. */
   fixedScore?: true;
   updatedAt: string;
-  status?: 'played' | 'cancelled' | 'average' | 'adjusted';
+  status?: 'played' | 'cancelled' | 'adjusted';
   adjusted?: AdjustedAward;
 };
 export type Audit = {
@@ -130,12 +130,11 @@ export type Penalty = {
 export type BridgeEvent = {
   publicTiming?: { vp: PublicTiming; contract: PublicTiming; hands: PublicTiming };
   stageArchived?: boolean;
-  // Legacy root stages retain their IDs; independent competition records own shared metadata.
+  // Set when a stage is attached to a competition.
   parentEventId?: string;
-  stageName?: string;
+  stageName: string;
   stageOrder?: number;
   venueOverride?: string;
-  hasStages?: boolean;
   competition?: CompetitionInfo;
   club?: {
     enabled: boolean;
@@ -462,16 +461,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('competition-settings'),
-      revision: z.number().int(),
-      requestId: z.string().uuid(),
-      reason: z.string().min(2).max(200),
-      name: z.string().trim().min(2).max(80),
-      venue: z.string().trim().max(80),
-    })
-    .strict(),
-  z
-    .object({
       action: z.literal('club-config'),
       revision: z.number().int(),
       requestId: z.string().uuid(),
@@ -696,7 +685,6 @@ export const mutationSchema = z.discriminatedUnion('action', [
       endDate: dateSchema.nullable().optional(),
       stageName: z.string().trim().min(1).max(80).optional(),
       venueOverride: z.string().trim().max(80).nullable().optional(),
-      name: z.string().trim().min(2).max(80).optional(),
     })
     .strict(),
   z

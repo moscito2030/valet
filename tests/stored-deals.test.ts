@@ -9,7 +9,8 @@ import { createEvent } from '../lib/domain/event-factory';
 import { resultKey, type Board, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { hydrateEvent } from '../lib/storage/hydrate-event';
-import { createLocalRepository } from '../lib/storage/local';
+import { createCompetition } from '../lib/competition-record';
+import { createLocalRepository, localEvent } from '../lib/storage/local';
 
 function dealFingerprint(boards: Board[]) {
   return boards.map((board) => ({
@@ -58,7 +59,8 @@ test('reading an existing stored section does not change applied deals', async (
   const fingerprint = dealFingerprint(event.boards);
   const directory = await mkdtemp(path.join(tmpdir(), 'valet-deals-'));
   const file = path.join(directory, 'events.json');
-  await writeFile(file, JSON.stringify([stored]));
+  event.parentEventId = event.id;
+  await writeFile(file, JSON.stringify([localEvent(stored), createCompetition({ name: event.name, venue: event.venue }, event.id)]));
   const before = await readFile(file, 'utf8');
   try {
     const loaded = await createLocalRepository(directory).getEvent(event.id);

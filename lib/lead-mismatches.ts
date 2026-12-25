@@ -19,7 +19,7 @@ export function normalizeLead(lead: string) {
 export function hasLeadComparisonDeal(deal?: Board['deal']): deal is Board['deal'] {
   return !!deal && seats.every((seat) => {
     const hand = deal[seat];
-    return (Array.isArray(hand) || typeof hand === 'string') && hand.length === 13;
+    return Array.isArray(hand) && hand.length === 13;
   });
 }
 

@@ -154,7 +154,7 @@ export function importReport(data: ImportData, showNames: boolean) {
     assumptions: [
       'RoundRobin 負 COP 視為 VP 罰分',
       '每對姓名依來源順序分配 N/S 或 E/W',
-      'A 對應 average；VALET 投影將其視為取消，全場逐副取消時不發 VP',
+      'A 對應 cancelled，全場逐副取消時不發 VP',
     ],
     comparisons: data.checks,
     mismatchCount: data.differences.length,

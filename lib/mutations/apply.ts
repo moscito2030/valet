@@ -2,7 +2,6 @@ import { checkKnockoutWrite } from './knockout';
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { InteractiveMutation, Result, StoredEvent } from '../model';
-import { normalizeResults } from '../result-status';
 import { allRoundsComplete, roundProgress } from '../round-progress';
 import { storedWithProjection } from '../scoring';
 import { swissRoundComplete } from '../swiss';
@@ -41,7 +40,6 @@ export function applyMutation(
   )) throw new DomainError('賽段已結束，成績已定案，不可更正或重新開放賽事。');
   const e = structuredClone(stored.event),
     at = new Date().toISOString();
-  e.results = normalizeResults(e.results);
   if (e.swiss && ['movement', 'movement-plan'].includes(command.action))
     throw new DomainError('Swiss 賽程請使用逐圈配對，不能以整場編排覆寫');
   if (
@@ -135,7 +133,6 @@ export function applyMutation(
       'knockout-decide': '確認淘汰賽勝負',
       'knockout-reopen': '撤回淘汰賽勝負',
       'stage-archive': '賽段封存設定',
-      'competition-settings': '賽事共用資訊',
       'team-roster': '隊伍賽員名單',
       'rosters-import': '匯入隊伍賽員名單',
       'lineups-import': '匯入入座名單',

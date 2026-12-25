@@ -10,24 +10,18 @@ import {
   assertStageVersions,
   competitionKey,
   competitionUpdateSchema,
-  findCompetition,
-  isStage,
-  saveCompetitionRecord,
   stageCompetitionId,
   updateCompetition,
   type StoredCompetition,
-  type StoredDocument,
 } from '../competition-record';
-import { materializeStoredPublication } from '../board-publication';
 import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { storedWithProjection } from '../scoring';
-import { applyVersionedMutation, preserveStoredValues, seedResultWrites } from './cell-write';
+import { applyVersionedMutation, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
-import { normalizeResults } from '../result-status';
 import { inheritCompetition } from '../competitions';
 import { competitionInfo, stageVenue } from '../competitions';
 import type { PublicEvent, CompetitionInfo } from '../model';
@@ -46,36 +40,8 @@ import {
   queueDeleteStage,
   queueStage,
   queueStageChecks,
-  type LoadedStage,
+  stageUpdatedAt,
 } from './rows';
-
-function documentsOf(stages: LoadedStage[], competitions: StoredCompetition[]): StoredDocument[] {
-  return [...stages.map((stage) => stage.stored), ...competitions];
-}
-
-function queueSaved(
-  sql: Sql,
-  stages: LoadedStage[],
-  documents: StoredDocument[],
-  competition?: { id: string; revision: number; existed: boolean },
-) {
-  for (const document of documents) {
-    if (!isStage(document)) {
-      queueCompetition(
-        sql,
-        document,
-        competition && document.competition.id === competition.id
-          ? (competition.existed ? competition.revision : null)
-          : undefined,
-      );
-      if (competition && !competition.existed) queueCompetitionOrganizer(sql, competition.id);
-      continue;
-    }
-    const prior = stages.find((stage) => stage.stored.event.id === document.event.id);
-    if (prior?.stored === document) continue;
-    queueStage(sql, document, {}, prior);
-  }
-}
 
 async function writeOnce(sql: Sql, run: (cap: Sql) => void) {
   const cap = captureSql();
@@ -90,24 +56,14 @@ async function writeOnce(sql: Sql, run: (cap: Sql) => void) {
 }
 
 async function competitionCount(sql: Sql) {
-  const rows = await sql`SELECT count(*)::int AS n FROM (
-    SELECT id FROM bridge_competitions
-    UNION
-    SELECT competition_id AS id FROM bridge_stages
-  ) ids`;
+  const rows = await sql`SELECT count(*)::int AS n FROM bridge_competitions`;
   return Number(rows[0]?.n ?? 0);
 }
 
 export function createNormalizedRepository(query: Sql) {
   const sql = () => query;
-  async function family(tx: Sql, competitionId: string) {
-    const [stages, competitions] = await Promise.all([
-      loadStages(tx, competitionId), loadCompetitions(tx, competitionId),
-    ]);
-    return { stages, competitions };
-  }
   async function listEvents() {
-    return (await loadStages(sql())).map((stage) => materializeStoredPublication(stage.stored));
+    return (await loadStages(sql())).map((stage) => stage.stored);
   }
   async function listEventIndex(): Promise<EventIndex[]> {
     const rows =
@@ -131,7 +87,7 @@ export function createNormalizedRepository(query: Sql) {
         ...settings,
         id,
         revision: Number(row.revision),
-        updatedAt: settings.updatedAt ?? new Date(String(row.updated_at)).toISOString(),
+        updatedAt: stageUpdatedAt(row.updated_at),
         participants: participants
           .filter((item) => item.event_id === id)
           .map((item) => ({ id: String(item.participant_id), name: '', players: '' })),
@@ -155,15 +111,8 @@ export function createNormalizedRepository(query: Sql) {
   }
   async function getCompetition(id: string, history = true): Promise<StoredCompetition> {
     const [saved] = await loadCompetitions(sql(), id, history);
-    if (saved) return saved;
-    const [root] = await sql()`SELECT settings->>'name' AS name, settings->>'venue' AS venue,
-      coalesce(settings->>'updatedAt', updated_at::text) AS updated_at,
-      greatest(revision, (SELECT max(version) FROM bridge_assignments WHERE event_id = ${id}),
-        (SELECT max(version) FROM bridge_penalties WHERE event_id = ${id})) AS revision
-      FROM bridge_stages WHERE id = ${id} AND competition_id = ${id}`;
-    if (!root) throw new DomainError('找不到賽事', 404);
-    return { requests: [], competition: { id, name: String(root.name), venue: String(root.venue ?? ''),
-      hasStages: true, revision: Number(root.revision), updatedAt: new Date(String(root.updated_at)).toISOString(), audit: [] } };
+    if (!saved) throw new DomainError('找不到賽事', 404);
+    return saved;
   }
   async function getEvent(id: string, history = true, rankings = true): ReturnType<EventRepository['getEvent']> {
     const stage = await loadStage(sql(), id, history);
@@ -176,8 +125,8 @@ export function createNormalizedRepository(query: Sql) {
       readOrganizerNames(sql(), competitionId),
     ]);
     const organizer = resolveCompetitionOrganizer(assignments.map(row => row.organizer_id), names);
-    const stored = materializeStoredPublication(stage.stored);
-    const event = { ...stored.event, results: normalizeResults(stored.event.results) };
+    const stored = stage.stored;
+    const { event } = stored;
     const projection = rankings ? await cachedProjection(query, event) : null;
     const record = projection ? { event, requests: stored.requests, projection } : storedWithProjection(event, stored.requests);
     return Object.assign(inheritCompetition(record, root.competition, organizer.name), {
@@ -189,52 +138,35 @@ export function createNormalizedRepository(query: Sql) {
     if (!stage) throw new DomainError('找不到賽事', 404);
     if (stage.stored.event.revision !== revision) throw new DomainError('賽段已更新，請重新載入', 409);
     const competitionId = stageCompetitionId(stage.stored.event);
-    const current = await family(sql(), competitionId);
-    const data = documentsOf(current.stages, current.competitions);
-    const previous = findCompetition(data, competitionId);
+    const previous = await getCompetition(competitionId);
     const next = advanceCompetition(previous, previous.competition.revision, '刪除賽段');
-    const saved = saveCompetitionRecord(
-      data.filter((document) => !isStage(document) || document.event.id !== id),
-      next,
-    );
     const conflict = await writeOnce(sql(), (cap) => {
       queueDeleteStage(cap, id, revision);
       if (stage.stored.event.organizerId) queueCompetitionOrganizer(cap, competitionId);
-      queueSaved(cap, current.stages, saved, {
-        id: competitionId,
-        revision: previous.competition.revision,
-        existed: current.competitions.some((item) => item.competition.id === competitionId),
-      });
+      queueCompetition(cap, next, previous.competition.revision);
     });
     if (conflict) throw new DomainError('賽段已更新，請重新載入', 409);
   }
   async function deleteCompetition(input: CompetitionDeletion) {
-    const current = await family(sql(), input.id);
-    const targets = deletionTargets(documentsOf(current.stages, current.competitions), input);
+    const [stages, competitions] = await Promise.all([
+      loadStages(sql(), input.id), loadCompetitions(sql(), input.id),
+    ]);
+    const targets = deletionTargets([...stages.map(stage => stage.stored), ...competitions], input);
     const conflict = await writeOnce(sql(), (cap) => {
       for (const target of targets) {
         if (target.id.startsWith('competition:'))
           queueDeleteCompetition(cap, target.id.slice(competitionKey('').length), target.revision);
-        else queueDeleteStage(cap, target.id, target.revision, !current.competitions.length && target.id === input.id);
+        else queueDeleteStage(cap, target.id, target.revision);
       }
     });
     if (conflict) throw new DomainError('賽事已更新，請重新載入清單後再刪除', 409);
   }
   async function mutateEvent(id: string, command: InteractiveMutation, director = false, agent?: AgentWrite): Promise<StoredEvent> {
-    if (command.action === 'competition-settings' && !agent) {
-      await mutateCompetition(id, {
-        name: command.name,
-        venue: command.venue,
-        revision: command.revision,
-        requestId: command.requestId,
-      });
-      return getEvent(id, true, false);
-    }
     for (let attempt = 0; attempt < 6; attempt++) {
       const loaded = await loadStage(sql(), id);
       if (!loaded && attempt > 0) throw new DomainError('賽段已變更，請重新載入。', 409, 'stage-revision');
       if (!loaded) throw new DomainError('找不到賽事', 404);
-      const stored = materializeStoredPublication(loaded.stored);
+      const stored = loaded.stored;
       if (!director && stored.event.stageArchived) throw archivedWriteError();
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
@@ -244,8 +176,7 @@ export function createNormalizedRepository(query: Sql) {
         penalties: loaded.penaltyVersions, participantIdentities: loaded.participantIdentities, scores: loaded.scoreVersions,
       });
       try {
-        const persisted = preserveStoredValues(loaded.stored.event, stored.event, next.event);
-        queueStage(cap.sql, storedWithProjection(persisted, next.requests), {}, loaded, command, { agent: !!agent, director });
+        queueStage(cap.sql, next, {}, loaded, command, { agent: !!agent, director });
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];
@@ -280,21 +211,15 @@ export function createNormalizedRepository(query: Sql) {
   }
   async function mutateCompetition(id: string, input: z.infer<typeof competitionUpdateSchema>) {
     for (let attempt = 0; attempt < 6; attempt++) {
-      const current = await family(sql(), id);
-      const data = documentsOf(current.stages, current.competitions);
-      const previous = findCompetition(data, id);
+      const previous = await getCompetition(id);
       const next = updateCompetition(previous, input, true);
       if (next === previous) return next;
       const stages = input.archived === undefined ? undefined : input.stages;
       if (input.archived !== undefined)
-        assertStageVersions(data.filter(isStage).filter(s => stageCompetitionId(s.event) === id), stages);
+        assertStageVersions((await loadStages(sql(), id)).map(stage => stage.stored), stages);
       const conflict = await writeOnce(sql(), (cap) => {
         if (stages) queueStageChecks(cap, stages);
-        queueSaved(cap, current.stages, saveCompetitionRecord(data, next), {
-          id,
-          revision: previous.competition.revision,
-          existed: current.competitions.some((item) => item.competition.id === id),
-        });
+        queueCompetition(cap, next, previous.competition.revision);
       });
       if (!conflict) return next;
     }
@@ -329,19 +254,14 @@ export function createNormalizedRepository(query: Sql) {
     delete child.competition;
     const stored = storedWithProjection(child, []);
     for (let attempt = 0; attempt < 6; attempt++) {
-      const current = await family(sql(), parentId);
-      const data = documentsOf(current.stages, current.competitions);
-      if (data.filter(isStage).filter((item) => stageCompetitionId(item.event) === parentId).length >= 32)
+      const previous = await getCompetition(parentId);
+      const [count] = await sql()`SELECT count(*)::int AS n FROM bridge_stages WHERE competition_id = ${parentId}`;
+      if (Number(count.n) >= 32)
         throw new DomainError('賽事或賽段已更新，或已達 32 個賽段上限，請重新載入', 409);
-      const previous = findCompetition(data, parentId);
       const next = advanceCompetition(previous, revision, '新增賽段');
       const conflict = await writeOnce(sql(), (cap) => {
-        const existing = current.competitions.length > 0;
-        // Legacy competition metadata shares the root stage data version.
-        if (!existing) queueStageChecks(cap, [{ id: parentId, revision }]);
-        queueCompetition(cap, next, existing ? revision : null);
+        queueCompetition(cap, next, revision);
         queueStage(cap, stored, seedResultWrites(child));
-        if (!existing) queueCompetitionOrganizer(cap, parentId);
       });
       if (!conflict) return (await loadStage(sql(), child.id))!.stored;
     }
@@ -379,10 +299,10 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_projection_cache p ON p.event_id = s.id AND p.audience = 'public'
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id
-    LEFT JOIN bridge_organizers o ON o.id = CASE WHEN c.id IS NULL THEN s.organizer_id ELSE c.organizer_id END
+    LEFT JOIN bridge_organizers o ON o.id = c.organizer_id
     WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
-  if (!row.projection) throw new DomainError('找不到賽事', 404);
+  if (!row.projection || !row.competition) throw new DomainError('找不到賽事', 404);
   const { publicVersion: storedVersion, manualScores, ...stored } = row.projection as PublicEvent & { publicVersion?: string; manualScores?: boolean };
   const { publication: tag, live } = publicationState({ ...row, format: storedVersion, manualScores });
   let snapshot: PublicEvent = stored;
@@ -398,15 +318,12 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
       if (stage.publicVersion !== Number(row.public_version) ||
           (row.version != null && Math.max(0, ...Object.values(stage.assignmentVersions)) !== Number(row.version)))
         return readScoreboard(sql, id, validator, director, urlTag);
-      snapshot = { ...publicSnapshot(materializeStoredPublication(stage.stored).event),
+      snapshot = { ...publicSnapshot(stage.stored.event),
         revision: Number(live ? row.version : row.public_version) };
       rebuiltSnapshots(sql, key, snapshot);
     }
   }
-  const root = row.competition as CompetitionInfo ?? { ...snapshot, hasStages: true };
-  // Before a competition record is extracted the root stage provides its
-  // metadata. A migration can assign a separate, newer publication number.
-  const competition = competitionInfo({ ...root, revision: Number(row.revision ?? snapshot.revision) },
+  const competition = competitionInfo({ ...row.competition as CompetitionInfo, revision: Number(row.revision) },
     row.organizer as string | undefined);
   const headers: HeadersInit = urlTag === undefined
     ? { ETag: `"${tag}"`, 'Cache-Control': 'private, no-cache' }

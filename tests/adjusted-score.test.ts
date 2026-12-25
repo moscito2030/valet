@@ -15,7 +15,8 @@ import { audienceEvent } from '../lib/read-models/public-event';
 import { project, vp } from '../lib/scoring';
 import { seedResultWrites } from '../lib/storage/cell-write';
 import { createNormalizedRepository } from '../lib/storage/normalized';
-import { saveStage } from '../lib/storage/rows';
+import { createCompetition } from '../lib/competition-record';
+import { saveCompetition, saveStage } from '../lib/storage/rows';
 import { createTestDb } from './helpers/sql';
 
 function event(kind: BridgeEvent['kind'] = 'pairs') {
@@ -193,6 +194,8 @@ test('normalized PGlite round trip, public publication gate and adjusted contrac
   e.boards[0].published = true;
   const db = await createTestDb();
   try {
+    e.parentEventId = e.id;
+    await saveCompetition(db.sql, createCompetition({ name: e.name, venue: e.venue }, e.id));
     await saveStage(db.sql, stored(e), seedResultWrites(e));
     const repo = createNormalizedRepository(db.sql);
     const command = mutationSchema.parse(award(e));

@@ -1,7 +1,6 @@
-import { legacyMovementBoards } from './board-groups';
 import { displayedBoardNumber } from './board-navigation';
 import { standardBoardMetadata } from './domain/board-factory';
-import { seats, type Board, type BridgeEvent, type Seat, type Vulnerability } from './model';
+import type { Board, BridgeEvent, Seat, Vulnerability } from './model';
 import { randomDeals } from './random-deals';
 
 type Expr = (deal: Board['deal'], stack: Set<string>) => number;
@@ -170,11 +169,9 @@ export function compileDealerSource(source: string, defaultCount: number) {
 
 export async function generateDealerBoards(boards: Omit<Board, 'deal'>[], source: string, signal?: AbortSignal,
   progress?: (accepted: number, attempts: number) => void,
-  event?: Pick<BridgeEvent, 'kind' | 'maxBoardNumber' | 'gameMode'> & { boardsPerRound?: number }) {
+  event?: Pick<BridgeEvent, 'kind' | 'maxBoardNumber' | 'gameMode'>) {
   const program = compileDealerSource(source, boards.length);
   if (program.count > boards.length) throw new Error(`produce 不可超過本賽段 ${boards.length} 副牌；可下載較少副，但套用需包含全部牌號。`);
-  // Exporting an inherited movement label as a PBN tag would make it explicit on import.
-  const defaults = legacyMovementBoards(boards, event?.boardsPerRound ?? 0);
   const result: Board[] = [];
   const start = Date.now();
   for (let attempt = 0; attempt < program.limit && result.length < program.count; attempt++) {
@@ -186,7 +183,6 @@ export async function generateDealerBoards(boards: Omit<Board, 'deal'>[], source
     }
     const board = randomDeals([boards[result.length]], program.predeal)[0];
     if (!program.accepts(board.deal)) continue;
-    if (defaults.has(board.number)) delete board.group;
     const standard = standardBoardMetadata(board.displayNumber ?? displayedBoardNumber(board.number, event));
     result.push({
       ...board,

@@ -32,7 +32,7 @@ function fixture() {
   return { event, board, assignment, result, key: resultKey(assignment.id, board.number) };
 }
 
-test('status skips length-only objects and keeps legacy string hand comparisons', () => {
+test('status skips length-only objects and non-array hands', () => {
   const { event, board, result, key } = fixture();
   event.results[key] = result;
   Object.assign(board.deal, { E: { length: 13 } });
@@ -40,7 +40,7 @@ test('status skips length-only objects and keeps legacy string hand comparisons'
   Object.assign(board.deal, { E: 'SA12345678901' });
   assert.deepEqual(localClubStatus(event).leadMismatches, []);
   Object.assign(board.deal, { E: 'H312345678901' });
-  assert.equal(localClubStatus(event).leadMismatches[0]?.lead, 'SA');
+  assert.deepEqual(localClubStatus(event).leadMismatches, []);
 });
 
 test('opening lead is checked against declarer’s left-hand opponent in all four seats', () => {
@@ -101,12 +101,11 @@ test('opening lead excludes blank leads and missing or incomplete deals', () => 
   }
 });
 
-test('opening lead excludes Pass, cancellation, legacy average and adjusted scores', () => {
+test('opening lead excludes Pass, cancellation, and adjusted scores', () => {
   const { event, result, key } = fixture();
   for (const excluded of [
     { ...result, level: 0, tricks: 0 },
     { ...result, status: 'cancelled' as const },
-    { ...result, status: 'average' as const },
     { ...result, status: 'adjusted' as const },
   ]) {
     assert.deepEqual(openingLeadMismatches({ ...event, results: { [key]: excluded } }), []);

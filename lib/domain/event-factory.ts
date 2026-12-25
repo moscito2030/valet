@@ -21,6 +21,7 @@ export function createEvent(
   const e: BridgeEvent = {
     id,
     name: data.name,
+    stageName: data.name,
     kind: data.kind,
     ...(data.kind === 'teams' ? { teamFormat: data.teamFormat ?? 'league' } : {}),
     ...(data.kind==='pairs'?{rankingMode:data.rankingMode??(data.movementPlan?'double':'single')}:{ }),
