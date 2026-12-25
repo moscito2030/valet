@@ -8,6 +8,7 @@ import { formatImp } from '@/lib/score-format';
 import { knockoutScore, sourceTeam } from '@/lib/knockout';
 import { MAX_ROUND_NAME, type Match, type Round } from '@/lib/knockout-schema';
 import {
+  bracketTotals,
   matchProgress,
   matchTitle,
   roundTitle,
@@ -18,6 +19,7 @@ import type { AdminSnapshot } from './admin/use-admin-resource';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
 import { MatchStatus } from './competition-widgets';
+import { ScoreValue } from './score-value';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 import { KnockoutSetup } from './admin/KnockoutSetup';
 import { KnockoutReplacement } from './admin/KnockoutReplacement';
@@ -93,7 +95,9 @@ export function KnockoutPanel(props: KnockoutProps) {
           <section key={round.size} className="panel ko-round">
             <header className="panel-heading">
               <h4>
-                <span className="tournament-name" title={roundTitle(round)}>{roundTitle(round)}</span>
+                <span className="tournament-name" title={roundTitle(round)}>
+                  {roundTitle(round)}
+                </span>
                 <small>{round.segments.join(' + ')} 牌</small>
               </h4>
               <div className="button-row ko-actions">
@@ -125,6 +129,7 @@ export function KnockoutPanel(props: KnockoutProps) {
               const ready = teams.every(Boolean);
               const progress = matchProgress(event, match);
               const score = knockoutScore(match, event.projection);
+              const totals = bracketTotals(match, event.projection, event.currentRound ?? 0);
               const editable = !decision && ready && !finished;
               const state = decision?.loser
                 ? decision.published
@@ -162,28 +167,34 @@ export function KnockoutPanel(props: KnockoutProps) {
                         </span>
                       )}
                     </div>
-                    {teams.map((id, i) => (
-                      <div key={i} className="ko-side">
-                        <strong className="tournament-name" title={teamName(event, id)}>{teamName(event, id)}</strong>
-                        {!!id && decision?.winner === id && decision.loser && <span>勝方</span>}
-                        {match.carryover && (
-                          <span>
-                            帶分 {formatImp(i ? match.carryover.b : match.carryover.a, 1)}
-                          </span>
-                        )}
-                        {match.adjustment && (
-                          <span>調整 {formatImp(i ? match.adjustment.b : match.adjustment.a)}</span>
-                        )}
-                        {ready && (
-                          <b>
-                            {score.hasScore || match.carryover || match.adjustment
-                              ? formatImp(i ? score.b : score.a)
-                              : '—'}{' '}
-                            IMP
-                          </b>
-                        )}
-                      </div>
-                    ))}
+                    {teams.map((id, i) => {
+                      const key = i ? 'b' : 'a';
+                      const carryover = match.carryover?.[key];
+                      const adjustment = match.adjustment?.[key];
+                      const lead = (i ? score.b - score.a : score.a - score.b) / 2;
+                      const notes = [
+                        carryover && `帶分 ${formatImp(carryover, 2)}`,
+                        adjustment && `調整 ${formatImp(adjustment, 2)}`,
+                        score.hasScore && lead > 0 && `領先 ${lead.toFixed(2)}`,
+                      ].filter(Boolean);
+                      return (
+                        <div key={i} className="ko-side">
+                          <strong className="tournament-name" title={teamName(event, id)}>
+                            {teamName(event, id)}
+                          </strong>
+                          {!!id && decision?.winner === id && decision.loser && <span>勝方</span>}
+                          {!!notes.length && (
+                            <span className="ko-notes muted">{notes.join(' / ')}</span>
+                          )}
+                          {ready && (
+                            <b>
+                              <ScoreValue value={totals[key].total} />{' '}
+                              <small className="muted">IMP</small>
+                            </b>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                   <div className="button-row ko-actions">
                     {editable &&
@@ -206,7 +217,10 @@ export function KnockoutPanel(props: KnockoutProps) {
                             })
                           }
                         >
-                          <span className="tournament-name" title={teamName(event, teams[score.a > score.b ? 0 : 1])}>
+                          <span
+                            className="tournament-name"
+                            title={teamName(event, teams[score.a > score.b ? 0 : 1])}
+                          >
                             確認勝方 · {teamName(event, teams[score.a > score.b ? 0 : 1])}
                           </span>
                         </button>

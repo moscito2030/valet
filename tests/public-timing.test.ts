@@ -740,20 +740,20 @@ test('admin ignores unmarked and outdated full BAM projections even after a lega
   const legacy = project(saved);
   assert.equal(legacy.matches[0].provisional, true);
   legacy.matches[0].vpA = 19;
-  for (const fullVersion of [undefined, 'v2', undefined]) {
+  for (const fullVersion of [undefined, 'v3', 'v4']) {
     await sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({ ...legacy, fullVersion })}::jsonb
       WHERE event_id = ${id} AND audience = 'full' AND data_version = ${saved.revision}`;
     const response = await readAdmin(sql, id, old, true);
     assert.equal(response.status, 200);
     const tag = response.headers.get('etag');
-    assert.equal(tag, '"v5.' + old.slice(1));
+    assert.equal(tag, '"v6.' + old.slice(1));
     const body = await response.json();
     assert.equal(body.revision, saved.revision);
     assert.equal(body.projection.matches[0].vpA, legacy.matches[0].bamA);
     assert.equal((await readAdmin(sql, id, tag, true)).status, 304);
     const [cached] = await sql`SELECT projection->>'fullVersion' AS format FROM bridge_projection_cache
       WHERE event_id = ${id} AND audience = 'full'`;
-    assert.equal(cached.format, 'v3');
+    assert.equal(cached.format, 'v5');
   }
 });
 
@@ -853,7 +853,7 @@ test('F2 penalty snapshot includes a tablet correction committed after its read'
   };
   const participantId = event.assignments[0].ns;
   const saved = await createNormalizedRepository(delayed).mutateEvent(id, mutationSchema.parse({
-    action: 'penalty', participantId, amount: 3, requestId: randomUUID(),
+    action: 'penalty', round: 1, participantId, amount: 3, requestId: randomUUID(),
     revision: initial.event.revision, reason: '判罰測試',
   }));
   const current = (await repo.getEvent(id)).event;
@@ -864,7 +864,7 @@ test('F2 penalty snapshot includes a tablet correction committed after its read'
   assert.equal(current.results[key].tricks, 10);
   assert.equal(snapshot.revision, current.revision);
   assert.equal(snapshot.results[key].tricks, 10);
-  assert.equal(snapshot.penalties[participantId], 3);
+  assert.deepEqual(snapshot.penalties[participantId], [{ round: 1, amount: 3 }]);
   assert.equal(snapshot.projection.matches[0].vpA, publicSnapshot(current).projection.matches[0].vpA);
   assert.equal(response.headers.get('etag'), (await (await readProgress(sql, id, null, false)).json()).snapshotTag);
 });

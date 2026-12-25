@@ -119,6 +119,14 @@ export type SwissConfig = { mode: 'current' | 'delayed'; publications: SwissPubl
 const publicTimingSchema = z.enum(['manual', 'round', 'board']);
 type PublicTiming = z.infer<typeof publicTimingSchema>;
 
+export const penaltyAmountSchema = z.number().positive().max(10000).multipleOf(0.01);
+export type Penalty = {
+  id: string;
+  round: number | null;
+  amount: number;
+  reason: string;
+};
+
 export type BridgeEvent = {
   publicTiming?: { vp: PublicTiming; contract: PublicTiming; hands: PublicTiming };
   stageArchived?: boolean;
@@ -181,7 +189,7 @@ export type BridgeEvent = {
   neuberg?: boolean;
   adjustedSession?: boolean;
   trim?: Trim;
-  penalties?: Record<string, number>;
+  penalties?: Record<string, Penalty[]>;
   demo: boolean;
   participants: Participant[];
   boards: Board[];
@@ -619,7 +627,19 @@ export const mutationSchema = z.discriminatedUnion('action', [
       requestId: z.string().uuid(),
       reason: z.string().trim().min(2).max(200),
       participantId: z.string().min(1).max(100),
-      amount: z.number().min(0).max(10000),
+      round: z.number().int().positive(),
+      amount: penaltyAmountSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('revoke-penalty'),
+      pairMethod: z.enum(['mp', 'crossimp', 'butler']).optional(),
+      revision: z.number().int().min(1),
+      requestId: z.string().uuid(),
+      reason: z.string().trim().min(2).max(200),
+      participantId: z.string().min(1).max(100),
+      penaltyId: z.string().min(1).max(120),
     })
     .strict(),
   z
@@ -741,6 +761,10 @@ export type MatchScore = {
   marginA: number;
   marginB: number;
   split: boolean;
+  // Present when split: compared IMPs without the uneven boards, and what those boards gave each side.
+  ruling?: { imps: [number, number]; awards: [number, number] };
+  // Public snapshots only: VP appears as boards come in, without waiting for a release.
+  vpLive?: true;
   hasComparedScore?: true;
   completed: number;
   total: number;
@@ -764,7 +788,8 @@ export type Projection = {
   received: number;
   expected: number;
 };
-export type PublicEvent = Omit<BridgeEvent, 'audit' | 'club' | 'boards' | 'publicTiming'> & {
+export type PublicEvent = Omit<BridgeEvent, 'audit' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+  penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
   clubEnabled?: boolean;
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club
   // entries. Values are counts only; contracts stay in `results`.

@@ -11,10 +11,11 @@ import {
   teamStandingsThroughRound,
 } from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
-import { ArrowRight } from 'lucide-react';
-import { MatchVpScale } from '../match-vp-scale';
+import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './MatchCard';
+import { MatchVpScale, matchVp } from '../match-vp-scale';
+import { ScoreValue } from '../score-value';
 import { InterleavedRound } from '../interleaved-round';
-import { number, signed, Tab } from '../scoreboard-shared';
+import { number, Tab } from '../scoreboard-shared';
 import { RoundPicker } from '../round-picker';
 
 type Props = {
@@ -95,64 +96,66 @@ export function RoundsView({
       {event.kind === 'teams' ? (
         <div className="match-grid">
           {!selectedRoundMatches.length && <div className="empty compact">本圈賽程尚未公布</div>}
-          {selectedRoundMatches.map((m) => (
-            <div className="match-card" key={m.id}>
-              <div className="match-meta">
-                {event.teamMovement === 'interleaved'
-                  ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
-                  : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`}{' '}
-                <span>
-                  {m.completed === m.total ? '已收齊' : `已比對 ${m.completed} / ${m.total} 副`}
-                </span>
-              </div>
-              {[m.a, m.b].map((id, index) => {
-                const standing = roundTeamStandings.find((s) => s.id === id);
-                return (
-                  <div className={`match-team ${index === 0 ? 'team-home' : 'team-away'}`} key={id}>
-                    <button
-                      className="match-team-link"
-                      onClick={() => {
-                        setPerson(id);
-                        setPlayerRound(round);
-                        setTab('players');
-                      }}
+          {selectedRoundMatches.map((m) => {
+            const openTeam = (id: string) => {
+              setPerson(id);
+              setPlayerRound(round);
+              setTab('players');
+            };
+            // The round in play starts level at 10 : 10, unless the director is still holding its scores.
+            const started = round === live && !!m.vpLive && event.status === 'live';
+            const vps = provisionalWithoutScores(m) ? [null, null] : matchVp(event, m);
+            const level = started && !m.completed && event.teamMethod !== 'bam';
+            return (
+              <MatchCard
+                key={m.id}
+                title={
+                  event.teamMovement === 'interleaved'
+                    ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
+                    : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`
+                }
+                progress={comparedBoards(m.completed, m.total)}
+                bottom={
+                  <>
+                    <MatchVpScale event={event} match={m} started={started} />
+                    <MatchResultsLink onClick={() => openTeam(m.a)} />
+                  </>
+                }
+              >
+                {[m.a, m.b].map((id, index) => {
+                  const standing = roundTeamStandings.find((s) => s.id === id);
+                  return (
+                    <MatchTeam
+                      key={id}
+                      away={index === 1}
+                      name={name(id)}
+                      onSelect={() => openTeam(id)}
+                      score={
+                        provisionalWithoutScores(m) ? (
+                          '—'
+                        ) : event.teamMethod === 'bam' ? (
+                          `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
+                        ) : (
+                          <span className="match-vp">
+                            <ScoreValue value={level ? 10 : vps[index]} />
+                            {m.split && (
+                              <sup title="含不平衡裁定" aria-label="含不平衡裁定">
+                                *
+                              </sup>
+                            )}
+                          </span>
+                        )
+                      }
                     >
-                      <strong>{name(id)}</strong>
-                      <small>
-                        {participantNumber(id, event.kind)}
-                        {` / ${number(standing?.score ?? null)} VP`}
-                        {standing && ` / #${standing.rank}`}
-                      </small>
-                    </button>
-                    <b>
-                      {provisionalWithoutScores(m)
-                        ? '—'
-                        : event.teamMethod === 'bam'
-                          ? `${number((index === 0 ? m.bamA : m.bamB) ?? null)} VP`
-                          : m.split
-                            ? `${signed(index === 0 ? m.marginA : m.marginB)} IMP 淨差`
-                            : index === 0
-                              ? m.impsA
-                              : m.impsB}
-                    </b>
-                  </div>
-                );
-              })}
-              <div className="match-bottom">
-                <MatchVpScale event={event} match={m} />
-                <button
-                  className="match-results-link"
-                  onClick={() => {
-                    setPerson(m.a);
-                    setPlayerRound(round);
-                    setTab('players');
-                  }}
-                >
-                  本場成績 <ArrowRight size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
+                      {participantNumber(id, event.kind)}
+                      {` / ${number(standing?.score ?? null)} VP`}
+                      {standing && ` / #${standing.rank}`}
+                    </MatchTeam>
+                  );
+                })}
+              </MatchCard>
+            );
+          })}
         </div>
       ) : (
         <div className="table-scroll">

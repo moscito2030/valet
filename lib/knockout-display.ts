@@ -20,7 +20,7 @@ export function matchTitle(round: RoundLabel, match: Match) {
   return match.place === 1 ? roundTitle(round) : `${roundTitle(round)} · 第 ${match.table} 場`;
 }
 export const roundBoards = (r: Round) => r.segments.reduce((n, v) => n + v, 0);
-export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '第四名'][place];
+export const placeLabel = (place: number) => ['', '冠軍', '亞軍', '季軍', '殿軍'][place];
 export const teamName = (e: Pick<PublicEvent, 'participants'>, id?: string | null) =>
   e.participants.find((p) => p.id === id)?.name ?? (id === null ? '輪空' : '待晉級');
 export function matchTeams(e: Pick<PublicEvent, 'participants'>, ko: Bracket, m: Match) {
@@ -192,4 +192,29 @@ export function knockoutBoardGroups(ko: Bracket, showOwners = false) {
     }
     return groups;
   });
+}
+
+// Use only the scoreboard projection. Receipt counts and visible contracts can
+// both run ahead of the IMP publication window.
+export function bracketTotals(match: Match, projection: PublicEvent['projection'], slot: number) {
+  const scores = projection.matches.filter((s) => matchOf(s.id) === match.id);
+  const current = scores.find((s) => s.round === slot);
+  const earlier = scores.filter((s) => s.round < slot && s.completed);
+  const hasScore = scores.some((s) => s.completed);
+  function side(key: 'a' | 'b') {
+    const field = key === 'a' ? 'impsA' : 'impsB';
+    const sum = (rows: typeof scores) => rows.reduce((n, s) => n + s[field], 0);
+    const adjustment = Number(
+      ((match.carryover?.[key] ?? 0) + (match.adjustment?.[key] ?? 0)).toFixed(2),
+    );
+    return {
+      adjustment,
+      before: earlier.length ? sum(earlier) : null,
+      total: hasScore ? Number((sum(scores) + adjustment).toFixed(2)) : null,
+    };
+  }
+  const a = side('a');
+  const b = side('b');
+  const whole = [a, b].every((s) => !s.adjustment && Number.isInteger(s.total ?? 0));
+  return { a, b, current, decimals: whole ? 0 : 2 };
 }

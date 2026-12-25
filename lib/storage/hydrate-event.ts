@@ -10,7 +10,7 @@ export function hydrateEvent(stored: StoredEvent, competition: CompetitionInfo, 
   const legacy = Object.values(inherited.event.results).some((r) => r.status === 'average') ||
     (event.kind === 'teams' && stored.projection.matches.some((match) =>
       !Number.isFinite(match.marginA) || !Number.isFinite(match.marginB) ||
-      typeof match.split !== 'boolean',
+      typeof match.split !== 'boolean' || (match.split && !match.ruling),
     ));
   const projection = legacy || event.knockout ? project(event) : stored.projection;
   // Persisted projections may predate numeric tie ordering. Normalize on read,

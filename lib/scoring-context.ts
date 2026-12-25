@@ -5,7 +5,7 @@ import { defaultBam } from './team-method';
 
 export function pairPenaltyConflict(event: Pick<BridgeEvent, 'pairMethod' | 'penalties'>, next: PairMethod) {
   if (((event.pairMethod ?? 'mp') === 'mp') !== (next === 'mp') &&
-      Object.values(event.penalties ?? {}).some(amount => amount !== 0))
+      Object.values(event.penalties ?? {}).some(entries => entries.some(entry => entry.amount !== 0)))
     return '已有判罰，請先撤銷所有判罰，才能在總百分點與 IMP 之間切換。';
 }
 

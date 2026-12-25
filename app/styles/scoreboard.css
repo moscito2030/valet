@@ -204,7 +204,6 @@
   padding: 9px 11px;
   color: var(--theme-muted, #a4ae9f);
   width: 226px;
-  flex-shrink: 0;
 }
 .search input {
   border: none;
@@ -247,16 +246,6 @@ tbody tr:hover {
 }
 tbody tr.followed {
   background: var(--theme-surface-muted, #f5f6eb);
-}
-.ranking-table .rank-col {
-  width: 95px;
-}
-.ranking-table .score-col {
-  text-align: right;
-}
-.ranking-table td:last-child {
-  width: 45px;
-  padding-left: 0;
 }
 .rank {
   white-space: nowrap;
@@ -309,14 +298,13 @@ tbody tr.followed {
   flex-shrink: 0;
 }
 .big-score {
-  font-size: 23px;
-  text-align: right;
+  font-size: clamp(16px, 2.2vw, 26px);
   letter-spacing: -0.6px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .big-score small {
-  font-size: 11px;
+  font-size: 10px;
   margin-left: 2px;
   color: var(--theme-muted, #a0a78e);
 }

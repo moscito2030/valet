@@ -109,8 +109,8 @@ test('closed-room split uses reversed team perspectives and both-room rulings co
   assert.deepEqual([m.marginA, m.marginB], [-11, -11]);
   const x = f.stored.event.results[resultKey(f.open.id, 1)];
   const y = f.stored.event.results[resultKey(f.closed.id, 1)];
-  assert.deepEqual(teamBoardImps(x, y), [-11, -11]);
-  assert.deepEqual(teamBoardImps({ ...x, status: 'cancelled' }, y), [0, 0]);
+  assert.deepEqual(teamBoardImps(x, y, {}), [-11, -11]);
+  assert.deepEqual(teamBoardImps({ ...x, status: 'cancelled' }, y, {}), [0, 0]);
 });
 
 test('ruling removal restores scoring, normal writes and cancellation cannot erase awards', () => {
@@ -203,7 +203,7 @@ test('progress counts agree with played standings for pairs, teams, split and ca
     assert.equal((await readProgress(sql, event.id, cold.headers.get('etag'), false)).status, 304);
     assert.equal(reads.length, 1);
     assert.doesNotMatch(reads[0].replace("c.document->>'disableAutoRefresh'", ''), /projection|document|\bsettings\b(?!\s*->)|bridge_results/);
-    await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'penalty', pairMethod: kind === 'pairs' ? event.pairMethod : undefined, amount: 2, participantId: event.participants[0].id,
+    await repo.mutateEvent(event.id, mutationSchema.parse({ action: 'penalty', round: 1, pairMethod: kind === 'pairs' ? event.pairMethod : undefined, amount: 2, participantId: event.participants[0].id,
       revision: saved.event.revision, requestId: randomUUID(), reason: '測試判罰' }));
     const changed = await readProgress(sql, event.id, cold.headers.get('etag'), false);
     assert.equal(changed.status, 200);

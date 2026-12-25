@@ -23,14 +23,14 @@ export function applyMutation(
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   // Independent writes can be rebased. Check the form's original revision too
   // so switching away and back cannot revive an old deduction or withdrawal.
-  if (command.action === 'penalty' && stored.event.kind === 'pairs' &&
+  if ((command.action === 'penalty' || command.action === 'revoke-penalty') && stored.event.kind === 'pairs' &&
       (command.pairMethod !== (stored.event.pairMethod ?? 'mp') ||
         clientRevision <= (stored.event.pairMethodChangedAfter ?? 0)))
     throw new DomainError('請重新載入並核對雙人計分方式後，再提交判罰。', 409, 'stage-revision');
   // Final scores are immutable, including alternate import/reset/schedule paths.
   if (stored.event.status === 'finished' && (
     ['results', 'results-import', 'clear-result', 'ruling', 'adjusted-score',
-      'split-contract', 'penalty', 'movement', 'movement-plan', 'participants-setup',
+      'split-contract', 'penalty', 'revoke-penalty', 'movement', 'movement-plan', 'participants-setup',
       'round-control', 'swiss-config', 'swiss-publish', 'knockout-config',
       'knockout-replace', 'knockout-carryover', 'knockout-decide', 'knockout-reopen',
       'knockout-adjust', 'knockout-overtime', 'knockout-forfeit',
@@ -165,6 +165,7 @@ export function applyMutation(
       'adjusted-score': command.action === 'adjusted-score' && command.award ? '裁定調整分' : '撤銷調整分',
       'split-contract': '不平衡合約',
       penalty: '判罰扣分',
+      'revoke-penalty': '撤銷判罰',
     }[command.action],
     reason: command.reason,
     revision: e.revision,

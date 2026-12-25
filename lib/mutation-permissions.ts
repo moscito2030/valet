@@ -39,6 +39,7 @@ const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
   'clear-result': 'staff',
   ruling: 'staff',
   penalty: 'staff',
+  'revoke-penalty': 'staff',
   results: 'staff',
   settings: 'staff',
   pbn: 'director',

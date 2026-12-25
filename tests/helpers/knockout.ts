@@ -66,3 +66,25 @@ export function play(event: BridgeEvent, matchId: string, tie = false) {
 export function decide(event: BridgeEvent, matchId: string) {
   return apply(event, { action: 'knockout-decide', matchId });
 }
+
+// Apply before deciding the two placement matches in the finished four-team example.
+export const finalAdjustments = [
+  { action: 'knockout-carryover', matchId: 'r2m1', a: 0, b: 1.5 },
+  { action: 'knockout-adjust', matchId: 'r2m1', a: -0.25, b: 0 },
+  { action: 'knockout-carryover', matchId: 'r2m2', a: 0.5, b: 0 },
+  { action: 'knockout-adjust', matchId: 'r2m2', a: 0, b: -1.25 },
+] as const;
+
+// Two eight-board segments. Against a pass, 230 earns 6 IMP, 450 earns
+// 10 and vulnerable 620 earns 12. Only the first four boards of segment two are in.
+export function midwayResult(
+  id: string,
+  board: number,
+  display: number,
+  open: boolean,
+): ResultInput {
+  if ((open && display === 2) || (!open && display === 9))
+    return { ...result(id, board, true), level: 2, tricks: 12 };
+  if (!open && [1, 3, 8].includes(display)) return { ...result(id, board, true), tricks: 11 };
+  return result(id, board, open && display === 10);
+}

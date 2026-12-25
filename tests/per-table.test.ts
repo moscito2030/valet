@@ -166,7 +166,7 @@ test('per-table storage', async t => {
     assert.deepEqual(await cachedProjection(sql, before), first);
     assert.equal(statements.length, 1);
     assert.match(statements[0], /bridge_projection_cache/);
-    const adminTag = `"v5.${before.revision}.${before.competition!.revision}"`;
+    const adminTag = `"v6.${before.revision}.${before.competition!.revision}"`;
     statements.length = 0;
     const unchanged = await readAdmin(sql, id, adminTag, true);
     assert.equal(unchanged.status, 304);
@@ -500,14 +500,14 @@ test('per-table storage', async t => {
     }
   });
   await t.test('different penalty rows accept the same client revision and stale same-row writes conflict', async () => {
-    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰',
+    const penalty = (participantId: string, amount: number) => mutationSchema.parse({ action: 'penalty', round: 1, pairMethod: 'mp', reason: '測試判罰',
       participantId, amount, requestId: randomUUID(), revision: initial.event.revision });
     await Promise.all([repo.mutateEvent(id, penalty(a.ns, 2)), repo.mutateEvent(id, penalty(b.ns, 3))]);
     await assert.rejects(repo.mutateEvent(id, penalty(a.ns, 4)), { status: 409 });
   });
   await t.test('director writes the changed penalty, public snapshot, audit and request', async () => {
     batches.length = 0;
-    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', pairMethod: 'mp', reason: '測試判罰', participantId: a.ns, amount: 5,
+    await repo.mutateEvent(id, mutationSchema.parse({ action: 'penalty', round: 1, pairMethod: 'mp', reason: '測試判罰', participantId: a.ns, amount: 5,
       requestId: randomUUID(), revision: (await repo.getEvent(id)).event.revision }));
     const writes = batches.at(-1)!.filter(q => /INSERT INTO|UPDATE bridge_|DELETE FROM/.test(q));
     assert.ok(writes.some(q => q.includes('INSERT INTO bridge_projection_cache')));
@@ -556,7 +556,7 @@ test('migration preserves fifteen board documents, scores, audit, tokens, confir
   const id = event.id, a = event.assignments[0];
   event.currentRound = 1;
   event.club = { enabled: true, tokens: { [a.ns]: 'hash' }, confirmations: {}, finalized: [] };
-  event.penalties = { [a.ns]: 2 };
+  event.penalties = { [a.ns]: [{ id: `legacy-${a.ns}`, round: null, amount: 2, reason: '舊制累計扣分' }] };
   for (const board of a.boards) event.results[`${a.id}:${board}`] = { ...play(a).result!, board, nsScore: 90, updatedAt: event.updatedAt };
   event.club.confirmations[clubConfirmationKey(event, a)] = { at: event.updatedAt, forced: false, reviewVersion: clubReviewVersion(event, a) };
   const { boards, results, assignments, participants, penalties, audit, ...settings } = event;
@@ -569,7 +569,7 @@ test('migration preserves fifteen board documents, scores, audit, tokens, confir
   for (const result of Object.values(results)) await sql`INSERT INTO bridge_results VALUES
     (${id},${a.id},${result.board},1,1,${JSON.stringify(result)}::jsonb)`;
   for (const [i,row] of audit.entries()) await sql`INSERT INTO bridge_audit VALUES (${id},${i},${JSON.stringify(row)}::jsonb)`;
-  await sql`INSERT INTO bridge_penalties VALUES (${id},${a.ns},${JSON.stringify(penalties[a.ns])}::jsonb)`;
+  await sql`INSERT INTO bridge_penalties VALUES (${id},${a.ns},${JSON.stringify(penalties[a.ns][0].amount)}::jsonb)`;
   await sql`INSERT INTO bridge_requests(event_id,request_id) VALUES (${id},'first')`;
   const snapshot = () => Promise.all([sql`SELECT * FROM bridge_boards ORDER BY ordinal`, sql`SELECT event_id,assignment_id,board,revision,written_at_event_revision,document FROM bridge_results ORDER BY board`,
     sql`SELECT * FROM bridge_audit ORDER BY seq`, sql`SELECT * FROM bridge_requests`, sql`SELECT settings FROM bridge_stages`]);
@@ -598,6 +598,14 @@ test('migration preserves fifteen board documents, scores, audit, tokens, confir
   const publicView = await (await readScoreboard(sql, id, null, false)).json();
   const progress = await (await readProgress(sql, id, null, false)).json();
   assert.deepEqual(plain({ ...mergeEventProgress(publicView, progress), revision: legacy.event.revision }), plain(audienceEvent(legacy.event, full)));
+  assert.deepEqual(publicView.penalties[a.ns], [{ round: null, amount: 2 }]);
+  const added = await repo.mutateEvent(id, mutationSchema.parse({
+    action: 'penalty', pairMethod: 'mp', participantId: a.ns, round: 1, amount: 0.25,
+    requestId: randomUUID(), reason: '追加判罰', revision: migrated.event.revision,
+  }));
+  const [row] = await sql`SELECT amount FROM bridge_penalties WHERE event_id = ${id} AND participant_id = ${a.ns}`;
+  assert.deepEqual(row.amount, [...penalties[a.ns], added.event.penalties![a.ns][1]]);
+  assert.equal(added.projection.standings.find(s => s.id === a.ns)!.penalty, 2.25);
 });
 
 test('F6 a parent archive between tablet confirmation and automatic settlement blocks settlement', async t => {

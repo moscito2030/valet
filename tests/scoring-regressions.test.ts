@@ -88,7 +88,7 @@ test('B2 preserves fixed scores, deductions and grades while recomputing MP and 
   const key = resultKey(a.id, 13), fixed = resultKey(b.id, 13);
   const award = { assignmentId: a.id, board: 14, action: 'adjusted-score', award: { ns: 'A+', ew: 'A−' } };
   const cancel = { assignmentId: a.id, board: 15, action: 'ruling', cancelled: true };
-  apply({ action: 'penalty', participantId: a.ns, amount: 2, pairMethod: 'mp' });
+  apply({ action: 'penalty', round: 1, participantId: a.ns, amount: 2, pairMethod: 'mp' });
   apply({ action: 'results', results: [
     contract(a.id, 13), contract(b.id, 13), contract(a.id, 14), contract(a.id, 15),
   ] });

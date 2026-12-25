@@ -96,7 +96,7 @@ export function InterleavedRound({
                       );
                       const points = event.teamMethod === 'bam'
                         ? m.bamBoards?.[board]
-                        : x && y && !cancelled ? teamBoardImps(x, y) : undefined;
+                        : x && y && !cancelled ? teamBoardImps(x, y, event) : undefined;
                       const sides = teamImpSides(points, teamId === m.a);
                       const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (

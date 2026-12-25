@@ -23,12 +23,13 @@ test('public snapshot reuse matches a fresh projection for every publication sta
     for (const finalized of [[], [1], Array.from({ length: event.rounds }, (_, i) => i + 1)]) {
       const e = structuredClone(event);
       e.club = { enabled: true, tokens: { test: 'private-hash' }, confirmations: {}, finalized };
-      e.penalties = { [e.participants[0].id]: 2 };
+      e.penalties = { [e.participants[0].id]: [{ id: 'fine1', round: 1, amount: 2, reason: '測試判罰' }] };
       const before = structuredClone(e),
         projection = project(e);
       const actual = audienceEvent(e, projection),
         expected = audienceEvent(e);
       assert.deepEqual(actual, expected);
+      assert.doesNotMatch(JSON.stringify(actual), /fine1|測試判罰/);
       assert.ok(!('club' in actual));
       assert.ok(!('audit' in actual));
       assert.ok(!('requests' in actual));

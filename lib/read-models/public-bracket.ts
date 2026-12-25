@@ -7,19 +7,25 @@ export function publicBracket(bracket: Bracket) {
   const released = new Set<string>();
   const rounds = bracket.rounds.map((round) => ({
     ...round,
-    matches: round.matches.map(
-      ({ id, a, b, table, place, dealSet, decision, carryover, adjustment }): Match => {
-        const match: Match = { id, a, b, table, place, dealSet };
-        if ([a, b].every((s) => s.kind === 'team' || s.kind === 'bye' || released.has(s.id))) {
-          visible.add(id);
-          if (decision?.published) {
-            released.add(id);
-            return { ...match, decision, carryover, adjustment };
-          }
+    matches: round.matches.map((source): Match => {
+      const { id, a, b, table, place, dealSet, decision } = source;
+      const match: Match = { id, a, b, table, place, dealSet };
+      if ([a, b].every((s) => s.kind === 'team' || s.kind === 'bye' || released.has(s.id))) {
+        visible.add(id);
+        // Only the amounts are public while this match's decision is withheld.
+        // Even these must stay private when a feeder has not been released.
+        for (const key of ['carryover', 'adjustment'] as const) {
+          const amount = source[key];
+          if (amount && Number.isFinite(amount.a) && Number.isFinite(amount.b))
+            match[key] = { a: amount.a, b: amount.b };
         }
-        return match;
-      },
-    ),
+        if (decision?.published) {
+          released.add(id);
+          match.decision = decision;
+        }
+      }
+      return match;
+    }),
   }));
   return { visible, knockout: { rounds, dealSets: bracket.dealSets } };
 }

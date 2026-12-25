@@ -123,10 +123,10 @@ export function PlayersView({
         ? event.projection.matches.find((match) => match.id === a.matchId)?.bamBoards?.[b]
         : openResult && closedResult &&
           openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
-          ? teamBoardImps(openResult, closedResult)
+          ? teamBoardImps(openResult, closedResult, event)
           : undefined;
       const sides = teamImpSides(points, a.ns === playerId);
-      const split = !!sides && (!!openResult?.split || !!closedResult?.split || sides[0] + sides[1] !== 0);
+      const split = !event.knockout && !!sides && (!!openResult?.split || !!closedResult?.split || sides[0] + sides[1] !== 0);
       const awarded = split || openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
       const scores = (event?.assignments ?? [])
         .filter(
@@ -340,7 +340,7 @@ export function PlayersView({
                   popover="auto"
                   className="player-detail-popover"
                 >
-                  {event.knockout ? <KnockoutMatchSummary event={event} matchId={playerMatchScore?.id} /> : <>
+                  {event.knockout ? <KnockoutMatchSummary event={event} matchId={playerMatchScore?.id} teamResults /> : <>
                   <strong>第 {roundLabel(event, playerRound)} 圈 · 累積 VP</strong>
                   <p>賽前 → {playerMatchScore?.provisional ? '暫定' : playerMatchScore?.vpA != null ? '賽後' : '目前已結算'}</p>
                   {[playerId!, playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns].map(

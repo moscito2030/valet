@@ -29,10 +29,10 @@ export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: numb
     SELECT 1 / (SELECT count(*)::int FROM saved)`;
 }
 
-const fullVersion = 'v3';
+const fullVersion = 'v5';
 
 export function adminTag(version: unknown, competition: unknown, director: boolean) {
-  return `"v5.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
+  return `"v6.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {

@@ -1,4 +1,5 @@
 import { assertCanFinish } from '../event-finalization';
+import { readPenalties } from './penalties';
 import { localClubStatus } from './club-status';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
@@ -28,7 +29,7 @@ import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type StoredEvent } from '../model';
 import {
-  affectedTables, applyVersionedMutation, independentWrite, isAdjustedScoreWrite, localWriteVersions,
+  affectedTables, applyVersionedMutation, independentWrite, isAdjustedScoreWrite, isPenaltyWrite, localWriteVersions,
   scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
 } from './cell-write';
 import { normalizeResults } from '../result-status';
@@ -68,12 +69,12 @@ function trackVersions(
   for (const id of changes.tableIdentities) tableIdentities[id] = revision;
   for (const id of changes.tables.keys()) tables[id] = revision;
   for (const id of changes.identities) penalties[id] = revision;
-  if (command.action === 'penalty') penalties[command.participantId] = revision;
+  if (isPenaltyWrite(command)) penalties[command.participantId] = revision;
   if (independentWrite(before, command)) {
     for (const id of affectedTables(before, command)) tables[id] = revision;
     // A last score can also settle the round. A deduction or a lineup edit
     // remains local even though it appears in the status poll's settings tag.
-    if (command.action === 'penalty' || command.action === 'table-lineup' || stageContents(before) === stageContents(after))
+    if (isPenaltyWrite(command) || command.action === 'table-lineup' || stageContents(before) === stageContents(after))
       return { revision, stage: versions.stage, tables, penalties, tableIdentities };
   }
 
@@ -125,7 +126,10 @@ export function createLocalRepository(directory: string): EventRepository & {
   }
   async function localRead(): Promise<StoredDocument[]> {
     try {
-      return JSON.parse(await readFile(file, 'utf8'));
+      const data: StoredDocument[] = JSON.parse(await readFile(file, 'utf8'));
+      for (const { event } of data.filter(isStage))
+        if (event.penalties) event.penalties = readPenalties(Object.entries(event.penalties));
+      return data;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return seedEvents();
       throw e;

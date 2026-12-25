@@ -88,7 +88,7 @@ export function configureBracket(
     event.boards.length ||
     event.swiss ||
     Object.keys(event.results).length ||
-    Object.values(event.penalties ?? {}).some(Boolean)
+    Object.values(event.penalties ?? {}).some(entries => entries.length)
   )
     throw new DomainError('請使用尚未編排且沒有牌局、成績或判罰的淘汰賽賽段');
   const order = seedOrder(seeds.length);

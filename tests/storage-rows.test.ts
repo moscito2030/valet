@@ -78,9 +78,9 @@ test('request ids stay durable past 500', async () => {
     current = applyMutation(
       current,
       mutationSchema.parse({
-        action: 'penalty',
+        action: 'penalty', round: 1,
         participantId: event.participants[0].id,
-        amount: index % 3,
+        amount: 1 + index % 3,
         reason: '契約驗證',
         revision: current.event.revision,
         requestId,
@@ -92,7 +92,7 @@ test('request ids stay durable past 500', async () => {
   const replayed = applyMutation(
     current,
     mutationSchema.parse({
-      action: 'penalty',
+      action: 'penalty', round: 1,
       participantId: event.participants[0].id,
       amount: 9,
       reason: '契約驗證',
@@ -108,7 +108,7 @@ test('request ids stay durable past 500', async () => {
     const loaded = await loadStage(db.sql, current.event.id);
     assert.equal(loaded?.stored.requests.length, 501);
     const again = await db.repo.mutateEvent(current.event.id, mutationSchema.parse({
-      action: 'penalty',
+      action: 'penalty', round: 1,
       participantId: event.participants[0].id,
       amount: 4,
       reason: '契約驗證',
@@ -223,7 +223,7 @@ test('normalized rows round-trip mitchell, howell, teams, knockout, and stages',
   teamsStored = applyMutation(
     teamsStored,
     mutationSchema.parse({
-      action: 'penalty',
+      action: 'penalty', round: 1,
       participantId: teams.participants[0].id,
       amount: 3,
       reason: '契約驗證',
@@ -453,7 +453,7 @@ test('local document mutations keep only the last 500 request ids', () => {
   const next = applyMutation(
     { event, requests: ids, projection: project(event) },
     mutationSchema.parse({
-      action: 'penalty',
+      action: 'penalty', round: 1,
       participantId: event.participants[0].id,
       amount: 1,
       reason: '契約驗證',
@@ -483,6 +483,10 @@ test('normalized merge retires the competition, keeps the stage, and resolves th
     const november = withDeals(createEvent({
       name: '11月社內賽', kind: 'pairs', names: ['甲', '乙', '丙', '丁'], date: '2026-11-17', venue: '704室', rounds: 1, boardsPerRound: 1,
     }, stageMerge.retiredId));
+    november.penalties = { p1: [
+      { id: 'old', round: null, amount: 1, reason: '原扣分' },
+      { id: 'new', round: 1, amount: 2, reason: '程序違規' },
+    ] };
     const deals = canonical(november.boards.map((board) => board.deal));
     const retired = createCompetition({ name: '11月社內賽', venue: '臺灣大學 二活705' }, stageMerge.retiredId);
     for (const document of [stored(rehearsal), stored(final), stored(november), competition, retired]) {
@@ -500,6 +504,7 @@ test('normalized merge retires the competition, keeps the stage, and resolves th
     assert.equal(await competitionRedirect(db.sql, stageMerge.retiredId), stageMerge.competitionId);
     assert.deepEqual(await db.sql`SELECT id FROM bridge_competitions WHERE id = ${stageMerge.retiredId}`, []);
     const { event } = await createNeonRepository(db.sql).getEvent(stageMerge.retiredId);
+    assert.deepEqual(event.penalties, november.penalties);
     assert.equal(event.venueOverride, '臺灣大學 二活705');
     assert.equal(event.venue, '舊館 臺灣大學 二活705');
     assert.equal(canonical(event.boards.map((board) => board.deal)), deals);

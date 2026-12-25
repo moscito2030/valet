@@ -85,12 +85,12 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     const correction = prepare(await read());
     const [status] = await Promise.all([
       post(correction),
-      mutate({ action: 'penalty', participantId: a.ns, amount: 3 }, released.revision),
+      mutate({ action: 'penalty', round: 1, participantId: a.ns, amount: 3 }, released.revision),
     ]);
     assert.equal(status, 200);
     const current = (await repo.getEvent(event.id)).event;
     assert.equal(publicSnapshot(current).results[key].tricks, 10);
-    assert.equal(current.penalties?.[a.ns], 3);
+    assert.equal(current.penalties?.[a.ns][0].amount, 3);
   });
 
   await t.test('B11 one offline card replays multiple boards without false conflicts', async () => {
@@ -209,7 +209,7 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
         return transaction(statements);
       };
       if (operation === 'penalty')
-        await assert.rejects(mutate({ action: 'penalty', participantId: a.ns, amount: 2, pairMethod: 'mp' }),
+        await assert.rejects(mutate({ action: 'penalty', round: 1, participantId: a.ns, amount: 2, pairMethod: 'mp' }),
           { status: 409, code: 'stage-revision' });
       else
         assert.equal(await post({ confirm: true, requestId: randomUUID(), round: before.round,

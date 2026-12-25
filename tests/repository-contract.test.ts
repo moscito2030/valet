@@ -43,7 +43,7 @@ const stage = () =>
   });
 const command = (extra: object, revision = 1, requestId = randomUUID()) =>
   mutationSchema.parse({
-    ...(!('action' in extra) ? { action: 'penalty', participantId: 't1', amount: 1 } : {}),
+    ...(!('action' in extra) ? { action: 'penalty', round: 1, participantId: 't1', amount: 1 } : {}),
     reason: '契約驗證',
     revision,
     requestId,

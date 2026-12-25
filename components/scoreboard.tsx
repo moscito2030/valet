@@ -567,9 +567,9 @@ export default function Scoreboard() {
                     <Stat
                       label={event.knockout ? (competitionComplete ? completionLabel : '目前輪次') : '目前圈數'}
                       value={slot
-                        ? <span className="stat-round-title" title={slot.title}>{slot.title}</span>
+                        ? <span className="stat-round-title" title={slot.title}><span>{slot.title}</span> {slot.part}</span>
                         : event.knockout ? '—' : roundLabel(event, progressRound)}
-                      suffix={event.knockout ? (slot?.suffix ?? '') : ` / ${roundLabel(event, event.rounds)} 圈`}
+                      suffix={event.knockout ? '' : ` / ${roundLabel(event, event.rounds)} 圈`}
                       detail={
                         competitionComplete
                           ? (event.knockout ? undefined : completionLabel)
