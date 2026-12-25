@@ -30,10 +30,19 @@ ON CONFLICT (id) DO NOTHING;
 `scripts/upgrade-stage-settings.mjs` 供已啟用分桌儲存、已核對舊資料分布的賽事使用。執行前先核對目標賽事及備份，避免與賽段編輯同時進行。用 Node 24，資料庫模式只從環境的 `VALET_DATABASE_URL` 連線。下列 `ID` 表示完整賽事 ID，`BEFORE` 與 `AFTER` 為私人備份目錄內的絕對檔案路徑。
 
 ```sh
-node scripts/upgrade-stage-settings.mjs --id "$ID" --dry-run
+node scripts/upgrade-stage-settings.mjs --id "$ID" --dry-run --check-all-results
 node scripts/upgrade-stage-settings.mjs --id "$ID" --file "$BEFORE" --out "$AFTER"
 ```
 
 預設資料庫試跑使用唯讀交易。`--file` 只讀取 `valet-rows-1` 匯出檔，不連資料庫。有 `--out` 才另存新檔，拒絕覆蓋。限 `/home/box/valet-backups` 下的自有目錄 0700、檔案 0600。輸出只列欄位與筆數，退出碼 2 代表失敗。
 
-僅在離線比對確認、獲明確核准後，由操作者以 `node scripts/upgrade-stage-settings.mjs --id "$ID" --write` 寫入。單一交易移除已分表的副本、舊前綴與內嵌版本，保留原有效更新時間，依現有雙人賽分組補排名模式。混合有分組與無分組、缺父賽事或賽段名、仍有整場公開旗標時停止。提交前核對牌號、順序和完整牌列，重跑已轉換的資料不再更新。工具不處理舊整包文件或本機開發用 `events.json`。
+試跑、寫入及離線轉檔都先檢查指定賽事的 `bridge_results.document.status`。舊版 XLSX 匯入工具會另建賽事，故切換版本時請在資料庫命令加上 `--check-all-results`。此參數只將 `average` 的唯讀計數擴至整張成績表，不能搭配 `--file`。若命中，僅列 `bridge_results.document.status.average` 及筆數，退出碼 2，資料庫回滾且不產生轉換檔。須另外核准處理這些成績並重驗排名。
+
+單一交易只轉換指定賽事的賽段設定，移除已分表的副本、舊前綴與內嵌版本，依現有雙人賽分組補排名模式。內嵌 `settings.updatedAt` 只有較新時才移入 `updated_at`，避免覆蓋後來修改公開開關的時間。混合分組、缺父賽事或賽段名、仍有整場公開旗標時停止。提交前核對牌號、順序和完整牌列，重跑已轉換的資料不再更新。
+
+### 切換順序
+
+1. 停用所有舊版 XLSX 匯入指令，待執行中的匯入結束。暫停目標賽事編輯及收分，確認備份。交易快照看不到之後才提交的其他匯入。
+2. 用本版腳本重新試跑並離線轉檔，核對時間、公開畫面、成績和原始牌序。若 SQL 時間較新，舊程式在轉換前顯示的時間可能與轉換後不同。
+3. 離線結果確認且獲明確核准後，由操作者執行 `node scripts/upgrade-stage-settings.mjs --id "$ID" --write --check-all-results`。重跑上述資料庫試跑，確認全庫 `average` 與待轉換筆數都為零。
+4. 再合併會觸發部署的版本。待版本切換完成並核對公開資料後恢復操作。後續匯入只用將合約 A 寫為 `cancelled` 的新版 CLI。

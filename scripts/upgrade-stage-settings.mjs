@@ -10,6 +10,14 @@ function check(ok) {
 }
 const has = (obj, key) => Object.hasOwn(obj, key);
 const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id);
+const averageField = 'bridge_results.document.status.average';
+class LegacyAverageError extends Error {}
+
+function rejectAverage(count) {
+  check(Number.isSafeInteger(count) && count >= 0);
+  if (count) throw new LegacyAverageError(averageField + '\t' + count);
+}
+
 // Preserve numeric lexemes, including bigint versions, even in unrelated rows.
 function parse(text) {
   return JSON.parse(text, (_, v, ctx) => (typeof v === 'number' ? JSON.rawJSON(ctx.source) : v));
@@ -18,6 +26,7 @@ function parse(text) {
 function upgrade(rows, people, id) {
   check(validId(id) && rows.length);
   const counts = {
+    [averageField]: 0,
     bridge_stages: 0,
     'bridge_stages.settings.prefix': 0,
     'bridge_stages.settings.revision': 0,
@@ -34,8 +43,11 @@ function upgrade(rows, people, id) {
     check(row.competition_id === id && s.parentEventId === id && s.stageName && !has(s, 'publishBoards'));
     const before = JSON.stringify(s);
     if (has(s, 'updatedAt')) {
-      check(typeof s.updatedAt === 'string' && Number.isFinite(Date.parse(s.updatedAt)));
-      if (Date.parse(row.updated_at) !== Date.parse(s.updatedAt)) {
+      // Publication can advance the SQL clock without rewriting settings.
+      const stored = Date.parse(row.updated_at);
+      const embedded = Date.parse(s.updatedAt);
+      check(typeof s.updatedAt === 'string' && Number.isFinite(embedded) && Number.isFinite(stored));
+      if (embedded > stored) {
         row.updated_at = s.updatedAt;
         counts['bridge_stages.updated_at']++;
       }
@@ -65,8 +77,8 @@ function upgrade(rows, people, id) {
   return { counts, changes };
 }
 
-export async function upgradeDatabase(client, id, write = false) {
-  check(validId(id) && typeof write === 'boolean');
+export async function upgradeDatabase(client, id, write = false, { checkAllResults = false } = {}) {
+  check(validId(id) && typeof write === 'boolean' && typeof checkAllResults === 'boolean');
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ ' + (write ? 'READ WRITE' : 'READ ONLY'));
   try {
     const query = async (text) => (await client.query(text, [id])).rows;
@@ -80,6 +92,15 @@ export async function upgradeDatabase(client, id, write = false) {
       `SELECT id,competition_id,settings::text AS settings,updated_at::text AS updated_at
       FROM public.bridge_stages WHERE competition_id=$1 ORDER BY id` + (write ? ' FOR UPDATE' : ''),
     );
+    // The old XLSX importer creates a separate competition. Only this
+    // count can be expanded beyond the target, never the conversion.
+    const { rows: [results] } = await client.query(
+      `SELECT count(*)::int AS n FROM public.bridge_results
+       WHERE document->>'status' = 'average'
+         AND ($2::boolean OR event_id IN (SELECT id FROM public.bridge_stages WHERE competition_id=$1))`,
+      [id, checkAllResults],
+    );
+    rejectAverage(results.n);
     const people =
       await query(`SELECT p.event_id,p.document->>'group' AS "group" FROM public.bridge_participants p
       JOIN public.bridge_stages s ON s.id=p.event_id WHERE s.competition_id=$1`);
@@ -99,7 +120,7 @@ export async function upgradeDatabase(client, id, write = false) {
       for (const row of changes) {
         const updated = await client.query(
           `UPDATE public.bridge_stages
-          SET settings=$3::jsonb, updated_at=$4::timestamptz
+          SET settings=$3::jsonb, updated_at=greatest(updated_at, $4::timestamptz)
           WHERE competition_id=$1 AND id=$2 RETURNING id`,
           [id, row.id, JSON.stringify(row.settings), row.updated_at],
         );
@@ -121,10 +142,14 @@ export function upgradeExport(source, id) {
   const t = doc.tables;
   check(t.bridge_storage_switch.some((s) => s.mode === 'normalized' && s.per_table_at));
   check(t.bridge_competitions.some((c) => c.id === id));
+  const stages = t.bridge_stages.filter((s) => s.competition_id === id);
+  const stageIds = new Set(stages.map((s) => s.id));
+  check(Array.isArray(t.bridge_results));
+  rejectAverage(t.bridge_results.filter((r) => stageIds.has(r.event_id) && r.document.status === 'average').length);
   const boards = JSON.stringify(t.bridge_boards);
   check(Array.isArray(t.bridge_boards));
   const { counts } = upgrade(
-    t.bridge_stages.filter((s) => s.competition_id === id),
+    stages,
     t.bridge_participants.map((p) => ({ event_id: p.event_id, group: p.document.group })),
     id,
   );
@@ -165,16 +190,18 @@ async function run(argv) {
   const opt = new Map();
   while (argv.length) {
     const k = argv.shift();
-    check(['--id', '--file', '--out', '--dry-run', '--write'].includes(k) && !opt.has(k));
-    const v = ['--dry-run', '--write'].includes(k) ? true : argv.shift();
+    const flag = ['--dry-run', '--write', '--check-all-results'].includes(k);
+    check((flag || ['--id', '--file', '--out'].includes(k)) && !opt.has(k));
+    const v = flag ? true : argv.shift();
     check(v && (v === true || !v.startsWith('--')));
     opt.set(k, v);
   }
   const id = opt.get('--id'),
+    checkAllResults = opt.has('--check-all-results'),
     write = opt.has('--write');
   check(validId(id) && !(opt.has('--dry-run') && (write || opt.has('--out'))));
   if (opt.has('--file')) {
-    check(!write);
+    check(!write && !checkAllResults);
     const { counts, output } = upgradeExport(await privateFile(opt.get('--file')), id);
     if (opt.has('--out')) await privateFile(opt.get('--out'), output);
     return counts;
@@ -191,7 +218,7 @@ async function run(argv) {
   });
   try {
     await client.connect();
-    return await upgradeDatabase(client, id, write);
+    return await upgradeDatabase(client, id, write, { checkAllResults });
   } finally {
     await client.end();
   }
@@ -211,7 +238,8 @@ async function main() {
           .map(([k, n]) => k + '\t' + n)
           .join('\n') + '\n',
       );
-  } catch {
+  } catch (error) {
+    if (error instanceof LegacyAverageError) emit(error.message + '\n');
     process.exitCode = 2;
   }
 }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import { upgradeDatabase, upgradeExport } from '../scripts/upgrade-stage-settings.mjs';
 import { createCompetition } from '../lib/competition-record';
 import { createEvent, makeBoard } from '../lib/events';
+import { mutationSchema } from '../lib/model';
 import { storedWithProjection } from '../lib/scoring';
 import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
 import { readProgress } from '../lib/storage/progress';
@@ -30,7 +32,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
       .reverse();
     await saveStage(sql, storedWithProjection(event, []), {});
   }
-  await db.exec(`UPDATE bridge_stages SET settings = (settings - 'rankingMode') ||
+  await db.exec(`UPDATE bridge_stages SET updated_at = '2026-09-30T23:59:59Z', settings = (settings - 'rankingMode') ||
     '{"prefix":"","revision":7,"status":"finished","updatedAt":"2026-10-01T01:02:03.789Z","club":{"tokens":{},"inputOverrides":{},"confirmations":{},"enabled":false,"finalized":[]}}'::jsonb;
     UPDATE bridge_projection_cache SET projection = projection - 'publicVersion' WHERE audience = 'public';
     INSERT INTO bridge_events(id,revision,document) VALUES ('target',1,'{"event":{"prefix":"past"}}');`);
@@ -40,6 +42,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
     'bridge_events',
     'bridge_stages',
     'bridge_boards',
+    'bridge_results',
     'bridge_participants',
     'bridge_projection_cache',
   ];
@@ -76,6 +79,7 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
   assert.ok(statements.slice(1, -1).every((s) => s === 'SELECT'));
   assert.equal(statements.at(-1), 'ROLLBACK');
   assert.equal(dry.bridge_stages, 1);
+  assert.equal(dry['bridge_stages.updated_at'], 1);
   assert.deepEqual(await capture(), before);
   const file = upgradeExport(source, 'target');
   assert.deepEqual(file.counts, dry);
@@ -148,4 +152,93 @@ test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in privat
     assert.equal(payload.updatedAt, entry.updatedAt);
     assert.equal(payload.rankingMode, 'double');
   }
+});
+
+test('a publication after deployment keeps its newer timestamp and cache through conversion', async (t) => {
+  const { db, sql, close } = await createTestDb();
+  t.after(close);
+  const repo = createNormalizedRepository(sql);
+  const event = createEvent({
+    name: 'Fixture', kind: 'pairs', names: ['A', 'B', 'C', 'D'], rounds: 1, boardsPerRound: 1,
+    date: '2026-10-01', venue: '',
+  });
+  event.parentEventId = 'target';
+  event.status = 'finished';
+  event.updatedAt = '2001-01-01T00:00:00.000Z';
+  await saveCompetition(sql, createCompetition({ name: 'Fixture' }, 'target'));
+  await saveStage(sql, storedWithProjection(event, []), {});
+  await sql`UPDATE bridge_stages SET settings = settings || jsonb_build_object('updatedAt', ${event.updatedAt}::text)`;
+  const initial = await repo.getEvent(event.id);
+  const { event: published } = await repo.mutateEvent(event.id, mutationSchema.parse({
+    action: 'board-publication', board: 1, published: true, revision: initial.event.revision,
+    requestId: randomUUID(), reason: '公開測試',
+  }), true);
+  const [stage] = await sql`SELECT id, competition_id, settings, updated_at FROM bridge_stages`;
+  assert.equal((stage.settings as typeof event).updatedAt, event.updatedAt);
+  assert.ok(Date.parse(published.updatedAt) > Date.parse(event.updatedAt));
+  assert.equal((stage.updated_at as Date).toISOString(), published.updatedAt);
+  const source = JSON.stringify({
+    format: 'valet-rows-1', competitionId: 'target', tables: {
+      bridge_storage_switch: await sql`SELECT * FROM bridge_storage_switch`,
+      bridge_competitions: await sql`SELECT * FROM bridge_competitions`,
+      bridge_stages: [stage],
+      bridge_boards: await sql`SELECT * FROM bridge_boards`,
+      bridge_participants: await sql`SELECT * FROM bridge_participants`,
+      bridge_results: [],
+    },
+  });
+  const dry = await upgradeDatabase(db, 'target');
+  assert.equal(dry['bridge_stages.settings.updatedAt'], 1);
+  assert.equal(dry['bridge_stages.updated_at'], 0);
+  const file = upgradeExport(source, 'target');
+  assert.deepEqual(file.counts, dry);
+  const [converted] = JSON.parse(file.output).tables.bridge_stages;
+  assert.equal(converted.updated_at, published.updatedAt);
+  assert.ok(!('updatedAt' in converted.settings));
+  assert.deepEqual(await upgradeDatabase(db, 'target', true), dry);
+  const [entry] = await repo.listEventIndex();
+  const snapshot = await (await readScoreboard(sql, event.id, null, false)).json();
+  assert.equal(entry.event.updatedAt, published.updatedAt);
+  assert.equal(snapshot.updatedAt, published.updatedAt);
+  assert.equal((await repo.getEvent(event.id)).event.updatedAt, published.updatedAt);
+  assert.ok(Object.values(await upgradeDatabase(db, 'target', true)).every(n => n === 0));
+});
+
+test('average blocks the selected competition and optional database-wide preflight without writing', async (t) => {
+  const { db, sql, close } = await createTestDb();
+  t.after(close);
+  await db.exec(`INSERT INTO bridge_competitions(id, revision, document)
+      VALUES ('target',1,'{}'), ('other',1,'{}');
+    INSERT INTO bridge_stages(id, competition_id, revision, settings, projection)
+      VALUES ('s1','target',1,'{"parentEventId":"target","stageName":"First","prefix":""}','{}'),
+             ('s2','other',1,'{"parentEventId":"other","stageName":"Second","prefix":""}','{}');
+    INSERT INTO bridge_results(event_id, assignment_id, board, revision, written_at_event_revision, document)
+      VALUES ('s1','a',1,1,1,'{"status":"cancelled"}'), ('s1','a',2,1,1,'{}'),
+             ('s2','b',1,1,1,'{"status":"average"}'), ('s2','b',2,1,1,'{"status":"average"}')`);
+  const snapshot = async (id: string) => JSON.stringify({
+    format: 'valet-rows-1', competitionId: id, tables: {
+      bridge_storage_switch: await sql`SELECT * FROM bridge_storage_switch`,
+      bridge_competitions: await sql`SELECT * FROM bridge_competitions ORDER BY id`,
+      bridge_stages: await sql`SELECT * FROM bridge_stages ORDER BY id`,
+      bridge_results: await sql`SELECT * FROM bridge_results ORDER BY event_id, board`,
+      bridge_boards: [], bridge_participants: [],
+    },
+  });
+  const before = await snapshot('target');
+  const blocked = { message: 'bridge_results.document.status.average\t2' };
+  for (const write of [false, true]) {
+    await assert.rejects(upgradeDatabase(db, 'other', write), blocked);
+    await assert.rejects(upgradeDatabase(db, 'target', write, { checkAllResults: true }), blocked);
+    assert.equal(await snapshot('target'), before);
+  }
+  const other = await snapshot('other');
+  assert.throws(() => upgradeExport(other, 'other'), blocked);
+  const dry = await upgradeDatabase(db, 'target');
+  assert.equal(dry.bridge_stages, 1);
+  assert.deepEqual(upgradeExport(before, 'target').counts, dry);
+  await sql`UPDATE bridge_results SET document = '{"status":"cancelled"}' WHERE event_id='s2'`;
+  assert.deepEqual(await upgradeDatabase(db, 'target', true, { checkAllResults: true }), dry);
+  // A database-wide check must still leave the other competition eligible for its own conversion.
+  assert.equal((await upgradeDatabase(db, 'other')).bridge_stages, 1);
+  assert.ok(Object.values(await upgradeDatabase(db, 'target', false, { checkAllResults: true })).every(n => n === 0));
 });
