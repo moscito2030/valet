@@ -2,8 +2,9 @@ import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
 import { scheduleBoards } from '../domain/board-slots';
 import { exportMovement, parseByeVp, parseMovement } from '../imports';
-import { type Mutation, resultKey } from '../model';
+import { type BridgeEvent, type Mutation, resultKey } from '../model';
 import { buildMovement } from '../movement-plans';
+import { participantNumber } from '../participant-number';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
 import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
@@ -12,6 +13,15 @@ import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettled
 import { readyBoardGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
+
+function setRoundCount(event: BridgeEvent, rounds: number) {
+  for (const [id, entries] of Object.entries(event.penalties ?? {})) {
+    const penalty = entries.find(entry => entry.round > rounds);
+    if (penalty)
+      throw new DomainError(`${participantNumber(id, event.kind)} 第 ${penalty.round} 圈仍有判罰，請先撤銷該筆判罰，再將賽程縮短為 ${rounds} 圈。`);
+  }
+  event.rounds = rounds;
+}
 
 export function applyScheduleCommand(
   context: MutationContext,
@@ -117,7 +127,7 @@ export function applyScheduleCommand(
     const maxRounds = e.participants.length % 2 ? e.participants.length : e.participants.length - 1;
     if (command.rounds > maxRounds)
       throw new DomainError(`不重複對手的 Swiss 最多 ${maxRounds} 圈`);
-    e.rounds = command.rounds;
+    setRoundCount(e, command.rounds);
     e.boardsPerRound = command.boardsPerRound;
     e.byeVp = command.byeVp;
     e.swiss = { mode: command.mode, publications: [] };
@@ -141,8 +151,8 @@ export function applyScheduleCommand(
   } else if (command.action === 'movement-plan') {
     if (e.status === 'finished' || Object.keys(e.results).length || e.club?.finalized.length)
       throw new DomainError('僅能在尚未收分且未結束的賽段套用賽程編排');
+    setRoundCount(e, command.rounds ?? e.rounds);
     try {
-      e.rounds = command.rounds ?? e.rounds;
       e.boardsPerRound = command.boardsPerRound ?? e.boardsPerRound;
       if (
         command.byeVp !== undefined &&

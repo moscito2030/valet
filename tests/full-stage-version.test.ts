@@ -21,10 +21,10 @@ import { selectDealSheetBoards } from '../lib/deal-sheet-boards';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { exportMovement, exportPbn, parsePbn } from '../lib/imports';
 import { knockoutAssignments } from '../lib/knockout-status';
-import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type StoredEvent } from '../lib/model';
+import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type Mutation, type PublicEvent, type StoredEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { publicSnapshot } from '../lib/read-models/public-event';
-import { project, storedWithProjection } from '../lib/scoring';
+import { project, storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import { adminResponse, createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
@@ -708,6 +708,45 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal(fresh.projection.standings.at(-1)!.id, event.participants[0].id);
       assert.equal(fresh.projection.standings.at(-1)!.score, -3);
     });
+
+    for (const action of ['movement-plan', 'swiss-config'] as const) {
+      await t.test(`${action} cannot remove a round with an active penalty`, async () => {
+        let { event } = await insertTestStage(repo, teams());
+        const { id } = event;
+        const schedule = (rounds: number) => action === 'movement-plan'
+          ? { action, plan: 'team-round-robin', rounds, boardsPerRound: 1 }
+          : { action, mode: 'current', rounds, boardsPerRound: 1, byeVp: 12 };
+        const save = async (payload: object) => {
+          event = (await repo.mutateEvent(id, command(event.revision, payload))).event;
+        };
+        await save(schedule(3));
+        await save({ action: 'penalty', participantId: 't2', round: 2, amount: 1 });
+        await save({ action: 'penalty', participantId: 't1', round: 3, amount: 2 });
+        const before = await snapshot(repo, id);
+        const rejected = await send('patch', id, command(event.revision, schedule(2)));
+        assert.equal(rejected.status, 400);
+        assert.match((await rejected.json()).error, /T1.*第 3 圈.*判罰.*請先撤銷/);
+        assert.deepEqual(await snapshot(repo, id), before);
+
+        event = (await repo.mutateEvent(id, revoke(event))).event;
+        await save(schedule(2));
+        assert.equal(event.rounds, 2);
+        for (const round of [1, 2]) {
+          if (event.swiss) await save({ action: 'swiss-publish', round, partial: false });
+          const results = event.assignments.filter(a => a.round === round).map(a => score(a));
+          await save({ action: 'results', results });
+        }
+        await save({ action: 'review-publication', publishGroups: [1, 2] });
+        await save(finish);
+        const view: PublicEvent = await (await send('public', id, {})).json();
+        assert.deepEqual(view.penalties, { t2: [{ round: 2, amount: 1 }] });
+        for (const rows of [view.projection.standings, teamStandingsThroughRound(view, 2)]) {
+          assert.deepEqual(rows.map(row => [row.id, row.score, row.rank]), [
+            ['t1', 20, 1], ['t3', 20, 1], ['t4', 20, 1], ['t2', 19, 4],
+          ]);
+        }
+      });
+    }
 
     await t.test('F3 an existing penalty blocks switching units until withdrawn', async () => {
       const { event } = await insertTestStage(repo, fixture());
