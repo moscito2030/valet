@@ -117,6 +117,28 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
   .chicago-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+[data-game-mode="chicago"] .club-page-heading {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+  overflow-wrap: anywhere;
+}
+[data-game-mode="chicago"] .club-page-heading > :is(.eyebrow, .club-heading-meta) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.chicago-scoreboard-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--action-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.chicago-scoreboard-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+
 .chicago-seating {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
