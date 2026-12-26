@@ -2,35 +2,27 @@ import { useState, type ReactNode } from 'react';
 import { chicagoHistory, type ChicagoRound } from '@/lib/chicago-history';
 import type { PublicEvent } from '@/lib/model';
 import { ChicagoCandles } from './chicago-charts';
-import { amount, ChicagoContract, payment, points, signed, tone } from './chicago-result';
+import { amount, ChicagoBoardRow, signed, tone } from './chicago-result';
 
 function RoundBoards({ table, scores, ns }: ChicagoRound) {
   if (!table) return null;
   return (
     <ol className="chicago-details">
-      {table.boards.map((result, index) => {
-        const score = scores[index];
-        return (
-          <li key={index}>
-            <strong>{index + 1}</strong>
-            {result && result !== 'cancelled' && score ? (
-              <>
-                <span>
-                  <ChicagoContract result={result} />
-                </span>
-                <span className="chicago-stats">
-                  <span>{points(result)}</span>
-                  <span>南北點力差 {signed(score.nsHcpAdvantage)}</span>
-                  <span>IMP {signed(score.nsImp)}</span>
-                </span>
-                <b className={tone(ns ? score.nsDelta : score.ewDelta)}>{payment(score.nsDelta)}</b>
-              </>
-            ) : (
-              <span>{result === 'cancelled' ? '取消' : '未收分'}</span>
-            )}
-          </li>
-        );
-      })}
+      {table.boards.map(
+        (result, index) =>
+          result && (
+            <li key={index}>
+              <ChicagoBoardRow
+                number={index + 1}
+                round={table.round}
+                base={table.base}
+                ns={ns}
+                result={result}
+                score={scores[index]}
+              />
+            </li>
+          ),
+      )}
     </ol>
   );
 }
@@ -66,7 +58,13 @@ export function ChicagoPairResults({
         <p className="empty compact">尚未開始</p>
       ) : (
         <>
-          <ChicagoCandles rounds={rounds} active={active} hover={hover} select={select} />
+          <ChicagoCandles
+            totalRounds={event.rounds}
+            rounds={rounds}
+            active={active}
+            hover={hover}
+            select={select}
+          />
           {rounds.map((r) => {
             const { round, table, ns, delta, close } = r;
             const opponent = table && names.get(ns ? table.ew : table.ns);
@@ -86,20 +84,21 @@ export function ChicagoPairResults({
                       <span>
                         第 {table.table} 桌 · {ns ? '南北' : '東西'}
                       </span>
-                      <span className="chicago-opponent" title={opponent}>
-                        對手 {opponent}
+                      <span className="chicago-match">
+                        <span className="chicago-opponent" title={opponent}>
+                          對手 {opponent}
+                        </span>
+                        <span>底注 {amount(table.base)}</span>
                       </span>
-                      <span>底注 {amount(table.base)}</span>
                     </>
                   ) : (
                     <span>輪空</span>
                   )}
                   <span className="chicago-round-total">
                     <b className={tone(delta)}>{signed(delta)}</b>
-                    {table?.boards.includes(null)
-                      ? `暫計（已收 ${r.played} / ${table.boards.length} 副）`
-                      : '圈後資產'}{' '}
-                    {amount(close)}
+                    <span>
+                      {table?.boards.includes(null) ? '暫計' : '圈後資產'} {amount(close)}
+                    </span>
                   </span>
                 </div>
                 <RoundBoards {...r} />

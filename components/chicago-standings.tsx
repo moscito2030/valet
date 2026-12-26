@@ -36,12 +36,13 @@ export function ChicagoStandings({
   rows: Standing[];
   current: number;
   pair?: string;
-  live: boolean;
+  live?: boolean;
   onPair?: (id: string) => void;
   eventId?: string;
 }) {
   const [selection, setSelection] = useState<number>();
   const [query, setQuery] = useState('');
+  const club = !!eventId;
   const round = selection && selection <= current ? selection : current;
   const chips = chicagoChips(rows);
   const visible = rows.filter((p) =>
@@ -49,24 +50,26 @@ export function ChicagoStandings({
   );
   return (
     <div className="chicago-standings">
-      <div className="panel-heading">
-        <h3>
-          排行榜<small>{live ? '逐副更新' : '各桌收齊後更新'}</small>
-        </h3>
-        {rows.length > 0 && (
-          <label className="search">
-            <Search size={17} aria-hidden />
-            <input
-              type="search"
-              aria-label="搜尋搭檔名稱或編號"
-              placeholder="搜尋搭檔…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-        )}
-      </div>
-      {current > 0 && (
+      {!club && (
+        <div className="panel-heading">
+          <h3>
+            排行榜{live !== undefined && <small>{live ? '逐副更新' : '各桌收齊後更新'}</small>}
+          </h3>
+          {rows.length > 0 && (
+            <label className="search">
+              <Search size={17} aria-hidden />
+              <input
+                type="search"
+                aria-label="搜尋搭檔名稱或編號"
+                placeholder="搜尋搭檔…"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+          )}
+        </div>
+      )}
+      {!club && current > 0 && (
         <RoundPicker
           labels={Array.from({ length: current }, (_, i) => String(i + 1))}
           round={round}
@@ -80,14 +83,20 @@ export function ChicagoStandings({
         <table aria-label="芝加哥排行榜">
           <thead>
             <tr>
-              <th>名次</th>
-              <th>搭檔</th>
-              <th>目前資產</th>
+              <th aria-label="名次">{!club && '名次'}</th>
+              <th>{club ? '排行榜' : '搭檔'}</th>
+              <th>{club ? '資產' : '目前資產'}</th>
               <th className="chicago-share" title="佔場上正籌碼比例">
-                正籌碼<span>佔比</span>
+                {!club && '正籌碼'}
+                <span>佔比</span>
               </th>
               <th>
-                <span className="chicago-round-label">{round ? `第 ${round} 圈` : '當圈'}</span>變動
+                {club ? (
+                  '本圈'
+                ) : (
+                  <span className="chicago-round-label">{round ? `第 ${round} 圈` : '當圈'}</span>
+                )}
+                變動
               </th>
             </tr>
           </thead>
@@ -126,7 +135,7 @@ export function ChicagoStandings({
                   </th>
                   <td>
                     <div className="chicago-balance">
-                      {chip && (
+                      {!club && chip && (
                         <span className="chicago-bar" aria-hidden>
                           <i style={{ width: chip.ratio * 100 + '%' }} />
                         </span>

@@ -7,7 +7,8 @@ import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
-import { ChicagoBoardDetail, ChicagoSubtotal, chicagoCard } from './chicago';
+import { ChicagoBoardRow } from '@/components/chicago-result';
+import { ChicagoSubtotal, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
 import { hcpProblem } from '@/lib/recorded-hcp';
 import { ChicagoHcpFields, DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
@@ -653,7 +654,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     : data?.finalized
       ? '本圈已結束，請依上面的指示移動。'
       : '本圈尚未結束，請等待裁判指示後再移動。';
-  const entryHint = data && !reviewing && <p className="club-entry-hint">
+  const entryHint = data && !reviewing && !(chicago && active) && <p className="club-entry-hint">
     {data.status === 'finished' ? '賽段已結束，成績已定案。'
       : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
       : data.finalized ? '本圈已結算'
@@ -664,6 +665,24 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       : data.role === 'input' ? '請由南北輸入全部成績，再由東西確認。'
       : '請由東西核對全部成績，有誤請告知南北更正。'}
   </p>;
+  const scoreForm = data && draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && (
+      <form ref={chicago ? undefined : scoreEditor} inert={busy} id="club-score-editor"
+        className={chicago ? 'chicago-editor club-section' : 'panel club-section'}
+        onSubmit={e => { e.preventDefault(); void submit(false); }}>
+        {editor.failure && <div className="alert" role="status">未確認送達</div>}
+        {chicago ? <>
+          {error && <div className="alert error" role="alert">{error.message}</div>}
+          {notice && <div className="alert" role="status">{notice.message}</div>}
+        </> : <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>}
+        {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
+        {chicago && <ChicagoHcpFields value={draft.hcp} onChange={hcp => setDraft({ ...draft, hcp })} />}
+        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
+          showLead disabled={busy || refreshBoards.includes(draft.board)}
+          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
+        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">南北原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
+        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
+      </form>
+  );
   return <main className={showSeats ? 'club-page club-seating' : 'club-page'}>
     <header className="club-page-heading">
       <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
@@ -733,7 +752,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       <button type="button" className="button subtle" disabled={busy} onClick={dismissReplayChanges}>知道了</button>
     </div>}
     {!showSeats && notice && !(notice.success && (entries.length || replayChanges.length)) &&
-      <div className={notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
+      <div className={chicago && notice === scoreSaved ? 'sr-only' : notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
     {!data ? <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
       <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
         pending={!seating?.conflict ? seating?.submission : undefined} onDone={finishSeating}
@@ -789,9 +808,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             setChangingSeats(data.assignment!.id);
             if (data.kind === 'teams') { version.current = ''; void poll(); }
           }}>更改入座</button>}
-        <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
-          {data.segmentLabel
-            ? <>
+        <h2 className={chicago ? 'chicago-heading' : data.segmentLabel ? 'club-segment' : undefined}>
+          {card ? <>第 {data.roundLabel} 圈 · 第 {data.assignment!.table} 桌 · {card.ns ? '南北' : '東西'} · 底注 {data.assignment!.base?.toLocaleString('zh-TW')}</>
+            : data.segmentLabel ? <>
                 <span className="tournament-name" title={data.segmentLabel}>
                   {partStart < 0 ? data.segmentLabel : data.segmentLabel.slice(0, partStart)}
                 </span>
@@ -803,8 +822,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
         </h2>
         {data.assignment ? <>
-          {chicago && <p>你坐{data.role === 'input' ? '南北' : '東西'} · 底注 {data.assignment.base?.toLocaleString('zh-TW')}</p>}
-          <ScrollingNames className="club-matchup" aria-label="本桌搭檔">
+          {!chicago && <ScrollingNames className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
               <div className="club-matchup-name">
                 <span className="club-seat-label">{side === 'ns' ? '南北' : '東西'}</span>
@@ -812,7 +830,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               </div>
               <small>{data.assignment![side].toUpperCase()}{data.mode === 'pair' && (side === 'ns' ? ' · 輸入' : ' · 確認')}</small>
             </div>)}
-          </ScrollingNames>
+          </ScrollingNames>}
           {!tableRoundActive && entryHint}
           {data.assignment.lockedBoards?.length ? (
             <p className="alert">
@@ -831,8 +849,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const protectedBoard = data.assignment?.lockedBoards?.includes(b.number);
             const disabled = protectedBoard || !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
             return <div key={b.number} className="club-board-result">
-              <strong>牌 {displayBoardNumber(b.number)}</strong>
-              {card ? <ChicagoBoardDetail card={card} board={b} index={index} pending={!!pending} /> : <>
+              {card ? <ChicagoBoardRow club number={displayBoardNumber(b.number)} round={data.round}
+                base={data.assignment!.base!} ns={card.ns} result={card.boards[index]} score={card.scores[index]}
+                pending={!!pending} onEdit={disabled || entry ? undefined : () => edit(b.number)} /> : <>
+                <strong>牌 {displayBoardNumber(b.number)}</strong>
                 <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：南北 {describeContract(b.result.split.ns)} / 東西 {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result, sideNames) ?? describeContract(b.result))}</span>
                 {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
                   : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
@@ -844,7 +864,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
                 <button type="button" className="button subtle"
                   disabled={disabled || !!entry.submission.result.miniBridge !== (data.gameMode === 'minibridge')}
                   onClick={() => edit(b.number, entry)}>重新輸入</button>
-              </> : (data.role === 'input' || data.role === 'shared') && <button className="button subtle"
+              </> : !card && (data.role === 'input' || data.role === 'shared') && <button className="button subtle"
                 disabled={disabled || !!pending} title={editing ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined}
                 aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
                 onClick={() => editing ? setDraft(null) : edit(b.number)}>
@@ -854,23 +874,17 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           })}</div>
           {card && <ChicagoSubtotal card={card} pending={pendingCount > 0} />}
           {tableRoundActive && entryHint}
-          <p>
-            {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
-          </p>
+          {!chicago && <p>{accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>}
+          {card?.ns && active && !missing && <p>待對方確認</p>}
           {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
-      {draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
-        {editor.failure && <div className="alert" role="status">未確認送達</div>}
-        <h2>牌 {displayBoardNumber(draft.board)} · {chicago && `${seatNames[board.dealer]}發牌 · `}{data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>
-        {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
-        {chicago && <ChicagoHcpFields value={draft.hcp} onChange={hcp => setDraft({ ...draft, hcp })} />}
-        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
-          showLead disabled={busy || refreshBoards.includes(draft.board)}
-          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">南北原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
-        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
-      </form>}
+      {chicago && scoreForm && board ? (
+        <Modal title={`牌 ${displayBoardNumber(board.number)} · ${seatNames[board.dealer]}發牌 · ${vulNames[board.vulnerability]}`}
+          onClose={() => setDraft(null)}>
+          {scoreForm}
+        </Modal>
+      ) : scoreForm}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
         {showConfirmation && (reviewing
           ? <p>請交給對方核對上方全部成績。</p>
@@ -889,8 +903,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           }}>有誤，返回更正</button>}
         </div>}
       </section>}
-      {data.standings && !draft && <section className="panel">
-        <ChicagoStandings key={data.round} eventId={data.id} rows={data.standings} current={data.round} pair={data.pair} live={!!data.liveStandings} />
+      {data.standings && <section className="panel">
+        <ChicagoStandings key={data.round} eventId={data.id} rows={data.standings} current={data.round} pair={data.pair} />
       </section>}
       {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
         <p>鎖定後，只有裁判能修改本桌本圈成績。</p>

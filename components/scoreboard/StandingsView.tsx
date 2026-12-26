@@ -46,10 +46,10 @@ export function StandingsView({
   autoRefreshDisabled = false,
 }: Props) {
   if (event.chicago) return <section className="panel">
-    <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0} live={event.chicago.liveStandings}
+    <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0}
       onPair={id => { setPerson(id); setTab('players'); }} />
     {!!event.currentRound && <ChicagoTrend key={event.id + '-trend'} rows={event.projection.standings}
-      initial={event.chicago.initialBankroll} current={event.currentRound} />}
+      initial={event.chicago.initialBankroll} current={event.currentRound} totalRounds={event.rounds} />}
     {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
       <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
     </div>}

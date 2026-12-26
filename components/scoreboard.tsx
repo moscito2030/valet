@@ -23,6 +23,7 @@ import {
   Flag,
   LayoutDashboard,
   LoaderCircle,
+  RefreshCw,
   Settings2,
   Spade,
   Trophy,
@@ -526,14 +527,20 @@ export default function Scoreboard() {
                       </div>
                     </div>
                     <div className="event-refresh-controls">
-                      <RefreshButton
+                      {event.chicago ? (
+                        <button type="button" className="button subtle event-refresh-button"
+                          disabled={refreshing || refreshCooldown} onClick={manualRefresh}>
+                          <RefreshCw size={16} aria-hidden />
+                          {refreshing ? '更新中' : '更新成績'}
+                        </button>
+                      ) : <RefreshButton
                         autoRefresh={autoRefresh}
                         autoRefreshDisabled={autoRefreshDisabled}
                         disabled={refreshing || refreshCooldown}
                         refreshing={refreshing}
                         onRefresh={manualRefresh}
                         onToggleAuto={() => setAutoRefresh(!autoRefresh)}
-                      />
+                      />}
                     </div>
                   </section>
                   {event.demo && (

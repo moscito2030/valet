@@ -1,5 +1,12 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { chicagoTrend, type ChicagoRound } from '@/lib/chicago-history';
 import type { Standing } from '@/lib/model';
 import { amount, tone } from './chicago-result';
@@ -25,14 +32,16 @@ function activateOnKey(activate: () => void) {
 
 function AssetPlot({
   values,
-  current,
+  totalRounds,
   start,
+  activeRound,
   label,
   children,
 }: {
   values: number[];
-  current: number;
+  totalRounds: number;
   start: boolean;
+  activeRound?: number;
   label: string;
   children: (plot: Plot) => ReactNode;
 }) {
@@ -57,13 +66,14 @@ function AssetPlot({
   const low = Math.floor(min / interval),
     high = Math.ceil(max / interval) || (low ? 0 : 1);
   const ticks = Array.from({ length: high - low + 1 }, (_, i) => (low + i) * interval);
-  const left = 12 + Math.max(...ticks.map((t) => axisValue(t).length)) * 7;
+  // Reserve the same space even when later balances add digits to the y axis.
+  const left = 64;
   const right = width - (start ? 24 : 8);
-  const step = (right - left) / current;
+  const step = (right - left) / totalRounds;
   const x = (round: number) => left + step * (start ? round : round - 0.5);
   const y = (n: number) => bottom - ((n / interval - low) / (high - low)) * (bottom - top);
-  const stride = Math.max(1, Math.ceil((current < 10 ? 34 : 42) / step));
-  const rounds = Array.from({ length: current + Number(start) }, (_, i) => (start ? i : i + 1));
+  const stride = Math.max(1, Math.ceil(17 / step));
+  const rounds = Array.from({ length: totalRounds + Number(start) }, (_, i) => (start ? i : i + 1));
 
   return (
     <svg
@@ -92,15 +102,18 @@ function AssetPlot({
       {low < 0 && <line x1={left} x2={right} y1={bottom} y2={bottom} className="pair-chart-axis" />}
       {rounds.map(
         (r) =>
-          (r === current || (r % stride === 0 && r <= current - stride)) && (
+          (stride === 1 ||
+            r === totalRounds ||
+            ((r - 1) % stride === 0 && r <= totalRounds - stride)) && (
             <text
               key={r}
+              aria-current={r === activeRound || undefined}
               className="pair-chart-label"
-              x={Math.min(width - 22, x(r))}
+              x={x(r)}
               y={205}
               textAnchor="middle"
             >
-              {roundLabel(r)}
+              {step >= (totalRounds < 10 ? 36 : 44) || !r ? roundLabel(r) : r}
             </text>
           ),
       )}
@@ -126,10 +139,12 @@ export function ChicagoTrend({
   rows,
   initial,
   current,
+  totalRounds,
 }: {
   rows: Standing[];
   initial: number;
   current: number;
+  totalRounds: number;
 }) {
   const [expanded, setExpanded] = useState(true);
   const [selected, select] = useState('');
@@ -174,7 +189,7 @@ export function ChicagoTrend({
       </div>
       <div id={id} hidden={!expanded}>
         <AssetPlot
-          current={current}
+          totalRounds={totalRounds}
           start
           values={series.flatMap((s) => s.values)}
           label="各搭檔逐圈資產"
@@ -251,24 +266,19 @@ export function ChicagoTrend({
 
 export function ChicagoCandles({
   rounds,
+  totalRounds,
   active,
   hover,
   select,
 }: {
   rounds: ChicagoRound[];
+  totalRounds: number;
   active: ChicagoRound;
   hover: (round: number) => void;
   select: (round: number) => void;
 }) {
   return (
     <div className="chicago-candles">
-      <div className="pair-score-chart-heading">
-        <h3>個人資產 K 線</h3>
-        <span>
-          {roundLabel(active.round)}
-          {!active.table ? ' · 輪空' : active.table.boards.includes(null) ? ' · 暫計' : ''}
-        </span>
-      </div>
       <dl className="chicago-ohlc" aria-live="polite">
         {(
           [
@@ -285,7 +295,8 @@ export function ChicagoCandles({
         ))}
       </dl>
       <AssetPlot
-        current={rounds.length}
+        totalRounds={totalRounds}
+        activeRound={active.round}
         start={false}
         values={rounds.flatMap((r) => [r.low, r.high])}
         label="逐圈資產 K 線"
