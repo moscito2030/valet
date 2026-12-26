@@ -297,10 +297,13 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       '陳柏宇 / 林佳穎',
     );
     await act(async () => button('入座完成')!.click());
-    const links = Array.from(document.links).filter((link) => link.textContent === '公開記分板');
+    const links = Array.from(document.links).filter((link) =>
+      link.textContent?.includes('公開記分板'),
+    );
     assert.equal(links.length, 1);
+    assert.equal(button('公開記分板'), undefined);
     const [scoreboard] = links;
-    assert.ok(scoreboard.closest('.club-page-heading'));
+    assert.ok(scoreboard.matches('.club-page > :last-child'));
     assert.equal(scoreboard.getAttribute('href'), `/?event=${stored.event.id}&view=standings`);
     assert.equal(scoreboard.target, '_blank');
     assert.equal(scoreboard.rel, 'noopener noreferrer');

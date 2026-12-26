@@ -1,5 +1,4 @@
 'use client';
-import { ExternalLink } from 'lucide-react';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -693,10 +692,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <PairDisplayName name={data.pairName} />
         </a> : '裝置收分'
       )}</h1>
-      {chicago && <a className="chicago-scoreboard-link" href={`/?event=${encodeURIComponent(data.id)}&view=standings`}
-        target="_blank" rel="noopener noreferrer" title="公開記分板（另開分頁）">
-        公開記分板<ExternalLink size={14} aria-hidden />
-      </a>}
       <div className="club-heading-meta">
       <p className="club-event-name">{data?.name}</p>
       {!showSeats && <><span className="club-heading-separator" aria-hidden="true">·</span>
@@ -919,5 +914,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         </div>
       </Modal>}
     </>}
+    {chicago && <a className="chicago-scoreboard-link" href={`/?event=${encodeURIComponent(data.id)}&view=standings`}
+      target="_blank" rel="noopener noreferrer" title="公開記分板（另開分頁）">
+      公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
+    </a>}
   </main>;
 }
