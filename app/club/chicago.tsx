@@ -32,7 +32,11 @@ export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'e
         const balance =
           row?.score == null ? null : row.score + (seat === 'ns' ? pending : -pending);
         return (
-          <div key={seat} aria-current={seat === side || undefined}>
+          <div
+            key={seat}
+            className={seat === side ? 'team-home' : 'team-away'}
+            aria-current={seat === side || undefined}
+          >
             <span>{seat === 'ns' ? '南北' : '東西'}</span>
             <strong title={name}>{name}</strong>
             <b>{balance === null ? '—' : balance < 0 ? signed(balance) : amount(balance)}</b>

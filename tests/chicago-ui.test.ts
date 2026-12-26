@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ChicagoMatches } from '../components/chicago-matches';
 import { ChicagoTrend } from '../components/chicago-charts';
 import { resultKey } from '../lib/model';
 import { ChicagoPairResults } from '../components/chicago-pair-results';
@@ -85,7 +86,17 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
         standings()!.querySelectorAll('.pair-ranking-table thead th'),
         (th) => th.textContent,
       ),
-      ['名次', '搭檔', '資產', '佔比', '本圈'],
+      ['名次', '搭檔', '資產', '佔比'],
+    );
+    assert.equal(document.querySelector('.round-picker'), null);
+    assert.deepEqual(
+      Array.from(standings()!.querySelectorAll('.rank small'), (n) => n.textContent),
+      ['—', '—', '—'],
+    );
+    assert.ok(
+      Array.from(standings()!.querySelectorAll('.big-score'), (n) => n.textContent).every(
+        (n) => n === '10,000',
+      ),
     );
     const panel = standings()!.closest('.panel')!;
     assert.ok(panel.nextElementSibling?.matches('.panel.chicago-trend'));
@@ -112,10 +123,11 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.equal(results.querySelector('.panel-heading h3')!.textContent, '搭檔成績');
     assert.ok(results.nextElementSibling?.matches('.panel.chicago-candles'));
     assert.match(document.querySelector('.participant-picker-trigger')!.textContent!, /張家豪/);
-    const heading = results.querySelector('.chicago-round-heading')!;
-    assert.match(heading.textContent!, /第 1 圈.*暫計 7,500/);
-    assert.equal(heading.querySelector('.chicago-stake')!.textContent, '−5 IMP ×500 = −2,500');
-    assert.equal(heading.textContent!.match(/−2,500/g)?.length, 1);
+    assert.equal(results.querySelector('tbody th, [colspan]'), null);
+    assert.deepEqual(
+      Array.from(results.querySelectorAll('thead th'), (n) => n.textContent),
+      ['桌次', '牌號', '方向', '對手', '合約', '己方原始分', '變動'],
+    );
     const [board, ...empty] = results.querySelectorAll<HTMLTableRowElement>('.chicago-board');
     assert.equal(empty.length, 3);
     assert.equal(board.cells[2].textContent, '東西');
@@ -145,33 +157,54 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.equal(button('更正此副'), undefined);
     await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
     assert.equal(document.querySelectorAll('.chicago-candles .chicago-loss').length, 2);
+    const roundsTab = document.querySelectorAll<HTMLButtonElement>('.mobile-tabs button')[1];
+    await act(async () => roundsTab.click());
+    assert.equal(new URLSearchParams(location.search).get('view'), 'rounds');
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 1 圈');
+    assert.equal(document.querySelectorAll('.round-picker-grid button').length, event.rounds);
+    const [match, bye] = document.querySelectorAll('.chicago-matches .match-card');
+    assert.match(match.textContent!, /第 1 桌 · 底注 500.*南北暫計 \+5 IMP ×500 = \+2,500/);
+    assert.match(
+      match.querySelector('.team-home')!.textContent!,
+      /陳柏宇.*南北 · 賽前 10,00012,500\+2,500/,
+    );
+    assert.match(
+      match.querySelector('.team-away')!.textContent!,
+      /張家豪.*東西 · 賽前 10,0007,500−2,500/,
+    );
+    assert.match(bye.textContent!, /輪空.*黃冠宇.*10,000/);
+    assert.equal(bye.querySelector('.chicago-stake'), null);
     await act(async () =>
-      document.querySelector<HTMLButtonElement>('.mobile-tabs button')!.click(),
+      document.querySelector<HTMLButtonElement>('[aria-label="下一圈"]')!.click(),
+    );
+    assert.equal(new URLSearchParams(location.search).get('round'), '2');
+    assert.match(document.querySelector('.chicago-matches')!.textContent!, /本圈賽程尚未公布/);
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('[aria-label="上一圈"]')!.click(),
     );
     await act(async () =>
-      document
-        .querySelector<HTMLButtonElement>('.chicago-standings tbody tr:last-child button')!
-        .click(),
+      document.querySelector<HTMLButtonElement>('.match-card:last-child .match-team-link')!.click(),
     );
-    assert.match(document.querySelector('.chicago-round-heading')!.textContent!, /輪空.*10,000/);
-    assert.equal(document.querySelector('.chicago-stake'), null);
+    assert.equal(new URLSearchParams(location.search).get('person'), 'p3');
+    assert.match(document.querySelector('.chicago-pair')!.textContent!, /輪空/);
+    assert.equal(document.querySelector('.chicago-pair table'), null);
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('.identity-menu')!.click());
     assert.ok(document.querySelector('.admin-panel'));
     const tabs = document.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
     assert.deepEqual(
       Array.from(tabs, (tab) => tab.textContent),
-      ['總排名', '搭檔成績'],
+      ['總排名', '圈次與對戰', '搭檔成績'],
     );
     await act(async () => tabs[0].click());
     assert.ok(standings());
     assert.equal(document.querySelector('.admin-panel'), null);
-    assert.equal(document.querySelectorAll('.mobile-tabs button').length, 2);
+    assert.equal(document.querySelectorAll('.mobile-tabs button').length, 3);
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => button('裁判登出')!.click());
     assert.ok(button('賽事管理'));
     assert.ok(standings());
-    assert.equal(document.querySelectorAll('.mobile-tabs button').length, 2);
+    assert.equal(document.querySelectorAll('.mobile-tabs button').length, 3);
   });
 });
 
@@ -366,6 +399,8 @@ test('Chicago seating keeps north-south first and all balances neutral, includin
     const match = () => render(createElement(ChicagoSeating, { view, side: 'ew' }));
     await match();
     const columns = document.querySelectorAll('.chicago-seating > div');
+    assert.ok(columns[0].matches('.team-away'));
+    assert.ok(columns[1].matches('.team-home[aria-current]'));
     assert.equal(columns[0].querySelector('b')!.textContent, '10,000');
     assert.equal(columns[1].querySelector('strong')!.title, name);
     assert.equal(columns[1].querySelector('b')!.textContent, '−1,300');
@@ -379,7 +414,7 @@ test('Chicago seating keeps north-south first and all balances neutral, includin
   });
 });
 
-test('Chicago payments and round selector keep total assets separate from each round', async () => {
+test('Chicago ranks use the last published table and preserve the club delta', async () => {
   for (const [nsScore, label] of [
     [620, '東西付南北 320'],
     [130, '平手 0'],
@@ -394,23 +429,48 @@ test('Chicago payments and round selector keep total assets separate from each r
   }
   await withRenderedView(async ({ render }) => {
     const rows = project(fixture()).standings;
-    rows[0].roundDeltas = { 1: 1000, 2: -1000 };
-    rows[1].score = 0;
-    rows[2].score = -500;
-    await render(createElement(ChicagoStandings, { rows, current: 2, live: true }));
-    assert.equal(document.querySelectorAll('.round-picker > .icon-button').length, 3);
-    assert.equal(document.querySelector('.round-picker-grid .icon-button')!.textContent, '1');
-    const row = () => document.querySelector('tbody tr')!.textContent!;
-    assert.match(row(), /10,000100.0%−1,000/);
-    assert.equal(document.querySelectorAll('.chicago-bar').length, 1);
-    assert.equal(document.querySelectorAll('.chicago-bankrupt').length, 1);
-    assert.match(document.querySelector('.chicago-bankrupt')!.textContent!, /破產.*-500—/);
-    assert.ok(document.querySelector('tbody tr:first-child .chicago-loss'));
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>('.round-picker button')!.click(),
+    Object.assign(rows[0], { rank: 1, score: 10000, roundDeltas: { 2: 6000 } });
+    Object.assign(rows[1], { rank: 2, score: 0, roundDeltas: { 2: -6000 } });
+    Object.assign(rows[2], { rank: 3, score: -500, roundDeltas: { 2: 0, 3: 0 } });
+    await render(createElement(ChicagoStandings, { rows, current: 3 }));
+    assert.equal(document.querySelector('.round-picker'), null);
+    assert.deepEqual(
+      Array.from(document.querySelectorAll('.rank'), (n) => n.textContent),
+      ['1▲1', '2▼1', '3—'],
     );
-    assert.match(row(), /10,000100.0%\+1,000/);
-    assert.ok(document.querySelector('tbody tr:first-child .chicago-gain'));
+    assert.equal(document.querySelector('.rank .chicago-gain')!.textContent, '▲1');
+    assert.equal(document.querySelector('.rank .chicago-loss')!.textContent, '▼1');
+    assert.equal(document.querySelectorAll('.chicago-bar').length, 1);
+    assert.match(document.querySelector('tbody tr')!.textContent!, /10,000100.0%/);
+    assert.match(document.querySelector('.chicago-bankrupt')!.textContent!, /破產.*-500—/);
+    await render(createElement(ChicagoStandings, { rows, current: 2, eventId: 'club' }));
+    assert.equal(document.querySelector('thead th:last-child')!.textContent, '本圈');
+    assert.equal(document.querySelector('.rank small'), null);
+    assert.equal(document.querySelector('tbody td.chicago-gain')!.textContent, '+6,000');
+  });
+});
+
+test('Chicago compares tied ranks across a round even for a pair on a bye', async () => {
+  const [a, b, c] = project(fixture()).standings;
+  const rows = [
+    { ...a, score: 12000, rank: 1, roundDeltas: { 1: 0, 2: 2000 } },
+    { ...b, score: 10000, rank: 2, roundDeltas: { 1: 0, 2: 0 } },
+    { ...c, score: 8000, rank: 3, roundDeltas: { 1: 0, 2: -2000 } },
+  ];
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(ChicagoStandings, { rows, current: 2 }));
+    const ranks = () => Array.from(document.querySelectorAll('.rank'), (n) => n.textContent);
+    assert.deepEqual(ranks(), ['1—', '2▼1', '3▼2']);
+    const search = document.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        c.id,
+      );
+      search.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    assert.deepEqual(ranks(), ['3▼2']);
+    assert.equal(document.querySelector('.chicago-share-value')!.textContent, '26.7%');
   });
 });
 
@@ -488,19 +548,21 @@ test('Chicago distinguishes an empty round, a flat result and a zero stake', asy
     { ...table, round: 3, boards: [null, null] },
   ];
   await withRenderedView(async ({ render }) => {
-    await render(
-      createElement(ChicagoPairResults, {
-        event,
-        person: 'p2',
-        picker: null,
-        opponent: (id) => id,
-      }),
-    );
-    assert.deepEqual(
-      Array.from(document.querySelectorAll('.chicago-stake'), (stake) => stake.textContent),
-      ['0 IMP ×250 = 0', '+1 IMP ×0 = 0', '×250'],
-    );
-    assert.equal(document.querySelectorAll('.chicago-round:last-child .chicago-board').length, 2);
+    const matches = (round: number) =>
+      render(createElement(ChicagoMatches, { event, round, onPair: () => {} }));
+    await matches(1);
+    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 0 IMP ×250 = 0');
+    await matches(2);
+    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 −1 IMP ×0 = 0');
+    await matches(3);
+    assert.equal(document.querySelector('.chicago-stake'), null);
+    assert.match(document.querySelector('.match-meta')!.textContent!, /底注 250.*—/);
+    assert.equal(document.querySelector('.team-home b')!.textContent, '—');
+    event.chicagoTables![2].boards = ['cancelled', 'cancelled'];
+    await matches(3);
+    assert.match(document.querySelector('.match-meta')!.textContent!, /取消/);
+    assert.equal(document.querySelector('.team-home b span')!.textContent, '10,000');
+    assert.equal(document.querySelector('.team-home b small')!.textContent, '0');
   });
 });
 
@@ -537,14 +599,8 @@ test('Chicago chart selects each of six rounds with independent local board numb
     assert.equal(candles.length, 6);
     assert.equal(document.querySelectorAll('.chicago-round .chicago-board').length, 24);
     assert.equal(document.querySelectorAll('.chicago-round .even-round').length, 12);
-    assert.equal(
-      document.querySelector('.chicago-round .chicago-stake')!.textContent,
-      '−3 IMP ×100 = −300',
-    );
-    assert.equal(
-      document.querySelector('.chicago-round:last-child .chicago-stake')!.textContent,
-      '−2 IMP ×100 = −200',
-    );
+    assert.equal(document.querySelector('.chicago-round th, .chicago-stake'), null);
+    assert.equal(document.querySelectorAll('.chicago-round tr').length, 24);
     assert.deepEqual(
       Array.from(
         document.querySelectorAll('.chicago-round:last-child .chicago-board td:nth-child(2)'),

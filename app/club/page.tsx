@@ -683,7 +683,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
       </form>
   );
-  return <main className={showSeats ? 'club-page club-seating' : 'club-page'}>
+  return <main data-game-mode={data?.gameMode} className={showSeats ? 'club-page club-seating' : 'club-page'}>
     <header className="club-page-heading">
       <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
       <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (

@@ -23,6 +23,10 @@ h2 { margin: 6px 0 0; font-size: 16px; font-weight: 500; }
 .check { opacity: 0; color: var(--action-secondary); }
 [aria-checked=true] .check { opacity: 1; }
 .system-icon { display: grid; place-items: center; height: 46px; background: var(--surface-soft); border-radius: 6px; color: var(--text-muted); font-size: 25px; }
+[part=chicago] { display: none; align-items: center; justify-content: space-between; padding-top: 6px; font-size: 12px; color: var(--text-muted); }
+[part=chicago] label { display: flex; align-items: center; gap: 5px; min-height: 44px; cursor: pointer; }
+[part=chicago] label:has(:checked) { color: var(--text-primary); }
+[part=chicago] input { margin: 0; accent-color: var(--action-secondary); cursor: pointer; }
 .note { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--border-default); color: var(--text-muted); font-size: 10px; text-align: center; line-height: 1.6; }
 @media(max-width:600px) { .launcher { width: 44px; padding: 0; justify-content: center; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); } .launcher > span { display: none; } section { right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); padding: 16px; } }
 @media print { :host { display: none; } }

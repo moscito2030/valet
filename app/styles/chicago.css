@@ -1,6 +1,8 @@
-/* Asset changes follow Taiwan's market colours, independent of bridge scores. */
-.chicago-gain { color: var(--score-negative); }
-.chicago-loss { color: var(--score-positive); }
+body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display: flex; }
+.chicago-gain { color: var(--score-positive); }
+.chicago-loss { color: var(--score-negative); }
+:root[data-chicago-colors="red-up"] .chicago-gain { color: var(--score-negative); }
+:root[data-chicago-colors="red-up"] .chicago-loss { color: var(--score-positive); }
 .chicago-flat { color: var(--text-muted); }
 
 .chicago-candles {
@@ -10,7 +12,6 @@
 .chicago-standings h3 { flex-shrink: 0; }
 .chicago-standings h3 small { font-weight: 400; color: var(--text-muted); }
 .chicago-standings .search { min-width: 0; min-height: 44px; }
-.chicago-standings .round-picker { margin-block: 4px; }
 .chicago-standings table { table-layout: fixed; }
 .chicago-standings :is(.score-value, td:last-child), .chicago-round .player-points-value {
   white-space: normal;
@@ -19,6 +20,10 @@
 .chicago-standings .rank-col { width: 9%; }
 .chicago-standings .score-col { width: 24%; }
 .chicago-standings .chicago-share { width: 12%; }
+.chicago-ranking .rank-col { width: 12%; }
+.chicago-ranking .score-col { width: 18%; }
+.chicago-ranking .chicago-share { width: 30%; }
+.chicago-ranking .rank small { font-size: 11px; min-width: 2.5em; text-align: left; }
 .chicago-standings tr > :last-child { text-align: right; padding-right: 24px; }
 .chicago-standings tbody tr { position: relative; }
 .chicago-standings tbody tr:has(.participant-link) { cursor: pointer; }
@@ -26,9 +31,8 @@
 .chicago-standings tr[aria-current] .participant-link { font-weight: 700; }
 .chicago-standings a.participant-link::after { content: ''; position: absolute; inset: 0; }
 .chicago-bankrupt { opacity: .68; }
-.chicago-bankrupt small { color: var(--text-muted); }
-.chicago-balance { display: grid; grid-template-columns: 1fr minmax(0, 5em); align-items: center; }
-.chicago-balance .score-value { grid-column: 2; }
+.chicago-bankrupt td:nth-child(2) small { color: var(--text-muted); }
+.chicago-ranking .chicago-share-value { display: grid; grid-template-columns: 1fr minmax(0, 5em); align-items: center; }
 .chicago-bar { height: 4px; background: var(--border-default); }
 .chicago-bar i { display: block; height: 100%; background: var(--team-home); }
 @container (max-width: 740px) {
@@ -37,7 +41,10 @@
   .chicago-standings .score-col { width: 21%; }
   .chicago-standings .chicago-share { width: 16%; }
   .chicago-standings tr > :last-child { width: 20%; padding-right: 10px; }
-  .chicago-balance { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
+  .chicago-ranking .rank-col { width: 17%; }
+  .chicago-ranking .rank { min-width: 0; gap: 3px; }
+  .chicago-ranking .rank small { min-width: 0; }
+  .chicago-ranking .chicago-share-value { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
   .chicago-bar { height: 3px; }
 }
 @container (max-width: 490px) {
@@ -87,17 +94,20 @@
   rx: 4px;
   stroke-opacity: .75;
 }
-.chicago-round-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 10px;
-  padding-inline: 12px;
-  font-size: 12px;
-  letter-spacing: normal;
+.chicago-matches .match-grid { padding: 0; align-items: start; }
+.chicago-matches .match-card { background: var(--surface-bg); font-variant-numeric: tabular-nums; }
+.chicago-matches .match-meta { flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.chicago-stake { color: var(--text-primary); }
+.chicago-matches .match-team-link small { color: var(--text-muted); font-size: 12px; }
+.chicago-matches .match-team b {
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  text-align: right;
+  max-width: 50%;
+  overflow-wrap: anywhere;
 }
-.chicago-round[data-active=true] th { box-shadow: inset 3px 0 var(--selection-indicator); }
-.chicago-stake { margin-left: auto; text-align: right; color: var(--text-primary); white-space: normal; }
+.chicago-matches .match-team b small { display: block; font-size: 13px; font-weight: 500; }
 .chicago-round tr:has(.text-button) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 @container (max-width: 480px) {
   .chicago-ohlc dd { font-size: 14px; }
@@ -115,10 +125,9 @@
 }
 .chicago-seating > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding-inline: 10px; }
 .chicago-seating > div + div { border-left: 1px solid var(--border-default); }
-.chicago-seating span { color: var(--text-muted); font-size: 13px; }
-.chicago-seating [aria-current] span { color: var(--text-primary); font-weight: 600; }
-.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.45; font-weight: 500; }
-.chicago-seating b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chicago-seating span { font-size: 13px; font-weight: 400; }
+.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.45; font-weight: 600; }
+.chicago-seating b { color: var(--text-primary); font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .club-page .chicago-heading { font-size: 15px; line-height: 1.8; margin-bottom: 8px; }
 .chicago-boards { clear: both; grid-template-columns: minmax(0, 1fr); margin: 0; }
 .chicago-boards .club-board-result { padding: 0; min-height: 44px; }

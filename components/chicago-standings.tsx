@@ -5,7 +5,7 @@ import { chicagoScore } from '@/lib/chicago';
 import { chicagoChips } from '@/lib/chicago-history';
 import { participantNumber } from '@/lib/participant-number';
 import { participantResultsLink } from '@/lib/scoreboard-link';
-import { RoundPicker } from './round-picker';
+import { rankStandings } from '@/lib/scoring';
 import { amount, payment, signed, tone } from './chicago-result';
 
 export function ChicagoPayment({
@@ -26,6 +26,21 @@ export function ChicagoPayment({
   );
 }
 
+function previousRanks(rows: Standing[], round: number) {
+  // A bye alone doesn't publish a new set of standings.
+  while (round > 1 && rows.filter((row) => row.roundDeltas?.[round] !== undefined).length < 2)
+    round--;
+  if (round <= 1) return new Map<string, number>();
+  const previous = rankStandings(
+    rows.map(({ id, score, roundDeltas }) => ({
+      id,
+      score: score! - (roundDeltas?.[round] ?? 0),
+      rank: 0,
+    })),
+  );
+  return new Map(previous.map((row) => [row.id, row.rank]));
+}
+
 export function ChicagoStandings({
   rows,
   current,
@@ -41,10 +56,9 @@ export function ChicagoStandings({
   onPair?: (id: string) => void;
   eventId?: string;
 }) {
-  const [selection, setSelection] = useState<number>();
   const [query, setQuery] = useState('');
   const club = !!eventId;
-  const round = selection && selection <= current ? selection : current;
+  const previous = club ? null : previousRanks(rows, current);
   const chips = chicagoChips(rows);
   const visible = rows.filter((p) =>
     (p.id + ' ' + p.name).toLowerCase().includes(query.trim().toLowerCase()),
@@ -70,18 +84,13 @@ export function ChicagoStandings({
           )}
         </div>
       )}
-      {!club && current > 0 && (
-        <RoundPicker
-          labels={Array.from({ length: current }, (_, i) => String(i + 1))}
-          round={round}
-          live={current}
-          onSelect={(n) => setSelection(n === current ? undefined : n)}
-        />
-      )}
       {!visible.length ? (
         <p className="empty compact">{rows.length ? '查無搭檔' : '尚未設定參賽名單'}</p>
       ) : (
-        <table className="ranking-table pair-ranking-table" aria-label="芝加哥排行榜">
+        <table
+          className={`ranking-table pair-ranking-table${club ? '' : ' chicago-ranking'}`}
+          aria-label="芝加哥排行榜"
+        >
           <thead>
             <tr>
               <th className="rank-col" aria-label="名次">
@@ -92,12 +101,13 @@ export function ChicagoStandings({
               <th className="chicago-share" title="佔場上正籌碼比例">
                 佔比
               </th>
-              <th title={round ? `第 ${round} 圈變動` : '本圈變動'}>本圈</th>
+              {club && <th>本圈</th>}
             </tr>
           </thead>
           <tbody>
             {visible.map((row) => {
-              const delta = row.roundDeltas?.[round];
+              const delta = row.roundDeltas?.[current];
+              const movement = (previous?.get(row.id) ?? row.rank) - row.rank;
               const chip = chips.get(row.id);
               const bankrupt = row.score! < 0;
               const link = eventId && participantResultsLink(eventId, row.id, current);
@@ -117,7 +127,14 @@ export function ChicagoStandings({
                   onClick={onPair ? () => onPair(row.id) : undefined}
                 >
                   <td>
-                    <span className={`rank rank-${row.rank}`}>{row.rank}</span>
+                    <span className={`rank rank-${row.rank}`}>
+                      {row.rank}
+                      {!club && (
+                        <small className={tone(movement)}>
+                          {movement > 0 ? `▲${movement}` : movement < 0 ? `▼${-movement}` : '—'}
+                        </small>
+                      )}
+                    </span>
                   </td>
                   <td>
                     {onPair ? (
@@ -141,17 +158,27 @@ export function ChicagoStandings({
                     {bankrupt && <small>破產</small>}
                   </td>
                   <td className="big-score">
-                    <div className="chicago-balance">
-                      {!club && chip && (
-                        <span className="chicago-bar" aria-hidden>
-                          <i style={{ width: chip.ratio * 100 + '%' }} />
-                        </span>
-                      )}
-                      <span className="score-value">{amount(row.score!)}</span>
-                    </div>
+                    <span className="score-value">{amount(row.score!)}</span>
                   </td>
-                  <td className="mono">{chip ? chip.percent.toFixed(1) + '%' : '—'}</td>
-                  <td className={tone(delta ?? 0)}>{delta === undefined ? '—' : signed(delta)}</td>
+                  <td className="mono">
+                    {chip ? (
+                      <div className="chicago-share-value">
+                        {!club && (
+                          <span className="chicago-bar" aria-hidden>
+                            <i style={{ width: chip.ratio * 100 + '%' }} />
+                          </span>
+                        )}
+                        {chip.percent.toFixed(1)}%
+                      </div>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  {club && (
+                    <td className={tone(delta ?? 0)}>
+                      {delta === undefined ? '—' : signed(delta)}
+                    </td>
+                  )}
                 </tr>
               );
             })}

@@ -141,6 +141,7 @@ export default function Scoreboard() {
   const knockout = !!event && isImpKnockout(event);
   const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [
     ['standings', '總排名', Trophy],
+    ['rounds', '圈次與對戰', ClipboardList],
     ['players', '搭檔成績', Users],
   ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
@@ -366,7 +367,7 @@ export default function Scoreboard() {
   const boardCount = event?.chicago ? event.rounds * event.boardsPerRound : event?.boards.length;
   const pairMethod = event?.pairMethod ?? 'mp';
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-game-mode={event?.gameMode}>
       <aside className="sidebar">
         <a href="/" className="brand">
           <span>
