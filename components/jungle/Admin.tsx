@@ -9,7 +9,7 @@ import {
   scoreFormFromResult,
   type ScoreFormState,
 } from '@/lib/contract-choice';
-import { validJungleLead } from '@/lib/domain/jungle';
+import { validJungleLead } from '@/lib/jungle-lead';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
 import { RoundPicker } from '../round-picker';

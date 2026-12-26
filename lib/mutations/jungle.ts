@@ -1,8 +1,9 @@
 import { randomInt } from 'node:crypto';
 import { DomainError } from '../domain-error';
 import { emptyBoard } from '../domain/board-slots';
-import { configureJungle, junglePairs, junglePlayer, jungleSeat, validJungleLead } from '../domain/jungle';
+import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
+import { validJungleLead } from '../jungle-lead';
 import { resultKey, type BridgeEvent, type ResultInput } from '../model';
 import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
