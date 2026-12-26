@@ -2,74 +2,46 @@
 .chicago-gain { color: var(--score-negative); }
 .chicago-loss { color: var(--score-positive); }
 .chicago-flat { color: var(--text-muted); }
-.chicago-contract :is([data-suit="H"], [data-suit="D"]) { color: var(--suit-red); }
 
-.chicago-standings, .chicago-pair, .chicago-candles {
+.chicago-candles {
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
-.chicago-standings .panel-heading { flex-wrap: wrap; gap: 10px; }
+.chicago-standings h3 { flex-shrink: 0; }
 .chicago-standings h3 small { font-weight: 400; color: var(--text-muted); }
-.chicago-standings .search { min-height: 44px; }
-.chicago-standings .search:focus-within { border-color: var(--focus-ring); }
-.chicago-standings .search input { appearance: none; font-size: 14px; }
+.chicago-standings .search { min-width: 0; min-height: 44px; }
 .chicago-standings .round-picker { margin-block: 4px; }
 .chicago-standings table { table-layout: fixed; }
-.chicago-standings :is(td, th) {
-  padding: 13px 10px;
-  text-align: right;
-  font-size: 14px;
+.chicago-standings :is(.score-value, td:last-child), .chicago-round .player-points-value {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.chicago-standings thead th { font-size: 12px; }
-.chicago-standings :is(td, th):first-child { width: 9%; text-align: center; white-space: nowrap; }
-.chicago-standings :is(td, th):nth-child(2) { text-align: left; width: 28%; }
-.chicago-standings .chicago-share { width: 15%; }
-.chicago-standings :is(td, th):last-child { width: 18%; padding-right: 24px; }
-.chicago-standings tbody th { background: none; color: inherit; }
+.chicago-standings .rank-col { width: 9%; }
+.chicago-standings .score-col { width: 24%; }
+.chicago-standings .chicago-share { width: 12%; }
+.chicago-standings tr > :last-child { text-align: right; padding-right: 24px; }
 .chicago-standings tbody tr { position: relative; }
 .chicago-standings tbody tr:has(.participant-link) { cursor: pointer; }
 .chicago-standings tbody tr:is([aria-current], :focus-within) { background: var(--surface-control-hover); }
 .chicago-standings tr[aria-current] .participant-link { font-weight: 700; }
-.chicago-standings .participant-link {
-  display: block;
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: inherit;
-  color: inherit;
-}
 .chicago-standings a.participant-link::after { content: ''; position: absolute; inset: 0; }
 .chicago-bankrupt { opacity: .68; }
-.chicago-bankrupt small { display: block; margin-top: 2px; font-size: 11px; }
-.chicago-balance { display: grid; grid-template-columns: 1fr minmax(0, 6em); align-items: center; }
-.chicago-balance strong { grid-column: 2; font-weight: 600; }
+.chicago-bankrupt small { color: var(--text-muted); }
+.chicago-balance { display: grid; grid-template-columns: 1fr minmax(0, 5em); align-items: center; }
+.chicago-balance .score-value { grid-column: 2; }
 .chicago-bar { height: 4px; background: var(--border-default); }
 .chicago-bar i { display: block; height: 100%; background: var(--team-home); }
-@container (max-width: 640px) {
-  .chicago-standings :is(td, th) { padding: 11px 4px; font-size: 13px; }
-  .chicago-standings :is(td, th):first-child { width: 40px; }
-  .chicago-standings :is(td, th):nth-child(2) { width: auto; }
-  .chicago-standings :is(td, th):nth-child(3) { width: 22%; }
-  .chicago-standings .chicago-share { width: 19%; }
-  .chicago-standings :is(td, th):last-child { width: 23%; padding-right: 10px; }
+@container (max-width: 740px) {
+  .chicago-standings .rank-col { width: 10%; }
+  .chicago-standings .pair-ranking-table th:nth-child(2) { width: auto; }
+  .chicago-standings .score-col { width: 21%; }
+  .chicago-standings .chicago-share { width: 16%; }
+  .chicago-standings tr > :last-child { width: 20%; padding-right: 10px; }
   .chicago-balance { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
   .chicago-bar { height: 3px; }
 }
 @container (max-width: 490px) {
-  .chicago-standings .search { width: 100%; }
-  .chicago-standings .search input { font-size: 16px; }
-  .chicago-standings thead th { font-size: 11px; letter-spacing: 0; }
-  .chicago-standings .chicago-share span, .chicago-round-label { display: block; white-space: nowrap; }
-  .chicago-standings .chicago-share { width: 55px; }
-  .chicago-standings :is(td, th):first-child { width: 35px; }
-  .chicago-standings :is(td, th) { padding-inline: 3px; }
-}
-@container (max-width: 345px) {
-  .chicago-standings :is(td, th) { font-size: 12px; }
-  .chicago-standings :is(td, th):last-child { padding-right: 5px; }
+  .chicago-standings h3 { display: grid; gap: 2px; }
 }
 
 .chicago-trend { margin-top: 24px; padding: 16px 24px; }
@@ -104,9 +76,6 @@
 .chicago-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chicago-legend i { flex: 0 0 20px; height: 3px; }
 .chicago-legend button[data-active=true] { background: var(--surface-control-hover); font-weight: 600; }
-.chicago-pair .pairs-result-filters { width: min(100%, 320px); }
-.chicago-pair .participant-picker-trigger { min-height: 44px; }
-.chicago-pair .participant-picker-label { display: none; }
 .chicago-ohlc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; text-align: center; }
 .chicago-ohlc dt { color: var(--text-muted); font-size: 12px; }
 .chicago-ohlc dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
@@ -118,41 +87,19 @@
   rx: 4px;
   stroke-opacity: .75;
 }
-.chicago-round + .chicago-round { border-top: 1px solid var(--border-default); }
 .chicago-round-heading {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  padding: 12px 24px;
-  gap: 6px 14px;
-  background: var(--surface-table-heading);
-  font-size: 13px;
-  overflow-wrap: anywhere;
+  gap: 10px;
+  padding-inline: 12px;
+  font-size: 12px;
+  letter-spacing: normal;
 }
-.chicago-round[data-active=true] .chicago-round-heading { box-shadow: inset 3px 0 var(--selection-indicator); }
-.chicago-round-heading h3 { font-size: 15px; }
-.chicago-stake { grid-area: 1 / -2; font-weight: 600; text-align: right; }
-.chicago-opponent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chicago-round-total { grid-column: 4; display: flex; align-items: baseline; gap: 12px; justify-content: end; }
-.chicago-round-total span, .chicago-opponent { color: var(--text-muted); }
-.chicago-details { margin: 0; padding: 0 24px; list-style: none; }
-.chicago-details li + li { border-top: 1px solid var(--border-default); }
-.chicago-details .chicago-board { font-size: 13px; }
-.chicago-details .chicago-board > span:first-child { min-width: 3em; text-align: left; }
-@container (max-width: 730px) {
-  .chicago-details { padding-inline: 15px; }
-  .chicago-round-heading {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    padding: 10px 15px;
-    gap: 4px 10px;
-  }
-  .chicago-opponent { grid-area: 2 / 1 / 3 / 3; }
-  .chicago-round-total { grid-area: 2 / 3; }
-  .chicago-round-total span, .chicago-opponent { font-size: 12px; }
-}
+.chicago-round[data-active=true] th { box-shadow: inset 3px 0 var(--selection-indicator); }
+.chicago-stake { margin-left: auto; text-align: right; color: var(--text-primary); white-space: normal; }
+.chicago-round tr:has(.text-button) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 @container (max-width: 480px) {
-  .chicago-pair .panel-heading { flex-wrap: wrap; gap: 8px; }
-  .chicago-pair .pairs-result-filters { width: 100%; }
   .chicago-ohlc dd { font-size: 14px; }
 }
 @media (max-width: 560px) {
@@ -170,12 +117,12 @@
 .chicago-seating > div + div { border-left: 1px solid var(--border-default); }
 .chicago-seating span { color: var(--text-muted); font-size: 13px; }
 .chicago-seating [aria-current] span { color: var(--text-primary); font-weight: 600; }
-.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 500; }
+.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.45; font-weight: 500; }
 .chicago-seating b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .club-page .chicago-heading { font-size: 15px; line-height: 1.8; margin-bottom: 8px; }
 .chicago-boards { clear: both; grid-template-columns: minmax(0, 1fr); margin: 0; }
 .chicago-boards .club-board-result { padding: 0; min-height: 44px; }
-.chicago-board, .chicago-subtotal {
+button.chicago-board, .chicago-subtotal {
   display: flex;
   width: 100%;
   align-items: center;
@@ -184,7 +131,7 @@
   font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
-.chicago-board {
+button.chicago-board {
   border: 0;
   padding: 0;
   background: transparent;
@@ -193,10 +140,10 @@
 }
 .chicago-boards .club-board-result > .chicago-board { margin: 0; }
 @media (hover: hover) {
-  .chicago-board:not(:disabled):hover { background: var(--surface-control-hover); }
+  button.chicago-board:not(:disabled):hover { background: var(--surface-control-hover); }
 }
 .chicago-board:disabled { opacity: 1; cursor: default; }
-.chicago-board > span:first-child, .chicago-board svg, .chicago-board small { color: var(--text-muted); }
+.chicago-board > span:first-child, .chicago-board svg, .chicago-board > small { color: var(--text-muted); }
 .chicago-board svg { flex-shrink: 0; }
 .chicago-board > strong, .chicago-subtotal > strong:last-child, .chicago-board > span:first-child + svg { margin-left: auto; }
 .chicago-subtotal { padding-right: 26px; }

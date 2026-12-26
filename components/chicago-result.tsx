@@ -1,15 +1,9 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { seatNames } from '@/lib/board-labels';
-import {
-  chicagoDealLabel,
-  type ChicagoBoard,
-  type ChicagoResult,
-  type ChicagoRound,
-} from '@/lib/chicago-history';
+import { chicagoDealLabel, type ChicagoBoard, type ChicagoRound } from '@/lib/chicago-history';
 import { Modal } from './event-dialogs';
-import { resultText } from './scoreboard-shared';
-import { SuitSymbol } from './suit-symbol';
+import { Contract } from './scoreboard-shared';
 
 export const amount = (n: number) => n.toLocaleString('zh-TW');
 export const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + amount(Math.abs(n));
@@ -21,20 +15,6 @@ export function payment(nsDelta: number) {
     (nsDelta === 0 ? '平手' : nsDelta > 0 ? '東西付南北' : '南北付東西') +
     ' ' +
     amount(Math.abs(nsDelta))
-  );
-}
-
-function ChicagoContract({ result }: { result: ChicagoResult }) {
-  if (!result.level) return <>Pass</>;
-  return (
-    <span className="chicago-contract">
-      {result.level}
-      <span data-suit={result.strain}>
-        <SuitSymbol suit={result.strain} />
-      </span>
-      {result.doubled === 2 ? 'x' : result.doubled === 4 ? 'xx' : ''} {resultText(result)} 莊
-      {seatNames[result.declarer]}
-    </span>
   );
 }
 
@@ -54,27 +34,18 @@ export function ChicagoChange({ delta, side }: { delta: number; side?: string })
   );
 }
 
-export function ChicagoBoardRow({
-  number,
-  round,
-  base,
-  ns,
-  result,
-  score,
-  club,
-  pending,
-  onEdit,
-}: {
+type BoardProps = {
   number: number;
   round: number;
   base: number;
   ns: boolean;
   result: ChicagoBoard;
   score: ChicagoRound['scores'][number];
-  club?: boolean;
-  pending?: boolean;
   onEdit?: () => void;
-}) {
+};
+
+export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: boolean }) {
+  const { number, ns, result, score, onEdit } = board;
   const [open, setOpen] = useState(false);
   const played = !!result && result !== 'cancelled' && !!score;
   const delta = played ? (ns ? score.nsDelta : score.ewDelta) : 0;
@@ -92,74 +63,90 @@ export function ChicagoBoardRow({
         {result === 'cancelled' && '取消'}
         {played && (
           <>
-            <ChicagoContract result={result} />
+            <Contract result={result} />
             {pending && <small>待送</small>}
-            <ChicagoChange side={club ? side : undefined} delta={delta} />
+            <ChicagoChange side={side} delta={delta} />
           </>
         )}
         {(played || onEdit) && <ChevronRight size={16} aria-hidden />}
       </button>
-      {open && played && (
-        <Modal title={`牌 ${number} · 第 ${round} 圈`} onClose={() => setOpen(false)}>
-          <div className="chicago-detail">
-            <div className="chicago-deal">
-              <strong>
-                <ChicagoContract result={result} />
-              </strong>
-              <span>{chicagoDealLabel(number)}</span>
-            </div>
-            <div className="chicago-points">
-              大牌點
-              {(['N', 'E', 'S', 'W'] as const).map((seat) => (
-                <span key={seat}>
-                  {seatNames[seat]} <b>{result.hcp![seat]}</b>
-                </span>
-              ))}
-            </div>
-            <table>
-              <thead>
-                <tr>
-                  <th />
-                  <th>原始分</th>
-                  <th>IMP</th>
-                  <th>點力差</th>
-                  <th>單位差</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[1, -1].map((sign) => (
-                  <tr key={sign} className={(sign === 1) === ns ? undefined : 'muted'}>
-                    <th scope="row">{sign === 1 ? '南北' : '東西'}</th>
-                    <td>{signed(sign * result.nsScore)}</td>
-                    <td>{signed(sign * score.nsImp)}</td>
-                    <td>{signed(sign * score.nsHcpAdvantage)}</td>
-                    <td>{signed(sign * score.nsUnits)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <div className="chicago-settlement">
-              <span>{side}結算</span>
-              <span>
-                底注 {amount(base)} × {signed(ns ? score.nsUnits : -score.nsUnits)} ={' '}
-                <strong className={tone(delta)}>{signed(delta)}</strong>
-              </span>
-            </div>
-            {onEdit && (
-              <button
-                type="button"
-                className="button primary full"
-                onClick={() => {
-                  setOpen(false);
-                  onEdit();
-                }}
-              >
-                更正此副
-              </button>
-            )}
-          </div>
-        </Modal>
-      )}
+      {open && <ChicagoDetail {...board} onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+export function ChicagoDetail({
+  number,
+  round,
+  base,
+  ns,
+  result,
+  score,
+  onEdit,
+  onClose,
+}: BoardProps & { onClose: () => void }) {
+  if (!result || result === 'cancelled' || !score) return null;
+  const delta = ns ? score.nsDelta : score.ewDelta;
+  const side = ns ? '南北' : '東西';
+  return (
+    <Modal title={`牌 ${number} · 第 ${round} 圈`} onClose={onClose}>
+      <div className="chicago-detail">
+        <div className="chicago-deal">
+          <strong>
+            <Contract result={result} />
+          </strong>
+          <span>{chicagoDealLabel(number)}</span>
+        </div>
+        <div className="chicago-points">
+          大牌點
+          {(['N', 'E', 'S', 'W'] as const).map((seat) => (
+            <span key={seat}>
+              {seatNames[seat]} <b>{result.hcp![seat]}</b>
+            </span>
+          ))}
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th />
+              <th>原始分</th>
+              <th>IMP</th>
+              <th>點力差</th>
+              <th>單位差</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[1, -1].map((sign) => (
+              <tr key={sign} className={(sign === 1) === ns ? undefined : 'muted'}>
+                <th scope="row">{sign === 1 ? '南北' : '東西'}</th>
+                <td>{signed(sign * result.nsScore)}</td>
+                <td>{signed(sign * score.nsImp)}</td>
+                <td>{signed(sign * score.nsHcpAdvantage)}</td>
+                <td>{signed(sign * score.nsUnits)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="chicago-settlement">
+          <span>{side}結算</span>
+          <span>
+            底注 {amount(base)} × {signed(ns ? score.nsUnits : -score.nsUnits)} ={' '}
+            <strong className={tone(delta)}>{signed(delta)}</strong>
+          </span>
+        </div>
+        {onEdit && (
+          <button
+            type="button"
+            className="button primary full"
+            onClick={() => {
+              onClose();
+              onEdit();
+            }}
+          >
+            更正此副
+          </button>
+        )}
+      </div>
+    </Modal>
   );
 }

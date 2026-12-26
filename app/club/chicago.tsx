@@ -1,4 +1,4 @@
-import { amount, ChicagoChange, signed, tone } from '@/components/chicago-result';
+import { amount, ChicagoChange, signed } from '@/components/chicago-result';
 import { chicagoBoard, chicagoRound } from '@/lib/chicago-history';
 import type { ClubView } from '@/lib/club-view';
 import type { OutboxEntry } from '@/lib/club-outbox';
@@ -35,9 +35,7 @@ export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'e
           <div key={seat} aria-current={seat === side || undefined}>
             <span>{seat === 'ns' ? '南北' : '東西'}</span>
             <strong title={name}>{name}</strong>
-            <b className={tone(balance ?? 0)}>
-              {balance === null ? '—' : balance < 0 ? signed(balance) : amount(balance)}
-            </b>
+            <b>{balance === null ? '—' : balance < 0 ? signed(balance) : amount(balance)}</b>
           </div>
         );
       })}

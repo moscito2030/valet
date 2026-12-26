@@ -849,7 +849,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const protectedBoard = data.assignment?.lockedBoards?.includes(b.number);
             const disabled = protectedBoard || !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
             return <div key={b.number} className="club-board-result">
-              {card ? <ChicagoBoardRow club number={displayBoardNumber(b.number)} round={data.round}
+              {card ? <ChicagoBoardRow number={displayBoardNumber(b.number)} round={data.round}
                 base={data.assignment!.base!} ns={card.ns} result={card.boards[index]} score={card.scores[index]}
                 pending={!!pending} onEdit={disabled || entry ? undefined : () => edit(b.number)} /> : <>
                 <strong>牌 {displayBoardNumber(b.number)}</strong>

@@ -272,7 +272,25 @@ export function PlayersView({
           </div>
   );
 
-  if (event.chicago) return <ChicagoPairResults key={playerId} event={event} person={playerId}
+  const opponent = (id: string, popupId: string) => (
+    <>
+      <span className="opponent-name">
+        {name(id)} <small className="muted">{participantNumber(id)}</small>
+      </span>
+      <button
+        className="opponent-number contract-link"
+        title="查看對手姓名" popoverTarget={`${popupId}-opponent`}
+        onClick={(e) => positionDetail(e.currentTarget)}
+      >
+        {participantNumber(id)}
+      </button>
+      <div id={`${popupId}-opponent`} popover="auto" className="player-detail-popover">
+        對手：{participantNumber(id)} · {name(id)}
+      </div>
+    </>
+  );
+
+  if (event.chicago) return <ChicagoPairResults opponent={opponent} key={playerId} event={event} person={playerId}
     picker={playerId && participantPicker('chicago-participant-options')} />;
 
   return (
@@ -680,27 +698,7 @@ export function PlayersView({
                     </td>
                     {event.kind !== 'teams' && (
                       <td>
-                        <span className="opponent-name">
-                          {name(ns ? a.ew : a.ns)}{' '}
-                          <small className="muted">
-                            {participantNumber(ns ? a.ew : a.ns)}
-                          </small>
-                        </span>
-                        <button
-                          className="opponent-number contract-link"
-                          title="查看對手姓名" popoverTarget={`${popupId}-opponent`}
-                          onClick={(e) => positionDetail(e.currentTarget)}
-                        >
-                          {participantNumber(ns ? a.ew : a.ns)}
-                        </button>
-                        <div
-                          id={`${popupId}-opponent`}
-                          popover="auto"
-                          className="player-detail-popover"
-                        >
-                          對手：{participantNumber(ns ? a.ew : a.ns)} ·{' '}
-                          {name(ns ? a.ew : a.ns)}
-                        </div>
+                        {opponent(ns ? a.ew : a.ns, popupId)}
                       </td>
                     )}
                     <td>

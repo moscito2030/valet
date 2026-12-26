@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { Result, Standing } from '@/lib/model';
 import { chicagoScore } from '@/lib/chicago';
 import { chicagoChips } from '@/lib/chicago-history';
+import { participantNumber } from '@/lib/participant-number';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 import { RoundPicker } from './round-picker';
 import { amount, payment, signed, tone } from './chicago-result';
@@ -49,7 +50,7 @@ export function ChicagoStandings({
     (p.id + ' ' + p.name).toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
-    <div className="chicago-standings">
+    <div className="chicago-standings league-panel">
       {!club && (
         <div className="panel-heading">
           <h3>
@@ -60,8 +61,8 @@ export function ChicagoStandings({
               <Search size={17} aria-hidden />
               <input
                 type="search"
-                aria-label="搜尋搭檔名稱或編號"
-                placeholder="搜尋搭檔…"
+                aria-label="搜尋參賽者（姓名、搭檔或搭檔編號）"
+                placeholder="搜尋姓名或搭檔…"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -80,24 +81,18 @@ export function ChicagoStandings({
       {!visible.length ? (
         <p className="empty compact">{rows.length ? '查無搭檔' : '尚未設定參賽名單'}</p>
       ) : (
-        <table aria-label="芝加哥排行榜">
+        <table className="ranking-table pair-ranking-table" aria-label="芝加哥排行榜">
           <thead>
             <tr>
-              <th aria-label="名次">{!club && '名次'}</th>
+              <th className="rank-col" aria-label="名次">
+                {!club && '名次'}
+              </th>
               <th>{club ? '排行榜' : '搭檔'}</th>
-              <th>{club ? '資產' : '目前資產'}</th>
+              <th className="score-col">資產</th>
               <th className="chicago-share" title="佔場上正籌碼比例">
-                {!club && '正籌碼'}
-                <span>佔比</span>
+                佔比
               </th>
-              <th>
-                {club ? (
-                  '本圈'
-                ) : (
-                  <span className="chicago-round-label">{round ? `第 ${round} 圈` : '當圈'}</span>
-                )}
-                變動
-              </th>
+              <th title={round ? `第 ${round} 圈變動` : '本圈變動'}>本圈</th>
             </tr>
           </thead>
           <tbody>
@@ -106,6 +101,14 @@ export function ChicagoStandings({
               const chip = chips.get(row.id);
               const bankrupt = row.score! < 0;
               const link = eventId && participantResultsLink(eventId, row.id, current);
+              const name = (
+                <span>
+                  <span className="tournament-name" title={row.name}>
+                    {row.name}
+                  </span>
+                  <small>{participantNumber(row.id)}</small>
+                </span>
+              );
               return (
                 <tr
                   key={row.id}
@@ -113,11 +116,13 @@ export function ChicagoStandings({
                   className={bankrupt ? 'chicago-bankrupt' : undefined}
                   onClick={onPair ? () => onPair(row.id) : undefined}
                 >
-                  <td>{row.rank}</td>
-                  <th scope="row" title={row.name}>
+                  <td>
+                    <span className={`rank rank-${row.rank}`}>{row.rank}</span>
+                  </td>
+                  <td>
                     {onPair ? (
                       <button type="button" className="participant-link">
-                        {row.name}
+                        {name}
                       </button>
                     ) : link ? (
                       <a
@@ -126,24 +131,26 @@ export function ChicagoStandings({
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        {row.name}
+                        {name}
                       </a>
                     ) : (
-                      row.name
+                      <span className="tournament-name" title={row.name}>
+                        {row.name}
+                      </span>
                     )}
                     {bankrupt && <small>破產</small>}
-                  </th>
-                  <td>
+                  </td>
+                  <td className="big-score">
                     <div className="chicago-balance">
                       {!club && chip && (
                         <span className="chicago-bar" aria-hidden>
                           <i style={{ width: chip.ratio * 100 + '%' }} />
                         </span>
                       )}
-                      <strong>{amount(row.score!)}</strong>
+                      <span className="score-value">{amount(row.score!)}</span>
                     </div>
                   </td>
-                  <td className="chicago-share">{chip ? chip.percent.toFixed(1) + '%' : '—'}</td>
+                  <td className="mono">{chip ? chip.percent.toFixed(1) + '%' : '—'}</td>
                   <td className={tone(delta ?? 0)}>{delta === undefined ? '—' : signed(delta)}</td>
                 </tr>
               );

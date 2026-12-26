@@ -43,15 +43,17 @@ export type ChicagoTable = ReturnType<typeof chicagoTables>[number];
 
 export function chicagoRound(boards: ChicagoBoard[], base: number) {
   let nsDelta = 0;
+  let nsUnits = 0;
   let played = 0;
   const scores = boards.map((result) => {
     if (!result || result === 'cancelled') return null;
     const score = chicagoScore(result, base);
     nsDelta += score.nsDelta;
+    nsUnits += score.nsUnits;
     played++;
     return score;
   });
-  return { scores, nsDelta, played };
+  return { scores, nsDelta, nsUnits, played };
 }
 
 export function chicagoCandle(open: number, deltas: readonly number[]) {
@@ -82,13 +84,14 @@ export function chicagoHistory(
     const round = i + 1;
     const table = mine.get(round);
     const ns = table?.ns === pair;
-    const { scores, played } = chicagoRound(table?.boards ?? [], table?.base ?? 0);
+    const { scores, played, nsUnits } = chicagoRound(table?.boards ?? [], table?.base ?? 0);
     const candle = chicagoCandle(
       balance,
       scores.flatMap((score) => (score ? [ns ? score.nsDelta : score.ewDelta] : [])),
     );
     balance = candle.close;
-    return { round, table, ns, scores, played, ...candle, delta: candle.close - candle.open };
+    const units = ns ? nsUnits : -nsUnits;
+    return { round, table, ns, scores, played, units, ...candle, delta: candle.close - candle.open };
   });
 }
 
