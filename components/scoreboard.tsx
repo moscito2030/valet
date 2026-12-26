@@ -141,7 +141,7 @@ export default function Scoreboard() {
   const knockout = !!event && isImpKnockout(event);
   const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [
     ['standings', '總排名', Trophy],
-    ['players', '個別成績', Users],
+    ['players', '搭檔成績', Users],
   ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),

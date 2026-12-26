@@ -79,6 +79,9 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     await render(createElement(Scoreboard));
     const standings = () => document.querySelector('.chicago-standings');
     assert.ok(standings());
+    const panel = standings()!.closest('.panel')!;
+    assert.ok(panel.nextElementSibling?.matches('.panel.chicago-trend'));
+    assert.ok(panel.querySelector('.table-footer'));
     assert.doesNotMatch(document.body.textContent!, /即時更新排行榜|逐副更新|各桌收齊後更新/);
     assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新成績');
     assert.equal(document.querySelectorAll('.chicago-series').length, 3);
@@ -97,10 +100,13 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
         .click(),
     );
     assert.equal(new URLSearchParams(location.search).get('person'), 'p2');
+    const results = document.querySelector('.chicago-pair')!;
+    assert.equal(results.querySelector('.panel-heading h3')!.textContent, '搭檔成績');
+    assert.ok(results.nextElementSibling?.matches('.panel.chicago-candles'));
     assert.match(document.querySelector('.participant-picker-trigger')!.textContent!, /乙組/);
     assert.match(
       document.querySelector('.chicago-round-heading')!.textContent!,
-      /第 1 桌 · 東西.*甲組.*底注 500.*−2,500.*暫計.*7,500/,
+      /第 1 桌 · 東西.*甲組.*×500.*−2,500.*暫計.*7,500/,
     );
     const board = document.querySelector<HTMLButtonElement>('.chicago-details .chicago-board')!;
     assert.equal(document.querySelectorAll('.chicago-details li').length, 1);
@@ -109,7 +115,7 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.doesNotMatch(board.textContent!, /東西付南北|點力差|IMP/);
     await act(async () => board.click());
     const dialog = document.querySelector('dialog[open]')!;
-    assert.match(dialog.textContent!, /北 12東 8南 12西 8.*IMP.*東西結算−5 × 500 ＝ −2,500/);
+    assert.match(dialog.textContent!, /北 12東 8南 12西 8.*IMP.*東西結算底注 500 × −5 = −2,500/);
     assert.equal(button('更正此副'), undefined);
     await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
     assert.equal(document.querySelectorAll('.chicago-candles .chicago-loss').length, 2);
@@ -122,13 +128,14 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
         .click(),
     );
     assert.match(document.querySelector('.chicago-round-heading')!.textContent!, /輪空.*10,000/);
+    assert.equal(document.querySelector('.chicago-stake'), null);
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('.identity-menu')!.click());
     assert.ok(document.querySelector('.admin-panel'));
     const tabs = document.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
     assert.deepEqual(
       Array.from(tabs, (tab) => tab.textContent),
-      ['總排名', '個別成績'],
+      ['總排名', '搭檔成績'],
     );
     await act(async () => tabs[0].click());
     assert.ok(standings());
@@ -221,9 +228,14 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
   await withRenderedView(async ({ render, button }) => {
     history.replaceState(null, '', '/club?event=test#fixture');
     await render(createElement(ClubPage));
-    assert.match(
-      document.body.textContent!,
-      /第 1 桌.*第 1 圈.*你坐南北（10,000）.*對手 乙組（10,000）.*底注 500/s,
+    assert.match(document.body.textContent!, /第 1 桌.*第 1 圈 · 底注 500/s);
+    assert.doesNotMatch(document.body.textContent!, /牌號/);
+    const matchup = () =>
+      Array.from(document.querySelectorAll('.chicago-seating > div'), (side) => side.textContent);
+    assert.deepEqual(matchup(), ['南北甲組10,000', '東西乙組10,000']);
+    assert.equal(
+      document.querySelector<HTMLElement>('.chicago-seating [aria-current] strong')!.title,
+      '甲組',
     );
     await act(async () => button('入座完成')!.click());
     const boards = () =>
@@ -231,7 +243,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.equal(document.querySelector('.club-matchup'), null);
     assert.doesNotMatch(
       document.body.textContent!,
-      /未收分|尚未輸入|待輸入完成|即時更新排行榜|各桌收齊後更新/,
+      /牌號|未收分|尚未輸入|待輸入完成|即時更新排行榜|各桌收齊後更新/,
     );
     assert.deepEqual(
       boards().map((row) => row.textContent),
@@ -270,7 +282,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     const detail = document.querySelector('dialog[open] .chicago-detail')!;
     assert.match(
       detail.textContent!,
-      /北 12東 8南 11西 9.*IMP點力差單位差.*南北結算−3 × 500 ＝ −1,500/,
+      /北 12東 8南 11西 9.*IMP點力差單位差.*南北結算底注 500 × −3 = −1,500/,
     );
     assert.deepEqual(
       Array.from(detail.querySelectorAll('tbody td'), (cell) => cell.textContent),
@@ -288,7 +300,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.equal(boards()[0].textContent, '牌 1Pass南北 −1,000');
     assert.equal(document.querySelector('dialog[open]'), null);
     await act(async () => button('更改入座')!.click());
-    assert.match(document.body.textContent!, /你坐南北（9,000）.*對手 乙組（11,000）/);
+    assert.deepEqual(matchup(), ['南北甲組9,000', '東西乙組11,000']);
     await act(async () => button('入座完成')!.click());
     assert.match(document.querySelector('.chicago-standings')!.textContent!, /10,000/);
     assert.doesNotMatch(document.body.textContent!, /北南|明手|\b(NS|EW)\b/);
@@ -304,8 +316,36 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.ok(empty.disabled);
     assert.equal(saved.querySelector('.chicago-gain')!.textContent, '東西 +1,000');
     await act(async () => saved.click());
-    assert.match(document.querySelector('dialog[open]')!.textContent!, /東西結算.*\+1,000/);
+    assert.match(
+      document.querySelector('dialog[open]')!.textContent!,
+      /東西結算底注 500 × \+2 = \+1,000/,
+    );
     assert.equal(button('更正此副'), undefined);
+  });
+});
+
+test('Chicago seating keeps north-south first and colours the balances, including zero', async () => {
+  const { event } = applyMutation(storedWithProjection(fixture(), []), {
+    action: 'chicago-next',
+    reason: '測試',
+    revision: 1,
+    requestId: randomUUID(),
+  });
+  const view = clubView(event, 'p2');
+  const name = '極光橋藝社小樹苗／星空橋藝社大月亮';
+  view.names!.ew = name;
+  const ew = view.standings!.find((row) => row.id === 'p2')!;
+  ew.score = -1300;
+  await withRenderedView(async ({ render }) => {
+    const match = () => render(createElement(ChicagoSeating, { view, side: 'ew' }));
+    await match();
+    const columns = document.querySelectorAll('.chicago-seating > div');
+    assert.equal(columns[0].querySelector('.chicago-gain')!.textContent, '10,000');
+    assert.equal(columns[1].querySelector('strong')!.title, name);
+    assert.equal(columns[1].querySelector('.chicago-loss')!.textContent, '−1,300');
+    ew.score = 0;
+    await match();
+    assert.equal(document.querySelector('.chicago-seating .chicago-flat')!.textContent, '0');
   });
 });
 
@@ -476,7 +516,7 @@ test('Club totals replace pending corrections only once and use server values du
   for (const liveStandings of [true, false]) {
     const view = clubView({ ...event, chicago: { ...event.chicago!, liveStandings } }, 'p2');
     const guide = renderToStaticMarkup(createElement(ChicagoSeating, { view, side: 'ew' }));
-    assert.match(guide, /你坐東西（7,500）.*對手 甲組（12,500）.*底注 500/);
+    assert.match(guide, /南北.*甲組.*12,500.*aria-current="true".*東西.*乙組.*7,500/);
     const card = chicagoCard(view);
     assert.equal(card.nsDelta, 2500);
     assert.equal(card.ns, false);

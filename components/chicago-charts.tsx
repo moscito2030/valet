@@ -164,7 +164,7 @@ export function ChicagoTrend({
     onClick: () => toggle(id),
   });
   return (
-    <section className="chicago-trend">
+    <section className="panel chicago-trend">
       <div className="pair-score-chart-heading">
         <h3>逐圈資產走勢</h3>
         <button
@@ -278,7 +278,7 @@ export function ChicagoCandles({
   select: (round: number) => void;
 }) {
   return (
-    <div className="chicago-candles">
+    <section className="panel pair-score-chart chicago-candles" aria-label="逐圈資產 K 線">
       <dl className="chicago-ohlc" aria-live="polite">
         {(
           [
@@ -346,6 +346,6 @@ export function ChicagoCandles({
           })
         }
       </AssetPlot>
-    </div>
+    </section>
   );
 }

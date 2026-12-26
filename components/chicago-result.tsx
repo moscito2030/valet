@@ -106,9 +106,7 @@ export function ChicagoBoardRow({
               <strong>
                 <ChicagoContract result={result} />
               </strong>
-              <span>
-                {chicagoDealLabel(number)} · 底注 {amount(base)}
-              </span>
+              <span>{chicagoDealLabel(number)}</span>
             </div>
             <div className="chicago-points">
               大牌點
@@ -143,7 +141,7 @@ export function ChicagoBoardRow({
             <div className="chicago-settlement">
               <span>{side}結算</span>
               <span>
-                {signed(ns ? score.nsUnits : -score.nsUnits)} × {amount(base)} ＝{' '}
+                底注 {amount(base)} × {signed(ns ? score.nsUnits : -score.nsUnits)} ={' '}
                 <strong className={tone(delta)}>{signed(delta)}</strong>
               </span>
             </div>

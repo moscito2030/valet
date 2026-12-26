@@ -1,8 +1,9 @@
-import { amount, ChicagoChange } from '@/components/chicago-result';
+import { amount, ChicagoChange, signed, tone } from '@/components/chicago-result';
 import { chicagoBoard, chicagoRound } from '@/lib/chicago-history';
 import type { ClubView } from '@/lib/club-view';
 import type { OutboxEntry } from '@/lib/club-outbox';
 import { contractScore } from '@/lib/scoring';
+import { sides } from '@/lib/table-names';
 
 export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
   const boards = view.boards.map((board) => {
@@ -19,20 +20,28 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
 type Card = ReturnType<typeof chicagoCard>;
 
 export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'ew' }) {
-  const opponent = side === 'ns' ? 'ew' : 'ns';
   const { nsDelta } = chicagoCard(view);
-  function balance(seat: 'ns' | 'ew') {
-    const row = view.standings?.find((r) => r.id === view.assignment![seat]);
-    if (row?.score == null) return '—';
-    // Reopening seating can happen after play, even with table-end rankings.
-    const pending = row.roundDeltas?.[view.round] === undefined ? nsDelta : 0;
-    return amount(row.score + (seat === 'ns' ? pending : -pending));
-  }
   return (
-    <p className="chicago-seating">
-      你坐{side === 'ns' ? '南北' : '東西'}（{balance(side)}） · 對手 {view.names?.[opponent]}（
-      {balance(opponent)}） <span>· 底注 {amount(view.assignment!.base!)}</span>
-    </p>
+    <div className="chicago-seating" role="group" aria-label="本桌配對">
+      {sides.map((seat) => {
+        const id = view.assignment![seat];
+        const name = view.names?.[seat] || id.toUpperCase();
+        const row = view.standings?.find((r) => r.id === id);
+        // Reopening seating can happen after play, even with table-end rankings.
+        const pending = row?.roundDeltas?.[view.round] === undefined ? nsDelta : 0;
+        const balance =
+          row?.score == null ? null : row.score + (seat === 'ns' ? pending : -pending);
+        return (
+          <div key={seat} aria-current={seat === side || undefined}>
+            <span>{seat === 'ns' ? '南北' : '東西'}</span>
+            <strong title={name}>{name}</strong>
+            <b className={tone(balance ?? 0)}>
+              {balance === null ? '—' : balance < 0 ? signed(balance) : amount(balance)}
+            </b>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

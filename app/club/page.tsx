@@ -688,7 +688,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
       <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
         data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
-          target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）">
+          target="_blank" rel="noopener noreferrer" title={chicago ? '查看搭檔成績（另開分頁）' : '查看個別成績（另開分頁）'}>
           <PairDisplayName name={data.pairName} />
         </a> : '裝置收分'
       )}</h1>

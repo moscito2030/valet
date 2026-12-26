@@ -20,9 +20,11 @@
 .seating-row h3 { font-size: 15px; color: var(--secondary); font-weight: 500; margin-bottom: 8px; }
 .seating-row b { color: var(--ink); font-weight: 600; margin-left: 2px; }
 .seating-places {
+  --seat-gap: 6px;
+  --middle-width: 48px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) var(--middle-width) minmax(0, 1fr);
+  gap: var(--seat-gap);
 }
 .seating-places button { padding: 0; background: transparent; border: 0; display: grid; }
 .seating-places .seating-seat {
@@ -112,14 +114,35 @@
   .seating-row { padding-block: 10px; }
   .seating-roster { margin-top: 4px; }
 }
+@property --seating-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .seating-seat:first-child { --start: calc(100% + 54px); --lift: 24px; }
-  .seating-seat:nth-child(2) { --start: calc(-100% - 54px); --lift: -32px; }
-  .seating-places[data-moved] .seating-seat :is(.seating-player, .seating-marker) { animation: seating-swap .22s ease-in-out; z-index: 1; }
-  .seating-places[data-moved] .seating-middle > * { animation: seating-fade .22s; }
+  /* Seats update immediately. A second tap reverses both arcs from their current positions. */
+  .seating-places[data-swapped] {
+    --remaining: var(--seating-progress);
+    --arc: calc(4 * var(--remaining) * (1 - var(--remaining)));
+    --lift: -28px;
+    transition: --seating-progress .24s ease-in-out;
+  }
+  .seating-places[data-swapped=true] {
+    --seating-progress: 1;
+    --remaining: calc(1 - var(--seating-progress));
+    --lift: 28px;
+  }
+  .seating-seat:first-child { --direction: 1; }
+  .seating-seat:nth-child(2) { --direction: -1; }
+  .seating-places[data-swapped] :is(.seating-player, .seating-marker) {
+    --distance: calc(100% + var(--middle-width) + 2 * var(--seat-gap));
+    transform: translate(
+      calc(var(--direction) * var(--remaining) * var(--distance)),
+      calc(var(--direction) * var(--arc) * var(--lift))
+    ) scale(calc(1 - .15 * var(--arc)));
+  }
+  .seating-places[data-swapped] .seating-middle {
+    z-index: 1;
+    opacity: calc(1 - 2 * var(--arc));
+  }
 }
-@keyframes seating-swap {
-  from { transform: translateX(var(--start)); }
-  50% { transform: translate(calc(var(--start) / 2), var(--lift)) scale(.85); }
-}
-@keyframes seating-fade { 15%, 85% { opacity: 0; } }

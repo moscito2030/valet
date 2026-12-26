@@ -45,15 +45,17 @@ export function StandingsView({
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
-  if (event.chicago) return <section className="panel">
-    <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0}
-      onPair={id => { setPerson(id); setTab('players'); }} />
+  if (event.chicago) return <>
+    <section className="panel">
+      <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0}
+        onPair={id => { setPerson(id); setTab('players'); }} />
+      {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
+        <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
+      </div>}
+    </section>
     {!!event.currentRound && <ChicagoTrend key={event.id + '-trend'} rows={event.projection.standings}
       initial={event.chicago.initialBankroll} current={event.currentRound} totalRounds={event.rounds} />}
-    {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
-      <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
-    </div>}
-  </section>;
+  </>;
   if (isImpKnockout(event) && !event.knockout)
     return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)
