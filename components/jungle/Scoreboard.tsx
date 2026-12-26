@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { resultKey, type Assignment, type PublicEvent } from '@/lib/model';
+import { resultKey, type Assignment, type PublicEvent, type Standing } from '@/lib/model';
 import { comparison } from '@/lib/read-models/jungle';
 import { Contract, OpeningLead, seatNames, signed, vulNames, type Tab } from '../scoreboard-shared';
 import { Modal } from '../event-dialogs';
@@ -8,11 +8,11 @@ import Individuals from './Individuals';
 
 function pairNames(event: PublicEvent, room: Assignment, side: 'ns' | 'ew') {
   const { tables, reveal } = event.jungleCup!;
-  const pair = tables[room.id][side];
+  const pair = tables[room.id][side].replace('/', ' / ');
   const spy = reveal?.agents.find((p) => p.team === room[side])?.name;
   if (!spy) return pair;
-  const first = pair.startsWith(spy + '/');
-  if (!first && !pair.endsWith('/' + spy)) return pair;
+  const first = pair.startsWith(spy + ' / ');
+  if (!first && !pair.endsWith(' / ' + spy)) return pair;
   return (
     <>
       {!first && pair.slice(0, -spy.length)}
@@ -34,12 +34,11 @@ function Matches({
   const { standings, byes, matches } = event.projection;
   const { tables } = event.jungleCup!;
   const bye = byes?.find((b) => b.round === round);
-  function team(id: string, side?: string) {
-    const { name, score, rank } = standings.find((s) => s.id === id)!;
+  function team({ name, score, rank }: Standing, side?: string) {
     return (
       <span className={side}>
         {name}
-        <small>{score == null ? '—' : `${score} · #${rank}`}</small>
+        <small className="jungle-number">{score == null ? '—' : `${score} · #${rank}`}</small>
       </span>
     );
   }
@@ -52,11 +51,16 @@ function Matches({
           const closed = event.assignments.find((a) => a.matchId === m.id && a.room === 'closed')!;
           const first = tables[open.id].number;
           const second = tables[closed.id].number;
+          const home = standings.find((s) => s.id === m.a)!;
+          const away = standings.find((s) => s.id === m.b)!;
+          // Subtract published rounds from the count of boards received in both rooms.
+          const received = (event.receivedByParticipant?.[m.a] ?? home.played) - home.played;
+          const progress = !m.bamBoards && received < m.total && `${received}/${m.total}`;
           return (
             <article key={m.id} className="match-card">
               <button className="jungle-match-heading" onClick={() => onSelect(m.a)}>
-                {team(m.a, 'team-home')}
-                <span>
+                {team(home, 'team-home')}
+                <span className="jungle-match-center jungle-number">
                   {m.bamBoards && m.vpA != null && m.vpB != null ? (
                     <span className="jungle-match-score">
                       <span className={m.vpA > m.vpB ? 'winner' : undefined}>{m.vpA}</span>
@@ -66,30 +70,32 @@ function Matches({
                   ) : (
                     <small>未公開</small>
                   )}
-                  <small>
-                    {first === second
-                      ? `第 ${first} 桌`
-                      : `開室第 ${first} 桌 · 閉室第 ${second} 桌`}
-                  </small>
+                  {first === second ? (
+                    <small>
+                      第 {first} 桌{progress && ` · ${progress}`}
+                    </small>
+                  ) : (
+                    <>
+                      <small>開室第 {first} 桌</small>
+                      <small>閉室第 {second} 桌</small>
+                      {progress && <small>{progress}</small>}
+                    </>
+                  )}
                 </span>
-                {team(m.b, 'team-away')}
+                {team(away, 'team-away')}
               </button>
               <table className="round-pairs-table">
                 <tbody>
                   {[open, closed].map((a) => (
                     <tr key={a.id} aria-label={a.room === 'open' ? '開室' : '閉室'}>
-                      {(['ns', 'ew'] as const).map((side) => (
-                        <td key={side} title={tables[a.id][side]}>
-                          <span
-                            className={`jungle-pair ${a[side] === m.a ? 'jungle-home' : 'jungle-away'}`}
-                          >
-                            {pairNames(event, a, side)}
-                          </span>
-                        </td>
-                      ))}
-                      <td>
-                        {event.enteredBoards?.[a.id] ?? 0}/{a.boards.length}
-                      </td>
+                      {[m.a, m.b].map((id) => {
+                        const side = a.ns === id ? 'ns' : 'ew';
+                        return (
+                          <td key={id} title={tables[a.id][side].replace('/', ' / ')}>
+                            <span className="jungle-pair">{pairNames(event, a, side)}</span>
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -99,8 +105,8 @@ function Matches({
         })}
       {bye && (
         <article className="match-card jungle-match-heading">
-          {team(bye.participantId)}
-          <span>輪空{bye.vp != null && ` · ${bye.vp} 分`}</span>
+          {team(standings.find((s) => s.id === bye.participantId)!)}
+          <span className="jungle-number">輪空{bye.vp != null && ` · ${bye.vp} 分`}</span>
         </article>
       )}
     </section>
@@ -196,7 +202,9 @@ function BoardDetail({
           <tr>
             <th>南北原始分</th>
             {rooms.map((r) => (
-              <td key={r.id}>{signed(r.result.nsScore)}</td>
+              <td key={r.id} className="jungle-number">
+                {signed(r.result.nsScore)}
+              </td>
             ))}
           </tr>
           {onEdit && (
@@ -220,7 +228,7 @@ function BoardDetail({
           )}
         </tbody>
       </table>
-      <div className="jungle-board-points player-results">
+      <div className="jungle-board-points player-results jungle-number">
         <span>
           淨差 <b>{points.net}</b>
         </span>
@@ -234,21 +242,37 @@ type BoardProps = {
   event: PublicEvent;
   round: number;
   team: string;
+  selectTeam: (team: string) => void;
   onEdit?: EditScore;
   onCorrect?: EditScore;
 };
 
-function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
+function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: BoardProps) {
   const [detail, setDetail] = useState<number>();
+  const teamPicker = (
+    <select aria-label="選擇隊伍" value={team} onChange={(e) => selectTeam(e.target.value)}>
+      {event.participants.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
   const open = event.assignments.find(
     (a) => a.round === round && a.room === 'open' && (a.ns === team || a.ew === team),
   );
   if (!open) {
     const bye = event.projection.byes?.find((b) => b.round === round && b.participantId === team);
     return (
-      <p className="empty">
-        {bye ? <>輪空{bye.vp != null && ` · ${bye.vp} 分`}</> : '本圈尚未配對'}
-      </p>
+      <section className="panel player-results jungle-boards">
+        <div className="panel-heading">
+          <h3>
+            {teamPicker}
+            {bye ? '輪空' : '本圈尚未配對'}
+          </h3>
+          {bye?.vp != null && <strong className="jungle-number">{bye.vp} BAM</strong>}
+        </div>
+      </section>
     );
   }
   const closed = event.assignments.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
@@ -260,7 +284,7 @@ function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
     const cell = result && (
       <>
         <Contract result={result} />
-        <small className="block mono team-raw-score">{signed(result.nsScore)}</small>
+        <small className="block team-raw-score jungle-number">{signed(result.nsScore)}</small>
       </>
     );
     return (
@@ -283,8 +307,14 @@ function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
     <>
       <section className="panel player-results jungle-boards">
         <div className="panel-heading">
-          <h3>對 {opponent.name}</h3>
-          {match.bamBoards ? <strong>{score} BAM</strong> : <span className="muted">尚未公開</span>}
+          <h3>
+            {teamPicker} 對 {opponent.name}
+          </h3>
+          {match.bamBoards ? (
+            <strong className="jungle-number">{score} BAM</strong>
+          ) : (
+            <span className="muted">尚未公開</span>
+          )}
         </div>
         <div className="table-scroll">
           <table className="team-player-results">
@@ -302,7 +332,7 @@ function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
                 const points = boardPoints(event, open, closed, n, team);
                 return (
                   <tr key={n}>
-                    <td>
+                    <td className="jungle-number">
                       {points && !onEdit ? (
                         <button
                           className="jungle-detail-trigger"
@@ -318,14 +348,14 @@ function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
                     </td>
                     {room(open, n, i)}
                     {room(closed, n, i)}
-                    <td>{points?.net}</td>
-                    <td>{points?.bam}</td>
+                    <td className="jungle-number">{points?.net}</td>
+                    <td className="jungle-number">{points?.bam}</td>
                   </tr>
                 );
               })}
             </tbody>
             {match.bamBoards && (
-              <tfoot>
+              <tfoot className="jungle-number">
                 <tr>
                   <td colSpan={4}>BAM 合計</td>
                   <td>{score}</td>
@@ -352,35 +382,17 @@ function BoardTable({ event, round, team, onEdit, onCorrect }: BoardProps) {
 
 type Controls = BoardProps & {
   setRound: (n: number) => void;
-  selectTeam: (team: string) => void;
 };
 
-export function JungleBoards({
-  setRound,
-  selectTeam,
-  rounds,
-  ...props
-}: Controls & { rounds: number }) {
-  const { event, round, team } = props;
+export function JungleBoards({ setRound, rounds, ...props }: Controls & { rounds: number }) {
   return (
     <>
-      <div className="jungle-board-controls">
-        <label className="participant-picker">
-          <select aria-label="選擇隊伍" value={team} onChange={(e) => selectTeam(e.target.value)}>
-            {event.participants.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <RoundPicker
-          round={round}
-          onSelect={setRound}
-          live={event.currentRound}
-          labels={Array.from({ length: rounds }, (_, i) => String(i + 1))}
-        />
-      </div>
+      <RoundPicker
+        round={props.round}
+        onSelect={setRound}
+        live={props.event.currentRound}
+        labels={Array.from({ length: rounds }, (_, i) => String(i + 1))}
+      />
       <BoardTable {...props} />
     </>
   );

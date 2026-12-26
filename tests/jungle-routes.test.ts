@@ -190,6 +190,10 @@ for (const backend of ['local', 'PGlite'])
       assert.equal(card.player.id, playerId);
       const assignment = e.assignments.find((a) => a.id === card.table.id)!;
       assert.equal(card.table.number, assignment.table);
+      const { N, S, E, W } = assignment.playerNames!;
+      assert.equal(card.table.nsPair, [N, S].sort().join(' / '));
+      assert.equal(card.table.ewPair, [E, W].sort().join(' / '));
+      assert.doesNotMatch(JSON.stringify(card.table), /"playerNames"|"seating"|"spies"|"isSpy"/);
       assert.ok(Object.values(assignment.playerNames!).includes(card.player.name));
       assert.ok(Object.values(assignment.playerNames!).includes(card.partner));
       assert.equal(card.isSpy, cup.spies[card.player.team] === playerId);

@@ -1,6 +1,6 @@
 'use client';
 
-import { Check } from 'lucide-react';
+import { Check, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import { seatNames, vulNames } from '@/lib/board-labels';
@@ -86,7 +86,7 @@ function BoardDetail({
               ))}
             </tr>
           )}
-          <tr>
+          <tr className="jungle-number">
             <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
             {rooms.map((r, i) => (
               <td key={i}>{signed(r.nsScore)}</td>
@@ -94,12 +94,12 @@ function BoardDetail({
           </tr>
           {comparison && (
             <>
-              <tr>
+              <tr className="jungle-number">
                 <th scope="row">淨差</th>
                 <td>{signed(comparison.diff)}</td>
                 <td>{signed(-comparison.diff)}</td>
               </tr>
-              <tr>
+              <tr className="jungle-number">
                 <th scope="row">BAM</th>
                 <td>{comparison.home}</td>
                 <td>{comparison.away}</td>
@@ -239,6 +239,7 @@ function PhoneCard({ id, token }: Link) {
   const canSave = scored && validJungleLead(scored) && !busy;
   const voting = card.voting;
   const length = table?.boards.length ?? 0;
+  const entered = table?.boards.filter((b) => b.result).length ?? 0;
   const half = Math.ceil(length / 2);
   const first = table?.room === 'open' ? 1 : half + 1;
   const last = table?.room === 'open' ? half : length;
@@ -253,41 +254,6 @@ function PhoneCard({ id, token }: Link) {
         <IdentityCard isSpy={card.isSpy} />
       </header>
       {alert}
-      <section className="panel club-section jungle-seating">
-        {finished ? (
-          <h2>已揭曉結果</h2>
-        ) : !round ? (
-          <p>等待裁判產生第一圈</p>
-        ) : (
-          <>
-            <h2>
-              第 {round} 圈 ·{' '}
-              {table
-                ? `${table.room === 'open' ? '開室' : '閉室'}第 ${table.number} 桌 · ${table.ns ? '南北' : '東西'}`
-                : '輪空'}
-            </h2>
-            <p>
-              搭檔 {card.partner}
-              {table
-                ? ` · 對手 ${table.opponent}`
-                : card.published && ` · 輪空得 ${card.byePoints} 分`}
-            </p>
-            {table && !card.published && (
-              <p>
-                {first > last
-                  ? '等開室傳牌'
-                  : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
-                ，兩室交換共牌。
-              </p>
-            )}
-          </>
-        )}
-        {card.totalBam != null && (
-          <span>
-            {card.published && !voting && !finished && '圈間休息 · '}總 BAM {card.totalBam}
-          </span>
-        )}
-      </section>
       {table?.canScore && editor && draft && board && (
         <form
           ref={form}
@@ -299,7 +265,7 @@ function PhoneCard({ id, token }: Link) {
             if (canSave) void submit({ type: 'score', result: scored }, editor.revision);
           }}
         >
-          <h2>
+          <h2 className="jungle-number">
             牌 {board.displayNumber} · {seatNames[board.dealer]}家發牌 ·{' '}
             {vulNames[board.vulnerability]}
           </h2>
@@ -314,7 +280,10 @@ function PhoneCard({ id, token }: Link) {
           <div className="jungle-preview" aria-live="polite">
             {scored && <Contract result={scored} />}
             <span>
-              南北原始分 <b>{scored ? signed(contractScore(scored, board.vulnerability)) : '—'}</b>
+              南北原始分{' '}
+              <b className="jungle-number">
+                {scored ? signed(contractScore(scored, board.vulnerability)) : '—'}
+              </b>
             </span>
           </div>
           <div className="button-row">
@@ -327,47 +296,103 @@ function PhoneCard({ id, token }: Link) {
           </div>
         </form>
       )}
-      {table && (
-        <section className="panel club-section jungle-scores">
-          <h2>本桌成績</h2>
-          {table.boards.map((b) => {
-            const number = <b>牌 {b.displayNumber}</b>;
-            if (!b.result && !table.canScore)
-              return (
-                <div key={b.number} className="jungle-result">
-                  {number}
-                </div>
-              );
-            return (
-              <button
-                key={b.number}
-                className="jungle-result"
-                disabled={busy}
-                aria-haspopup={b.result ? 'dialog' : undefined}
-                onClick={() =>
-                  b.result ? setDetail(b.number) : edit(emptyScoreForm(table.id, b.number))
-                }
-              >
-                {number}
-                {b.result && (
-                  <>
-                    <Contract result={b.result} />
-                    <span>{signed(table.ns ? b.result.nsScore : -b.result.nsScore)}</span>
-                  </>
-                )}
-              </button>
-            );
-          })}
-          {selected && (
-            <BoardDetail
-              table={table}
-              board={selected}
-              onClose={() => setDetail(undefined)}
-              onEdit={() => edit(scoreFormFromResult(selected.result))}
-            />
+      <section className="panel club-section jungle-scores">
+        <div className="jungle-seating">
+          {round ? (
+            <h2>
+              第 {round} 圈 ·{' '}
+              {table ? `${table.room === 'open' ? '開室' : '閉室'}第 ${table.number} 桌` : '輪空'}
+            </h2>
+          ) : (
+            <p>等待裁判產生第一圈</p>
           )}
-        </section>
-      )}
+          {entered < length ? (
+            <span className="jungle-number">
+              {entered} / {length} 副
+            </span>
+          ) : (
+            card.totalBam != null && <span className="jungle-number">總 BAM {card.totalBam}</span>
+          )}
+        </div>
+        {finished ? (
+          <small>已揭曉結果</small>
+        ) : (
+          card.published && !voting && <small>圈間休息</small>
+        )}
+        {round > 0 && !table && (
+          <p>
+            搭檔 {card.partner}
+            {card.published && ` · 輪空得 ${card.byePoints} 分`}
+          </p>
+        )}
+        {table && (
+          <div className="jungle-matchup">
+            <div>
+              <strong className={table.ns ? 'ours' : undefined}>南北{table.ns && ' · 我方'}</strong>
+              <b>{table.nsPair}</b>
+              {table.ns ? card.team : table.opponent}
+            </div>
+            <div>
+              <strong className={!table.ns ? 'ours' : undefined}>
+                東西{!table.ns && ' · 我方'}
+              </strong>
+              <b>{table.ewPair}</b>
+              {table.ns ? table.opponent : card.team}
+            </div>
+          </div>
+        )}
+        {entered < length && (
+          <small>
+            {first > last
+              ? '等開室傳牌'
+              : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
+            ，兩室交換共牌。
+          </small>
+        )}
+        {table?.boards.map((b) => {
+          const className = b.result ? 'jungle-result' : 'jungle-result jungle-unscored';
+          const cells = (
+            <>
+              <b className="jungle-number">牌 {b.displayNumber}</b>
+              {b.result ? (
+                <Contract result={b.result} />
+              ) : (
+                <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
+              )}
+              <span className="jungle-number" aria-hidden={!b.result}>
+                {b.result ? signed(table.ns ? b.result.nsScore : -b.result.nsScore) : '—'}
+              </span>
+            </>
+          );
+          if (!b.result && !table.canScore)
+            return (
+              <div key={b.number} className={className}>
+                {cells}
+              </div>
+            );
+          return (
+            <button
+              key={b.number}
+              className={className}
+              disabled={busy}
+              aria-haspopup={b.result ? 'dialog' : undefined}
+              onClick={() =>
+                b.result ? setDetail(b.number) : edit(emptyScoreForm(table.id, b.number))
+              }
+            >
+              {cells}
+            </button>
+          );
+        })}
+        {table && selected && (
+          <BoardDetail
+            table={table}
+            board={selected}
+            onClose={() => setDetail(undefined)}
+            onEdit={() => edit(scoreFormFromResult(selected.result))}
+          />
+        )}
+      </section>
       {voting && (
         <section className="panel club-section jungle-ballot">
           <h2>指認投票</h2>

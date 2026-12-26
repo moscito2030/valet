@@ -41,13 +41,13 @@ export default function Individuals({
         <thead>
           <tr>
             <th>名次</th>
-            <th>隊</th>
             <th>姓名</th>
             <th>得分</th>
           </tr>
         </thead>
         <tbody>
           {players.map((p) => {
+            const teamName = team(p.team);
             const formula =
               'multiplier' in p
                 ? p.multiplier > 0 && p.multiplier < 100 && `${p.opponents}×${p.multiplier}%`
@@ -57,20 +57,22 @@ export default function Individuals({
                 key={p.id}
                 className={'multiplier' in p && !p.multiplier ? 'jungle-out' : undefined}
               >
-                <td className={p.rank === 1 ? 'rank-1' : undefined}>{p.rank || '—'}</td>
-                <td>{p.team.slice(1)}</td>
+                <td className={p.rank === 1 ? 'jungle-number rank-1' : 'jungle-number'}>
+                  {p.rank || '—'}
+                </td>
                 <td>
                   <button
                     className="participant-link"
                     aria-haspopup="dialog"
-                    aria-label={`${p.name} · ${team(p.team)}投票明細`}
+                    aria-label={`${p.name} · ${teamName}投票明細`}
                     title={p.name}
                     onClick={() => setSelected(p.id)}
                   >
-                    <span className="jungle-name">{p.name}</span>
+                    <span className="jungle-name">{p.name}</span>{' '}
+                    <small className="muted">{teamName}</small>
                   </button>
                 </td>
-                <td>
+                <td className="jungle-number">
                   {formula && <span className="muted">{formula} = </span>}
                   <b>{p.score}</b>
                 </td>

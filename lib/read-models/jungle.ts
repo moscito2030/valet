@@ -21,6 +21,7 @@ export function jungleCard(event: BridgeEvent, hash: string) {
     const table = (n === round ? seat : jungleSeat(event, player, n))?.table;
     if (!table) return;
     const ns = table.ns === player.team;
+    const { N, S, E, W } = table.playerNames!;
     const published = finalized.includes(n);
     const other =
       published && event.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id);
@@ -30,6 +31,8 @@ export function jungleCard(event: BridgeEvent, hash: string) {
       number: table.table,
       room: table.room,
       ns,
+      nsPair: [N, S].sort().join(' / '),
+      ewPair: [E, W].sort().join(' / '),
       opponent: teamName(ns ? table.ew : table.ns),
       canScore: ns && n === round && event.roundPhase === 'playing',
       boards: table.boards.map((number) => {

@@ -263,14 +263,14 @@ test('individual standings, 0–3 votes, abstention, rounded multipliers and loc
     createElement(Individuals, { event: audienceEvent(e), showSpies: true }),
   );
   assert.equal(leaderboard.match(/×/g)?.length, 2);
-  assert.match(leaderboard, /class="jungle-out".*<td><b>0<\/b><\/td>/);
+  assert.match(leaderboard, /class="jungle-out".*<b>0<\/b><\/td>/);
   for (const p of agents) {
     assert.equal(p.multiplier, [100, 85, 60, 0][p.count]);
     assert.equal(p.opponents, 13 - view.projection.standings.find((s) => s.id === p.team)!.score!);
     assert.equal(p.score, Math.round((p.opponents * p.multiplier) / 100));
     if (p.count === 1 || p.count === 2)
       assert.ok(leaderboard.includes(`${p.opponents}×${p.multiplier}% = </span><b>${p.score}</b>`));
-    else assert.ok(leaderboard.includes(`<td><b>${p.score}</b></td>`));
+    else assert.ok(leaderboard.includes(`<td class="jungle-number"><b>${p.score}</b></td>`));
   }
   for (const rows of [regular, agents]) assert.ok(rows.every((p, i) => !i || rows[i - 1].score >= p.score));
   assert.throws(() => command(e, { type: 'proxy', playerId: 'p1', target: 'p2' }));
@@ -425,20 +425,35 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
       }),
     );
   let e = collect(command(draw(8), { type: 'next' }));
+  const partial = structuredClone(e);
+  for (const a of partial.assignments) {
+    const skip = a.room === 'open' ? [4, 5, 6, 7] : [3, 5, 6, 7];
+    for (const n of skip) delete partial.results[resultKey(a.id, n)];
+  }
+  // Only boards 1, 2 and 8 have results in both rooms.
+  assert.match(render(partial, 'rounds'), /第 1 桌 · 3\/8/);
   const rounds = render(e, 'rounds');
   assert.match(rounds, /未公開/);
   assert.match(rounds, /class="round-picker"/);
   assert.match(rounds, /第 1 桌/);
   assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
-  assert.equal(rounds.match(/jungle-pair jungle-home/g)?.length, 2);
-  assert.equal(rounds.match(/jungle-pair jungle-away/g)?.length, 2);
-  assert.equal(rounds.match(/8\/8/g)?.length, 2);
+  assert.doesNotMatch(rounds, /\d\/8|jungle-home|jungle-away/);
+  const pairs = [...rounds.matchAll(/class="jungle-pair">([^<]+)</g)].map((m) => m[1]);
+  const { tables } = publicSnapshot(e).jungleCup!;
+  const open = tables[e.assignments.find((a) => a.room === 'open')!.id];
+  const closed = tables[e.assignments.find((a) => a.room === 'closed')!.id];
+  assert.deepEqual(
+    pairs,
+    [open.ns, open.ew, closed.ew, closed.ns].map((s) => s.replace('/', ' / ')),
+  );
   for (const p of e.jungle!.players) assert.ok(rounds.includes(p.name));
   assert.doesNotMatch(rounds, /隊伍總排名|BAM|淨差|1NT|[+]90|累計 \d/);
   const hidden = render(e, 'boards');
   assert.match(hidden, /class="team-player-results"/);
   assert.match(hidden, /<th>牌號<\/th><th>開室<\/th><th>閉室<\/th><th>淨差<\/th><th>BAM<\/th>/);
-  for (let n = 1; n <= 8; n++) assert.ok(hidden.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(4)}</tr>`));
+  const cells = hidden.replaceAll(' class="jungle-number"', '');
+  for (let n = 1; n <= 8; n++)
+    assert.ok(cells.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(4)}</tr>`));
   assert.doesNotMatch(hidden, /首引|1NT|[+]90|suit-symbol|BAM 合計|aria-haspopup="dialog"/);
   e = command(e, { type: 'finish' });
   assert.match(render(e, 'rounds'), /40 · #1/);
@@ -446,8 +461,8 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   const split = structuredClone(e);
   split.assignments[1].table = 2;
   split.assignments.reverse();
-  assert.match(render(split, 'rounds'), /開室第 1 桌 · 閉室第 2 桌/);
-  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT/);
+  assert.match(render(split, 'rounds'), /開室第 1 桌.*閉室第 2 桌/);
+  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|8\/8/);
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
   assert.match(shown, /BAM 合計/);
@@ -474,7 +489,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   }
   for (const tab of ['players', 'spies'] as const) {
     const final = render(e, tab);
-    assert.match(final, /<th>名次<\/th><th>隊<\/th><th>姓名<\/th><th>得分<\/th>/);
+    assert.match(final, /<th>名次<\/th><th>姓名<\/th><th>得分<\/th>/);
     assert.equal(final.match(/aria-haspopup="dialog"/g)?.length, tab === 'players' ? 6 : 2);
     assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog|搜尋|aria-pressed/);
   }
