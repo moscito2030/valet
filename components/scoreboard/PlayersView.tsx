@@ -1,3 +1,4 @@
+import { ChicagoPairResults } from '../chicago-pair-results';
 import { isPlayed } from '@/lib/result-status';
 import { useState } from 'react';
 import { PairScoreValue } from '../score-value';
@@ -270,6 +271,9 @@ export function PlayersView({
             </div>
           </div>
   );
+
+  if (event.chicago) return <ChicagoPairResults key={playerId} event={event} person={playerId}
+    picker={playerId && participantPicker('chicago-participant-options')} />;
 
   return (
     <div className="player-results-view">

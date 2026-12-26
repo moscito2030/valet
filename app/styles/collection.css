@@ -406,49 +406,40 @@
 }
 
 .hcp-fields:has(.chicago-hcp) { padding: 0; border: 0; }
-.club-board-result:has(.chicago-payment) { row-gap: 4px; }
-.club-board-result > .chicago-payment { order: 1; }
-.club-board-result:has(.chicago-payment) > small { white-space: normal; }
 .chicago-hcp {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 .chicago-hcp .field, .chicago-hcp input { text-align: center; margin: 0; min-width: 0; }
-.chicago-payment, .chicago-heading {
+.chicago-payment {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 12px;
 }
 .chicago-payment { flex: 1 0 100%; justify-content: space-between; font-size: 14px; font-variant-numeric: tabular-nums; }
-.chicago-heading { margin-bottom: 10px; }
-.chicago-heading h3, .chicago-heading .footnote { margin: 0; }
-.chicago-heading input { margin-left: auto; width: min(100%, 240px); min-height: 44px; }
-.chicago-standings, .chicago-tables { width: 100%; margin-block: 14px; }
-.chicago-standings table, .chicago-tables {
+.chicago-tables {
+  margin-block: 14px;
   table-layout: fixed;
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
-:is(.chicago-standings, .chicago-tables) :is(th, td) {
+.chicago-tables :is(th, td) {
   text-align: right;
   padding: 12px 8px;
   font-size: 15px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-:is(.chicago-standings, .chicago-tables) :is(th, td):first-child { text-align: center; width: 3.25rem; }
-:is(.chicago-standings, .chicago-tables) :is(th, td):nth-child(2),
+.chicago-tables :is(th, td):first-child { text-align: center; width: 3.25rem; }
+.chicago-tables :is(th, td):nth-child(2),
 .chicago-tables :is(th, td):nth-child(3) {
   text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.chicago-standings tbody th { color: inherit; background: transparent; font-weight: inherit; }
-.chicago-standings tr[aria-current] { color: var(--theme-solid); font-weight: 700; }
 @media (max-width: 560px) {
-  .chicago-heading input { width: 100%; }
-  :is(.chicago-standings, .chicago-tables) :is(th, td) { font-size: 14px; padding-inline: 2px; }
+  .chicago-tables :is(th, td) { font-size: 14px; padding-inline: 2px; }
 }

@@ -7,7 +7,8 @@ import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
-import { ChicagoPayment, ChicagoStandings } from '@/components/chicago-standings';
+import { ChicagoBoardDetail, ChicagoSubtotal, chicagoCard } from './chicago';
+import { ChicagoStandings } from '@/components/chicago-standings';
 import { hcpProblem } from '@/lib/recorded-hcp';
 import { ChicagoHcpFields, DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -600,7 +601,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     }
   }
   const chicago = data?.gameMode === 'chicago';
-  const resultsLink = (side: 'ns' | 'ew') => chicago ? <PairDisplayName name={data?.names?.[side]} /> : data?.assignment && (
+  const card = chicago && data.assignment ? chicagoCard(data, entries) : null;
+  const resultsLink = (side: 'ns' | 'ew') => data?.assignment && (
     <a className="club-results-link" href={participantResultsLink(data.id, data.assignment[side], data.round)}
       target="_blank" rel="noopener noreferrer"
       title={(data.kind === 'teams' && data.names?.[side] ? data.names[side] + ' · ' : '') + '查看個別成績（另開分頁）'}>
@@ -666,7 +668,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     <header className="club-page-heading">
       <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
       <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
-        chicago ? data?.pairName : data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
+        data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
           target="_blank" rel="noopener noreferrer" title="查看個別成績（另開分頁）">
           <PairDisplayName name={data.pairName} />
         </a> : '裝置收分'
@@ -822,7 +824,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               )}
             </p>
           ) : null}
-          <div className="club-board-list">{data.boards.map(b => {
+          <div className={card ? 'club-board-list chicago-boards' : 'club-board-list'}>{data.boards.map((b, index) => {
             const entry = entries.find(e => e.submission.result.board === b.number);
             const pending = entry?.state === 'pending' ? entry.submission.result : null;
             const editing = draft?.board === b.number;
@@ -830,14 +832,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const disabled = protectedBoard || !editable || busy || refreshBoards.includes(b.number) || !!(b.result && (!isPlayed(b.result) || b.result.split));
             return <div key={b.number} className="club-board-result">
               <strong>牌 {displayBoardNumber(b.number)}</strong>
-              {chicago && !b.result && !pending && <small>{seatNames[b.dealer]}發牌 · {vulNames[b.vulnerability]}</small>}
-              <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：南北 {describeContract(b.result.split.ns)} / 東西 {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result, sideNames) ?? describeContract(b.result))}</span>
-              {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
-                : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
-              {chicago && data.assignment?.base !== undefined && (pending || isPlayed(b.result)) &&
-                <ChicagoPayment base={data.assignment.base} result={pending
-                  ? { ...pending, nsScore: contractScore(pending, b.vulnerability, false) } : b.result!} />}
-              <HcpSummary hcp={(pending ?? b.result)?.hcp} />
+              {card ? <ChicagoBoardDetail card={card} board={b} index={index} pending={!!pending} /> : <>
+                <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : b.result.split ? <>裁判不平衡合約：南北 {describeContract(b.result.split.ns)} / 東西 {describeContract(b.result.split.ew)}</> : (adjustedLabel(b.result, sideNames) ?? describeContract(b.result))}</span>
+                {pending ? <small>{collectionScoreLabel({ nsScore: contractScore(pending, b.vulnerability) }, scoreSide)} · 待送</small>
+                  : isPlayed(b.result) && <small>{collectionScoreLabel(b.result, scoreSide)}</small>}
+                <HcpSummary hcp={(pending ?? b.result)?.hcp} />
+              </>}
               {entry && !pending ? <>
                 <small>{entry.state === 'conflict' ? '衝突' : '未送達'}</small>
                 <button type="button" className="button subtle" disabled={busy} onClick={() => discard(entry)}>放棄</button>
@@ -852,6 +852,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               </button>}
             </div>;
           })}</div>
+          {card && <ChicagoSubtotal card={card} pending={pendingCount > 0} />}
           {tableRoundActive && entryHint}
           <p>
             {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
@@ -888,8 +889,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           }}>有誤，返回更正</button>}
         </div>}
       </section>}
-      {data.standings && !draft && <section className="club-section">
-        <ChicagoStandings key={data.round} rows={data.standings} current={data.round} pair={data.pair} live={!!data.liveStandings} />
+      {data.standings && !draft && <section className="panel">
+        <ChicagoStandings key={data.round} eventId={data.id} rows={data.standings} current={data.round} pair={data.pair} live={!!data.liveStandings} />
       </section>}
       {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
         <p>鎖定後，只有裁判能修改本桌本圈成績。</p>

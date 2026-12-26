@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  chicagoCandle,
+  chicagoChips,
+  chicagoHistory,
+  chicagoRound,
+  chicagoTrend,
+  type ChicagoResult,
+  type ChicagoTable,
+} from '../lib/chicago-history';
+import type { Standing } from '../lib/model';
+
+const chips = (...scores: number[]) =>
+  chicagoChips(scores.map((score, i) => ({ id: String(i), score })));
+test('Chip shares use only positive balances, bars scale to the leader and displayed tenths sum to 100%', () => {
+  const shares = chips(300, 100, -250, 0);
+  assert.equal(shares.size, 2);
+  assert.deepEqual(shares.get('0'), { percent: 75, ratio: 1 });
+  assert.deepEqual(shares.get('1'), { percent: 25, ratio: 1 / 3 });
+  assert.equal(chips(0, 0).size, 0);
+  assert.equal(chips(-10, -100).size, 0);
+  assert.equal(chips().size, 0);
+  assert.deepEqual(
+    [...chips(1, 1, 1).values()].map((s) => s.percent),
+    [33.4, 33.3, 33.3],
+  );
+  for (const amounts of [
+    [1, 1, 5],
+    [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 1],
+    [1, 0, -2],
+  ]) {
+    assert.equal(
+      [...chips(...amounts).values()].reduce((sum, s) => sum + Math.round(s.percent * 10), 0),
+      1000,
+    );
+  }
+});
+
+test('Published paths start at the bankroll, include byes, and carry forward until the table reports', () => {
+  const row: Standing = {
+    id: 'p1',
+    name: '甲',
+    score: -200,
+    played: 3,
+    total: 4,
+    rank: 2,
+    secondary: null,
+    players: '',
+    roundDeltas: { 1: 600, 2: 0, 3: -1800 },
+  };
+  assert.deepEqual(chicagoTrend([row], 1000, 4)[0].values, [1000, 1600, 1600, -200, -200]);
+  assert.deepEqual(chicagoTrend([row], 0, 0)[0].values, [0]);
+  assert.deepEqual(chicagoTrend([], 0, 3), []);
+});
+
+test('OHLC includes both endpoints, intraround reversals through zero, and flat rounds', () => {
+  assert.deepEqual(chicagoCandle(100, [40, -180, 70]), {
+    open: 100,
+    high: 140,
+    low: -40,
+    close: 30,
+  });
+  assert.deepEqual(chicagoCandle(100, [40, 30]), { open: 100, high: 170, low: 100, close: 170 });
+  assert.deepEqual(chicagoCandle(-100, [-100]), { open: -100, high: -100, low: -200, close: -200 });
+  assert.deepEqual(chicagoCandle(0, []), { open: 0, high: 0, low: 0, close: 0 });
+  assert.deepEqual(chicagoCandle(10, [-100, 100]), { open: 10, high: 10, low: -90, close: 10 });
+});
+
+const pass: ChicagoResult = {
+  level: 0,
+  strain: 'NT',
+  doubled: 1,
+  declarer: 'N',
+  tricks: 0,
+  nsScore: 0,
+  hcp: { N: 12, E: 8, S: 12, W: 8 },
+};
+const game: ChicagoResult = { ...pass, level: 4, strain: 'H', tricks: 10, nsScore: 420 };
+
+test('History keeps local order, omits missing and cancelled boards, and switches sides across byes', () => {
+  const tables: ChicagoTable[] = [
+    { round: 3, table: 2, ns: 'B', ew: 'A', base: 100, boards: [null, game, pass, null] },
+    { round: 1, table: 1, ns: 'A', ew: 'C', base: 500, boards: [game, pass, 'cancelled', pass] },
+    { round: 2, table: 1, ns: 'B', ew: 'C', base: 50, boards: [game] },
+    { round: 4, table: 1, ns: 'A', ew: 'C', base: 10, boards: [null, null, null, null] },
+  ];
+  const history = chicagoHistory(tables, 'A', 500, 4);
+  assert.deepEqual(
+    history.map((r) => [r.round, r.played, r.open, r.high, r.low, r.close, r.delta]),
+    [
+      [1, 3, 500, 3000, -1000, -1000, -1500],
+      [2, 0, -1000, -1000, -1000, -1000, 0],
+      [3, 2, -1000, -1000, -1500, -1100, -100],
+      [4, 0, -1100, -1100, -1100, -1100, 0],
+    ],
+  );
+  assert.equal(history[1].table, undefined);
+  assert.equal(history[2].ns, false);
+  assert.equal(history[2].scores[1]?.nsImp, 9);
+  assert.equal(chicagoHistory(tables, 'A', 500, 1).length, 1);
+  assert.equal(chicagoRound([null, 'cancelled', pass], 500).nsDelta, -2000);
+  assert.equal(chicagoRound([game, pass], 0).nsDelta, 0);
+});

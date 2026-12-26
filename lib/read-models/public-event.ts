@@ -1,3 +1,4 @@
+import { chicagoTables } from '../chicago-history';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
@@ -129,6 +130,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     bam: event.bam,
     gameMode: event.gameMode,
     chicago: event.chicago,
+    ...(event.chicago && { chicagoTables: chicagoTables(event) }),
     date: event.date,
     endDate: event.endDate,
     venue: event.venue,
@@ -213,7 +215,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {
-  // Chicago publishes balances only. Never expose contracts, HCP or a traveller.
+  // Hand-shuffled tables have independent results, never a shared traveller.
   if (event.chicago) return { results: {}, boards: [], projection: projection ?? project(event) };
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;

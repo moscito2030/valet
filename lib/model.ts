@@ -809,6 +809,7 @@ export type Projection = {
   expected: number;
 };
 export type PublicEvent = Omit<BridgeEvent, 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+  chicagoTables?: import('./chicago-history').ChicagoTable[];
   hasStarted?: boolean;
   penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
   clubEnabled?: boolean;

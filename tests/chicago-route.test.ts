@@ -5,6 +5,7 @@ import { Module } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { chicagoHistory } from '../lib/chicago-history';
 import type { ClubView } from '../lib/club-view';
 import type { PublicEvent } from '../lib/model';
 import { createLocalRepository } from '../lib/storage/local';
@@ -227,6 +228,30 @@ for (const backend of ['local', 'PGlite'])
     let board = await snapshot();
     assert.equal(balance(board, 'p1').score, 10000);
     assert.deepEqual(balance(board, 'p1').roundDeltas, {});
+    const history = (view: PublicEvent, pair: string) =>
+      chicagoHistory(view.chicagoTables!, pair, view.chicago!.initialBankroll, view.currentRound!);
+    const partial = history(board, 'p1')[0];
+    assert.equal(partial.close, 8500);
+    assert.equal(partial.played, 1);
+    assert.deepEqual(partial.table, {
+      table: 1,
+      round: 1,
+      ns: 'p1',
+      ew: 'p2',
+      base: 500,
+      boards: [
+        {
+          level: 0,
+          strain: 'H',
+          declarer: 'N',
+          tricks: 0,
+          doubled: 1,
+          hcp: pass.result.hcp,
+          nsScore: 0,
+        },
+        null,
+      ],
+    });
     assert.equal((await card(other)).boards[0].result, null);
     const live = (liveStandings: boolean) =>
       patch({ action: 'chicago-config', chicago: { ...config, liveStandings } });
@@ -238,7 +263,11 @@ for (const backend of ['local', 'PGlite'])
     assert.deepEqual(board.boards, []);
     assert.deepEqual(board.assignments, []);
     assert.deepEqual(board.projection.pairScores, {});
-    assert.ok(!JSON.stringify(board).includes('"hcp"'));
+    assert.deepEqual(history(board, 'p1')[0], partial);
+    assert.doesNotMatch(
+      JSON.stringify(board.chicagoTables),
+      /"lead"|"assignmentId"|"seating"|"updatedAt"|"deal"|"tokens"/,
+    );
     const spectator = await card(bye);
     assert.deepEqual(spectator.standings, board.projection.standings);
     if (db) assert.deepEqual(await card(bye, spectator.v), { unchanged: true });
@@ -252,6 +281,9 @@ for (const backend of ['local', 'PGlite'])
     board = await snapshot();
     assert.equal(balance(board, 'p1').score, 12500);
     assert.equal(balance(board, 'p3').score, 10000);
+    assert.equal(history(board, 'p3')[0].close, 8500);
+    assert.equal(history(board, 'p1')[0].low, 8500);
+    assert.equal(history(board, 'p1')[0].close, 12500);
     assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 2500 });
     assert.equal((await card(ns)).boards[1].result?.nsScore, 620);
     assert.deepEqual((await card(other)).standings, board.projection.standings);
@@ -281,6 +313,11 @@ for (const backend of ['local', 'PGlite'])
     await manage({ action: 'finalize', round: 2, force: true, reason: '測試缺牌結算' });
     board = await snapshot();
     assert.equal(board.status, 'review');
+    const last = history(board, 'p1')[1];
+    assert.equal(last.open, 12500);
+    assert.equal(last.close, 12500);
+    assert.deepEqual(last.table?.boards, ['cancelled', 'cancelled']);
+    assert.equal(history(board, 'p2')[1].table, undefined);
     assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 2500, '2': 0 });
     assert.equal(
       board.projection.standings.reduce((total, row) => total + row.score!, 0),

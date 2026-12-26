@@ -138,7 +138,10 @@ export default function Scoreboard() {
   const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
-  const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [['standings', '總排名', Trophy]] : [
+  const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [
+    ['standings', '總排名', Trophy],
+    ['players', '個別成績', Users],
+  ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
     ['boards', '逐副成績', Spade],
@@ -258,7 +261,7 @@ export default function Scoreboard() {
     if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players') {
       if (person) params.set('person', person);
-      params.set('round', String(playerRound));
+      if (!event.chicago) params.set('round', String(playerRound));
     }
     const currentParams = new URLSearchParams(location.search);
     const commentHash = tab === 'boards' && currentParams.get('event') === id &&
@@ -709,17 +712,17 @@ export default function Scoreboard() {
                       </>
                     )}
                   </div>
-                  {(navItems.length > 1 || tab === 'admin') && <div className="mobile-tabs">
+                  <div className="mobile-tabs">
                     {navItems.map(([key, label]) => (
                       <button
                         className={tab === key ? 'selected' : ''}
                         key={key}
                         onClick={() => setTab(key)}
                       >
-                        {navItems.length === 1 ? `返回${label}` : label}
+                        {label}
                       </button>
                     ))}
-                  </div>}
+                  </div>
                   {admin && adminOpened && (
                     <AdminPanel
                       key={id}

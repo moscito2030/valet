@@ -1,10 +1,11 @@
+import { Search } from 'lucide-react';
 import { useState } from 'react';
 import type { Result, Standing } from '@/lib/model';
 import { chicagoScore } from '@/lib/chicago';
+import { chicagoChips } from '@/lib/chicago-history';
+import { participantResultsLink } from '@/lib/scoreboard-link';
 import { RoundPicker } from './round-picker';
-
-const amount = (n: number) => n.toLocaleString('zh-TW');
-const signed = (n: number) => (n > 0 ? '+' : '') + amount(n);
+import { amount, payment, signed, tone } from './chicago-result';
 
 export function ChicagoPayment({
   result,
@@ -19,10 +20,7 @@ export function ChicagoPayment({
       <span>
         南北 IMP {signed(nsImp)} · 點力差 {signed(nsHcpAdvantage)}
       </span>
-      <strong>
-        {nsDelta === 0 ? '平手' : nsDelta > 0 ? '東西付南北' : '南北付東西'}{' '}
-        {amount(Math.abs(nsDelta))}
-      </strong>
+      <strong className={tone(nsDelta)}>{payment(nsDelta)}</strong>
     </div>
   );
 }
@@ -32,31 +30,40 @@ export function ChicagoStandings({
   current,
   pair,
   live,
+  onPair,
+  eventId,
 }: {
   rows: Standing[];
   current: number;
   pair?: string;
   live: boolean;
+  onPair?: (id: string) => void;
+  eventId?: string;
 }) {
   const [selection, setSelection] = useState<number>();
   const [query, setQuery] = useState('');
   const round = selection && selection <= current ? selection : current;
+  const chips = chicagoChips(rows);
   const visible = rows.filter((p) =>
     (p.id + ' ' + p.name).toLowerCase().includes(query.trim().toLowerCase()),
   );
   return (
     <div className="chicago-standings">
-      <div className="chicago-heading">
-        <h3>排行榜</h3>
-        <span className="footnote">{live ? '逐副更新' : '各桌收齊後更新'}</span>
+      <div className="panel-heading">
+        <h3>
+          排行榜<small>{live ? '逐副更新' : '各桌收齊後更新'}</small>
+        </h3>
         {rows.length > 0 && (
-          <input
-            type="search"
-            aria-label="搜尋搭檔名稱或編號"
-            placeholder="搜尋搭檔…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
+          <label className="search">
+            <Search size={17} aria-hidden />
+            <input
+              type="search"
+              aria-label="搜尋搭檔名稱或編號"
+              placeholder="搜尋搭檔…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
         )}
       </div>
       {current > 0 && (
@@ -68,7 +75,7 @@ export function ChicagoStandings({
         />
       )}
       {!visible.length ? (
-        <p>{rows.length ? '查無搭檔' : '尚未設定參賽名單'}</p>
+        <p className="empty compact">{rows.length ? '查無搭檔' : '尚未設定參賽名單'}</p>
       ) : (
         <table aria-label="芝加哥排行榜">
           <thead>
@@ -76,20 +83,59 @@ export function ChicagoStandings({
               <th>名次</th>
               <th>搭檔</th>
               <th>目前資產</th>
-              <th>{round ? `第 ${round} 圈` : '當圈'}變動</th>
+              <th className="chicago-share" title="佔場上正籌碼比例">
+                正籌碼<span>佔比</span>
+              </th>
+              <th>
+                <span className="chicago-round-label">{round ? `第 ${round} 圈` : '當圈'}</span>變動
+              </th>
             </tr>
           </thead>
           <tbody>
             {visible.map((row) => {
               const delta = row.roundDeltas?.[round];
+              const chip = chips.get(row.id);
+              const bankrupt = row.score! < 0;
+              const link = eventId && participantResultsLink(eventId, row.id, current);
               return (
-                <tr key={row.id} aria-current={row.id === pair || undefined}>
+                <tr
+                  key={row.id}
+                  aria-current={row.id === pair || undefined}
+                  className={bankrupt ? 'chicago-bankrupt' : undefined}
+                  onClick={onPair ? () => onPair(row.id) : undefined}
+                >
                   <td>{row.rank}</td>
                   <th scope="row" title={row.name}>
-                    {row.name}
+                    {onPair ? (
+                      <button type="button" className="participant-link">
+                        {row.name}
+                      </button>
+                    ) : link ? (
+                      <a
+                        className="participant-link"
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {row.name}
+                      </a>
+                    ) : (
+                      row.name
+                    )}
+                    {bankrupt && <small>破產</small>}
                   </th>
-                  <td>{amount(row.score!)}</td>
-                  <td>{delta === undefined ? '—' : signed(delta)}</td>
+                  <td>
+                    <div className="chicago-balance">
+                      {chip && (
+                        <span className="chicago-bar" aria-hidden>
+                          <i style={{ width: chip.ratio * 100 + '%' }} />
+                        </span>
+                      )}
+                      <strong>{amount(row.score!)}</strong>
+                    </div>
+                  </td>
+                  <td className="chicago-share">{chip ? chip.percent.toFixed(1) + '%' : '—'}</td>
+                  <td className={tone(delta ?? 0)}>{delta === undefined ? '—' : signed(delta)}</td>
                 </tr>
               );
             })}

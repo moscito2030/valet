@@ -1,3 +1,4 @@
+import { ChicagoSeating } from './chicago';
 import { ArrowLeftRight, Check, RotateCcw } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { boardRange } from '@/lib/board-groups';
@@ -120,9 +121,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
       <h2 id="seating-title">入座</h2>
       <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · 牌號 {boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}</span>
     </div>
-    {view.gameMode === 'chicago' && options.side && <p>
-      你坐{labels[options.side]} · 對手 {view.names?.[options.side === 'ns' ? 'ew' : 'ns']} · 底注 {view.assignment?.base?.toLocaleString('zh-TW')}
-    </p>}
+    {view.gameMode === 'chicago' && options.side && <ChicagoSeating view={view} side={options.side} />}
     <div className="seating-rows">
       {axes.map(side => {
         const label = labels[side];
