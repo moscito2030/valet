@@ -40,6 +40,12 @@
   --selection-indicator: #7a9c85;
   --follow-star: #8a641c;
 
+  /* Jungle Cup identity cards retain their colors across themes. */
+  --jungle-forest: #183d32;
+  --jungle-gold: #efcd86;
+  --jungle-wine: #792839;
+  --jungle-cream: #fff8e7;
+
   /* Compatibility aliases for existing components. */
   --paper: var(--page-bg);
   --ink: var(--text-primary);

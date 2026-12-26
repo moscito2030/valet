@@ -342,12 +342,12 @@ test('public SSR renders all planned columns, hidden results, progress and revea
   }
   assert.match(render(e, 'players'), /已投票 1 \/ 8 人/);
   const final = render(command(e, { type: 'reveal' }), 'players');
-  assert.match(final, /非間諜組個人榜/);
-  assert.match(final, /間諜組個人榜/);
-  assert.match(final, /各隊身分與投票揭曉/);
-  assert.match(final, /對手 BAM 不含輪空分/);
-  assert.ok(final.includes(e.jungle!.players[0].name + ' → ' + e.jungle!.players[1].name));
-  assert.doesNotMatch(final, /private\d/);
+  assert.match(final, /aria-pressed="true">非間諜/);
+  assert.match(final, /aria-pressed="false">間諜/);
+  assert.match(final, /搜尋姓名或隊名/);
+  assert.match(final, /隊伍 BAM/);
+  assert.equal((final.match(/aria-haspopup="dialog"/g) ?? []).length, 6);
+  assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog/);
 });
 
 test('a previous round credential remains valid but cannot alter a previous table or board', () => {

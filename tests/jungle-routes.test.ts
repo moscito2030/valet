@@ -240,12 +240,26 @@ for (const backend of ['local', 'PGlite'])
     );
     const first = await submit(open.player.id, input);
     assert.equal(first.status, 200);
-    assert.equal((await first.json()).table.boards[0].result.nsScore, 90);
+    const firstBoard = (await first.json()).table.boards[0];
+    assert.equal(firstBoard.result.nsScore, 90);
+    assert.equal(firstBoard.peer, undefined);
+    const waiting = await request(phone, id, { token: tokens[closed.player.id] });
+    const hidden = (await waiting.json()).table.boards[0];
+    assert.equal(hidden.peer, undefined);
+    assert.equal(hidden.comparison, undefined);
     assert.deepEqual((await (await request('events/[id]', id)).json()).results, {});
     assert.equal((await submit(open.player.id, input)).status, 409);
     const second = await submit(closed.player.id, score(closed, 0));
     assert.equal(second.status, 200);
-    assert.deepEqual((await second.json()).table.boards[0].comparison, { diff: 140, home: 5, away: 0 });
+    const compared = (await second.json()).table.boards[0];
+    assert.deepEqual(compared.comparison, { diff: 140, home: 5, away: 0 });
+    assert.deepEqual(compared.peer, firstBoard.result);
+    const east = cards.find((c) => c.table?.room === 'open' && !c.table.ns)!;
+    const observer = await request(phone, id, { token: tokens[east.player.id] });
+    const observed = (await observer.json()).table;
+    assert.equal(observed.canScore, false);
+    assert.deepEqual(observed.boards[0].peer, compared.result);
+    assert.deepEqual(observed.boards[0].comparison, compared.comparison);
     assert.equal(Object.keys((await (await request('events/[id]', id)).json()).results).length, 2);
     const simultaneous = await Promise.all([open, closed].map((c) => submit(c.player.id, score(c, 1))));
     assert.deepEqual(

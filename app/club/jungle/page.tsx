@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import { seatNames, vulNames } from '@/lib/board-labels';
@@ -13,9 +14,13 @@ import { normalizeLead } from '@/lib/lead-mismatches';
 import { contractScore } from '@/lib/scoring';
 import type { JungleCard } from '@/lib/read-models/jungle';
 import type { JungleCommand } from '@/lib/jungle';
+import { Modal } from '@/components/event-dialogs';
+import { SuitSymbol } from '@/components/suit-symbol';
 import { ContractEntry } from '@/components/contract-entry';
 import { api, Contract, responseError, signed } from '@/components/scoreboard-shared';
 
+type Table = NonNullable<JungleCard['table']>;
+type Board = Table['boards'][number];
 type Link = { id: string; token: string };
 type Input = Extract<JungleCommand, { action: 'jungle-player' }>['input'];
 
@@ -34,9 +39,124 @@ export default function JunglePhone() {
   return <PhoneCard key={link.token} {...link} />;
 }
 
+function IdentityCard({ isSpy }: { isSpy: boolean }) {
+  const [shown, setShown] = useState(false);
+  const hide = () => setShown(false);
+  useEffect(() => {
+    window.addEventListener('blur', hide);
+    window.addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('blur', hide);
+      window.removeEventListener('pagehide', hide);
+      document.removeEventListener('visibilitychange', hide);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className="jungle-card"
+      aria-pressed={shown}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        // Touch implicitly captures the pointer, suppressing leave when a finger slides off.
+        if (e.currentTarget.hasPointerCapture(e.pointerId))
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        setShown(true);
+      }}
+      onPointerUp={hide}
+      onPointerLeave={hide}
+      onPointerCancel={hide}
+      onBlur={hide}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          if (!e.repeat) setShown(true);
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') hide();
+      }}
+    >
+      <span className="jungle-flip">
+        <span className="jungle-back" aria-hidden={shown}>
+          <span aria-hidden="true">
+            <SuitSymbol suit="S" />
+          </span>
+          按住看身分
+          <span aria-hidden="true">
+            <SuitSymbol suit="S" />
+          </span>
+        </span>
+        <span className={shown && isSpy ? 'jungle-face spy' : 'jungle-face'} aria-live="polite">
+          {shown && (isSpy ? '間諜' : '隊員')}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function BoardDetail({
+  table,
+  board,
+  onClose,
+  onEdit,
+}: {
+  table: Table;
+  board: Board;
+  onClose: () => void;
+  onEdit: () => void;
+}) {
+  const { result, peer, comparison } = board;
+  const rooms = table.room === 'open' ? [result, peer] : [peer, result];
+  return (
+    <Modal title={`牌 ${board.displayNumber}`} onClose={onClose}>
+      <table className="jungle-comparison">
+        <thead>
+          <tr>
+            <th />
+            <th>開室南北</th>
+            <th>閉室南北</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">合約</th>
+            {rooms.map((r, i) => (
+              <td key={i}>{r ? <Contract result={r} /> : '—'}</td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">原始分</th>
+            {rooms.map((r, i) => (
+              <td key={i}>{r ? signed(r.nsScore) : '—'}</td>
+            ))}
+          </tr>
+          <tr>
+            <th scope="row">淨差</th>
+            <td>{comparison ? signed(comparison.diff) : '—'}</td>
+            <td>{comparison ? signed(-comparison.diff) : '—'}</td>
+          </tr>
+          <tr>
+            <th scope="row">BAM</th>
+            <td>{comparison?.home ?? '—'}</td>
+            <td>{comparison?.away ?? '—'}</td>
+          </tr>
+        </tbody>
+      </table>
+      {table.canScore && (
+        <button className="button primary" onClick={onEdit}>
+          更正
+        </button>
+      )}
+    </Modal>
+  );
+}
+
 function PhoneCard({ id, token }: Link) {
   const [card, setCard] = useState<JungleCard>();
-  const [shown, setShown] = useState(false);
+  const [detail, setDetail] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -54,7 +174,6 @@ function PhoneCard({ id, token }: Link) {
     if (!writing && isAccessDenied(err.status)) {
       revision.current = Infinity;
       setCard(undefined);
-      setShown(false);
       setError(err.message);
     } else if (err.status) {
       setError(err.message);
@@ -91,27 +210,21 @@ function PhoneCard({ id, token }: Link) {
         polling = false;
       }
     }
-    const hide = () => setShown(false);
-    const visibility = () => {
-      hide();
-      void poll();
-    };
+    const visibility = () => void poll();
     const timer = setInterval(poll, 3000);
     void poll();
-    window.addEventListener('blur', hide);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       active = false;
       clearInterval(timer);
-      window.removeEventListener('blur', hide);
       document.removeEventListener('visibilitychange', visibility);
     };
   }, [url, token, finished]);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (!shown) return;
-    const timer = setTimeout(() => setShown(false), 5000);
-    return () => clearTimeout(timer);
-  }, [shown]);
+    form.current?.focus({ preventScroll: true });
+    form.current?.scrollIntoView();
+  }, [editor?.draft.board]);
   async function submit(input: Input, version: number) {
     setBusy(true);
     setError('');
@@ -150,6 +263,12 @@ function PhoneCard({ id, token }: Link) {
       </main>
     );
   const { table, teammates, round } = card;
+  const selected = table?.boards.find((b) => b.number === detail);
+  const edit = (draft: ScoreFormState) => {
+    setDetail(undefined);
+    setError('');
+    setEditor({ revision: card.revision, draft });
+  };
   const draft = editor?.draft;
   const board = table?.boards.find((b) => b.number === draft?.board);
   const scored = draft && parsedResult(draft);
@@ -166,12 +285,10 @@ function PhoneCard({ id, token }: Link) {
         <h1>
           {card.player.name} · {card.team}
         </h1>
+        <IdentityCard isSpy={card.isSpy} />
       </header>
       {alert}
       <section className="panel club-section">
-        <button className="button subtle full" aria-expanded={shown} onClick={() => setShown(!shown)}>
-          {shown ? (card.isSpy ? '你是間諜' : '你不是間諜') : '點一下查看身分'}
-        </button>
         {finished ? (
           <h2>已揭曉結果</h2>
         ) : !round ? (
@@ -228,6 +345,9 @@ function PhoneCard({ id, token }: Link) {
       )}
       {table?.canScore && editor && draft && board && (
         <form
+          ref={form}
+          id="club-score-editor"
+          tabIndex={-1}
           className="panel club-section"
           onSubmit={(e) => {
             e.preventDefault();
@@ -244,8 +364,8 @@ function PhoneCard({ id, token }: Link) {
             disabled={busy}
             onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
           />
-          <div className="score-preview club-score-preview" aria-live="polite">
-            <Contract result={scored ?? undefined} />
+          <div className="jungle-preview" aria-live="polite">
+            {scored && <Contract result={scored} />}
             <span>
               南北原始分 <b>{scored ? signed(contractScore(scored, board.vulnerability)) : '—'}</b>
             </span>
@@ -266,37 +386,41 @@ function PhoneCard({ id, token }: Link) {
       {table && !voting && !finished && (
         <section className="panel club-section jungle-scores">
           <h2>本桌成績</h2>
-          <p className="footnote">南北登分 · 淨差與 BAM 依開室南北 / 閉室南北排列</p>
-          {table.boards.map((b) => (
-            <div key={b.number} className="jungle-row">
-              <div className="jungle-result">
-                <b>牌 {b.displayNumber}</b>
-                <Contract result={b.result} />
-                {b.result && <span>南北 {signed(b.result.nsScore)}</span>}
-                {b.comparison && (
-                  <small>
-                    淨差 {signed(b.comparison.diff)} · BAM {b.comparison.home} / {b.comparison.away}
-                  </small>
+          {table.boards.map((b) => {
+            const number = <b>牌 {b.displayNumber}</b>;
+            if (!b.result && !table.canScore)
+              return (
+                <div key={b.number} className="jungle-result">
+                  {number}
+                </div>
+              );
+            return (
+              <button
+                key={b.number}
+                className="jungle-result"
+                disabled={busy}
+                aria-haspopup={b.result ? 'dialog' : undefined}
+                onClick={() => (b.result ? setDetail(b.number) : edit(emptyScoreForm(table.id, b.number)))}
+              >
+                {number}
+                {b.result && (
+                  <>
+                    <Contract result={b.result} />
+                    <span>南北 {signed(b.result.nsScore)}</span>
+                  </>
                 )}
-              </div>
-              {table.canScore && (
-                <button
-                  className="button subtle"
-                  disabled={busy}
-                  onClick={() => {
-                    setError('');
-                    setEditor({
-                      revision: card.revision,
-                      draft: b.result ? scoreFormFromResult(b.result) : emptyScoreForm(table.id, b.number),
-                    });
-                    window.scrollTo(0, 0);
-                  }}
-                >
-                  {b.result ? '更正' : '登分'}
-                </button>
-              )}
-            </div>
-          ))}
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            );
+          })}
+          {selected && (
+            <BoardDetail
+              table={table}
+              board={selected}
+              onClose={() => setDetail(undefined)}
+              onEdit={() => edit(scoreFormFromResult(selected.result))}
+            />
+          )}
         </section>
       )}
       <a className="button subtle full" href={scoreboard} target="_blank" rel="noreferrer">

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Search } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { resultKey, type PublicEvent, type Result } from '@/lib/model';
 import { comparison } from '@/lib/read-models/jungle';
 import { Contract, signed, type Tab } from '../scoreboard-shared';
 import { ScoreValue } from '../score-value';
+import { Modal } from '../event-dialogs';
 import { RoundPicker } from '../round-picker';
 
 function Teams({ event }: { event: PublicEvent }) {
@@ -172,6 +173,9 @@ function Rounds({
 }
 
 function Individuals({ event }: { event: PublicEvent }) {
+  const [showSpies, setShowSpies] = useState(false);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string>();
   const { reveal, playerCount, voted } = event.jungleCup!;
   if (!reveal)
     return (
@@ -184,96 +188,107 @@ function Individuals({ event }: { event: PublicEvent }) {
     );
   const { regular, agents, votes } = reveal;
   const team = (id: string) => event.participants.find((t) => t.id === id)!.name;
+  const normalize = (name: string) => name.replace(/\s/g, '').toLowerCase();
+  const search = normalize(query);
+  const players = (showSpies ? agents : regular).filter((p) =>
+    [p.name, team(p.team)].some((name) => normalize(name).includes(search)),
+  );
+  const spy = agents.find((p) => p.team === selected);
   return (
-    <>
-      <section className="panel jungle-section">
-        <h3>非間諜組個人榜</h3>
-        <table>
+    <section className="panel jungle-section">
+      <div className="jungle-heading">
+        <div className="segmented">
+          <button
+            className={!showSpies ? 'selected' : ''}
+            aria-pressed={!showSpies}
+            onClick={() => setShowSpies(false)}
+          >
+            非間諜
+          </button>
+          <button
+            className={showSpies ? 'selected' : ''}
+            aria-pressed={showSpies}
+            onClick={() => setShowSpies(true)}
+          >
+            間諜
+          </button>
+        </div>
+        <label className="search">
+          <Search size={16} />
+          <input
+            type="search"
+            aria-label="搜尋姓名或隊名"
+            placeholder="搜尋姓名或隊名…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      </div>
+      {players.length ? (
+        <table className="jungle-players">
           <thead>
             <tr>
               <th>排名</th>
               <th>選手</th>
-              <th>隊伍 BAM</th>
-              <th>加分</th>
+              <th>{showSpies ? '對手 BAM' : '隊伍 BAM'}</th>
+              <th>{showSpies ? '得票' : '加分'}</th>
               <th>總分</th>
             </tr>
           </thead>
           <tbody>
-            {regular.map((p) => (
-              <tr key={p.id}>
-                <td>{p.rank}</td>
-                <td>
-                  <span className="jungle-name" title={p.name}>
-                    {p.name}
-                  </span>
-                  <small>{team(p.team)}</small>
-                </td>
-                <td>{p.bam}</td>
-                <td>{signed(p.bonus)}</td>
-                <td>
-                  <b>{p.score}</b>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-      <section className="panel jungle-section">
-        <h3>間諜組個人榜</h3>
-        <table>
-          <thead>
-            <tr>
-              <th>排名</th>
-              <th>選手</th>
-              <th>對手 BAM</th>
-              <th>得票</th>
-              <th>倍率</th>
-              <th>總分</th>
-            </tr>
-          </thead>
-          <tbody>
-            {agents.map((p) => (
+            {players.map((p) => (
               <tr key={p.id}>
                 <td>{p.rank || '—'}</td>
                 <td>
-                  <span className="jungle-name" title={p.name}>
-                    {p.name}
-                  </span>
-                  <small>{p.multiplier ? team(p.team) : '三燈獎出局'}</small>
+                  <button
+                    aria-haspopup="dialog"
+                    aria-label={`${p.name} · ${team(p.team)}投票明細`}
+                    title={p.name}
+                    onClick={() => setSelected(p.team)}
+                  >
+                    <span className="jungle-name">{p.name}</span>
+                    {'multiplier' in p && !p.multiplier ? (
+                      <small className="jungle-out">三燈獎出局</small>
+                    ) : (
+                      <small>{team(p.team)}</small>
+                    )}
+                  </button>
                 </td>
-                <td>{p.opponents}</td>
-                <td>{p.count}</td>
-                <td>{p.multiplier}%</td>
+                <td>{'opponents' in p ? p.opponents : p.bam}</td>
+                <td>{'count' in p ? p.count : signed(p.bonus)}</td>
                 <td>
                   <b>{p.score}</b>
+                  <ChevronRight size={14} aria-hidden="true" />
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="footnote">對手 BAM 不含輪空分，乘以倍率後四捨五入。</p>
-      </section>
-      <section className="panel jungle-section">
-        <h3>各隊身分與投票揭曉</h3>
-        {event.participants.map((t) => {
-          const spy = agents.find((p) => p.team === t.id)!;
-          return (
-            <div key={t.id} className="jungle-group">
-              <h4>
-                {t.name} · 間諜 {spy.name} · {spy.count} 票{!spy.multiplier && ' · 三燈獎出局'}
-              </h4>
-              {votes
-                .filter((p) => p.team === t.id)
-                .map((p) => (
-                  <p key={p.name}>
-                    {p.name} → {p.target ?? '未投票'}
-                  </p>
-                ))}
-            </div>
-          );
-        })}
-      </section>
-    </>
+      ) : (
+        <p>找不到符合的選手</p>
+      )}
+      {spy && (
+        <Modal title={`${team(spy.team)} · 投票明細`} onClose={() => setSelected(undefined)}>
+          <div className="jungle-votes">
+            <strong>
+              間諜 {spy.name} · {spy.count} 票{!spy.multiplier && ' · 三燈獎出局'}
+            </strong>
+            {spy.multiplier > 0 && (
+              <p>
+                對手 BAM {spy.opponents} × {spy.multiplier}% = {spy.score}
+              </p>
+            )}
+            {votes
+              .filter((v) => v.team === spy.team)
+              .map((v) => (
+                <div key={v.name}>
+                  <span>{v.name}</span> → <span>{v.target ?? '未投票'}</span>
+                </div>
+              ))}
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 }
 

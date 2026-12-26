@@ -40,19 +40,19 @@ export function jungleCard(event: BridgeEvent, hash: string) {
       boards: table.boards.map((n) => {
         const { number, displayNumber, vulnerability, dealer } = event.boards.find((b) => b.number === n)!;
         const result = event.results[resultKey(table.id, n)];
-        const peer = event.results[resultKey(other!.id, n)];
+        const peer = result && event.results[resultKey(other!.id, n)];
         return {
           number,
           displayNumber,
           vulnerability,
           dealer,
           result,
-          comparison:
-            result && peer
-              ? table.room === 'open'
-                ? comparison(event, result, peer)
-                : comparison(event, peer, result)
-              : undefined,
+          peer,
+          comparison: peer
+            ? table.room === 'open'
+              ? comparison(event, result, peer)
+              : comparison(event, peer, result)
+            : undefined,
         };
       }),
     },
