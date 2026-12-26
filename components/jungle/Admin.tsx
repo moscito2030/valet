@@ -55,10 +55,12 @@ export default function JungleAdmin({
   event,
   refresh,
   onAccessLost,
+  initialEdit,
 }: {
   event: PublicEvent;
   refresh: () => Promise<void>;
   onAccessLost: () => void;
+  initialEdit?: { assignmentId: string; board: number };
 }) {
   const { settings, playerCount, voted, voting } = event.jungleCup!;
   const [players, setPlayers] = useState<JunglePlayer[]>([]);
@@ -70,9 +72,15 @@ export default function JungleAdmin({
   const [proxy, setProxy] = useState<JunglePlayer>();
   const [confirm, setConfirm] = useState<number>();
   const [scores, setScores] = useState<Pick<PublicEvent, 'revision' | 'results'>>();
-  const [selectedRound, setRound] = useState<number>();
-  const [board, setBoard] = useState(1);
-  const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number }>();
+  const [selectedRound, setRound] = useState(
+    () => event.assignments.find((a) => a.id === initialEdit?.assignmentId)?.round,
+  );
+  const [board, setBoard] = useState(initialEdit?.board ?? 1);
+  const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number } | undefined>(() => {
+    if (!initialEdit) return;
+    const saved = event.results[resultKey(initialEdit.assignmentId, initialEdit.board)];
+    return { draft: scoreFormFromResult(saved), revision: event.revision };
+  });
   const url = `/api/admin/club/${encodeURIComponent(event.id)}/jungle`;
   const finished = event.status === 'finished';
 
@@ -261,6 +269,7 @@ export default function JungleAdmin({
           onClose={() => setEditor(undefined)}
         >
           <ContractEntry
+            jungleCup
             value={draft.choice}
             showLead="required"
             disabled={busy}

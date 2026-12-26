@@ -213,7 +213,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
   );
   return { ...data, ...snapshot, penalties,
-    ...(event.jungle && { jungleCup: publicJungle(event, snapshot.projection) }) };
+    ...(event.jungle && { jungleCup: publicJungle(original, snapshot.projection) }) };
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {

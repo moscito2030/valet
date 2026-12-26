@@ -6,7 +6,7 @@ const fields = [
   ['winPoints', '勝分', 0, 10000],
   ['tiePoints', '和分', 0, 10000],
   ['lossPoints', '負分', 0, 10000],
-  ['correctAccusationBonus', '指認正確加分', 0, 10000],
+  ['correctAccusationBonus', '探員指認獎金', 0, 10000],
   ['spyMultiplier0', '間諜 0 票（%）', 0, 100],
   ['spyMultiplier1', '間諜 1 票（%）', 0, 100],
   ['spyMultiplier2', '間諜 2 票（%）', 0, 100],

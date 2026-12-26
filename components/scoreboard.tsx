@@ -116,6 +116,7 @@ export default function Scoreboard() {
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
   const [adminOpened, setAdminOpened] = useState(false);
+  const [jungleEdit, setJungleEdit] = useState<{ assignmentId: string; board: number }>();
   const [refreshCooldown, setRefreshCooldown] = useState(false);
   const manualRefreshUntil = useRef(0);
   useEffect(() => {
@@ -314,6 +315,7 @@ export default function Scoreboard() {
     } catch {}
   }
   function openAdmin() {
+    setJungleEdit(undefined);
     setShowPassword(false);
     if (!admin) setShowLogin(true);
     else if (!id && director) location.assign('/');
@@ -730,11 +732,16 @@ export default function Scoreboard() {
                   </div>
                   {jungle ? (
                     tab === 'admin' ? (director && adminOpened
-                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
+                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} initialEdit={jungleEdit} />
                       : <p>叢林盃賽務僅限裁判操作。</p>)
                     : <JungleView
                         event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
                         setRound={setSelectedRound} board={board}
+                        onCorrect={director && event.status !== 'finished' ? (assignmentId, board) => {
+                          setJungleEdit({ assignmentId, board });
+                          setAdminOpened(true);
+                          setTab('admin');
+                        } : undefined}
                         selectBoard={(number) => {
                           setBoard(number);
                           setTab('boards');

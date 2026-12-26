@@ -63,6 +63,7 @@ function moveRadio(event: KeyboardEvent<HTMLDivElement>) {
 
 function ChipRow({
   label,
+  hint,
   className,
   options,
   selected,
@@ -71,6 +72,7 @@ function ChipRow({
   onSelect,
 }: {
   label: string;
+  hint?: string;
   className: string;
   options: { id: string; label: string; text: ReactNode; suit?: string; disabled?: boolean }[];
   selected: string | null;
@@ -115,7 +117,10 @@ function ChipRow({
   if (inline) return row;
   return (
     <div className={`contract-group${disabled ? ' is-inactive' : ''}`}>
-      <div className="contract-group-label" id={labelId}>{label}</div>
+      <div className="contract-group-label" id={labelId}>
+        {label}
+        {hint && <span className="contract-range">{hint}</span>}
+      </div>
       {row}
     </div>
   );
@@ -192,6 +197,7 @@ export function ContractEntry({
   showDoubled = true,
   showTricks = true,
   showLead = false,
+  jungleCup = false,
 }: {
   value: ContractChoice;
   onChange: (value: ContractChoice) => void;
@@ -202,6 +208,7 @@ export function ContractEntry({
   showDoubled?: boolean;
   showTricks?: boolean;
   showLead?: boolean | 'required';
+  jungleCup?: boolean;
 }) {
   const trickLabel = useId();
   const rangeId = useId();
@@ -255,6 +262,9 @@ export function ContractEntry({
       {showDeclarer && (
         <ChipRow
           label="莊家"
+          hint={jungleCup && contractLevel && value.declarer
+            ? '夢家 ' + ({ N: '南', E: '西', S: '北', W: '東' })[value.declarer]
+            : undefined}
           className="seats"
           options={seats}
           selected={contractLevel ? value.declarer : null}
@@ -272,7 +282,7 @@ export function ContractEntry({
       {showTricks && (
         <div className={`contract-group${open ? '' : ' is-inactive'}`}>
           <div className="contract-group-label" id={trickLabel}>
-            <span>實得墩數</span>
+            <span>{jungleCup ? '結果' : '實得墩數'}</span>
             {contractLevel != null && (
               <span className="contract-range" id={rangeId} aria-live="polite">
                 {range.window}

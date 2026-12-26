@@ -14,6 +14,7 @@ import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-mode
 import { jungleCard, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
+import { jungleNames } from './helpers/jungle-names';
 
 const base = {
   kind: 'teams',
@@ -40,7 +41,7 @@ function command(event: BridgeEvent, input: JungleAdminInput) {
 function draw(n: number, settings = jungleSettings.parse({})) {
   return command(createEvent({ ...base, names: [] }), {
     type: 'draw',
-    names: Array.from({ length: n }, (_, i) => '選手' + (i + 1)),
+    names: jungleNames.slice(0, n),
     settings,
   });
 }
@@ -100,11 +101,16 @@ test('Jungle Cup validates the full settings and roster at the boundary', () => 
     { kind: 'pairs' },
     { gameMode: 'minibridge' },
     { teamMethod: 'imp' },
-    { names: ['a', 'b'] },
+    { names: jungleNames.slice(0, 2) },
     { rounds: 1, boardsPerRound: 2 },
   ])
     assert.equal(createSchema.safeParse({ ...base, ...kind }).success, false);
-  for (const names of [[], ['a', 'b', 'c'], ['a', 'a', 'b', 'c'], ['a', 'b', 'c', 'd', 'e']])
+  for (const names of [
+    [],
+    jungleNames.slice(0, 3),
+    [jungleNames[0], ...jungleNames.slice(0, 3)],
+    jungleNames.slice(0, 5),
+  ])
     assert.equal(jungleRoster.safeParse(names).success, false);
 });
 
@@ -285,7 +291,7 @@ test('a complete ballot remains private until the director reveals it', () => {
   assert.ok(publicSnapshot(command(e, { type: 'reveal' })).jungleCup?.reveal);
 });
 
-test('changing private seats, player IDs and tables leaves the entire public view unchanged', () => {
+test('published pairs hide seat order and private IDs, even after reveal', () => {
   let e = draw(20);
   for (let round = 1; round <= 3; round++) {
     e = command(e, { type: 'next' });
@@ -298,6 +304,12 @@ test('changing private seats, player IDs and tables leaves the entire public vie
   checkPublicView(command(e, { type: 'reveal' }));
 
   function checkPublicView(event: BridgeEvent) {
+    const swapped = structuredClone(event);
+    for (const a of swapped.assignments) {
+      const { N, S, E, W } = a.playerNames!;
+      a.playerNames = { N: S, S: N, E: W, W: E };
+    }
+    assert.deepEqual(audienceEvent(swapped), audienceEvent(event));
     const other = structuredClone(event);
     const cup = other.jungle!;
     // Rotate every team one place, keeping identities and votes attached to names.
@@ -328,7 +340,12 @@ test('changing private seats, player IDs and tables leaves the entire public vie
       a.playerNames = { N: N.name, S: S.name, E: E.name, W: W.name };
       a.table = 3 - Number(a.table);
     }
-    assert.deepEqual(audienceEvent(other), audienceEvent(event));
+    // Changing partnerships and table numbers changes only the approved table summary.
+    const actual = audienceEvent(other);
+    const expected = audienceEvent(event);
+    assert.notDeepEqual(actual.jungleCup!.tables, expected.jungleCup!.tables);
+    actual.jungleCup!.tables = expected.jungleCup!.tables;
+    assert.deepEqual(actual, expected);
     assert.deepEqual(audienceScoring(other), audienceScoring(event));
   }
 });
@@ -400,22 +417,26 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
     );
   let e = collect(command(draw(8), { type: 'next' }));
   const rounds = render(e, 'rounds');
-  assert.match(rounds, /已收 16 \/ 16 筆/);
+  assert.match(rounds, /未公開/);
   assert.match(rounds, /class="round-picker"/);
-  assert.doesNotMatch(rounds, /選手|隊伍總排名|BAM|主隊淨差|1NT|開室|閉室|[+]90/);
+  assert.match(rounds, /<th>桌號<\/th><th>南北<\/th><th>東西<\/th><th>完成<\/th>/);
+  assert.equal(rounds.match(/8\/8/g)?.length, 2);
+  for (const p of e.jungle!.players) assert.ok(rounds.includes(p.name));
+  assert.doesNotMatch(rounds, /隊伍總排名|BAM|淨差|1NT|[+]90|累計 \d/);
   const hidden = render(e, 'boards');
   assert.match(hidden, /class="team-player-results"/);
-  assert.match(hidden, /開室首引/);
-  assert.match(hidden, /閉室首引/);
-  for (let n = 1; n <= 8; n++) assert.ok(hidden.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(6)}</tr>`));
-  assert.doesNotMatch(hidden, /1NT|[+]90|suit-symbol|BAM 合計/);
+  assert.match(hidden, /<th>牌號<\/th><th>開室<\/th><th>閉室<\/th><th>淨差<\/th><th>BAM<\/th>/);
+  for (let n = 1; n <= 8; n++) assert.ok(hidden.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(4)}</tr>`));
+  assert.doesNotMatch(hidden, /首引|1NT|[+]90|suit-symbol|BAM 合計|aria-haspopup="dialog"/);
   e = command(e, { type: 'finish' });
-  assert.match(render(e, 'rounds'), /總 BAM/);
-  assert.doesNotMatch(render(e, 'rounds'), /主隊淨差|1NT/);
-  assert.match(render(e, 'boards'), /主隊淨差/);
-  assert.match(render(e, 'boards'), /1NT/);
-  assert.match(render(e, 'boards'), /data-suit="H"/);
-  assert.match(render(e, 'boards'), /BAM 合計/);
+  assert.match(render(e, 'rounds'), /累計 40 · #1/);
+  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT/);
+  const shown = render(e, 'boards');
+  assert.match(shown, /1NT/);
+  assert.match(shown, /BAM 合計/);
+  assert.doesNotMatch(shown, /首引|南北|data-suit="H"/);
+  assert.equal(shown.match(/aria-haspopup="dialog"/g)?.length, 8);
+  for (const p of e.jungle!.players) assert.ok(!shown.includes(p.name));
   for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
   e = command(e, { type: 'open' });
   e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
@@ -425,10 +446,10 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   }
   assert.match(render(e, 'players'), /已投票 1 \/ 8 人/);
   const final = render(command(e, { type: 'reveal' }), 'players');
-  assert.match(final, /aria-pressed="true">非間諜/);
+  assert.match(final, /aria-pressed="true">探員/);
   assert.match(final, /aria-pressed="false">間諜/);
-  assert.match(final, /搜尋姓名或隊名/);
-  assert.match(final, /<th>名次<\/th><th>隊號<\/th><th>姓名<\/th><th>分數<\/th>/);
+  assert.match(final, /搜尋姓名、隊名或隊號/);
+  assert.match(final, /<th>名次<\/th><th>隊<\/th><th>姓名<\/th><th>本隊<\/th><th>指認<\/th><th>總分<\/th>/);
   assert.equal((final.match(/aria-haspopup="dialog"/g) ?? []).length, 6);
   assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog/);
 });

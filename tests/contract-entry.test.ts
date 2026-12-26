@@ -27,6 +27,21 @@ test('the lead is optional unless the caller requires it for played contracts', 
   assert.doesNotMatch(entry(false, 1), /首引/);
 });
 
+test('Jungle Cup labels results and shows the dummy opposite the declarer only for played contracts', () => {
+  for (const [declarer, dummy] of [['N', '南'], ['E', '西'], ['S', '北'], ['W', '東']] as const) {
+    const initial = { ...emptyContractChoice(), level: 2, declarer };
+    const entry = (level: number) => renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...initial, level }, jungleCup: true, showLead: 'required', onChange() {},
+    }));
+    assert.ok(entry(2).includes('夢家 ' + dummy));
+    assert.match(entry(2), />結果</);
+    assert.doesNotMatch(entry(2), /實得墩數/);
+    assert.doesNotMatch(entry(0), /夢家/);
+    assert.doesNotMatch(render(initial), /夢家|>結果</);
+    assert.match(render(initial), /實得墩數/);
+  }
+});
+
 test('level 7 centre page shows only −2 −1 = and hides the up pager', () => {
   const html = trickSection(render({ ...emptyContractChoice(), level: 7, tricks: 13 }));
   assert.match(html, /data-pager-start="true"/);

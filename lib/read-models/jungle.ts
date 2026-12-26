@@ -157,7 +157,15 @@ function reveal(cup: JungleState, projection: Projection) {
 // This allowlist also feeds the persisted public projection. Never spread the private state.
 export function publicJungle(event: BridgeEvent, projection: Projection) {
   const cup = event.jungle!;
+  // Show the two partnerships without identifying who sits in each seat.
+  const tables = Object.fromEntries(
+    event.assignments.map(({ id, table, playerNames }) => {
+      const { N, S, E, W } = playerNames!;
+      return [id, { number: table, ns: [N, S].sort().join('/'), ew: [E, W].sort().join('/') }];
+    }),
+  );
   return {
+    tables,
     settings: cup.settings,
     playerCount: cup.players.length,
     voting: cup.voting,

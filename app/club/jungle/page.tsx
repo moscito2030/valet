@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronRight } from 'lucide-react';
+import { Check, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import { seatNames, vulNames } from '@/lib/board-labels';
@@ -17,6 +17,7 @@ import type { JungleCommand } from '@/lib/jungle';
 import { Modal } from '@/components/event-dialogs';
 import { ContractEntry } from '@/components/contract-entry';
 import { api, Contract, OpeningLead, responseError, signed } from '@/components/scoreboard-shared';
+import { IdentityCard } from './IdentityCard';
 
 type Table = NonNullable<JungleCard['table']>;
 type Board = Table['boards'][number];
@@ -39,88 +40,6 @@ export default function JunglePhone() {
   if (!link.id || !/^[a-f0-9]{64}$/.test(link.token))
     return <p className="empty">請掃描裁判提供的個人 QR 碼。</p>;
   return <PhoneCard key={link.token} {...link} />;
-}
-
-function IdentityCard({ isSpy }: { isSpy: boolean }) {
-  const [shown, setShown] = useState(false);
-  const hide = () => setShown(false);
-  useEffect(() => {
-    window.addEventListener('blur', hide);
-    window.addEventListener('pagehide', hide);
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      window.removeEventListener('blur', hide);
-      window.removeEventListener('pagehide', hide);
-      document.removeEventListener('visibilitychange', hide);
-    };
-  }, []);
-  return (
-    <button
-      type="button"
-      className="jungle-card"
-      aria-pressed={shown}
-      aria-label={shown ? (isSpy ? '間諜' : '隊員') : '按住看身分'}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        // Touch implicitly captures the pointer, suppressing leave when a finger slides off.
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        setShown(true);
-      }}
-      onPointerUp={hide}
-      onPointerLeave={hide}
-      onPointerCancel={hide}
-      onBlur={hide}
-      onKeyDown={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') {
-          e.preventDefault();
-          if (!e.repeat) setShown(true);
-        }
-      }}
-      onKeyUp={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') hide();
-      }}
-    >
-      <span className="jungle-back" aria-hidden="true">
-        <svg viewBox="0 0 340 104" preserveAspectRatio="none" fill="none" stroke="currentColor">
-          <path vectorEffect="non-scaling-stroke" d="M18 8H322L332 18V86L322 96H18L8 86V18Z" />
-          <path
-            vectorEffect="non-scaling-stroke"
-            opacity=".56"
-            d="M12 26H26V12H314V26H328V78H314V92H26V78H12Z M18 8V18H8 M322 8V18H332 M18 96V86H8 M322 96V86H332"
-          />
-        </svg>
-        <svg viewBox="0 0 160 64" fill="none" stroke="currentColor">
-          <path d="M8 32H52L80 4 108 32 80 60 52 32 M108 32H152 M43 32 60 15H100L117 32 100 49H60Z" />
-          <path d="M63 32 80 15 97 32 80 49Z" />
-          <path fill="currentColor" d="M74 32 80 26 86 32 80 38Z M3 32l3-3 3 3-3 3Z M151 32l3-3 3 3-3 3Z" />
-        </svg>
-      </span>
-      <span className="jungle-face" data-active={shown && !isSpy} aria-hidden="true">
-        <svg viewBox="0 0 96 96" fill="none" stroke="currentColor">
-          <circle cx="48" cy="48" r="39" strokeOpacity=".55" />
-          <circle cx="48" cy="48" r="33" strokeWidth="2" />
-          {[0, 90, 180, 270].map((angle) => (
-            <g key={angle} transform={`rotate(${angle} 48 48)`}>
-              <path fill="currentColor" d="M48 2 54 13 48 19 42 13Z" />
-              <path strokeWidth="3" d="M25 39V25H39 M32 43 48 27 64 43" />
-            </g>
-          ))}
-          <circle cx="48" cy="48" r="14" strokeWidth="2" />
-          <path fill="currentColor" d="M48 39 57 48 48 57 39 48Z" />
-        </svg>
-      </span>
-      <span className="jungle-face spy" data-active={shown && isSpy} aria-hidden="true">
-        <svg viewBox="0 0 128 104" fill="currentColor">
-          <path fillRule="evenodd" d="M8 59 55 12H88L38 66H15Z M28 50H44L68 24H54Z" />
-          <path d="M44 92 95 37H119L66 92Z M75 82 117 40 103 67Z" />
-          <path d="M18 104 74 41 64 44 109 0 77 38 86 35Z" />
-          <path fill="none" stroke="currentColor" d="M1 52 46 7H76 M120 55 78 97H51" />
-        </svg>
-      </span>
-    </button>
-  );
 }
 
 function BoardDetail({
@@ -206,7 +125,6 @@ function PhoneCard({ id, token }: Link) {
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number }>();
-  const [choice, setChoice] = useState('');
   const revision = useRef(0);
   const url = `/api/club/${encodeURIComponent(id)}/jungle`;
   function accept(next: JungleCard) {
@@ -224,7 +142,6 @@ function PhoneCard({ id, token }: Link) {
       setError(err.message);
       if (err.status === 409 || err.status === 403) {
         setEditor(undefined);
-        setChoice('');
       }
     } else setOffline(true);
   }
@@ -287,7 +204,6 @@ function PhoneCard({ id, token }: Link) {
       });
       accept(next);
       setEditor(undefined);
-      setChoice('');
     } catch (err) {
       failure(err as Error, true);
       if (!(err as { status?: number }).status) setError('未確認送達，請核對最新紀錄後再試。');
@@ -341,7 +257,7 @@ function PhoneCard({ id, token }: Link) {
         <IdentityCard isSpy={card.isSpy} />
       </header>
       {alert}
-      <section className="panel club-section">
+      <section className="panel club-section jungle-seating">
         {finished ? (
           <h2>已揭曉結果</h2>
         ) : !round ? (
@@ -356,51 +272,26 @@ function PhoneCard({ id, token }: Link) {
             </h2>
             <p>
               搭檔 {card.partner}
-              {table ? ` · 對手 ${table.opponent}` : card.published && ` · 輪空得 ${card.byePoints} 分`}
+              {table
+                ? ` · 對手 ${table.opponent}`
+                : card.published && ` · 輪空得 ${card.byePoints} 分`}
             </p>
             {table && !card.published && (
               <p>
-                {first > last ? '等開室傳牌' : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
+                {first > last
+                  ? '等開室傳牌'
+                  : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
                 ，兩室交換共牌。
               </p>
             )}
           </>
         )}
         {card.totalBam != null && (
-          <p>
+          <span>
             {card.published && !voting && !finished && '圈間休息 · '}總 BAM {card.totalBam}
-          </p>
+          </span>
         )}
       </section>
-      {voting && (
-        <form
-          className="panel club-section"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (teammates.some((p) => p.id === choice))
-              void submit({ type: 'vote', target: choice, previous: card.vote }, card.revision);
-          }}
-        >
-          <h2>指認間諜</h2>
-          <label className="field">
-            同隊隊友
-            <select required value={choice || card.vote || ''} onChange={(e) => setChoice(e.target.value)}>
-              <option value="" disabled>
-                請選擇一人
-              </option>
-              {teammates.map((p) => (
-                <option value={p.id} key={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {card.vote && <p>已指認 {teammates.find((p) => p.id === card.vote)?.name}</p>}
-          <button className="button primary" disabled={busy || !choice || choice === card.vote}>
-            {card.vote ? '更改指認' : '送出指認'}
-          </button>
-        </form>
-      )}
       {table?.canScore && editor && draft && board && (
         <form
           ref={form}
@@ -413,9 +304,11 @@ function PhoneCard({ id, token }: Link) {
           }}
         >
           <h2>
-            牌 {board.displayNumber} · {seatNames[board.dealer]}家發牌 · {vulNames[board.vulnerability]}
+            牌 {board.displayNumber} · {seatNames[board.dealer]}家發牌 ·{' '}
+            {vulNames[board.vulnerability]}
           </h2>
           <ContractEntry
+            jungleCup
             key={board.number}
             value={draft.choice}
             showLead="required"
@@ -440,8 +333,7 @@ function PhoneCard({ id, token }: Link) {
       )}
       {viewed && (
         <section className="panel club-section jungle-scores">
-          <h2>本桌成績</h2>
-          {(tables.length > 1 || !table) && (
+          {tables.length > 1 || !table ? (
             <select
               aria-label="本桌成績圈次"
               value={viewed.round}
@@ -452,10 +344,14 @@ function PhoneCard({ id, token }: Link) {
             >
               {tables.map((t) => (
                 <option key={t.round} value={t.round}>
-                  第 {t.round} 圈 · {t.room === 'open' ? '開室' : '閉室'} · 對 {t.opponent}
+                  {t === table
+                    ? `本桌成績 · 第 ${t.round} 圈`
+                    : `第 ${t.round} 圈 · ${t.room === 'open' ? '開室' : '閉室'} · 對 ${t.opponent}`}
                 </option>
               ))}
             </select>
+          ) : (
+            <h2>本桌成績</h2>
           )}
           {viewed.boards.map((b) => {
             const number = <b>牌 {b.displayNumber}</b>;
@@ -471,7 +367,9 @@ function PhoneCard({ id, token }: Link) {
                 className="jungle-result"
                 disabled={busy}
                 aria-haspopup={b.result ? 'dialog' : undefined}
-                onClick={() => (b.result ? setDetail(b.number) : edit(emptyScoreForm(viewed.id, b.number)))}
+                onClick={() =>
+                  b.result ? setDetail(b.number) : edit(emptyScoreForm(viewed.id, b.number))
+                }
               >
                 {number}
                 {b.result && (
@@ -492,6 +390,32 @@ function PhoneCard({ id, token }: Link) {
               onEdit={() => edit(scoreFormFromResult(selected.result))}
             />
           )}
+        </section>
+      )}
+      {voting && (
+        <section className="panel club-section jungle-ballot">
+          <h2>指認投票</h2>
+          <div>
+            {teammates.map(({ id, name }) => {
+              const chosen = card.vote === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={chosen ? 'button primary' : 'button subtle'}
+                  aria-pressed={chosen}
+                  disabled={busy}
+                  onClick={() => {
+                    if (!chosen)
+                      void submit({ type: 'vote', target: id, previous: card.vote }, card.revision);
+                  }}
+                >
+                  {chosen && <Check size={16} aria-hidden="true" />}
+                  {name}
+                </button>
+              );
+            })}
+          </div>
         </section>
       )}
       <a className="button subtle full" href={scoreboard} target="_blank" rel="noreferrer">

@@ -41,14 +41,37 @@
   --follow-star: #8a641c;
 
   /* Jungle Cup identity cards retain their colors across themes. */
-  --jungle-charcoal: #17191f;
-  --jungle-slate: #323640;
-  --jungle-blue: #114fa7;
-  --jungle-navy: #0a3068;
-  --jungle-red: #be2338;
-  --jungle-gold: #efcd86;
-  --jungle-wine: #792839;
-  --jungle-cream: #fff8e7;
+  --jungle-slate: #303033;
+  --jungle-graphite: #202125;
+  --jungle-black: #16171a;
+  --jungle-blue: #263b50;
+  --jungle-navy: #192a3c;
+  --jungle-red: #58181e;
+  --jungle-wine: #4c1419;
+  --jungle-lattice: #06070a;
+  --jungle-light: #ffffff;
+  --jungle-frame: #dbc49a;
+  --jungle-frame-shade: #968060;
+  --jungle-frame-center: #d9c39e;
+  --jungle-foil: #c4a77d;
+  --jungle-foil-light: #e7d0a9;
+  --jungle-foil-middle: #d7b888;
+  --jungle-foil-low: #c3a578;
+  --jungle-foil-glint: #e8d0a3;
+  --jungle-foil-edge: #b99c71;
+  --jungle-silk: #b69969;
+  --jungle-silk-light: #f4deb0;
+  --jungle-silk-middle: #c7a573;
+  --jungle-silk-edge: #f1d8a8;
+  --jungle-gold: #e3c897;
+  --jungle-pip: #e5ca99;
+  --jungle-compass: #203448;
+  --jungle-compass-light: #efd6a6;
+  --jungle-compass-center: #1c3042;
+  --jungle-mask: #461217;
+  --jungle-mask-eye: #260c0e;
+  --jungle-mask-jewel: #edd3a0;
+  --jungle-corner: #dcc59d;
 
   /* Compatibility aliases for existing components. */
   --paper: var(--page-bg);

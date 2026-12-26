@@ -17,6 +17,7 @@ import { adminResponse, mutationResponse } from '../lib/storage/normalized';
 import type { EventRepository } from '../lib/storage/repository';
 import { insertTestStage } from './helpers/insert-stage';
 import { createTestDb } from './helpers/sql';
+import { jungleNames } from './helpers/jungle-names';
 
 function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
   let role = '';
@@ -110,7 +111,7 @@ for (const backend of ['local', 'PGlite'])
       });
     const draw = {
       type: 'draw',
-      names: Array.from({ length: 8 }, (_, i) => '測試' + i),
+      names: jungleNames.slice(0, 8),
       settings: { totalRounds: 3, boardsPerRound: 2 },
     };
     for (const role of ['', 'staff']) {
@@ -148,7 +149,8 @@ for (const backend of ['local', 'PGlite'])
     assert.deepEqual(director.assignments[0].playerNames, e.assignments[0].playerNames);
     const progress = await (await request('events/[id]/progress', id)).json();
     assert.equal(progress.collectionProgress.slowest.length, 2);
-    assert.doesNotMatch(JSON.stringify(progress), /playerNames|seating|測試\d|"table":\d/);
+    assert.doesNotMatch(JSON.stringify(progress), /playerNames|seating|"table":\d/);
+    assert.ok(draw.names.every((name) => !JSON.stringify(progress).includes(name)));
     const publicView = await (await request('events/[id]', id)).json();
     assert.equal(publicView.jungleCup.playerCount, 8);
     for (const row of [...publicView.participants, ...publicView.projection.standings]) {
@@ -160,6 +162,14 @@ for (const backend of ['local', 'PGlite'])
     }
     const noSeats = (text: string) => assert.doesNotMatch(text, /"p\d+"|"playerNames"|"seating"|"table":\d/);
     noSeats(JSON.stringify(publicView));
+    for (const a of e.assignments) {
+      const { N, S, E, W } = a.playerNames!;
+      assert.deepEqual(publicView.jungleCup.tables[a.id], {
+        number: a.table,
+        ns: [N, S].sort().join('/'),
+        ew: [E, W].sort().join('/'),
+      });
+    }
     noSeats(await (await request('admin/events/[id]', id, { role: 'staff' })).text());
     const privateValues = [...Object.values(tokens), old, ...Object.values(cup.hashes)];
     function sanitized(text: string) {
@@ -340,7 +350,7 @@ for (const backend of ['local', 'PGlite'])
       checkHidden(cached.projection);
       await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({
         ...publicView,
-        publicVersion: 'v14',
+        publicVersion: 'v15',
         results: pending.event.results,
         projection: pending.projection,
       })}::jsonb WHERE event_id = ${id} AND audience = 'public'`;
@@ -478,7 +488,13 @@ for (const backend of ['local', 'PGlite'])
       sanitized(JSON.stringify(model));
     const snapshot = publicSnapshot(stage);
     assert.equal(snapshot.jungleCup?.voted, 2);
-    assert.deepEqual(Object.keys(snapshot.jungleCup!).sort(), ['playerCount', 'settings', 'voted', 'voting']);
+    assert.deepEqual(Object.keys(snapshot.jungleCup!).sort(), [
+      'playerCount',
+      'settings',
+      'tables',
+      'voted',
+      'voting',
+    ]);
     if (db) {
       const cache = await db.sql`SELECT projection FROM bridge_projection_cache WHERE event_id = ${id}`;
       for (const row of cache) {

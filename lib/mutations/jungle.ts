@@ -39,7 +39,7 @@ function nextRound(event: BridgeEvent, cup: JungleState) {
     round === 1
       ? Array.from({ length: ids.length / 2 }, (_, i) => ids.slice(i * 2, i * 2 + 2))
       : matchSwiss(ids, scores, played, penalty)!.pairs;
-  // Public match and board order must not identify the physical tables.
+  // Assign physical tables independently of the pairing order.
   const tables = shuffle(pairs.map((_, i) => i + 1));
   for (const [index, [home, away]] of pairs.entries()) {
     const table = tables[index];
