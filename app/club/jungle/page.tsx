@@ -264,15 +264,15 @@ function PhoneCard({ id, token }: Link) {
         </form>
       )}
       {table && !voting && !finished && (
-        <section className="panel club-section">
+        <section className="panel club-section jungle-scores">
           <h2>本桌成績</h2>
           <p className="footnote">南北登分 · 淨差與 BAM 依開室南北 / 閉室南北排列</p>
           {table.boards.map((b) => (
             <div key={b.number} className="jungle-row">
-              <b>牌 {b.displayNumber}</b>
-              <div>
+              <div className="jungle-result">
+                <b>牌 {b.displayNumber}</b>
                 <Contract result={b.result} />
-                {b.result && <> · 南北 {signed(b.result.nsScore)}</>}
+                {b.result && <span>南北 {signed(b.result.nsScore)}</span>}
                 {b.comparison && (
                   <small>
                     淨差 {signed(b.comparison.diff)} · BAM {b.comparison.home} / {b.comparison.away}

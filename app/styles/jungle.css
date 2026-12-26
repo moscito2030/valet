@@ -25,7 +25,7 @@
   letter-spacing: 0;
 }
 .jungle-section th { white-space: nowrap; }
-.jungle-section small, .jungle-row small { display: block; color: var(--muted); }
+.jungle-section small { display: block; color: var(--muted); }
 .jungle-name {
   display: block;
   max-width: 14em;
@@ -42,7 +42,7 @@
   overflow-wrap: anywhere;
 }
 .jungle-row > span, .jungle-row > div { min-width: 0; flex: 1; }
-.jungle-row > b, .jungle-row > .button, .jungle-roster > b { flex: none; }
+.jungle-row > .button, .jungle-roster > b { flex: none; }
 .jungle-row .button, .jungle-phone .button { min-height: 44px; }
 .jungle-group h4 { margin: 20px 0 10px; font-size: 16px; }
 .jungle-link { text-align: center; }
@@ -51,7 +51,27 @@
 .jungle-fields .field { min-width: 0; margin: 0; }
 .jungle-phone { overflow-wrap: anywhere; }
 .jungle-phone .full + h2 { margin-top: 16px; }
-.jungle-phone .jungle-row:first-of-type { margin-top: 12px; }
+.jungle-scores .jungle-row { padding-block: 6px; gap: 8px; }
+.jungle-scores .jungle-row:first-of-type { margin-top: 12px; }
+.jungle-result {
+  display: grid;
+  grid-template-columns: 2.5em 6.5em 1fr;
+  column-gap: 8px;
+  align-items: baseline;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.jungle-result .contract, .jungle-result .contract small { font-size: inherit; }
+.jungle-result .contract small { color: var(--text-primary); }
+.jungle-result > small { grid-column: 2 / -1; color: var(--text-muted); }
+@media (max-width: 380px) {
+  .jungle-scores .button { padding-inline: 9px; }
+  .jungle-result { column-gap: 4px; font-size: 13px; }
+  .jungle-result > small { font-size: 11px; }
+}
+@media (max-width: 340px) {
+  .jungle-scores { padding-inline: 10px; }
+}
 @container (max-width: 740px) {
   .jungle-section { padding: 16px; }
   .jungle-heading { flex-wrap: wrap; }

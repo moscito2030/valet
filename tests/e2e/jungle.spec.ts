@@ -114,6 +114,16 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await phone.getByRole('radio', { name: 'Pass', exact: true }).click();
   await button(phone, '儲存這副成績').click();
   await expect(phone.getByText(/淨差 \+90 · BAM 5 \/ 0/)).toBeVisible();
+  const [board, contract, score, comparison] = await phone
+    .locator('.jungle-result > *')
+    .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().toJSON()));
+  expect(contract.top).toBe(board.top);
+  expect(contract.bottom).toBe(board.bottom);
+  expect(score.top).toBe(contract.top);
+  expect(comparison.top).toBeGreaterThanOrEqual(contract.bottom);
+  expect(comparison.left).toBe(contract.left);
+  const edit = await button(phone, '更正').boundingBox();
+  expect(edit!.x).toBeGreaterThan(Math.max(score.right, comparison.right));
   await expect(button(page, '開放指認投票')).toBeVisible({ timeout: 12000 });
   await button(page, '開放指認投票').click();
   await expect(phone.getByLabel('同隊隊友')).toBeVisible({ timeout: 12000 });
