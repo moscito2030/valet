@@ -43,7 +43,7 @@ export function TeamScoringSettings({
   const locked = !!scoringLock;
   return (
     <form
-      className="setting-row event-description-settings"
+      className="import-export-section scoring-settings"
       onSubmit={(e) => {
         e.preventDefault();
         if (locked || busy) return;

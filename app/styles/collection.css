@@ -25,10 +25,10 @@
 .club-board-list { display: grid; gap: 10px; margin: 16px 0; }
 .club-board-list > button { display: flex; justify-content: space-between; flex-wrap: wrap; min-height: 52px; }
 .club-page .field select, .club-page .field input { min-height: 48px; font-size: 16px; }
-.club-admin h4 { margin: 24px 0 12px; }
+.club-admin :where(h4) { margin: 24px 0 12px; }
 .club-admin p { line-height: 1.6; }
 
-.round-workflow { padding: 20px; margin-bottom: 24px; }
+.round-workflow { max-width: 850px; margin-bottom: 20px; }
 .round-workflow-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .round-workflow-heading .eyebrow { margin: 0 0 8px; color: var(--muted); }
 .round-workflow-heading h4 { margin: 0; font-size: 20px; }
@@ -47,7 +47,6 @@
 .lead-mismatch-table th, .lead-mismatch-table td { padding: 6px 8px; font-size: 13px; }
 .lead-mismatch-table .contract, .lead-mismatch-table .contract small { font-size: inherit; }
 @media (max-width: 600px) {
-  .round-workflow { padding: 16px 0; }
   .round-workflow-actions { align-items: stretch; flex-direction: column; }
 }
 .club-pair-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 8px; margin: 16px 0; }
@@ -270,7 +269,7 @@
 .contract-lead .lead-ranks { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .contract-lead .button { min-height: 44px; min-width: 64px; }
 @container contract (max-width: 331px) {
-  #club-score-editor .contract-chip-row.levels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .contract-chip-row.levels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
 @container contract (min-width: 620px) {
   .contract-lead { grid-template-columns: auto minmax(0, 1fr) auto; }

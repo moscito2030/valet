@@ -1,4 +1,5 @@
 'use client';
+import { directionLabels } from './admin/direction-labels';
 import { SuitSymbol } from './suit-symbol';
 import { teamScoringLabel } from '@/lib/team-method';
 import { followedParticipant, followStorageKey } from '@/lib/followed-participant';
@@ -336,6 +337,7 @@ export default function Scoreboard() {
     }
   }
   const competitionHref = event?.parentEventId ? `/?competition=${encodeURIComponent(event.parentEventId)}` : '/';
+  const dashboardText = (text: string) => tab === 'admin' ? directionLabels(text) : text;
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
   const phase = event && stagePhase(event);
@@ -515,7 +517,7 @@ export default function Scoreboard() {
                           {event.gameMode === 'minibridge' && '迷你橋牌 · 無身價 · '}
                           {event.kind === 'teams'
                             ? teamScoringLabel(event)
-                            : `${methodNames[pairMethod]} · ${event.participants.every((p) => p.group) ? 'NS/EW 分組排名' : '合併排名'} · ${event.trim === 'one' ? '各去一筆' : event.trim === 'ten-percent' ? '各去 10%' : '不去頭尾'}`}
+                            : `${methodNames[pairMethod]} · ${event.participants.every((p) => p.group) ? dashboardText('NS/EW 分組排名') : '合併排名'} · ${event.trim === 'one' ? '各去一筆' : event.trim === 'ten-percent' ? '各去 10%' : '不去頭尾'}`}
                         </span>
                       </div>
                     </div>
@@ -610,7 +612,7 @@ export default function Scoreboard() {
                   <div id="award-information" popover="auto" className="player-detail-popover">
                     <strong>給獎資訊</strong>
                     <div>
-                      {awardRangeDescription(event)}
+                      {dashboardText(awardRangeDescription(event))}
                     </div>
                     <div className="description-text">
                       {event.awardDescription || '尚未公布給獎內容'}
@@ -619,7 +621,7 @@ export default function Scoreboard() {
                   <div id="movement-information" popover="auto" className="player-detail-popover">
                     <strong>賽程編排說明</strong>
                     <div className="description-text">
-                      {event.movementDescription || '尚未提供詳細說明'}
+                      {dashboardText(event.movementDescription || '尚未提供詳細說明')}
                     </div>
                     <div>
                       {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${event.boards.length} 副牌。`}

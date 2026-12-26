@@ -1,4 +1,5 @@
 'use client';
+import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
@@ -248,7 +249,7 @@ export function CreateStageDialog({
         {kind === 'pairs' && <label className="field">排名方式
           <select value={rankingMode} onChange={e => setRankingMode(e.target.value as 'single' | 'double')}>
             <option value="single">Single Winner（合併排名）</option>
-            <option value="double">Double Winner（NS/EW 分別排名）</option>
+            <option value="double">Double Winner（南北/東西分別排名）</option>
           </select>
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
@@ -257,7 +258,7 @@ export function CreateStageDialog({
         </p>
         {error && (
           <p className="error-text" role="alert">
-            {error}
+            {directionLabels(error)}
           </p>
         )}
         <button className="button primary full" disabled={busy}>

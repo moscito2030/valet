@@ -5,9 +5,12 @@ import { act, createElement, StrictMode, type ReactElement } from 'react';
 import { JSDOM } from 'jsdom';
 import { withRenderedView } from './helpers/render-view';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ArchivePanel } from '../components/admin/ImportPanel';
+import { InformationPanel } from '../components/admin/InformationPanel';
 import { PublicationPanel } from '../components/admin/PublicationPanel';
 import { AdminPanel } from '../components/admin-panel';
 import { ClubAdmin } from '../components/club-admin';
+import { MovementPanel } from '../components/movement-panel';
 import QRCode from 'qrcode';
 import CompetitionHub from '../components/competition-hub';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
@@ -1749,7 +1752,6 @@ test('switching a manual item to either automatic timing warns before saving and
   const writes: Record<string, unknown>[] = [];
   await withRenderedView(async ({ render, button }) => {
     const panel = () => createElement(PublicationPanel, {
-      section: 'boards',
       event: { ...event, projection: project(event), canDirect: true },
       busy: false,
       save: async payload => { writes.push(payload); return true; },
@@ -1786,23 +1788,28 @@ test('switching a manual item to either automatic timing warns before saving and
   });
 });
 
-test('publication panel keeps director-only identity and archive controls out of staff UI', () => {
-  const raw = fixture(),
-    event = audienceEvent(raw, project(raw));
-  const render = (canDirect: boolean, section: 'information' | 'boards' | 'all' = 'all', overrides: Partial<Parameters<typeof PublicationPanel>[0]['event']> = {}) =>
-    renderToStaticMarkup(
-      createElement(PublicationPanel, {
-        section,
-        event: { ...event, penalties: raw.penalties, canDirect, ...overrides },
-        busy: false,
-        save: async () => true,
-      }),
-    );
-  assert.match(render(true), /儲存賽段資訊/);
-  assert.match(render(true, 'information'), /儲存賽段資訊/);
-  assert.doesNotMatch(render(true, 'information'), /儲存公開時機|封存賽段/);
+test('information, publication and archive keep independent director controls', () => {
+  const raw = fixture();
+  const event = audienceEvent(raw, project(raw));
+  const props = (canDirect: boolean) => ({
+    event: { ...event, penalties: raw.penalties, canDirect },
+    busy: false,
+    save: async () => true,
+  });
+  const render = (overrides: Partial<Parameters<typeof PublicationPanel>[0]['event']> = {}) =>
+    renderToStaticMarkup(createElement(PublicationPanel, {
+      ...props(true), event: { ...props(true).event, ...overrides },
+    }));
+  const information = renderToStaticMarkup(createElement(InformationPanel, props(true)));
+  assert.match(information, /儲存賽段資訊.*隊制計分.*儲存給獎與賽程說明.*儲存 K 棒與彈幕設定.*勝和負場數/s);
+  assert.doesNotMatch(information, /儲存公開時機|封存賽段|賽段狀態|完成覆核並結束賽段/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(InformationPanel, props(false))), /儲存賽段資訊/);
+  assert.match(renderToStaticMarkup(createElement(ArchivePanel, props(true))), /封存賽段/);
+  assert.equal(renderToStaticMarkup(createElement(ArchivePanel, props(false))), '');
+  assert.equal(renderToStaticMarkup(createElement(PublicationPanel, props(false))), '');
+  assert.doesNotMatch(render(), /封存賽段|刪除賽段|儲存賽段資訊|儲存給獎與賽程說明|結束賽事|排名已隨結算/);
   const controls = (html: string) => new JSDOM(html).window.document;
-  const team = controls(render(true, 'boards'));
+  const team = controls(render());
   const selects = [...team.querySelectorAll<HTMLSelectElement>('select')];
   assert.deepEqual(selects.map(select => select.name), ['vp', 'contract', 'hands']);
   for (const select of selects) {
@@ -1815,23 +1822,56 @@ test('publication panel keeps director-only identity and archive controls out of
   const mixedStage = createEvent({ name: '隊制公開測試', kind: 'teams', date: '2026-10-18', venue: '',
     names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 2, boardsPerRound: 2 });
   mixedStage.boards[2].published = mixedStage.boards[3].published = true;
-  const mixed = controls(render(true, 'boards', { ...mixedStage, publicTiming: { vp: 'round', contract: 'manual', hands: 'board' } }));
+  const mixed = controls(render({ ...mixedStage, currentRound: 2, publicTiming: { vp: 'round', contract: 'manual', hands: 'board' } }));
   assert.deepEqual(gridLabels(mixed), ['VP', '合約', '牌型']);
   assert.deepEqual([...mixed.querySelectorAll('.publication-grid')].map(grid =>
     [...grid.querySelectorAll('button')].map(button => button.textContent)), [
-    ['3, 4 · 隱藏中'], ['1, 2 · 隱藏中', '3, 4 · 隱藏中'], ['3, 4 · 待公開'],
+    ['3, 4 · 隱藏中'], ['3, 4 · 隱藏中'], ['3, 4 · 待公開'],
   ]);
-  const pairs = render(true, 'boards', { kind: 'pairs' });
-  assert.match(pairs, /依牌組公開牌型/);
-  assert.match(pairs, /各桌成績/);
-  assert.equal(controls(pairs).querySelectorAll('.publication-grid').length, 1);
-  assert.doesNotMatch(render(true, 'boards'), /排名已隨結算/);
-  assert.match(render(true, 'boards'), /封存賽段/);
-  assert.doesNotMatch(render(true, 'boards'), /刪除賽段/);
-  assert.doesNotMatch(render(true, 'boards'), /儲存賽段資訊|儲存給獎與賽程說明|結束賽事/);
-  assert.doesNotMatch(render(false, 'boards'), /儲存公開時機|publication-grid|封存賽段/);
-  assert.doesNotMatch(render(false), /儲存賽段資訊|封存賽段/);
-  assert.doesNotMatch(render(true), /賽段狀態|完成覆核並結束賽段/);
+  const first = controls(render({ ...mixedStage, currentRound: 1, publicTiming: { vp: 'round', contract: 'manual', hands: 'board' } }));
+  assert.equal(first.querySelectorAll('.publication-status').length, 2);
+  assert.equal(first.querySelectorAll('.publication-grid button').length, 1);
+  const pairs = controls(render({ ...mixedStage, kind: 'pairs' }));
+  assert.match(pairs.body.textContent!, /各桌成績/);
+  assert.deepEqual(gridLabels(pairs), ['牌型']);
+  assert.equal(pairs.querySelectorAll('.publication-grid button').length, 1);
+  assert.ok(pairs.querySelector('[aria-label="切換牌組"]'));
+});
+
+test('publication starts on a completed round with outstanding flags and retains its entire groups', async () => {
+  const stage = createEvent({ name: '手動公開測試', kind: 'teams', date: '2026-10-18', venue: '',
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 3, boardsPerRound: 3 });
+  delete stage.publicTiming;
+  stage.currentRound = 2;
+  stage.boards[0].group = 'A';
+  stage.boards[1].published = true;
+  for (const a of stage.assignments.filter(a => a.round === 1)) {
+    for (const board of a.boards) stage.results[resultKey(a.id, board)] = {
+      assignmentId: a.id, board, level: 0, declarer: 'N', strain: 'NT', tricks: 0, doubled: 1,
+      nsScore: 0, updatedAt: stage.updatedAt, lead: '',
+    };
+  }
+  const writes: Record<string, unknown>[] = [];
+  await withRenderedView(async ({ render }) => {
+    const panel = () => createElement(PublicationPanel, {
+      event: { ...stage, canDirect: true, projection: project(stage) }, busy: false,
+      save: async payload => { writes.push(payload); return true; },
+    });
+    await render(panel());
+    const grid = () => document.querySelectorAll('.publication-grid')[2];
+    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 1 圈');
+    assert.equal(grid().querySelectorAll('button').length, 2);
+    const mixed = grid().querySelector<HTMLButtonElement>('[aria-pressed=mixed]')!;
+    assert.match(mixed.textContent!, /2, 3 · 部分公開/);
+    await act(async () => mixed.click());
+    assert.equal(writes[0].board, 2);
+    assert.equal(writes[0].published, false);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="下一圈"]')!.click());
+    stage.revision++;
+    await render(panel());
+    assert.equal(grid().querySelectorAll('button').length, 1);
+    assert.match(grid().textContent!, /4-6 · 隱藏中/);
+  });
 });
 
 test('pair standings use roster directions and display the snapshot time to the second', () => {
@@ -2557,5 +2597,44 @@ test('F10 disabling collection omits a stale mode after a background reload', as
     assert.ok(!('mode' in writes[0]));
     assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.getAttribute('disabled'), '');
     assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.value, 'table');
+  });
+});
+
+test('director movement options translate rover directions and retain schedule identifiers', () => {
+  const event = createEvent({ name: '東西輪休', kind: 'pairs', venue: '', date: '2026-10-18',
+    names: Array.from({ length: 11 }, (_, i) => '搭檔' + (i + 1)) });
+  const html = renderToStaticMarkup(createElement(MovementPanel, {
+    event, busy: false, save: async () => true,
+  }));
+  const doc = new JSDOM(html).window.document;
+  assert.match(doc.querySelector('option[value="acbl-EW-R0505.ROV"]')!.textContent!, /東西輪休 Mitchell/);
+  assert.doesNotMatch(doc.body.textContent!, /\b(NS|EW)\b/);
+});
+
+test('audit translates system details and result changes without rewriting director reasons', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const before = { status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
+  const after = { status: 'cancelled' };
+  const entries = [
+    { action: '套用賽程編排', reason: '指定 東西輪休 Mitchell · EW-R0505.ROV', detail: 'EW 輪休' },
+    { action: '裁定調整分', detail: 'r1m1o · B2 · NS A+ / EW A−' },
+    { action: '不平衡合約', detail: 'r1m1o:2: NS/EW 分別指定合約' },
+    { action: '裁判取消/恢復', detail: 'r1m1o:2: Cancelled；全部圈次完成', changes: [
+      { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: after, after: before },
+    ] },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
+    reason: 'NS 隊提出', ...entry, revision, at: '2026-10-18',
+  }))));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { eventId: 'test' }));
+    const details = [...document.querySelectorAll('.audit-item .mono')].map(el => el.textContent);
+    assert.deepEqual(details, [
+      '東西 輪休', 'r1m1o · B2 · 南北 A+ / 東西 A−', 'r1m1o:2: 南北/東西 分別指定合約',
+      'r1m1o:2: 已取消；全部圈次完成', 'r1m1o:2：調整分 南北 A+ / 東西 A− → 已取消',
+      'r1m1o:3：已取消 → 調整分 南北 A+ / 東西 A−',
+    ]);
+    assert.match(document.body.textContent!, /NS 隊提出/);
+    assert.match(document.body.textContent!, /指定 東西輪休 Mitchell · 東西-R0505.ROV/);
   });
 });

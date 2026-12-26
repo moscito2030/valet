@@ -347,9 +347,55 @@
 .admin-content {
   padding: 24px;
 }
+.admin-content > .import-export-section,
 .admin-content > form,
 .admin-content > .match-records {
   max-width: 850px;
+}
+.admin-content > .match-records {
+  margin-top: 20px;
+}
+.event-identity-form,
+.admin-content > form:has(.score-selection) {
+  container-type: inline-size;
+}
+.admin-content > .footnote + .import-export-section {
+  border-top: 1px solid var(--border-control);
+  padding-top: 20px;
+}
+.admin-content > .import-export-section > .button-row .button {
+  font-size: 12px;
+  padding: 10px 12px;
+}
+.admin-content .import-export-section input[type='number'] {
+  max-width: 9rem;
+}
+.admin-content .scoring-settings > .field {
+  max-width: 25rem;
+}
+.admin-content .scoring-settings > p {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-block: 8px;
+}
+@container (max-width: 520px) {
+  .event-identity-form .field:nth-child(-n + 2) {
+    grid-column: 1 / -1;
+  }
+  .event-identity-form input[type='date'] {
+    padding-inline: 6px;
+  }
+}
+.score-section {
+  min-width: 0;
+  padding: 0;
+  margin: 20px 0 0;
+  border: 0;
+}
+.score-section legend {
+  padding: 0;
+  margin-bottom: 12px;
+  font-weight: 600;
 }
 .penalty-panel {
   container-type: inline-size;

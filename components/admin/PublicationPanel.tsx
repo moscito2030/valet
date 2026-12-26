@@ -1,20 +1,16 @@
-import { matchRecords } from '@/lib/match-records';
-import { Modal } from '../event-dialogs';
-import { unfinishedHands } from '@/lib/board-in-play';
-import { PairNames } from '../pair-names';
-import { PairScoringSettings } from '../pair-scoring-settings';
-import { TeamScoringSettings } from '../team-scoring-settings';
-import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
-import { knockoutBoardGroups } from '@/lib/knockout-display';
-import { publicationGroups } from '@/lib/board-publication-ready';
-import { displayedBoardRange } from '@/lib/board-navigation';
+import { useState } from 'react';
+import { boardsStillInPlay, unfinishedHands } from '@/lib/board-in-play';
 import { boardPublicationFlag, teamBoardPublication } from '@/lib/board-publication';
-import { Fragment, useState } from 'react';
-
-import { AdminEvent } from '../scoreboard-shared';
+import { publicationGroups } from '@/lib/board-publication-ready';
+import { boardRounds, displayedBoardRange } from '@/lib/board-navigation';
+import { knockoutBoardGroups, knockoutSlots } from '@/lib/knockout-display';
+import { roundProgress } from '@/lib/round-progress';
+import { roundLabel } from '@/lib/team-movement';
+import { Modal } from '../event-dialogs';
+import { RoundPicker } from '../round-picker';
+import type { AdminEvent } from '../scoreboard-shared';
 
 type Props = {
-  section?: 'information' | 'boards' | 'all';
   busy: boolean;
   event: AdminEvent;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
@@ -59,245 +55,232 @@ function PublicationTimingForm({ knockout, timing, busy, save }: Pick<Props, 'bu
   );
 }
 
-export function PublicationPanel({
-  section = 'all',
-  busy,
-  event,
-  save,
-}: Props) {
-  const [warning, setWarning] = useState<{ label: string; payload: Record<string, unknown> }>();
-  const waiting = section !== 'information' && event.canDirect ? unfinishedHands(event) : undefined;
-  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
-  const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
+type Group = AdminEvent['boards'];
+type Publication = ReturnType<typeof teamBoardPublication>;
+type Item = typeof items[number][0];
+type Entry = { item: Item; boards: Group; automatic?: boolean };
+type Page = { rounds: number[]; label: string; entries: Entry[] };
+
+// A group with no scheduled round sorts last and is never a completed round.
+const lastRound = (page: Page) => page.rounds.at(-1) ?? Infinity;
+
+function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
   const groups = publicationGroups(event);
-  const grids = (publication ? items : [['hands', '']] as const).map(([item, label]) => ({
-    item, label: event.knockout && item === 'vp' ? 'IMP' : label,
-    groups: publication ? groups.flatMap(group => publication.flagGroups(group, item)) : groups,
-  })).filter(grid => grid.groups.length);
+  if (!publication) return groups.map((boards, index) => ({
+    rounds: [index + 1],
+    label: displayedBoardRange(boards.map(b => b.number), event, true),
+    entries: [{ item: 'hands', boards }],
+  }));
+
+  // Use planned segments even before both teams have advanced.
+  const slots = event.knockout && knockoutSlots(event.knockout);
+  const rounds = slots
+    ? slots.map(s => ({ round: s.slot, boards: s.items.flatMap(item => item.boards) }))
+    : boardRounds(event);
+  const pages = rounds.map(({ round, boards }) => ({
+    rounds: [round],
+    label: slots?.[round - 1]?.label ?? roundLabel(event, round),
+    numbers: new Set(boards),
+    entries: [] as Entry[],
+  }));
+  // Swiss reserves consecutive boards before pairing. In a CSV, a gap
+  // in the serial numbers says nothing about which round owns a board.
+  if (event.swiss) {
+    for (const { number } of event.boards)
+      pages[Math.ceil(number / event.boardsPerRound) - 1]?.numbers.add(number);
+  }
+
+  const shared = new Map<string, Page>();
+  for (const group of groups) {
+    const owners = pages.filter(page => group.some(b => page.numbers.has(b.number)));
+    for (const [item] of items) {
+      // Status can be scoped to a round. A button, however, changes the
+      // entire flag group resolved by the server from its first board.
+      for (const page of owners) {
+        const boards = group.filter(b => page.numbers.has(b.number) && !publication.requiresFlag(b.number, item));
+        if (boards.length) page.entries.push({ item, boards, automatic: true });
+      }
+      for (const boards of publication.flagGroups(group, item)) {
+        const matches = owners.filter(page => boards.every(b => page.numbers.has(b.number)));
+        if (matches.length) {
+          for (const page of matches) page.entries.push({ item, boards });
+          continue;
+        }
+        // Spare boards stay on the one round that uses the group.
+        const affected = owners.filter(page => boards.some(b => page.numbers.has(b.number)));
+        if (affected.length === 1) {
+          affected[0].entries.push({ item, boards });
+          continue;
+        }
+        // Keep a single selection for each set of rounds, including the
+        // empty set when none of the boards appear in the new schedule.
+        const ownerRounds = affected.flatMap(page => page.rounds);
+        const key = ownerRounds.join(',');
+        let page = shared.get(key);
+        if (!page) {
+          const label = affected.map(page => page.label).join('、') || '未排程';
+          page = { rounds: ownerRounds, label, entries: [] };
+          shared.set(key, page);
+        }
+        page.entries.push({ item, boards });
+      }
+    }
+  }
+  if (!shared.size) return pages;
+  return [...pages.filter(p => p.entries.length), ...shared.values()]
+    .sort((a, b) => lastRound(a) - lastRound(b));
+}
+
+function defaultPage(event: AdminEvent, pages: Page[], publication?: Publication) {
+  const current = roundProgress(event).round || 1;
+  const waiting = boardsStillInPlay(event);
+  const pending = ({ item, boards, automatic }: Entry) => !automatic && boards.some(board => publication
+    ? publication.eligible(board.number, item) && !publication.isPublic(board, item)
+    : !board.published);
+  const completed = pages.findLastIndex(page =>
+    (!publication || lastRound(page) <= current) && page.entries.some(pending) &&
+    page.entries.every(entry => entry.boards.every(b => !waiting.has(b.number))));
+  if (completed >= 0) return completed + 1;
+  const active = pages.findIndex(page => page.rounds.includes(current));
+  if (active >= 0) return active + 1;
+  const next = pages.findIndex(page => lastRound(page) >= current);
+  return next >= 0 ? next + 1 : pages.length;
+}
+
+// Switching publication timing can add or remove shared pages before this one.
+const pageKey = (page: Page) => `${page.rounds.join(',')}:${page.label}`;
+
+export function PublicationPanel({ busy, event, save }: Props) {
+  const [selection, setSelection] = useState<string>();
+  if (!event.canDirect) return null;
+  const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
+  const pages = pagesFor(event, publication);
+  const page = pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
+  const current = pages[page - 1];
   return (
-    <>
-      {section !== 'boards' && <>
-      <TeamScoringSettings event={event} busy={busy} save={save} />
-      <PairScoringSettings event={event} busy={busy} save={save} />
-      {event.canDirect && <form className="import-export-section" onSubmit={(e) => {
-        e.preventDefault();
-        const form = new FormData(e.currentTarget);
-        void save({ action: 'settings', status: event.status, danmakuDefaultEnabled: form.get('danmakuDefaultEnabled') === 'on', showScoreCandles: form.get('showScoreCandles') === 'on', reason: '設定 K 棒與彈幕' });
-      }}>
-        <h4>ドパガキ限定</h4>
-        <label className="checkbox-label">
-          <input type="checkbox" name="showScoreCandles" key={String(event.showScoreCandles !== false)} defaultChecked={event.showScoreCandles !== false} disabled={busy} />
-          展示 K 棒
-        </label>
-        <p className="footnote">適用於雙人賽。</p>
-        <label className="checkbox-label">
-          <input type="checkbox" name="danmakuDefaultEnabled" key={String(!!event.danmakuDefaultEnabled)} defaultChecked={!!event.danmakuDefaultEnabled} disabled={busy} />
-          彈幕預設啟動
-        </label>
-        <p className="footnote">牌型公開後播放，觀眾可自行關閉。</p>
-        <button className="button subtle" disabled={busy}>儲存 K 棒與彈幕設定</button>
-      </form>}
-      {event.canDirect && (
-        <form
-          className="event-identity-form"
-          key={`${event.stageName}-${event.date}-${event.endDate}-${event.venueOverride}`}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            void save({
-              action: 'settings',
-              status: event.status,
-              stageName: String(form.get('name')),
-              venueOverride: String(form.get('venueOverride') ?? '').trim() || null,
-              date: String(form.get('date')),
-              endDate: String(form.get('endDate')) || null,
-              reason: '修改賽段資訊',
-            });
+    <section className="publication-panel" aria-label="公開">
+      <h4>公開</h4>
+      {publication ? (
+        <PublicationTimingForm knockout={!!event.knockout}
+          key={event.revision}
+          timing={publication.timing} busy={busy} save={save}
+        />
+      ) : (
+        <p className="footnote">
+          按牌號公開或隱藏整組牌型。這副牌打完並公開牌型後，各桌成績才會顯示並計入排名。牌組由 PBN
+          指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
+        </p>
+      )}
+      {current && <>
+        <RoundPicker
+          unit={!publication ? '牌組' : event.knockout ? '節' : '圈'}
+          labels={pages.map(p => p.label)}
+          round={page}
+          onSelect={index => setSelection(pageKey(pages[index - 1]))}
+          disabled={busy}
+        />
+        <PublicationControls
+          key={`${event.revision}-${page}`}
+          event={event}
+          busy={busy}
+          publication={publication}
+          entries={current.entries}
+          segment={event.knockout ? current.label : undefined}
+          save={payload => {
+            setSelection(pageKey(current));
+            return save(payload);
           }}
-        >
-          <h4>賽段資訊</h4>
-          <label className="field">
-            賽段名稱
-            <input
-              name="name"
-              minLength={1}
-              maxLength={80}
-              required
-              defaultValue={event.stageName}
-            />
-          </label>
-          <label className="field">
-            開始日期
-            <input name="date" type="date" required defaultValue={event.date} />
-          </label>
-          <label className="field">
-            結束日期（選填）
-            <input name="endDate" type="date" defaultValue={event.endDate ?? ''} />
-          </label>
-          <p className="footnote">單日賽段可將結束日期留空。</p>
-          <label className="field">
-            賽場位置（選填）
-            <input
-              name="venueOverride"
-              maxLength={80}
-              defaultValue={event.venueOverride ?? ''}
-              placeholder="例如：704"
-            />
-          </label>
-          <button className="button subtle" disabled={busy}>
-            儲存賽段資訊
-          </button>
-        </form>
-      )}
-      <p className="footnote">
-        賽事名稱、主辦單位與場館，請至{' '}
-        <a
-          href={`/?competition=${encodeURIComponent(event.parentEventId!)}`}
-        >
-          賽事主頁
-        </a>{' '}
-        編輯。
-      </p>
-      {event.canDirect && event.kind === 'pairs' && event.participants.length > 0 && (
-        <PairNames participants={event.participants} busy={busy} save={save} />
-      )}
+        />
       </>}
-      {section !== 'information' && event.canDirect && (
-        <>
-          {event.kind === 'pairs' && <>
-            <h4>依牌組公開牌型</h4>
-            <p>
-              按牌號公開或隱藏整組牌型。這副牌打完並公開牌型後，各桌成績才會顯示並計入排名。牌組由 PBN
-              指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
-            </p>
-          </>}
-          {publication && <PublicationTimingForm knockout={!!event.knockout}
-            key={`${event.id}:${Object.values(publication.timing).join(':')}`}
-            timing={publication.timing} busy={busy} save={save}
-          />}
-          {warning && (
-            <Modal title="確定提前公開牌型？" onClose={() => setWarning(undefined)}>
-              <p>牌號 {warning.label} 還沒打完，現在公開會洩題。已下載的牌型無法收回。</p>
-              <div className="button-row">
-                <button className="button subtle" onClick={() => setWarning(undefined)}>取消</button>
-                <button className="button primary" disabled={busy} onClick={() => {
-                  setWarning(undefined);
-                  void save({ ...warning.payload, confirmEarly: true });
-                }}>確認公開</button>
-              </div>
-            </Modal>
-          )}
-          {grids.map(({ item, label: itemLabel, groups }) => (
-            <Fragment key={item}>
-              {itemLabel && <h4>{itemLabel}</h4>}
-              <div className="publication-grid">
-                {groups.map((group) => {
-                  const b = group[0];
-                  const selected = group.some(board => board[boardPublicationFlag[item]] === true);
-                  const mixed = selected && group.some(board => board[boardPublicationFlag[item]] !== true);
-                  const manual = item === 'hands' && (!publication || publication.timing.hands === 'manual');
-                  const unfinished = manual ? group.filter(board => waiting?.has(board.number)) : [];
-                  const ready = !publication || publication.eligible(b.number, item) || publication.isPublic(b, item);
-                  const state = !ready && publication?.timing[item] === 'manual' ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
-                  const prefix = schedule.find(g => g.boards.includes(b.number))?.label;
-                  const label = (prefix ? prefix + ' · ' : '') + displayedBoardRange(group.map(board => board.number), event, !event.knockout);
-                  return (
-                    <button
-                      key={b.number}
-                      disabled={busy || (!ready && !selected && !unfinished.length)}
-                      aria-pressed={mixed ? 'mixed' : selected}
-                      className={`button ${selected && ready ? 'primary' : 'subtle'}`}
-                      onClick={() => {
-                        const payload = {
-                          action: 'board-publication',
-                          ...(event.kind === 'teams' ? { item } : {}),
-                          board: b.number,
-                          published: !selected,
-                          reason: `牌 ${label} ${selected ? '隱藏' : '公開'}${itemLabel || '成績與牌型'}`,
-                        };
-                        if (!selected && unfinished.length) {
-                          const range = displayedBoardRange(unfinished.map(board => board.number), event, !event.knockout);
-                          setWarning({ label: prefix ? `${prefix} · ${range}` : range, payload });
-                        } else void save(payload);
-                      }}
-                    >
-                      {label} · {state}
-                    </button>
-                  );
-                })}
-              </div>
-            </Fragment>
-          ))}
-        </>
-      )}
-      {section !== 'boards' && <>
-      {event.participants.length > 0 && (
-        <table className="match-records" aria-label="勝和負場數">
-          <thead>
-            <tr><th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th><th>勝</th><th>和</th><th>負</th></tr>
-          </thead>
-          <tbody>
-            {matchRecords(event).map(row => (
-              <tr key={row.id}>
-                <td title={row.name}>{row.group && (row.group === 'NS' ? '南北 · ' : '東西 · ')}{row.name}</td>
-                <td>{row.win}</td><td>{row.draw}</td><td>{row.loss}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <form
-        className="setting-row event-description-settings"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const form = new FormData(e.currentTarget);
-          void save({
-            action: 'settings',
-            status: event.status,
-            ...(hasDirectionalAwards(event) ? { awardPlacesNS: Number(form.get('awardPlacesNS')), awardPlacesEW: Number(form.get('awardPlacesEW')) } : { awardPlaces: Number(form.get('awardPlaces')) }),
-            awardDescription: String(form.get('awardDescription') ?? ''),
-            movementDescription: String(form.get('movementDescription') ?? ''),
-            reason: '設定給獎與賽程說明',
-          });
+    </section>
+  );
+}
+
+function PublicationControls({ busy, event, save, publication, entries, segment }: Props & {
+  segment?: string;
+  publication?: Publication;
+  entries: Entry[];
+}) {
+  const [warning, setWarning] = useState<{ label: string; payload: Record<string, unknown> }>();
+  const waiting = unfinishedHands(event);
+  const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
+  const columns = items.filter(([item]) => entries.some(entry => entry.item === item));
+
+  // Keep the complete knockout label in warnings and audit entries. The picker
+  // already names the segment, but an individual match or shared set still matters.
+  function visibleRange(label: string) {
+    return segment && label.startsWith(segment + ' · ') ? label.slice(segment.length + 3) : label;
+  }
+
+  function renderTarget(part: Group, item: Item, itemLabel: string, range: (boards: Group) => string) {
+    const flag = boardPublicationFlag[item];
+    const manual = !publication || publication.timing[item] === 'manual';
+    const b = part[0];
+    const selected = part.some(board => board[flag] === true);
+    const mixed = selected && part.some(board => board[flag] !== true);
+    const unfinished = item === 'hands' && manual ? part.filter(board => waiting.has(board.number)) : [];
+    const ready = !publication || publication.eligible(b.number, item) || publication.isPublic(b, item);
+    const state = !ready && manual ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
+    const label = range(part);
+    return (
+      <button
+        key={b.number}
+        disabled={busy || (!ready && !selected && !unfinished.length)}
+        aria-pressed={mixed ? 'mixed' : selected}
+        className={`button ${selected && ready ? 'primary' : 'subtle'}`}
+        onClick={() => {
+          const payload = {
+            action: 'board-publication',
+            ...(publication ? { item } : {}),
+            board: b.number,
+            published: !selected,
+            reason: `牌 ${label} ${selected ? '隱藏' : '公開'}${publication ? itemLabel : '成績與牌型'}`,
+          };
+          if (!selected && unfinished.length) setWarning({ label: range(unfinished), payload });
+          else void save(payload);
         }}
       >
-        {(hasDirectionalAwards(event) ? ['NS', 'EW'] : ['']).map(side => (
-          <label className="field" key={side}>
-            {side && side + ' '}給獎至第幾名（0 表示不給獎）
-            <input key={awardPlacesFor(event, side)} name={'awardPlaces' + side} type="number" min="0" max="32" required defaultValue={awardPlacesFor(event, side)} />
-          </label>
-        ))}
-        <label className="field">
-          給獎內容
-          <textarea
-            name="awardDescription"
-            maxLength={2000}
-            defaultValue={event.awardDescription ?? ''}
-          />
-        </label>
-        <label className="field">
-          賽程編排說明
-          <textarea
-            name="movementDescription"
-            maxLength={4000}
-            defaultValue={event.movementDescription ?? ''}
-          />
-        </label>
-        <button className="button subtle" disabled={busy}>
-          儲存給獎與賽程說明
-        </button>
-      </form>
-      </>}
-      {section !== 'information' && event.canDirect && (
-        <section className="import-export-section" aria-label="封存賽段">
-          <h3>封存賽段</h3>
-          <p>{event.stageArchived ? '此賽段已封存，僅裁判可見。' : '封存後僅裁判可見，觀眾、賽務與收分裝置無法存取；不影響同賽事其他賽段。'}</p>
-          <button type="button" className="button subtle" disabled={busy} onClick={() => {
-            if (!event.stageArchived && !window.confirm('封存此賽段？觀眾、賽務與收分裝置將無法存取，裁判可隨時解除封存。')) return;
-            void save({action:'stage-archive', archived:!event.stageArchived, reason:event.stageArchived ? '解除封存賽段' : '封存賽段'});
-          }}>{event.stageArchived ? '解除封存賽段' : '封存賽段'}</button>
-        </section>
+        {visibleRange(label)} · {state}
+      </button>
+    );
+  }
+
+  return (
+    <div className="publication-columns">
+      {warning && (
+        <Modal title="確定提前公開牌型？" onClose={() => setWarning(undefined)}>
+          <p>牌號 {warning.label} 還沒打完，現在公開會洩題。已下載的牌型無法收回。</p>
+          <div className="button-row">
+            <button className="button subtle" onClick={() => setWarning(undefined)}>取消</button>
+            <button className="button primary" disabled={busy} onClick={() => {
+              setWarning(undefined);
+              void save({ ...warning.payload, confirmEarly: true });
+            }}>確認公開</button>
+          </div>
+        </Modal>
       )}
-    </>
+      {columns.map(([item, name]) => {
+        const itemLabel = event.knockout && item === 'vp' ? 'IMP' : name;
+        return (
+          <div key={item} role="group" aria-label={itemLabel}>
+            <h4>{itemLabel}</h4>
+            <div className="publication-grid">
+              {entries.filter(entry => entry.item === item).map(({ boards, automatic }) => {
+                const prefix = schedule.find(g => g.boards.includes(boards[0].number))?.label;
+                const range = (part: Group) => (prefix ? prefix + ' · ' : '') +
+                  displayedBoardRange(part.map(b => b.number), event, !event.knockout);
+                if (!automatic) return renderTarget(boards, item, itemLabel, range);
+                const visible = boards.filter(b => publication?.isPublic(b, item)).length;
+                return (
+                  <span key={boards[0].number} className="publication-status">
+                    {visibleRange(range(boards))} · {visible === boards.length ? '已公開' : visible ? '部分公開' : '待公開'}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

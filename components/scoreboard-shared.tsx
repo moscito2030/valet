@@ -1,6 +1,6 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
-import { seatNames } from '@/lib/board-labels';
+import { seatNames, type sideNames } from '@/lib/board-labels';
 import { stageVenue } from '@/lib/competitions';
 import { formatScore, pairScoreFormat } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
@@ -111,8 +111,8 @@ export function download(name: string, text: string, type = 'text/plain') {
 type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'status' | 'adjusted'> & {
   split?: Result['split'] | boolean;
 };
-export function Contract({ result }: { result?: Result | ContractResult }) {
-  const adjustment = adjustedLabel(result);
+export function Contract({ result, labels }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
+  const adjustment = adjustedLabel(result, labels);
   if (adjustment) return <span>{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;
   return result ? (

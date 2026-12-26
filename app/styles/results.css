@@ -127,8 +127,8 @@
   margin-top: 24px;
   padding-top: 20px;
 }
-.import-export-section h4 {
-  margin-bottom: 8px;
+.import-export-section > h4 {
+  margin: 0 0 8px;
 }
 .import-export-section > p {
   margin: 12px 0 20px;
@@ -136,9 +136,6 @@
 }
 .import-export-section .export-row {
   gap: 12px;
-}
-.import-export-section > .button {
-  margin-bottom: 16px;
 }
 @media (max-width: 640px) {
   .participant-picker-trigger {

@@ -1,4 +1,5 @@
 'use client';
+import { sideNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import { boardRange } from '@/lib/board-groups';
@@ -26,6 +27,7 @@ function PendingReview({ reload, revision }: { reload: Reload; revision: number 
 }
 
 export function ClubAdmin({
+  children,
   event,
   status,
   stageRefresh,
@@ -39,6 +41,7 @@ export function ClubAdmin({
   onBusyChange,
   onPublished,
 }: {
+  children?: ReactNode;
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
   stageRefresh?: ReactNode;
@@ -187,6 +190,7 @@ export function ClubAdmin({
         {stageRefresh}
         {save && <RoundControlPanel busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
+        {children}
         {emptyLeadList}
       </>
     );
@@ -461,6 +465,7 @@ export function ClubAdmin({
           )}
         </>
       )}
+      {children}
       {leadMismatches.length ? (
         <section>
           <h4>首引不符</h4>
@@ -498,7 +503,7 @@ export function ClubAdmin({
                           <strong>{board}</strong>
                         </button>
                       </td>
-                      <td><Contract result={result} /></td>
+                      <td><Contract labels={sideNames} result={result} /></td>
                       <td>
                         {kind === 'unparsed' ? `${lead}（無法比對）` : (
                           <><SuitSymbol suit={lead[0]} />{lead[1] === 'T' ? '10' : lead[1]}</>

@@ -1878,3 +1878,23 @@ for (const kind of ['pairs', 'teams'] as const) test(kind + ' admin saves preser
     assert.equal(s.state.event.audienceRefreshSeconds, 47);
   });
 });
+
+test('director tabs separate publication from imports and keep lineup after score corrections', async t => {
+  const s = setup('table', 'teams');
+  await withReviewAdmin(t, s, true, async ({ click, container, dialog }) => {
+    const content = () => container.querySelector('.admin-content')!;
+    await click('賽程與牌局管理');
+    assert.match(content().textContent!, /循環賽.*儲存最大牌號.*匯入資料.*產生隨機牌局 PBN.*匯出資料.*封存賽段/s);
+    assert.equal(content().querySelector('.publication-panel'), null);
+    await click('圈次與裝置收分');
+    assert.match(content().textContent!, /準備開始.*公開.*儲存公開時機.*沒有首引不符/s);
+    const publication = content().querySelector('.publication-panel')!;
+    await click('下一圈', publication);
+    await click('3, 4 · 隱藏中', publication.querySelector('[aria-label="牌型"]')!);
+    assert.match(dialog()!.textContent!, /3, 4.*洩題/);
+    await click('取消', dialog()!);
+    await click('裁判更正成績');
+    assert.match(content().textContent!, /圈次.*桌次.*牌號.*南北原始分.*調整分.*本桌上場賽員/s);
+    assert.doesNotMatch(content().textContent!, /\b(NS|EW)\b/);
+  });
+});

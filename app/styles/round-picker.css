@@ -76,6 +76,17 @@
 .form-grid:has(.round-picker) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
 }
+.form-grid.score-selection {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+@container (max-width: 600px) {
+  .form-grid.score-selection {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .score-selection .field:first-child {
+    grid-column: 1 / -1;
+  }
+}
 .arrow-switch-round,
 .arrow-switch-round label {
   display: flex;
