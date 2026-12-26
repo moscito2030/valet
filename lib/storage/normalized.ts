@@ -357,11 +357,13 @@ export async function readMutationCompetition(sql: Sql, id: string, director: bo
 }
 
 export function adminResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, validator: string | null) {
-  const { audit, ...event } = stored.event;
+  const { audit, jungle, ...event } = stored.event;
   if ((event.stageArchived || event.competition?.archived) && !director) throw new DomainError('找不到賽事', 404);
   const ETag = adminTag(event.revision, event.competition?.revision, director);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
+  if (!director && jungle)
+    return Response.json({ ...publicSnapshot(stored.event), canDirect: false }, { headers });
   if (!director) event.assignments = event.assignments.map(a => {
     const { seating, ...table } = a;
     return { ...table, playerNames: publicPlayerNames(event, a) };

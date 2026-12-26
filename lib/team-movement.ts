@@ -30,7 +30,7 @@ export function validateInterleavedLineups(assignments: Assignment[]) {
 export function teamByes(
   event: Pick<
     BridgeEvent,
-    'kind' | 'participants' | 'assignments' | 'byeVp' | 'swiss' | 'knockout'
+    'kind' | 'participants' | 'assignments' | 'byeVp' | 'swiss' | 'knockout' | 'teamFormat' | 'currentRound'
   >,
 ) {
   if (event.knockout || event.kind !== 'teams' || event.participants.length % 2 === 0) return [];
@@ -38,7 +38,10 @@ export function teamByes(
     return event.swiss.publications
       .filter((p) => p.bye)
       .map((p) => ({ round: p.round, participantId: p.bye!, vp: event.byeVp ?? 12 }));
-  return [...new Set(event.assignments.map((a) => a.round))]
+  const rounds = event.teamFormat === 'jungle'
+    ? Array.from({ length: event.currentRound ?? 0 }, (_, i) => i + 1)
+    : [...new Set(event.assignments.map((a) => a.round))];
+  return rounds
     .sort((a, b) => a - b)
     .flatMap((round) => {
       const active = new Set(

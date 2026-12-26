@@ -211,6 +211,7 @@ type ProjectionInput = Pick<
   | 'results'
   | 'teamMethod'
   | 'teamFormat'
+  | 'club'
   | 'bam'
   | 'pairMethod'
   | 'neuberg'
@@ -219,6 +220,7 @@ type ProjectionInput = Pick<
   | 'provisionalVp'
   | 'publicTiming'
   | 'byeVp'
+  | 'currentRound'
   | 'swiss'
   | 'knockout'
 > & Pick<PublicEvent, 'penalties'> & { boards: { number: number }[] };
@@ -236,9 +238,9 @@ export function teamMatchScores(e: ProjectionInput) {
   const matches: MatchScore[] = [];
   const byes = teamByes(e).map((bye) => {
     const tables = e.assignments.filter((a) => a.round === bye.round);
-    const awarded =
-      tables.length > 0 &&
-      tables.every((a) => a.boards.every((b) => !!e.results[resultKey(a.id, b)]));
+    const awarded = e.teamFormat === 'jungle'
+      ? !!e.club?.finalized.includes(bye.round)
+      : tables.length > 0 && tables.every((a) => a.boards.every((b) => !!e.results[resultKey(a.id, b)]));
     return { ...bye, awarded };
   });
   for (const open of e.assignments.filter((a) => a.room === 'open')) {

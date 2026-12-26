@@ -70,8 +70,8 @@ export function queueStage(
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
-  // Seating was checked against the lineup in this snapshot, independently of scores.
-  const clientRevision = command?.action === 'club-seat' ? before?.revision : command?.revision;
+  // Seating and individual Jungle Cup submissions were checked against this snapshot.
+  const clientRevision = command?.action === 'club-seat' || command?.action === 'jungle-player' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {
@@ -90,7 +90,7 @@ export function queueStage(
       // This statement gets a fresh snapshot after the advisory lock. Explicit
       // stage writes must match the screen. Automatic settlement can recompute
       // from a newer snapshot on retry, but must commit exactly the one it used.
-      const expected = command && !tableCommand ? command.revision : prior.stored.event.revision;
+      const expected = command && !tableCommand ? clientRevision : prior.stored.event.revision;
       sql`WITH upd AS (UPDATE bridge_stages SET revision = current_setting('valet.data_version')::int,
         competition_id = ${stageCompetitionId(event)}, updated_at = ${event.updatedAt}
         WHERE id = ${event.id} AND revision = ${prior.stageVersion} AND greatest(revision,

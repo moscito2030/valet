@@ -50,14 +50,14 @@ export function allRoundsComplete(event: RoundCompletionEvent, entered = entered
 }
 
 export function roundProgress(
-  event: Pick<BridgeEvent, 'currentRound' | 'assignments' | 'results'> & Partial<Pick<BridgeEvent, 'knockout'>>,
+  event: Pick<BridgeEvent, 'currentRound' | 'assignments' | 'results' | 'teamFormat' | 'knockout'>,
   entered = enteredBoardCounts(event),
 ) {
   return collectionProgress(event, entered, knockoutExemptAssignments(event));
 }
 
-function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round' | 'seating'>>(
-  event: Pick<BridgeEvent, 'currentRound'> & { assignments: A[] },
+function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round' | 'seating' | 'playerNames'>>(
+  event: Pick<BridgeEvent, 'currentRound' | 'teamFormat'> & { assignments: A[] },
   entered: Record<string, number>,
   exempt: Set<string>,
 ) {
@@ -73,7 +73,11 @@ function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round'
       const received = entered[assignment.id] ?? 0;
       const expected = exempt.has(assignment.id) ? received : assignment.boards.length;
       // Progress is public even when the underlying event is a director snapshot.
-      if ('seating' in assignment) {
+      if (event.teamFormat === 'jungle') {
+        assignment = { ...assignment, table: '' };
+        delete assignment.playerNames;
+        delete assignment.seating;
+      } else if ('seating' in assignment) {
         assignment = { ...assignment };
         delete assignment.seating;
       }
@@ -90,7 +94,7 @@ function collectionProgress<A extends Pick<Assignment, 'id' | 'boards' | 'round'
 }
 
 export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'>>(
-  event: Pick<BridgeEvent, 'currentRound'> & {
+  event: Pick<BridgeEvent, 'currentRound' | 'teamFormat'> & {
     assignments: A[];
     results: Record<string, Pick<Result, 'status'>>;
     knockout?: BridgeEvent['knockout'];

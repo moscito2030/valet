@@ -30,7 +30,9 @@ export function queuePublicSnapshot(sql: Sql, event: BridgeEvent, previous: numb
 const fullVersion = 'v5';
 
 export function adminTag(version: unknown, competition: unknown, director: boolean) {
-  return `"v6.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
+  // Staff views of Jungle stages use the same redaction as the public snapshot.
+  const prefix = director ? 'v6' : `v6.staff.${publicVersion}`;
+  return `"${prefix}.${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {

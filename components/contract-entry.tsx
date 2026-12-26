@@ -121,8 +121,9 @@ function ChipRow({
   );
 }
 
-function LeadEntry({ value, disabled, onChange }: {
+function LeadEntry({ value, label, disabled, onChange }: {
   value: string;
+  label: string;
   disabled: boolean;
   onChange: (lead: string) => void;
 }) {
@@ -130,8 +131,8 @@ function LeadEntry({ value, disabled, onChange }: {
   const suit = leadSuits.find(option => option.id === value[0])?.id ?? '';
   const rank = leadRanks.find(option => option.id === value.slice(suit.length))?.id ?? '';
   return (
-    <div className="contract-lead" role="group" aria-label="首引（選填）">
-      <div className="contract-group-label">首引（選填）</div>
+    <div className="contract-lead" role="group" aria-label={label}>
+      <div className="contract-group-label">{label}</div>
       <ChipRow inline label="首引花色" className="lead-suits" options={leadSuits} selected={suit}
         disabled={disabled} onSelect={id => onChange(id + rank)} />
       <button type="button" className="button subtle" aria-label="清除首引"
@@ -200,7 +201,7 @@ export function ContractEntry({
   showDeclarer?: boolean;
   showDoubled?: boolean;
   showTricks?: boolean;
-  showLead?: boolean;
+  showLead?: boolean | 'required';
 }) {
   const trickLabel = useId();
   const rangeId = useId();
@@ -334,7 +335,10 @@ export function ContractEntry({
         </div>
       )}
       {showLead && (
-        <LeadEntry value={value.lead} disabled={!open} onChange={lead => onChange({ ...value, lead })} />
+        <LeadEntry
+          label={showLead === 'required' ? (value.level === 0 ? '首引（免填）' : '首引（必填）') : '首引（選填）'}
+          value={value.lead} disabled={!open} onChange={lead => onChange({ ...value, lead })}
+        />
       )}
     </div>
   );

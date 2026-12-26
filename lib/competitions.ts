@@ -48,7 +48,7 @@ export function resolveCompetitionOrganizer(ids: readonly unknown[], names: Read
 }
 
 export function stageSummary(event: IndexEvent | BridgeEvent) {
-  return { stageArchived: event.stageArchived, id: event.id, revision: event.revision, name: event.stageName, date: event.date, endDate: event.endDate || event.date, kind: event.kind, gameMode: event.gameMode ?? 'bridge', teamMethod: event.teamMethod, teamFormat: event.teamFormat, bam: event.bam, pairMethod: event.pairMethod ?? 'mp', status: event.status, phase: 'phase' in event ? event.phase : stagePhase(event), participants: event.participants.length, rounds: event.rounds, boards: event.boards.length };
+  return { stageArchived: event.stageArchived, id: event.id, revision: event.revision, name: event.stageName, date: event.date, endDate: event.endDate || event.date, kind: event.kind, gameMode: event.gameMode ?? 'bridge', teamMethod: event.teamMethod, teamFormat: event.teamFormat, bam: event.bam, pairMethod: event.pairMethod ?? 'mp', status: event.status, phase: 'phase' in event ? event.phase : stagePhase(event), participants: event.participants.length, rounds: event.rounds, boards: event.teamFormat === 'jungle' ? event.rounds * event.boardsPerRound : event.boards.length };
 }
 
 function catalogDates(stages: { date: string; endDate: string }[]) {

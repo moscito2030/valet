@@ -11,7 +11,7 @@ const progressCache = publicCache<ReturnType<typeof eventProgress>>(128);
 export async function publicHead(sql: Sql, id: string, director: boolean): Promise<Record<string, unknown>> {
   const [head] = await sql`SELECT sw.mode, sw.per_table_at, s.id, s.current_round, s.public_version, c.revision, s.archived OR c.archived AS archived,
       c.document->>'disableAutoRefresh' AS disable_auto_refresh,
-      s.settings->>'kind' AS kind, s.settings->'knockout' AS knockout, s.settings->'publicTiming' AS timing,
+      s.settings->>'kind' AS kind, s.settings->>'teamFormat' AS team_format, s.settings->'knockout' AS knockout, s.settings->'publicTiming' AS timing,
       (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) AS version
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
@@ -46,7 +46,7 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
   const metadata = { snapshotTag: `"${publication}"`, autoRefreshDisabled: head.disable_auto_refresh === 'true' };
   const headers = {
     ETag: `"${version}.${publication}"`,
-    'Cache-Control': head.archived ? 'private, no-store' : 'public, s-maxage=5, stale-while-revalidate=10',
+    'Cache-Control': head.archived || head.team_format === 'jungle' ? 'private, no-store' : 'public, s-maxage=5, stale-while-revalidate=10',
   };
   if (headers.ETag === validator) return new Response(null, { status: 304, headers });
   const key = JSON.stringify([id, version, head.knockout ? publication : null]);

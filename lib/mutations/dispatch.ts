@@ -1,3 +1,4 @@
+import { applyJungle } from './jungle';
 import { applyKnockoutCommand } from './knockout';
 import type { Mutation } from '../model';
 import { applyRosterMutation, isRosterMutation } from '../roster-mutations';
@@ -14,6 +15,9 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     return;
   }
   switch (command.action) {
+    case 'jungle':
+    case 'jungle-player':
+      return applyJungle(context, command);
     case 'review-publication':
       return; // Validated and applied after the review status is determined.
     case 'knockout-adjust':

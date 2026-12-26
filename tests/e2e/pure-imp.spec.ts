@@ -1,4 +1,4 @@
-import { addStage } from './stage';
+import { addStage, loginLocalDirector } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
@@ -34,20 +34,7 @@ async function openKo(page: Page, id: string) {
   await openAdmin(page, id);
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
 }
-test.beforeEach(async ({ page }) => {
-  await page.route('https://**/*', (route) =>
-    route.request().resourceType() === 'stylesheet'
-      ? route.fulfill({ contentType: 'text/css', body: '' })
-      : route.abort(),
-  );
-  const response = await page.request.get('/api/session');
-  expect((await response.json()).storage).toBe('local');
-  const login = await page.request.post('/api/session', {
-    headers: { origin },
-    data: { password: 'local-e2e-director-2026' },
-  });
-  expect(login.ok(), await login.text()).toBeTruthy();
-});
+test.beforeEach(loginLocalDirector);
 
 test('director configures a pure IMP final, adds overtime and applies a deciding penalty', async ({
   page,
@@ -599,6 +586,7 @@ for (const kind of ['teams', 'pairs'] as const) {
       });
       expect(right).toBe(0);
       expect(left > 0).toBe(width > 560);
+      await expect(input).toHaveCSS('font-size', width <= 560 ? '16px' : '11px');
       if (team) {
         const number = table.getByText('T1', { exact: true });
         await expect(number).toBeVisible();
@@ -657,6 +645,10 @@ test('director adds two penalties for one round and revokes only the chosen entr
   const form = page.locator('.penalty-form');
   const rows = page.locator('.penalty-list li');
   await expect(form.locator('[name=round]')).toHaveValue('1');
+  const mobile = page.viewportSize()!.width === 390;
+  await expect(form.locator('[name=participantId]')).toHaveCSS('font-size', mobile ? '16px' : '12px');
+  await expect(form.locator('[name=round]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
+  await expect(form.locator('[name=amount]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
   for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
     await form.locator('[name=round]').selectOption('2');
     await form.locator('[name=amount]').fill(amount);
