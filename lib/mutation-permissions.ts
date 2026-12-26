@@ -3,6 +3,8 @@ import type { InteractiveMutation, Mutation } from './model';
 import type { SessionRole } from './session-token';
 // Every mutation must declare its role requirement; new actions fail type checking until classified.
 const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
+  jungle: 'club',
+  'jungle-player': 'club',
   'adjusted-score': 'director',
   'knockout-adjust': 'director',
   'knockout-overtime': 'director',

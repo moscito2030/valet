@@ -1,3 +1,4 @@
+import { jungleSettings, type JungleState, type JungleCommand } from './jungle';
 import { knockoutCommands, MAX_KNOCKOUT_TEAMS, type Bracket } from './knockout-schema';
 import { MAX_PLAYER_BOARDS, playerBoardError } from './schedule-limits';
 import { z } from 'zod';
@@ -157,7 +158,8 @@ export type BridgeEvent = {
   rankingMode?: 'single' | 'double';
   gameMode?: 'bridge' | 'minibridge';
   teamMethod?: 'imp' | 'bam';
-  teamFormat?: 'league' | 'knockout';
+  teamFormat?: 'league' | 'knockout' | 'jungle';
+  jungle?: JungleState;
   bam?: { win: number; draw: number; loss: number };
   date: string;
   endDate?: string;
@@ -214,7 +216,8 @@ export const createSchema = z
     kind: z.enum(['teams', 'pairs']),
     gameMode: z.enum(['bridge', 'minibridge']).optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
-    teamFormat: z.enum(['league', 'knockout']).optional(),
+    teamFormat: z.enum(['league', 'knockout', 'jungle']).optional(),
+    jungle: jungleSettings.optional(),
     bam: bamSchema.optional(),
     rankingMode: z.enum(['single', 'double']).optional(),
     movementPlan: z
@@ -234,6 +237,10 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.teamFormat === 'jungle') {
+      if (v.names.length || v.rounds || v.boardsPerRound || v.bam || v.teamMethod === 'imp' || v.gameMode === 'minibridge')
+        ctx.addIssue({ code: 'custom', message: '叢林盃使用獨立設定，請於後台分隊' });
+    } else if (v.jungle) ctx.addIssue({ code: 'custom', message: '僅叢林盃適用' });
     if (v.teamFormat && v.kind !== 'teams') ctx.addIssue({ code: 'custom', message: '隊制賽制不適用雙人賽' });
     if (v.teamFormat === 'knockout' && (v.kind !== 'teams' || v.teamMethod === 'bam' || v.names.length === 1))
       ctx.addIssue({ code: 'custom', message: '純 IMP 淘汰賽需至少兩隊，且使用 IMP 計分' });
@@ -732,7 +739,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
     })
     .strict(),
 ]);
-export type Mutation = z.infer<typeof mutationSchema>;
+export type Mutation = z.infer<typeof mutationSchema> | JungleCommand;
 export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {
@@ -788,7 +795,8 @@ export type Projection = {
   received: number;
   expected: number;
 };
-export type PublicEvent = Omit<BridgeEvent, 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+  jungleCup?: ReturnType<typeof import('./read-models/jungle').publicJungle>;
   hasStarted?: boolean;
   penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
   clubEnabled?: boolean;

@@ -19,6 +19,8 @@ export function applyMutation(
   clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
+  if (stored.event.jungle && !['jungle', 'jungle-player', 'stage-archive'].includes(command.action))
+    throw new DomainError('請使用叢林盃專屬入口', 403);
   // A stale confirmation needs a fresh comparison. The import handler rejects
   // the old revision even when no rows would now be overwritten.
   if (command.revision !== stored.event.revision && !(command.action === 'results-import' && command.confirmOverwrite))
@@ -131,6 +133,8 @@ export function applyMutation(
   e.audit.push({
     at,
     action: {
+      jungle: '叢林盃賽務',
+      'jungle-player': '叢林盃選手提交',
       'knockout-adjust': '調整淘汰對局 IMP',
       'knockout-overtime': '追加淘汰加賽',
       'knockout-forfeit': '淘汰對局棄權/退賽',

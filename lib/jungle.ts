@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import type { ResultInput } from './model';
+
+const points = z.number().int().min(0).max(10000);
+const percent = z.number().int().min(0).max(100);
+export const jungleSettings = z
+  .strictObject({
+    totalRounds: z.number().int().min(1).max(32).default(3),
+    boardsPerRound: z.number().int().min(1).max(16).default(8),
+    winPoints: points.default(5),
+    tiePoints: points.default(2),
+    lossPoints: points.default(0),
+    correctAccusationBonus: points.default(15),
+    spyMultiplier0: percent.default(100),
+    spyMultiplier1: percent.default(85),
+    spyMultiplier2: percent.default(60),
+    spyMultiplier3: percent.default(0),
+  })
+  .refine(
+    (s) => s.winPoints >= s.tiePoints && s.tiePoints >= s.lossPoints,
+    '勝分須大於或等於和分，和分須大於或等於負分',
+  );
+export type JungleSettings = z.infer<typeof jungleSettings>;
+
+export const jungleRoster = z
+  .array(z.string().trim().min(1).max(60))
+  .refine((names) => names.length % 4 === 0, '人數須為 4 的倍數，無法成隊')
+  .refine((names) => names.length >= 4 && names.length <= 128, '請輸入 4 至 128 名選手')
+  .refine((names) => new Set(names).size === names.length, '姓名不可重複，請加上代號區分');
+
+const playerId = z.string().regex(/^p[1-9]\d{0,2}$/);
+export const jungleAdminInput = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('draw'), names: jungleRoster, settings: jungleSettings }),
+  z.strictObject({ type: z.literal('issue'), playerId }),
+  z.strictObject({ type: z.literal('next') }),
+  z.strictObject({ type: z.literal('open') }),
+  z.strictObject({ type: z.literal('proxy'), playerId, target: playerId }),
+  z.strictObject({ type: z.literal('reveal') }),
+]);
+export type JungleAdminInput = z.infer<typeof jungleAdminInput>;
+export type JunglePlayer = { id: string; name: string; team: string };
+export type JungleState = {
+  settings: JungleSettings;
+  players: JunglePlayer[];
+  hashes: Record<string, string>;
+  spies: Record<string, string>;
+  votes: Record<string, string>;
+  voting: boolean;
+};
+
+// Internal commands only. The generic event PATCH and agent schemas never parse these.
+export type JungleCommand = { requestId: string; revision: number; reason: string } & (
+  | { action: 'jungle'; input: JungleAdminInput; hashes: Record<string, string> }
+  | {
+      action: 'jungle-player';
+      tokenHash: string;
+      input:
+        { type: 'score'; result: ResultInput } | { type: 'vote'; target: string; previous: string | null };
+    }
+);

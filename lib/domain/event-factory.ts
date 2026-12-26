@@ -1,3 +1,5 @@
+import { jungleSettings } from '../jungle';
+import { configureJungle } from './jungle';
 import { defaultBam } from '../team-method';
 import { z } from 'zod';
 import { DomainError } from '../domain-error';
@@ -53,6 +55,7 @@ export function createEvent(
     revision: 1,
     updatedAt: now,
   };
+  if (data.teamFormat === 'jungle') configureJungle(e, data.jungle ?? jungleSettings.parse({}));
   // Rotation repeats after each full cycle, with fresh boards and IDs every round.
   // Every active table plays the same board set that round.
   // Pairs events therefore require duplicate board sets, not a physical Mitchell movement.

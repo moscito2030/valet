@@ -1,0 +1,77 @@
+.jungle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  container-type: inline-size;
+}
+.jungle-section {
+  padding: 22px 24px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.jungle-section > * + * { margin-top: 14px; }
+.jungle-heading, .jungle-row, .jungle-roster {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.jungle-heading, .jungle-row { justify-content: space-between; }
+.jungle-section .search { min-height: 44px; }
+.jungle-section .search input { font-size: 14px; }
+.jungle-section :where(th, td) {
+  padding: 12px 6px;
+  font-size: 14px;
+  text-align: center;
+  letter-spacing: 0;
+}
+.jungle-section th { white-space: nowrap; }
+.jungle-section small, .jungle-row small { display: block; color: var(--muted); }
+.jungle-name {
+  display: block;
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: auto;
+}
+.jungle-section .contract { font-size: inherit; }
+.jungle-section .contract small { display: inline; color: inherit; }
+.jungle-row {
+  min-height: 56px;
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.jungle-row > span, .jungle-row > div { min-width: 0; flex: 1; }
+.jungle-row > b, .jungle-row > .button, .jungle-roster > b { flex: none; }
+.jungle-row .button, .jungle-phone .button { min-height: 44px; }
+.jungle-group h4 { margin: 20px 0 10px; font-size: 16px; }
+.jungle-link { text-align: center; }
+.jungle-link img { max-width: 100%; height: auto; }
+.jungle-fields { gap: 12px; }
+.jungle-fields .field { min-width: 0; margin: 0; }
+.jungle-phone { overflow-wrap: anywhere; }
+.jungle-phone .full + h2 { margin-top: 16px; }
+.jungle-phone .jungle-row:first-of-type { margin-top: 12px; }
+@container (max-width: 740px) {
+  .jungle-section { padding: 16px; }
+  .jungle-heading { flex-wrap: wrap; }
+  .jungle-section .search { width: 100%; }
+  .jungle-section :where(th, td) { padding: 10px 2px; font-size: 12px; }
+  .jungle-section small { font-size: 11px; }
+  .jungle-name { max-width: 5em; }
+}
+@container (max-width: 560px) {
+  .jungle-heading h3 { display: none; }
+}
+.jungle-section .jungle-long thead { display: none; }
+.jungle-section .jungle-long tr {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  border-bottom: 1px solid var(--line);
+  padding-block: 10px;
+}
+.jungle-section .jungle-long td { border: 0; padding: 4px; }
+.jungle-long td::before { display: block; color: var(--muted); content: attr(data-round); font-size: 12px; }
+.jungle-long td:first-child::before { content: '排名'; }
+.jungle-long td:nth-child(2)::before { content: '隊伍'; }
+.jungle-long td:last-child::before { content: '總分'; }

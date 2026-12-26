@@ -160,6 +160,18 @@ export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIden
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
 ) {
+  // Jungle phones may submit concurrently. Check the one score here, or the
+  // voter's previous choice in applyJungle, then commit against the loaded stage.
+  if (command.action === 'jungle-player') {
+    const next = applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests);
+    if (command.input.type === 'score') {
+      const r = command.input.result;
+      if ((versions.scores[resultKey(r.assignmentId, r.board)] ?? 0) > command.revision ||
+          command.revision > stored.event.revision)
+        throw new DomainError('成績已更新，請重新核對', 409);
+    }
+    return next;
+  }
   if (!independentWrite(command)) return applyMutation(stored, command, durableRequests);
   if (command.action === 'club-seat') {
     const { table, side } = clubTable(stored.event, command);

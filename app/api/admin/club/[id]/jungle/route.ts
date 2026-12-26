@@ -1,0 +1,64 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { isDirector } from '@/lib/auth';
+import { DomainError } from '@/lib/domain-error';
+import { errorResponse, readJson, requireAdmin } from '@/lib/http';
+import { jungleAdminInput } from '@/lib/jungle';
+import { getEvent, mutateEvent } from '@/lib/store';
+
+const body = z.strictObject({ revision: z.number().int().positive(), input: jungleAdminInput });
+const reasons = {
+  draw: '分隊與簽發個人連結',
+  issue: '重發個人連結',
+  next: '產生下一圈',
+  open: '開放指認',
+  proxy: '裁判代登指認',
+  reveal: '揭曉結果',
+};
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    await requireAdmin(request);
+    if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
+    const { id } = await params;
+    const { revision, input } = body.parse(await readJson(request));
+    const ids =
+      input.type === 'draw'
+        ? input.names.map((_, i) => 'p' + (i + 1))
+        : input.type === 'issue'
+          ? [input.playerId]
+          : [];
+    const hashes: Record<string, string> = {};
+    const links: Record<string, string> = {};
+    for (const playerId of ids) {
+      const token = randomBytes(32).toString('hex');
+      hashes[playerId] = createHash('sha256').update(token).digest('hex');
+      links[playerId] = `/club/jungle?event=${encodeURIComponent(id)}#${token}`;
+    }
+    await mutateEvent(
+      id,
+      { action: 'jungle', input, hashes, requestId: randomUUID(), revision, reason: reasons[input.type] },
+      true,
+    );
+    return Response.json({ links }, { headers: { 'Cache-Control': 'private, no-store' } });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
+    const { event } = await getEvent((await params).id);
+    if (!event.jungle) throw new DomainError('找不到叢林盃賽段', 404);
+    return Response.json(
+      {
+        revision: event.revision,
+        submitted: Object.keys(event.jungle.votes),
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

@@ -1,0 +1,313 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { Module } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { eventStatus, previewMutation } from '../lib/agent/api';
+import { createEvent } from '../lib/domain/event-factory';
+import { exportPublicPbn } from '../lib/public-pbn';
+import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
+import { jungleCard, type JungleCard } from '../lib/read-models/jungle';
+import { createLocalRepository } from '../lib/storage/local';
+import { migratePerTable } from '../lib/storage/migrate-per-table';
+import { createNeonRepository, type Sql } from '../lib/storage/neon';
+import { adminResponse, mutationResponse } from '../lib/storage/normalized';
+import type { EventRepository } from '../lib/storage/repository';
+import { insertTestStage } from './helpers/insert-stage';
+import { createTestDb } from './helpers/sql';
+
+function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
+  let role = '';
+  for (const [file, exports] of Object.entries({
+    '../lib/store': {
+      ...repo,
+      normalizedSql: () => sql,
+      storageMode: () => (sql ? 'neon' : 'local'),
+      listOrganizerNames: async () => new Map(),
+      competitionRedirect: async () => null,
+    },
+    '../lib/auth': { isAdmin: async () => !!role, isDirector: async () => role === 'director' },
+    '../lib/event-access': { getAccessibleEvent: repo.getEvent },
+  })) {
+    const filename = require.resolve(file);
+    const previous = require.cache[filename];
+    t.after(() => {
+      require.cache[filename] = previous;
+    });
+    require.cache[filename] = Object.assign(new Module(filename), { exports, loaded: true });
+  }
+  return async (
+    route: string,
+    id: string,
+    options: { role?: string; data?: unknown; token?: string; method?: string; origin?: string } = {},
+  ) => {
+    role = options.role ?? '';
+    const { data, token } = options;
+    const method = options.method ?? (data ? 'POST' : 'GET');
+    const file = require.resolve('../app/api/' + route + '/route');
+    const api = require(file);
+    t.after(() => {
+      delete require.cache[file];
+    });
+    return (await api[method](
+      new Request('https://valet.test/api/' + route, {
+        headers: {
+          host: 'valet.test',
+          origin: options.origin ?? 'https://valet.test',
+          ...(token && { authorization: 'Bearer ' + token }),
+        },
+        method,
+        body: JSON.stringify(data),
+      }),
+      { params: Promise.resolve({ id, tag: 'test', board: '1' }) },
+    )) as Response;
+  };
+}
+
+for (const backend of ['local', 'PGlite'])
+  test(backend + ' Jungle Cup routes isolate credentials, votes, seats and snapshots', async (t) => {
+    const db = backend === 'PGlite' ? await createTestDb(false) : null;
+    const directory = await mkdtemp(path.join(tmpdir(), 'valet-jungle-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    if (db) {
+      t.after(db.close);
+      await migratePerTable(db.sql, true);
+      assert.deepEqual(await migratePerTable(db.sql, true), []);
+    }
+    const repo = db ? createNeonRepository(db.sql) : createLocalRepository(directory);
+    const request = routes(t, repo, db?.sql ?? null);
+    const create = () =>
+      insertTestStage(
+        repo,
+        createEvent({
+          name: '叢林測試' + randomUUID(),
+          kind: 'teams',
+          teamFormat: 'jungle',
+          names: [],
+          date: '2026-12-12',
+          venue: '',
+        }),
+      );
+    const {
+      event: { id },
+    } = await create();
+    const admin = 'admin/club/[id]/jungle',
+      phone = 'club/[id]/jungle';
+    const read = async () => (await repo.getEvent(id)).event;
+    const revision = async () => (await read()).revision;
+    const direct = async (input: object, version?: number) =>
+      request(admin, id, { role: 'director', data: { revision: version ?? (await revision()), input } });
+    const draw = {
+      type: 'draw',
+      names: Array.from({ length: 8 }, (_, i) => '測試' + i),
+      settings: { totalRounds: 1, boardsPerRound: 2 },
+    };
+    for (const role of ['', 'staff']) {
+      assert.equal((await request(admin, id, { role })).status, 403);
+      assert.ok(
+        [401, 403].includes(
+          (await request(admin, id, { role, data: { revision: await revision(), input: draw } })).status,
+        ),
+      );
+    }
+    assert.equal((await direct({ ...draw, settings: { spyMultiplier1: 101 } })).status, 400);
+    assert.equal((await direct({ ...draw, names: draw.names.slice(1) })).status, 400);
+    const issued = await direct(draw);
+    assert.match(issued.headers.get('cache-control')!, /no-store/);
+    const links: Record<string, string> = (await issued.json()).links;
+    const tokens = Object.fromEntries(Object.entries(links).map(([key, url]) => [key, url.split('#')[1]]));
+    assert.equal(new Set(Object.values(tokens)).size, 8);
+    assert.ok(Object.values(tokens).every((token) => /^[a-f0-9]{64}$/.test(token)));
+    assert.equal((await request(phone, id)).status, 401);
+    assert.equal((await request(phone, id, { token: 'a'.repeat(64) })).status, 403);
+    assert.equal((await request(phone, (await create()).event.id, { token: tokens.p1 })).status, 403);
+    assert.equal((await request('club/[id]', id, { token: tokens.p1 })).status, 403);
+    assert.equal((await direct(draw)).status, 400);
+    const old = tokens.p1;
+    tokens.p1 = (await (await direct({ type: 'issue', playerId: 'p1' })).json()).links.p1.split('#')[1];
+    assert.equal((await request(phone, id, { token: old })).status, 403);
+    assert.equal((await direct({ type: 'open' })).status, 400);
+    assert.equal((await direct({ type: 'next' })).status, 200);
+    const e = await read();
+    const cup = e.jungle!;
+    const privateValues = [...Object.values(tokens), old, ...Object.values(cup.hashes)];
+    function sanitized(text: string) {
+      assert.ok(!privateValues.some((secret) => text.includes(secret)), 'credential in response');
+      assert.ok(
+        !/"(spyPlayerId|spies|isSpy|votes|vote|agents|regular|count|reveal|hashes|submitted|multiplier|opponents|target)"\s*:/.test(
+          text,
+        ),
+        'private field in response',
+      );
+    }
+    const cards: JungleCard[] = [];
+    for (const [playerId, token] of Object.entries(tokens)) {
+      const res = await request(phone, id, { token });
+      assert.equal(res.status, 200);
+      assert.match(res.headers.get('cache-control')!, /no-store/);
+      const card = await res.json();
+      assert.equal(card.player.id, playerId);
+      assert.equal(card.isSpy, cup.spies[card.player.team] === playerId);
+      assert.equal(card.teammates.length, 3);
+      assert.ok(
+        card.teammates.every(
+          (p: { team: string; id: string }) => p.team === card.player.team && p.id !== playerId,
+        ),
+      );
+      cards.push(card);
+    }
+    const submit = (p: string, input: object, v = e.revision) =>
+      request(phone, id, { token: tokens[p], data: { revision: v, input } });
+    const scorers = cards.filter((c) => c.table?.canScore);
+    const open = scorers.find((c) => c.table?.room === 'open')!,
+      closed = scorers.find((c) => c.table?.room === 'closed')!;
+    const score = (c: JungleCard, i: number) => ({
+      type: 'score',
+      result: {
+        assignmentId: c.table!.id,
+        board: c.table!.boards[i].number,
+        level: 1,
+        strain: 'NT',
+        declarer: 'N',
+        tricks: c === open ? 7 : 6,
+        doubled: 1,
+        lead: '',
+      },
+    });
+    const input = score(open, 0);
+    assert.equal((await submit(closed.player.id, input)).status, 403);
+    assert.equal((await submit(cards.find((c) => !c.table?.ns)!.player.id, input)).status, 403);
+    assert.equal((await submit(open.player.id, { ...input, playerId: closed.player.id })).status, 400);
+    assert.equal((await submit(open.player.id, { type: 'vote', target: 'p1', previous: null })).status, 400);
+    const generic = {
+      action: 'results' as const,
+      revision: e.revision,
+      requestId: randomUUID(),
+      reason: '測試',
+      results: [{ ...input.result, strain: 'NT' as const, declarer: 'N' as const, doubled: 1 as const }],
+    };
+    assert.throws(() =>
+      previewMutation({ event: e, projection: publicSnapshot(e).projection, requests: [] }, generic),
+    );
+    assert.equal(
+      (await request('events/[id]', id, { role: 'director', method: 'PATCH', data: generic })).status,
+      403,
+    );
+    assert.equal(
+      (
+        await request('events/[id]', id, {
+          role: 'director',
+          method: 'PATCH',
+          data: { ...generic, action: 'jungle' },
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await request('admin/club/[id]', id, {
+          role: 'director',
+          data: { action: 'enable', enabled: false, revision: e.revision },
+        })
+      ).status,
+      403,
+    );
+    const first = await submit(open.player.id, input);
+    assert.equal(first.status, 200);
+    assert.equal((await first.json()).table.boards[0].result.nsScore, 90);
+    assert.deepEqual((await (await request('events/[id]', id)).json()).results, {});
+    assert.equal((await submit(open.player.id, input)).status, 409);
+    const second = await submit(closed.player.id, score(closed, 0));
+    assert.equal(second.status, 200);
+    assert.deepEqual((await second.json()).table.boards[0].comparison, { diff: 140, home: 5, away: 0 });
+    assert.equal(Object.keys((await (await request('events/[id]', id)).json()).results).length, 2);
+    const simultaneous = await Promise.all([open, closed].map((c) => submit(c.player.id, score(c, 1))));
+    assert.deepEqual(
+      simultaneous.map((res) => res.status),
+      [200, 200],
+    );
+    assert.equal((await read()).status, 'review');
+    assert.equal((await direct({ type: 'open' })).status, 200);
+    const v = await revision();
+    assert.equal((await submit(open.player.id, input, v)).status, 403);
+    const vote = (target: string, previous: string | null = null) => ({ type: 'vote', target, previous });
+    assert.equal((await submit('p1', vote('p1'), v)).status, 400);
+    assert.equal((await submit('p1', vote('p5'), v)).status, 400);
+    assert.equal((await submit('p1', { ...vote('p2'), playerId: 'p3' }, v)).status, 400);
+    assert.equal(
+      (
+        await request(phone, id, {
+          token: tokens.p1,
+          origin: 'https://other.test',
+          data: { revision: v, input: vote('p2') },
+        })
+      ).status,
+      403,
+    );
+    assert.equal((await submit('p1', vote('p2'), v)).status, 200);
+    assert.equal((await submit('p1', vote('p3', 'p2'), v)).status, 200);
+    assert.equal((await submit('p1', vote('p4', 'p2'), v)).status, 409);
+    assert.equal((await direct({ type: 'proxy', playerId: 'p2', target: 'p6' })).status, 400);
+    assert.equal((await direct({ type: 'proxy', playerId: 'p2', target: 'p4' })).status, 200);
+    const stored = await repo.getEvent(id);
+    assert.ok(!Object.values(tokens).some((token) => JSON.stringify(stored).includes(token)));
+    const stage = stored.event;
+    for (const [key, token] of Object.entries(tokens)) {
+      const own = await (await request(phone, id, { token })).json();
+      assert.equal(own.vote, key === 'p1' ? 'p3' : key === 'p2' ? 'p4' : null);
+      const { vote, isSpy, ...rest } = own;
+      sanitized(JSON.stringify(rest));
+      assert.deepEqual(own, JSON.parse(JSON.stringify(jungleCard(stage, cup.hashes[key]))));
+    }
+    for (const route of [
+      'events',
+      'events/[id]',
+      'events/[id]/progress',
+      'events/[id]/standings/[tag]',
+      'competitions',
+      'events/[id]/published.pbn',
+    ]) {
+      const response = await request(route, id);
+      assert.ok(response.ok, route);
+      sanitized(await response.text());
+    }
+    for (const route of [
+      'admin/events/[id]',
+      'admin/events/[id]/audit',
+      'admin/events/[id]/boards/[board]',
+    ]) {
+      assert.ok([401, 403].includes((await request(route, id)).status));
+      const res = await request(route, id, { role: 'director' });
+      assert.equal(res.status, 200);
+      sanitized(await res.text());
+    }
+    for (const director of [false, true]) {
+      sanitized(await adminResponse(stored, director, null).text());
+      sanitized(await mutationResponse(stored, director).text());
+    }
+    for (const model of [
+      audienceEvent(stage),
+      publicSnapshot(stage),
+      audienceScoring(stage),
+      eventStatus(stage),
+      exportPublicPbn(stage),
+    ])
+      sanitized(JSON.stringify(model));
+    const snapshot = publicSnapshot(stage);
+    assert.equal(snapshot.jungleCup?.voted, 2);
+    assert.deepEqual(Object.keys(snapshot.jungleCup!).sort(), ['players', 'settings', 'voted', 'voting']);
+    if (db) {
+      const cache = await db.sql`SELECT projection FROM bridge_projection_cache WHERE event_id = ${id}`;
+      for (const row of cache) sanitized(JSON.stringify(row));
+    }
+    assert.equal((await direct({ type: 'reveal' }, v)).status, 409);
+    assert.equal((await direct({ type: 'reveal' })).status, 200);
+    const final = await (await request('events/[id]', id)).json();
+    assert.deepEqual(final.jungleCup.reveal.votes, { p1: 'p3', p2: 'p4' });
+    assert.equal(final.jungleCup.reveal.agents.length, 2);
+    assert.ok(!privateValues.some((value) => JSON.stringify(final).includes(value)));
+    assert.equal((await submit('p1', vote('p2', 'p3'), final.revision)).status, 403);
+    assert.equal((await direct({ type: 'proxy', playerId: 'p1', target: 'p2' })).status, 403);
+  });

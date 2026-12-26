@@ -1,4 +1,4 @@
-import { addStage } from './stage';
+import { addStage, loginLocalDirector } from './stage';
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
@@ -34,20 +34,7 @@ async function openKo(page: Page, id: string) {
   await openAdmin(page, id);
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
 }
-test.beforeEach(async ({ page }) => {
-  await page.route('https://**/*', (route) =>
-    route.request().resourceType() === 'stylesheet'
-      ? route.fulfill({ contentType: 'text/css', body: '' })
-      : route.abort(),
-  );
-  const response = await page.request.get('/api/session');
-  expect((await response.json()).storage).toBe('local');
-  const login = await page.request.post('/api/session', {
-    headers: { origin },
-    data: { password: 'local-e2e-director-2026' },
-  });
-  expect(login.ok(), await login.text()).toBeTruthy();
-});
+test.beforeEach(loginLocalDirector);
 
 test('director configures a pure IMP final, adds overtime and applies a deciding penalty', async ({
   page,

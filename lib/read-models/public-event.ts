@@ -1,3 +1,4 @@
+import { publicJungle } from './jungle';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
@@ -31,7 +32,8 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
     ),
   );
   const allResultsVisible = Object.keys(results).length === Object.keys(event.results).length;
-  const publicScoring = { ...event, results };
+  const { jungle, ...stage } = event;
+  const publicScoring = { ...stage, results };
   if (!allResultsVisible && event.provisionalVp) {
     const active = new Set((projection ?? teamMatchScores(event)).matches.filter(match => match.provisional).map(match => match.id));
     publicScoring.provisionalVp = Object.fromEntries(Object.entries(event.provisionalVp).map(([id, item]) =>
@@ -190,7 +192,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       ew: a.ew,
       boards: a.boards,
       matchId: a.matchId,
-      playerNames: publicPlayerNames(event, a),
+      playerNames: event.jungle ? undefined : publicPlayerNames(event, a),
     })),
     parentEventId: event.parentEventId,
     stageName: event.stageName,
@@ -208,7 +210,8 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       .filter(row => row.score !== null && row.penalty)
       .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
   );
-  return { ...data, ...snapshot, penalties };
+  return { ...data, ...snapshot, penalties,
+    ...(event.jungle && { jungleCup: publicJungle(event, snapshot.projection) }) };
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {

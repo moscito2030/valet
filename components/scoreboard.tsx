@@ -45,6 +45,8 @@ import { useEventResource } from './scoreboard/use-event-resource';
 import { usePrivatePreview } from './scoreboard/use-private-preview';
 import { SessionControl } from './session-control';
 
+const JungleView = dynamic(() => import('./jungle/Scoreboard'));
+const JungleAdmin = dynamic(() => import('./jungle/Admin'));
 const AdminPanel = dynamic(() => import('./admin-panel').then((module) => module.AdminPanel));
 const BoardsView = dynamic(() => import('./scoreboard/BoardsView').then((module) => module.BoardsView));
 
@@ -138,7 +140,13 @@ export default function Scoreboard() {
   const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
-  const navItems: [Tab, string, typeof Trophy][] = [
+  const jungle = event?.jungleCup;
+  const boardCount = jungle && event ? event.rounds * event.boardsPerRound : event?.boards.length;
+  const navItems: [Tab, string, typeof Trophy][] = jungle ? [
+    ['standings', '隊伍總排名', Trophy],
+    ['rounds', '逐圈對戰', ClipboardList],
+    ['players', '個人揭曉榜', Users],
+  ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
     ['boards', '逐副成績', Spade],
@@ -256,7 +264,7 @@ export default function Scoreboard() {
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
     if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
     if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
-    if (tab === 'players') {
+    if (tab === 'players' && !event.jungleCup) {
       if (person) params.set('person', person);
       params.set('round', String(playerRound));
     }
@@ -587,7 +595,7 @@ export default function Scoreboard() {
                     />
                     <Stat
                       label={slot && !competitionComplete ? '本節牌數' : '比賽牌數'}
-                      value={slot && !competitionComplete ? slot.items[0].boards.length : event.boards.length}
+                      value={slot && !competitionComplete ? slot.items[0].boards.length : boardCount ?? 0}
                       suffix="副"
                       icon={<Spade />}
                       popoverTarget="movement-information"
@@ -624,9 +632,9 @@ export default function Scoreboard() {
                       {dashboardText(event.movementDescription || '尚未提供詳細說明')}
                     </div>
                     <div>
-                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${event.boards.length} 副牌。`}
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${boardCount} 副牌。`}
                     </div>
-                    <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>
+                    <div>實際對戰、牌組與輪空請見「{jungle ? '逐圈對戰' : knockout ? '對戰表' : '圈次與對戰'}」。</div>
                   </div>
                   <div
                     id="current-round-information"
@@ -646,7 +654,7 @@ export default function Scoreboard() {
                     </strong>
                     {event.status === 'finished' ? (
                       <>
-                        <div>已完成 {event.knockout ? event.knockout.rounds.length + ' 輪' : roundLabel(event, event.rounds) + ' 圈'} · 共 {event.boards.length} 副牌</div>
+                        <div>已完成 {event.knockout ? event.knockout.rounds.length + ' 輪' : roundLabel(event, event.rounds) + ' 圈'} · 共 {boardCount} 副牌</div>
                         <div className="muted">成績已定案，不再接受更正。</div>
                       </>
                     ) : (
@@ -715,6 +723,12 @@ export default function Scoreboard() {
                       </button>
                     ))}
                   </div>
+                  {jungle ? (
+                    tab === 'admin' ? (director && adminOpened
+                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
+                      : <p>叢林盃賽務僅限裁判操作。</p>)
+                    : <JungleView event={event} tab={tab} round={scoreboardRound(event, selectedRound)} setRound={setSelectedRound} />
+                  ) : <>
                   {admin && adminOpened && (
                     <AdminPanel
                       key={id}
@@ -806,6 +820,7 @@ export default function Scoreboard() {
                       setTravellerSide={setTravellerSide}
                     />
                   )}
+                  </>}
                   <footer className="page-footer">
                     <span>
                       Valet <span>/</span> 由臺灣大學橋藝社自主研發
