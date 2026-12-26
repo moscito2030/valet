@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { resultKey, type Assignment, type PublicEvent, type Standing } from '@/lib/model';
 import { comparison } from '@/lib/read-models/jungle';
+import { isCancelled } from '@/lib/result-status';
 import { Contract, OpeningLead, seatNames, signed, vulNames, type Tab } from '../scoreboard-shared';
 import { Modal } from '../event-dialogs';
 import { RoundPicker } from '../round-picker';
@@ -129,7 +130,7 @@ function boardPoints(
   const net = open.ns === team ? diff : -diff;
   const bam = open.ns === team ? home : away;
   const tone = net > 0 ? 'score-high' : net < 0 ? 'score-low' : 'score-neutral';
-  return { net: signed(net), bam: <b className={tone}>{bam}</b> };
+  return { net: isCancelled(a) ? '—' : signed(net), bam: <b className={tone}>{bam}</b> };
 }
 
 function BoardDetail({
@@ -203,7 +204,7 @@ function BoardDetail({
             <th>南北原始分</th>
             {rooms.map((r) => (
               <td key={r.id} className="jungle-number">
-                {signed(r.result.nsScore)}
+                {isCancelled(r.result) ? '—' : signed(r.result.nsScore)}
               </td>
             ))}
           </tr>
@@ -284,7 +285,9 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
     const cell = result && (
       <>
         <Contract result={result} />
-        <small className="block team-raw-score jungle-number">{signed(result.nsScore)}</small>
+        {!isCancelled(result) && (
+          <small className="block team-raw-score jungle-number">{signed(result.nsScore)}</small>
+        )}
       </>
     );
     return (
@@ -292,7 +295,7 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
         {onEdit ? (
           <button
             className="contract-link"
-            aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${i + 1} ${result ? '更正' : '登分'}`}
+            aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${i + 1} ${isCancelled(result) ? '已取消' : result ? '更正' : '登分'}`}
             onClick={() => onEdit(a.id, number)}
           >
             {cell ?? '登分'}

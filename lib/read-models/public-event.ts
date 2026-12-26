@@ -1,4 +1,4 @@
-import { publicJungle, publicJungleSchedule } from './jungle';
+import { publicJungle, publicJungleSchedule, publishJungleCancellations } from './jungle';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
@@ -95,14 +95,18 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
     provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
       [id, hiddenMatches.has(id) ? { vp: null } : item]));
   }
-  const projection = publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp }));
+  const scores = filterResults(vpBoards);
+  const contracts = filterResults(visibleBoards('contract'));
+  const projected = project({ ...event, results: scores, provisionalVp });
+  if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
+  const projection = publicTeamTotals(event, projected);
   if (!event.knockout && publication.timing.vp !== 'round') {
     const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
     const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));
     projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
   }
   return {
-    results: filterResults(visibleBoards('contract')),
+    results: contracts,
     boards: publicBoards(event, publication),
     projection,
   };

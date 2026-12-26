@@ -125,8 +125,9 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
   }
   return {
     enteredBoards, receivedByParticipant, collectionProgress: collectionProgress(event, enteredBoards, exempt),
+    // Jungle cancellation counts must follow the published results, not live receipts.
     // Knockouts use the visible bracket and its exempt assignments instead.
-    resultCounts: event.knockout ? undefined : dashboardResultCounts(event),
+    resultCounts: event.knockout || event.teamFormat === 'jungle' ? undefined : dashboardResultCounts(event),
   };
 }
 

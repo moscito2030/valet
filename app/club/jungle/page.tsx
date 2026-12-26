@@ -13,6 +13,7 @@ import {
 import { validJungleLead } from '@/lib/jungle-lead';
 import { contractScore } from '@/lib/scoring';
 import type { JungleCard } from '@/lib/read-models/jungle';
+import { isCancelled } from '@/lib/result-status';
 import type { JungleCommand } from '@/lib/jungle';
 import { Modal } from '@/components/event-dialogs';
 import { ContractEntry } from '@/components/contract-entry';
@@ -54,6 +55,7 @@ function BoardDetail({
   onEdit: () => void;
 }) {
   const { result, peer, comparison } = board;
+  const cancelled = isCancelled(result);
   const rooms = !peer ? [result] : table.room === 'open' ? [result, peer] : [peer, result];
   return (
     <Modal title={`牌 ${board.displayNumber}`} onClose={onClose}>
@@ -76,7 +78,7 @@ function BoardDetail({
               </td>
             ))}
           </tr>
-          {(comparison || result.lead) && (
+          {!cancelled && (comparison || result.lead) && (
             <tr>
               <th scope="row">首引</th>
               {rooms.map((r, i) => (
@@ -86,29 +88,31 @@ function BoardDetail({
               ))}
             </tr>
           )}
-          <tr className="jungle-number">
-            <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
-            {rooms.map((r, i) => (
-              <td key={i}>{signed(r.nsScore)}</td>
-            ))}
-          </tr>
+          {!cancelled && (
+            <tr className="jungle-number">
+              <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
+              {rooms.map((r, i) => (
+                <td key={i}>{signed(r.nsScore)}</td>
+              ))}
+            </tr>
+          )}
+          {comparison && !cancelled && (
+            <tr className="jungle-number">
+              <th scope="row">淨差</th>
+              <td>{signed(comparison.diff)}</td>
+              <td>{signed(-comparison.diff)}</td>
+            </tr>
+          )}
           {comparison && (
-            <>
-              <tr className="jungle-number">
-                <th scope="row">淨差</th>
-                <td>{signed(comparison.diff)}</td>
-                <td>{signed(-comparison.diff)}</td>
-              </tr>
-              <tr className="jungle-number">
-                <th scope="row">BAM</th>
-                <td>{comparison.home}</td>
-                <td>{comparison.away}</td>
-              </tr>
-            </>
+            <tr className="jungle-number">
+              <th scope="row">BAM</th>
+              <td>{comparison.home}</td>
+              <td>{comparison.away}</td>
+            </tr>
           )}
         </tbody>
       </table>
-      {table.canScore && (
+      {table.canScore && !cancelled && (
         <button className="button primary" onClick={onEdit}>
           更正
         </button>
@@ -129,6 +133,15 @@ function PhoneCard({ id, token }: Link) {
   function accept(next: JungleCard) {
     if (next.revision < revision.current) return;
     revision.current = next.revision;
+    const boards = next.table?.boards;
+    setEditor((edit) =>
+      edit && isCancelled(boards?.find((b) => b.number === edit.draft.board)?.result)
+        ? undefined
+        : edit,
+    );
+    setDetail((number) =>
+      boards?.some((b) => b.number === number && b.result) ? number : undefined,
+    );
     setCard(next);
     setOffline(false);
   }
@@ -359,9 +372,11 @@ function PhoneCard({ id, token }: Link) {
               ) : (
                 <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
               )}
-              <span className="jungle-number" aria-hidden={!b.result}>
-                {b.result ? signed(table.ns ? b.result.nsScore : -b.result.nsScore) : '—'}
-              </span>
+              {!isCancelled(b.result) && (
+                <span className="jungle-number" aria-hidden={!b.result}>
+                  {b.result ? signed(table.ns ? b.result.nsScore : -b.result.nsScore) : '—'}
+                </span>
+              )}
             </>
           );
           if (!b.result && !table.canScore)

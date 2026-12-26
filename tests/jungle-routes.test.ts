@@ -9,6 +9,7 @@ import { eventStatus, previewMutation } from '../lib/agent/api';
 import { createEvent } from '../lib/domain/event-factory';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
+import { dashboardResultCounts } from '../lib/result-status';
 import { jungleCard, type JungleCard } from '../lib/read-models/jungle';
 import { createLocalRepository } from '../lib/storage/local';
 import { migratePerTable } from '../lib/storage/migrate-per-table';
@@ -175,7 +176,7 @@ for (const backend of ['local', 'PGlite'])
     function sanitized(text: string) {
       assert.ok(!privateValues.some((secret) => text.includes(secret)), 'credential in response');
       assert.ok(
-        !/"(spyPlayerId|spies|isSpy|votes|vote|agents|regular|count|reveal|hashes|submitted|multiplier|opponents|target)"\s*:/.test(
+        !/"(spyPlayerId|spies|isSpy|votes|vote|agents|regular|count|reveal|hashes|submitted|pending|proxy|multiplier|opponents|target)"\s*:/.test(
           text,
         ),
         'private field in response',
@@ -360,7 +361,57 @@ for (const backend of ['local', 'PGlite'])
       })}::jsonb WHERE event_id = ${id} AND audience = 'public'`;
       checkHidden(await (await request('events/[id]/standings/[tag]', id)).json());
     }
+    const cancel = { type: 'cancel', assignmentId: open.table!.id, board: input.result.board };
+    const restore = { ...cancel, type: 'restore' };
+    for (const operation of [cancel, restore]) {
+      const data = { revision: await revision(), input: operation };
+      assert.equal((await request(admin, id, { role: 'staff', data })).status, 403);
+      assert.equal((await submit(open.player.id, operation, data.revision)).status, 400);
+    }
+    assert.equal((await direct({ ...cancel, board: 0 })).status, 400);
+    assert.equal((await direct(cancel, e.revision)).status, 409);
+    assert.equal((await direct(cancel)).status, 200);
+    const cancelledView = await (await request('events/[id]', id)).json();
+    checkHidden(cancelledView);
+    assert.equal(dashboardResultCounts(cancelledView).cancelledResults, 0);
+    const cancelledProgress = await (await request('events/[id]/progress', id)).json();
+    assert.equal(cancelledProgress.collectionProgress.received, 4);
+    assert.equal(cancelledProgress.resultCounts, undefined);
+    for (const c of cards) {
+      const phone = await readPhone(c);
+      const board = phone.table!.boards[0];
+      assert.equal(board.result.status, 'cancelled');
+      assert.equal(board.result.lead, '');
+      assert.equal(board.peer, undefined);
+      assert.equal(board.comparison, undefined);
+      assert.equal(phone.totalBam, undefined);
+    }
+    for (const c of [open, closed]) {
+      assert.equal((await submit(c.player.id, score(c, 0), await revision())).status, 403);
+    }
+    assert.equal((await direct(input)).status, 403);
+    const results = [input.result, score(closed, 0).result];
+    assert.equal((await direct({ ...restore, results: [input.result] })).status, 400);
+    assert.equal((await direct({ ...restore, results: [input.result, score(closed, 1).result] })).status, 400);
+    assert.equal((await readPhone(open)).table!.boards[0].result.status, 'cancelled');
     assert.equal((await direct({ type: 'finish' })).status, 200);
+    for (const route of ['events/[id]', 'events/[id]/standings/[tag]']) {
+      const snapshot = await (await request(route, id)).json();
+      const match = snapshot.projection.matches[0];
+      assert.deepEqual([match.vpA, match.vpB, match.bamBoards[cancel.board]], [5, 0, [0, 0]]);
+      const cancelled = Object.values<{ board: number; status: string; lead: string }>(snapshot.results)
+        .filter((r) => r.board === cancel.board);
+      assert.equal(cancelled.length, 2);
+      assert.equal(dashboardResultCounts(snapshot).cancelledResults, 2);
+      assert.ok(cancelled.every((r) => r.status === 'cancelled' && !r.lead));
+      noSeats(JSON.stringify(snapshot));
+    }
+    assert.equal((await readPhone(open)).totalBam, 5);
+    assert.equal((await direct(restore)).status, 200);
+    assert.equal((await readPhone(open)).table!.boards[0].result.lead, 'HT');
+    assert.equal((await readPhone(closed)).table!.boards[0].result.lead, 'C7');
+    assert.equal((await direct(cancel)).status, 200);
+    assert.equal((await direct({ ...restore, results })).status, 200);
     const released = await readPhone(east);
     assert.deepEqual(released.table!.boards[0].comparison, { diff: 140, home: 5, away: 0 });
     assert.equal(released.table!.boards[0].peer!.nsScore, -50);
@@ -421,6 +472,16 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await read()).status, 'review');
     const v = await revision();
     assert.equal((await submit(open.player.id, input, v)).status, 403);
+    const proxy = { type: 'proxy', playerId: 'p2', target: 'p4' };
+    const force = { type: 'reveal', forceReveal: true };
+    for (const input of [proxy, force]) {
+      assert.equal((await submit('p1', input, v)).status, 400);
+      for (const role of ['', 'staff']) {
+        const res = await request(admin, id, { role, data: { revision: v, input } });
+        assert.ok([401, 403].includes(res.status));
+        sanitized(await res.text());
+      }
+    }
     const vote = (target: string, previous: string | null = null) => ({
       type: 'vote',
       target,
@@ -442,8 +503,25 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await submit('p1', vote('p2'), v)).status, 200);
     assert.equal((await submit('p1', vote('p3', 'p2'), v)).status, 200);
     assert.equal((await submit('p1', vote('p4', 'p2'), v)).status, 409);
+    assert.equal((await direct({ ...proxy, target: 'p2' })).status, 400);
     assert.equal((await direct({ type: 'proxy', playerId: 'p2', target: 'p6' })).status, 400);
-    assert.equal((await direct({ type: 'proxy', playerId: 'p2', target: 'p4' })).status, 200);
+    assert.equal((await direct(proxy)).status, 200);
+    const beforeReveal = await revision();
+    const blocked = await direct({ type: 'reveal' });
+    assert.equal(blocked.status, 400);
+    assert.match(blocked.headers.get('cache-control')!, /no-store/);
+    const { error, pending: missing } = await blocked.json();
+    assert.match(error, /尚有 6 人未投票/);
+    assert.deepEqual(
+      missing,
+      cup.players.slice(2).map((p) => ({
+        name: p.name,
+        team: e.participants.find((t) => t.id === p.team)!.name,
+      })),
+    );
+    for (const forceReveal of [false, 'true', 1])
+      assert.equal((await direct({ type: 'reveal', forceReveal })).status, 400);
+    assert.equal(await revision(), beforeReveal);
     const stored = await repo.getEvent(id);
     assert.ok(!Object.values(tokens).some((token) => JSON.stringify(stored).includes(token)));
     const stage = stored.event;
@@ -507,9 +585,11 @@ for (const backend of ['local', 'PGlite'])
       }
     }
     assert.equal((await direct({ type: 'reveal' }, v)).status, 409);
-    assert.equal((await direct({ type: 'reveal' })).status, 200);
+    assert.equal((await direct(force, v)).status, 409);
+    assert.equal((await direct(force)).status, 200);
     const final = await (await request('events/[id]', id)).json();
     const votes = final.jungleCup.reveal.votes;
+    assert.equal(votes.filter((v: { target: string | null }) => v.target === null).length, 6);
     assert.equal(
       votes.find((v: { name: string }) => v.name === cup.players[0].name).target,
       cup.players[2].name,

@@ -70,7 +70,10 @@ export async function readProgress(sql: Sql, id: string, validator: string | nul
     return { id, matchId, round: Number(row.round), room: row.room as Assignment['room'],
       ns: String(row.ns), ew: String(row.ew), boards: row.boards as number[] };
   });
-  const progress = eventProgress({ assignments, results, knockout:head.knockout as BridgeEvent['knockout'], currentRound: Number(head.current_round) }, exempt, pending);
+  const progress = eventProgress({
+    assignments, results, knockout: head.knockout as BridgeEvent['knockout'],
+    teamFormat: head.team_format as BridgeEvent['teamFormat'], currentRound: Number(head.current_round),
+  }, exempt, pending);
   progressCache(sql, key, progress);
   return Response.json({ ...progress, ...metadata }, { headers });
 }

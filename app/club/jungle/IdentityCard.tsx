@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type PointerEvent } from 'react';
 
 export function IdentityCard({ isSpy }: { isSpy: boolean }) {
-  const [shown, setShown] = useState(false);
-  const hide = () => setShown(false);
+  const [held, setHeld] = useState<number | 'keyboard'>();
+  const shown = held !== undefined;
+  // One way until reload: repeating the gesture must never expose a spy.
+  const [spyFace, setSpyFace] = useState(isSpy);
+  const hide = () => setHeld(undefined);
+  const release = (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId === held) hide();
+  };
   useEffect(() => {
     window.addEventListener('blur', hide);
     window.addEventListener('pagehide', hide);
@@ -18,25 +24,32 @@ export function IdentityCard({ isSpy }: { isSpy: boolean }) {
       type="button"
       className="jungle-card"
       aria-pressed={shown}
-      aria-label={shown ? (isSpy ? '間諜' : '探員') : '按住看身分'}
+      aria-label={shown ? (spyFace ? '間諜' : '探員') : '按住看身分'}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
-        if (!e.isPrimary || e.button !== 0) return;
+        if (!e.isPrimary) {
+          if (e.pointerType === 'touch' && typeof held === 'number') setSpyFace(false);
+          return;
+        }
+        if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        setShown(true);
+        if (e.shiftKey) setSpyFace(false);
+        setHeld(e.pointerId);
       }}
-      onPointerUp={hide}
-      onPointerCancel={hide}
-      onLostPointerCapture={hide}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
       onBlur={hide}
       onKeyDown={(e) => {
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
-          if (!e.repeat) setShown(true);
+          if (e.repeat) return;
+          if (e.shiftKey) setSpyFace(false);
+          setHeld('keyboard');
         }
       }}
       onKeyUp={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') hide();
+        if (held === 'keyboard' && (e.key === ' ' || e.key === 'Enter')) hide();
       }}
     >
       <svg viewBox="0 0 366 140" aria-hidden="true">
@@ -230,7 +243,7 @@ export function IdentityCard({ isSpy }: { isSpy: boolean }) {
           </g>
         </g>
 
-        <g className="jungle-face" data-active={shown && !isSpy}>
+        <g className="jungle-face" data-active={shown && !spyFace}>
           <rect width="366" height="140" fill="url(#jungle-agent-tint)" />
           <rect width="366" height="140" fill="url(#jungle-faceLattice)" opacity=".55" />
           <g fill="none" stroke="url(#jungle-silk)" strokeLinejoin="round" strokeLinecap="round">
@@ -238,7 +251,7 @@ export function IdentityCard({ isSpy }: { isSpy: boolean }) {
             <use href="#jungle-agent-mark" transform="translate(366 0) scale(-1 1)" />
           </g>
         </g>
-        <g className="jungle-face spy" data-active={shown && isSpy}>
+        <g className="jungle-face spy" data-active={shown && spyFace}>
           <rect width="366" height="140" fill="url(#jungle-spy-tint)" />
           <rect width="366" height="140" fill="url(#jungle-faceLattice)" opacity=".55" />
           <g fill="none" stroke="url(#jungle-silk)" strokeLinejoin="round" strokeLinecap="round">

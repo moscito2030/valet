@@ -4,11 +4,13 @@ import { emptyBoard } from '../domain/board-slots';
 import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
 import { validJungleLead } from '../jungle-lead';
-import { resultKey, type BridgeEvent, type ResultInput } from '../model';
+import { resultKey, type BridgeEvent, type Result, type ResultInput } from '../model';
+import { isCancelled } from '../result-status';
 import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
 import type { MutationContext } from './context';
 import { scoredInput } from './scored-input';
+import { applyScoresCommand } from './scores';
 
 function shuffle<T>(items: T[]) {
   for (let i = items.length - 1; i > 0; i--) {
@@ -92,11 +94,15 @@ function settle(event: BridgeEvent) {
   if (round === event.rounds) event.status = 'review';
 }
 
+function checkContract(result: ResultInput) {
+  if (result.miniBridge || !validJungleLead(result)) throw new DomainError('請核對合約與首引');
+}
+
 function saveScore({ event, at, changes }: MutationContext, result: ResultInput) {
-  if (result.miniBridge || !validJungleLead(result))
-    throw new DomainError('請核對合約與首引');
+  checkContract(result);
   const key = resultKey(result.assignmentId, result.board);
   const before = event.results[key] ?? null;
+  if (isCancelled(before)) throw new DomainError('此副已取消，請由裁判恢復', 403);
   const board = event.boards.find((b) => b.number === result.board)!;
   const after = { ...scoredInput(result, event, board), updatedAt: at };
   event.results[key] = after;
@@ -109,6 +115,12 @@ function vote(cup: JungleState, id: string, target: string) {
   if (!voter || id === target || !cup.players.some((p) => p.id === target && p.team === voter.team))
     throw new DomainError('只能指認同隊的其他選手');
   cup.votes[id] = target;
+}
+
+export class PendingJungleVotes extends DomainError {
+  constructor(public pending: { name: string; team: string }[]) {
+    super(`尚有 ${pending.length} 人未投票，請先完成指認或由裁判代登。`);
+  }
 }
 
 export function applyJungle(context: MutationContext, command: JungleCommand) {
@@ -177,6 +189,57 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         throw new DomainError('請核對桌次與牌號');
       return saveScore(context, input.result);
     }
+    case 'cancel':
+    case 'restore': {
+      const { board, assignmentId } = input;
+      const selected = event.assignments.find(
+        (a) => a.id === assignmentId && a.boards.includes(board),
+      );
+      if (!selected) throw new DomainError('請核對桌次與牌號');
+      for (const room of event.assignments.filter((a) => a.matchId === selected.matchId)) {
+        const key = resultKey(room.id, board);
+        const before = event.results[key];
+        if (input.type === 'cancel') {
+          if (isCancelled(before)) throw new DomainError('此副已取消');
+          // Keep the original contract and lead only in the audit, never in a published cancellation.
+          const after: Result = {
+            assignmentId: room.id,
+            board,
+            status: 'cancelled',
+            nsScore: 0,
+            updatedAt: context.at,
+            level: 0,
+            strain: 'NT',
+            doubled: 1,
+            declarer: 'N',
+            tricks: 0,
+            lead: '',
+          };
+          event.results[key] = after;
+          context.changes.push({ key, before: before ?? null, after });
+        } else {
+          if (!isCancelled(before)) throw new DomainError('此副尚未取消');
+          const result = input.results?.find((r) => r.assignmentId === room.id && r.board === board);
+          if (input.results && !result) throw new DomainError('請核對兩室桌次與牌號');
+          if (result) checkContract(result);
+          applyScoresCommand(context, {
+            action: 'ruling',
+            assignmentId: room.id,
+            board,
+            cancelled: false,
+            result,
+            revision: command.revision,
+            requestId: command.requestId,
+            reason: command.reason,
+          });
+          if (!event.results[key] && event.club!.finalized.includes(room.round))
+            throw new DomainError('取消前兩室成績未收齊，請選擇「重新登記」補齊本副成績。');
+        }
+      }
+      const slot = event.boards.find((b) => b.number === board)!;
+      context.detail = `${selected.matchId} · 牌 ${slot.displayNumber}（兩室）`;
+      return;
+    }
     case 'open':
       if (event.currentRound === event.rounds && event.roundPhase === 'playing') settle(event);
       if (event.status !== 'review' || cup.voting) throw new DomainError('全部圈次收齊後才能開放指認');
@@ -186,6 +249,12 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
       return vote(cup, input.playerId, input.target);
     case 'reveal':
       if (!cup.voting) throw new DomainError('請先開放指認');
+      if (input.forceReveal !== true) {
+        const pending = cup.players
+          .filter((p) => !cup.votes[p.id])
+          .map((p) => ({ name: p.name, team: event.participants.find((t) => t.id === p.team)!.name }));
+        if (pending.length) throw new PendingJungleVotes(pending);
+      }
       cup.voting = false;
       event.status = 'finished';
   }

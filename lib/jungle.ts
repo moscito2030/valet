@@ -29,16 +29,24 @@ export const jungleRoster = z
   .refine((names) => new Set(names).size === names.length, '姓名不可重複，請加上代號區分');
 
 const playerId = z.string().regex(/^p[1-9]\d{0,2}$/);
+export const jungleBoard = z.strictObject({
+  assignmentId: z.string().min(1).max(100),
+  board: z.number().int().positive(),
+});
 export const jungleAdminInput = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('draw'), names: jungleRoster, settings: jungleSettings }),
   z.strictObject({ type: z.literal('issue'), playerId }),
   z.strictObject({ type: z.literal('next') }),
   z.strictObject({ type: z.literal('finish') }),
+  jungleBoard.extend({ type: z.literal('cancel') }),
   z.strictObject({ type: z.literal('open') }),
   z.strictObject({ type: z.literal('proxy'), playerId, target: playerId }),
-  z.strictObject({ type: z.literal('reveal') }),
+  z.strictObject({ type: z.literal('reveal'), forceReveal: z.boolean().optional() }),
 ]);
-export type JungleAdminInput = z.infer<typeof jungleAdminInput> | { type: 'score'; result: ResultInput };
+export type JungleAdminInput =
+  | z.infer<typeof jungleAdminInput>
+  | { type: 'score'; result: ResultInput }
+  | (z.infer<typeof jungleBoard> & { type: 'restore'; results?: ResultInput[] });
 export type JunglePlayer = { id: string; name: string; team: string };
 export type JungleState = {
   settings: JungleSettings;

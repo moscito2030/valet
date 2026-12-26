@@ -4,12 +4,20 @@ import { isDirector } from '@/lib/auth';
 import { DomainError } from '@/lib/domain-error';
 import { errorResponse, readJson, requireAdmin } from '@/lib/http';
 import { resultSchema } from '@/lib/model';
-import { jungleAdminInput } from '@/lib/jungle';
+import { jungleAdminInput, jungleBoard } from '@/lib/jungle';
+import { PendingJungleVotes } from '@/lib/mutations/jungle';
 import { getEvent, mutateEvent } from '@/lib/store';
 
 const body = z.strictObject({
   revision: z.number().int().positive(),
-  input: jungleAdminInput.or(z.strictObject({ type: z.literal('score'), result: resultSchema })),
+  input: jungleAdminInput
+    .or(z.strictObject({ type: z.literal('score'), result: resultSchema }))
+    .or(
+      jungleBoard.extend({
+        type: z.literal('restore'),
+        results: z.array(resultSchema).length(2).optional(),
+      }),
+    ),
 });
 const reasons = {
   draw: '分隊與簽發個人連結',
@@ -17,6 +25,8 @@ const reasons = {
   next: '產生下一圈',
   finish: '結束本圈並公開成績',
   score: '裁判登分與更正',
+  cancel: '取消爭議牌',
+  restore: '恢復爭議牌',
   open: '開放指認',
   proxy: '裁判代登指認',
   reveal: '揭曉結果',
@@ -49,12 +59,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         hashes,
         requestId: randomUUID(),
         revision,
-        reason: reasons[input.type],
+        reason: input.type === 'reveal' && input.forceReveal ? '例外強制揭曉' : reasons[input.type],
       },
       true,
     );
     return Response.json({ links }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
+    if (error instanceof PendingJungleVotes)
+      return Response.json(
+        { error: error.message, pending: error.pending },
+        { status: error.status, headers: { 'Cache-Control': 'private, no-store' } },
+      );
     return errorResponse(error);
   }
 }

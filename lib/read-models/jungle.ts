@@ -1,12 +1,36 @@
 import { junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleState } from '../jungle';
-import { resultKey, type BridgeEvent, type Projection, type Result } from '../model';
+import { resultKey, type Assignment, type BridgeEvent, type Projection, type Result } from '../model';
+import { isCancelled } from '../result-status';
 import { rankStandings } from '../scoring';
 import { bamBoardPoints } from '../team-method';
 
 export function comparison(event: Pick<BridgeEvent, 'bam'>, open: Result, closed: Result) {
   const [home, away] = bamBoardPoints(open, closed, event);
   return { diff: open.nsScore - closed.nsScore, home, away };
+}
+
+// A cancellation has no publishable contract. Release its status with the round's
+// BAM scores, including the 0–0 result of a match with every board cancelled.
+export function publishJungleCancellations(
+  assignments: Map<string, Assignment>,
+  scores: BridgeEvent['results'],
+  results: BridgeEvent['results'],
+  projection: Projection,
+) {
+  const matches = new Map(projection.matches.map((m) => [m.id, m]));
+  for (const [key, result] of Object.entries(scores)) {
+    if (!isCancelled(result)) continue;
+    results[key] = result;
+    const assignment = assignments.get(result.assignmentId)!;
+    if (assignment.room !== 'open') continue;
+    const match = matches.get(assignment.matchId)!;
+    (match.bamBoards ??= {})[result.board] = [0, 0];
+    if (match.completed === match.total) {
+      match.vpA ??= 0;
+      match.vpB ??= 0;
+    }
+  }
 }
 
 export function jungleCard(event: BridgeEvent, hash: string) {

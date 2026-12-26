@@ -2,13 +2,9 @@ import { useEffect, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import QRCode from 'qrcode';
 import { jungleRoster, type JungleAdminInput, type JunglePlayer } from '@/lib/jungle';
-import { resultKey, type PublicEvent } from '@/lib/model';
-import {
-  emptyScoreForm,
-  parsedResult,
-  scoreFormFromResult,
-  type ScoreFormState,
-} from '@/lib/contract-choice';
+import { resultKey, type PublicEvent, type ResultInput } from '@/lib/model';
+import { isCancelled } from '@/lib/result-status';
+import { emptyScoreForm, parsedResult, scoreFormFromResult } from '@/lib/contract-choice';
 import { validJungleLead } from '@/lib/jungle-lead';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
@@ -50,6 +46,140 @@ function PrivateLink({ link }: { link: string }) {
   );
 }
 
+type BoardEdit = { assignmentId: string; board: number; results: PublicEvent['results'] };
+
+function BoardEditor({
+  event,
+  edit,
+  busy,
+  onClose,
+  submit,
+}: {
+  event: PublicEvent;
+  edit: BoardEdit;
+  busy: boolean;
+  onClose: () => void;
+  submit: (input: JungleAdminInput) => void;
+}) {
+  const { assignmentId, board } = edit;
+  const saved = edit.results[resultKey(assignmentId, board)];
+  const [mode, setMode] = useState<'score' | 'cancel' | 'cancelled' | 'reenter'>(
+    isCancelled(saved) ? 'cancelled' : 'score',
+  );
+  const [draft, setDraft] = useState(() =>
+    saved && !isCancelled(saved) ? scoreFormFromResult(saved) : emptyScoreForm(assignmentId, board),
+  );
+  const [first, setFirst] = useState<ResultInput>();
+  const slot = event.boards.find((b) => b.number === board)!;
+  const room = event.assignments.find((a) => a.id === draft.assignmentId)!;
+  const other = event.assignments.find((a) => a.matchId === room.matchId && a.id !== room.id)!;
+  const title = `第 ${room.round} 圈 · 牌 ${slot.displayNumber}`;
+  // Votes and scores on other boards can advance the revision during entry.
+  const changed = [room, other].some((a) => {
+    const key = resultKey(a.id, board);
+    return edit.results[key]?.updatedAt !== event.results[key]?.updatedAt;
+  });
+  if (changed)
+    return (
+      <Modal title={title} onClose={onClose}>
+        <p role="alert">進度已變更，請關閉後重新確認。</p>
+      </Modal>
+    );
+  if (mode === 'cancel')
+    return (
+      <Modal title={title + ' · 取消爭議牌'} onClose={onClose}>
+        <p>開室、閉室一併取消，雙方 BAM 均為 0 分。</p>
+        <div className="button-row score-actions">
+          <button
+            className="button danger"
+            disabled={busy}
+            onClick={() => submit({ type: 'cancel', assignmentId, board })}
+          >
+            確認取消爭議牌
+          </button>
+          <button className="button subtle" disabled={busy} onClick={() => setMode('score')}>
+            返回
+          </button>
+        </div>
+      </Modal>
+    );
+  if (mode === 'cancelled')
+    return (
+      <Modal title={title + ' · 已取消'} onClose={onClose}>
+        <div className="button-row score-actions">
+          <button
+            className="button primary"
+            disabled={busy}
+            onClick={() => submit({ type: 'restore', assignmentId, board })}
+          >
+            恢復取消前狀態
+          </button>
+          <button className="button subtle" disabled={busy} onClick={() => setMode('reenter')}>
+            重新登記
+          </button>
+        </div>
+      </Modal>
+    );
+
+  const result = parsedResult(draft);
+  function save() {
+    if (!result) return;
+    if (mode === 'score') return submit({ type: 'score', result });
+    // Publish both rooms in a single revision so a settled board never becomes incomplete.
+    if (first) return submit({ type: 'restore', assignmentId, board, results: [first, result] });
+    setFirst(result);
+    setDraft(emptyScoreForm(other.id, board));
+  }
+  return (
+    <Modal
+      key={room.id}
+      title={`第 ${room.round} 圈 · ${room.room === 'open' ? '開室' : '閉室'} · 牌 ${slot.displayNumber}`}
+      onClose={onClose}
+    >
+      <ContractEntry
+        jungleCup
+        value={draft.choice}
+        showLead="required"
+        disabled={busy}
+        onChange={(choice) => setDraft({ ...draft, choice })}
+      />
+      <p>南北原始分 {result ? signed(contractScore(result, slot.vulnerability)) : '—'}</p>
+      <div className="button-row score-actions">
+        <button
+          className="button primary"
+          disabled={busy || !result || !validJungleLead(result)}
+          onClick={save}
+        >
+          {mode === 'score'
+            ? '儲存這副成績'
+            : first
+              ? '儲存兩室成績'
+              : room.room === 'open'
+                ? '下一步：閉室'
+                : '下一步：開室'}
+        </button>
+        {mode === 'score' && (
+          <button className="button danger" disabled={busy} onClick={() => setMode('cancel')}>
+            取消爭議牌
+          </button>
+        )}
+        {first && (
+          <button
+            className="button subtle"
+            disabled={busy}
+            onClick={() => {
+              setDraft(scoreFormFromResult(first));
+              setFirst(undefined);
+            }}
+          >
+            上一步
+          </button>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export default function JungleAdmin({
   event,
   refresh,
@@ -68,21 +198,25 @@ export default function JungleAdmin({
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<JunglePlayer>();
-  const [proxy, setProxy] = useState<JunglePlayer>();
-  const [confirm, setConfirm] = useState<number>();
+  const [ballot, setBallot] = useState<
+    | { type: 'proxy'; player: JunglePlayer; revision: number }
+    | { type: 'pending' | 'reveal' | 'force'; revision: number }
+  >();
   const [scores, setScores] = useState<Pick<PublicEvent, 'revision' | 'results'>>();
   const [selectedRound, setRound] = useState(
     () => event.assignments.find((a) => a.id === initialEdit?.assignmentId)?.round,
   );
-  const [team, setTeam] = useState(() =>
-    event.assignments.find((a) =>
-      a.room === 'open' && (initialEdit ? a.boards.includes(initialEdit.board) : a.round === event.currentRound),
-    )?.ns,
+  const [team, setTeam] = useState(
+    () =>
+      event.assignments.find(
+        (a) =>
+          a.room === 'open' &&
+          (initialEdit ? a.boards.includes(initialEdit.board) : a.round === event.currentRound),
+      )?.ns,
   );
-  const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number } | undefined>(() => {
+  const [editor, setEditor] = useState<BoardEdit | undefined>(() => {
     if (!initialEdit) return;
-    const saved = event.results[resultKey(initialEdit.assignmentId, initialEdit.board)];
-    return { draft: scoreFormFromResult(saved), revision: event.revision };
+    return { ...initialEdit, results: event.results };
   });
   const url = `/api/admin/club/${encodeURIComponent(event.id)}/jungle`;
   const finished = event.status === 'finished';
@@ -121,27 +255,25 @@ export default function JungleAdmin({
     };
   }, [url, refresh, event.revision, onAccessLost]);
 
-  async function act(input: JungleAdminInput, revision = event.revision) {
+  async function act(input: JungleAdminInput) {
     setBusy(true);
     setError('');
     try {
       const data = await api<{ links: Record<string, string> }>(url, {
         method: 'POST',
-        body: JSON.stringify({ revision, input }),
+        body: JSON.stringify({ revision: event.revision, input }),
       });
       setLinks((old) => ({ ...old, ...data.links }));
       if (input.type === 'reveal') setLinks({});
       setEditor(undefined);
-      setProxy(undefined);
-      setConfirm(undefined);
+      setBallot(undefined);
       await refresh();
     } catch (e) {
       const { status, message } = e as Error & { status: number };
       if (status === 403 || status === 401) return onAccessLost();
       setSelected(undefined);
       setEditor(undefined);
-      setProxy(undefined);
-      setConfirm(undefined);
+      setBallot(undefined);
       setError(message);
       if (status === 409) await refresh().catch(() => setError('重新載入失敗，請手動更新。'));
     } finally {
@@ -190,17 +322,21 @@ export default function JungleAdmin({
 
   const current = event.currentRound ?? 0;
   const playing = current > 0 && event.roundPhase === 'playing';
+  const pending = players.filter((p) => !submitted.includes(p.id));
+  const results = scores?.revision === event.revision ? scores.results : undefined;
+  const dialog = voting && results && ballot?.revision === event.revision ? ballot : undefined;
+  const proxy = dialog?.type === 'proxy' && dialog.player;
+  const force = dialog?.type === 'force';
+  const closeBallot = () => setBallot(undefined);
+  const beginProxy = (player: JunglePlayer) =>
+    setBallot({ type: 'proxy', player, revision: event.revision });
   // Public progress can lag the director's scores by one poll.
   const complete =
-    scores?.revision === event.revision &&
+    results &&
     event.assignments
       .filter((a) => a.round === current)
-      .every((a) => a.boards.every((n) => scores.results[resultKey(a.id, n)]));
+      .every((a) => a.boards.every((n) => results[resultKey(a.id, n)]));
   const last = current === event.rounds;
-  const draft = editor?.draft;
-  const result = draft && parsedResult(draft);
-  const selectedBoard = event.boards.find((b) => b.number === draft?.board);
-  const assignment = event.assignments.find((a) => a.id === draft?.assignmentId);
   return (
     <div className="jungle">
       <section className="panel jungle-section">
@@ -216,7 +352,13 @@ export default function JungleAdmin({
         {alert}
         {!finished &&
           (voting ? (
-            <button className="button primary" disabled={busy} onClick={() => setConfirm(event.revision)}>
+            <button
+              className="button primary"
+              disabled={busy || !results}
+              onClick={() =>
+                setBallot({ type: pending.length ? 'pending' : 'reveal', revision: event.revision })
+              }
+            >
               揭曉結果
             </button>
           ) : last ? (
@@ -236,14 +378,18 @@ export default function JungleAdmin({
               結束本圈並公開成績
             </button>
           ) : (
-            <button className="button primary" disabled={busy} onClick={() => act({ type: 'next' })}>
+            <button
+              className="button primary"
+              disabled={busy}
+              onClick={() => act({ type: 'next' })}
+            >
               產生下一圈（瑞士配對）
             </button>
           ))}
       </section>
-      {event.assignments.length > 0 && scores?.revision === event.revision && (
+      {event.assignments.length > 0 && results && (
         <JungleBoards
-          event={{ ...event, results: scores.results }}
+          event={{ ...event, results }}
           round={selectedRound ?? current}
           rounds={current}
           setRound={setRound}
@@ -252,37 +398,18 @@ export default function JungleAdmin({
           onEdit={
             finished
               ? undefined
-              : (id, number) => {
-                  const saved = scores.results[resultKey(id, number)];
-                  setEditor({
-                    draft: saved ? scoreFormFromResult(saved) : emptyScoreForm(id, number),
-                    revision: scores.revision,
-                  });
-                }
+              : (assignmentId, board) => setEditor({ assignmentId, board, results })
           }
         />
       )}
-      {editor && draft && selectedBoard && assignment && !finished && (
-        <Modal
-          title={`第 ${assignment.round} 圈 · ${assignment.room === 'open' ? '開室' : '閉室'} · 牌 ${selectedBoard.displayNumber}`}
+      {editor && !finished && (
+        <BoardEditor
+          event={{ ...event, results: results ?? editor.results }}
+          edit={editor}
+          busy={busy || !results}
           onClose={() => setEditor(undefined)}
-        >
-          <ContractEntry
-            jungleCup
-            value={draft.choice}
-            showLead="required"
-            disabled={busy}
-            onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
-          />
-          <p>南北原始分 {result ? signed(contractScore(result, selectedBoard.vulnerability)) : '—'}</p>
-          <button
-            className="button primary"
-            disabled={busy || !result || !validJungleLead(result)}
-            onClick={() => result && act({ type: 'score', result }, editor.revision)}
-          >
-            儲存這副成績
-          </button>
-        </Modal>
+          submit={act}
+        />
       )}
       {!finished && (
         <section className="panel jungle-section">
@@ -294,7 +421,8 @@ export default function JungleAdmin({
               <div key={t.id} className="jungle-group">
                 <h4>
                   {t.name}
-                  {voting && ` · 已投票 ${members.filter((p) => submitted.includes(p.id)).length} / 4 人`}
+                  {voting &&
+                    ` · 已投票 ${members.filter((p) => submitted.includes(p.id)).length} / 4 人`}
                 </h4>
                 {members.map((p) => (
                   <div className="jungle-row" key={p.id}>
@@ -302,11 +430,19 @@ export default function JungleAdmin({
                       {p.name}
                       {voting && <small>{submitted.includes(p.id) ? '已投票' : '未投票'}</small>}
                     </span>
-                    <button className="button subtle" disabled={busy} onClick={() => setSelected(p)}>
+                    <button
+                      className="button subtle"
+                      disabled={busy}
+                      onClick={() => setSelected(p)}
+                    >
                       {links[p.id] ? '個人連結' : '重發連結'}
                     </button>
                     {voting && (
-                      <button className="button subtle" disabled={busy} onClick={() => setProxy(p)}>
+                      <button
+                        className="button subtle"
+                        disabled={busy || !results}
+                        onClick={() => beginProxy(p)}
+                      >
                         代登
                       </button>
                     )}
@@ -335,8 +471,13 @@ export default function JungleAdmin({
           )}
         </Modal>
       )}
-      {voting && proxy && (
-        <Modal title={`代登 · ${proxy.name}`} onClose={() => setProxy(undefined)}>
+      {voting && ballot && !dialog && (
+        <Modal title="指認投票" onClose={closeBallot}>
+          <p role="alert">進度已變更，請關閉後重新確認。</p>
+        </Modal>
+      )}
+      {proxy && (
+        <Modal title={`代登 · ${proxy.name}`} onClose={closeBallot}>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -368,18 +509,35 @@ export default function JungleAdmin({
           </form>
         </Modal>
       )}
-      {voting && confirm !== undefined && (
-        <Modal title="揭曉結果" onClose={() => setConfirm(undefined)}>
+      {dialog?.type === 'pending' && (
+        <Modal title={`尚有 ${pending.length} 人未投票`} onClose={closeBallot}>
+          {pending.map((p) => (
+            <div className="jungle-row" key={p.id}>
+              <span>
+                {p.name} · {event.participants.find((t) => t.id === p.team)!.name}
+              </span>
+              <button className="button subtle" onClick={() => beginProxy(p)}>
+                代登
+              </button>
+            </div>
+          ))}
+          <button className="button subtle" onClick={() => setBallot({ ...dialog, type: 'force' })}>
+            例外強制揭曉
+          </button>
+        </Modal>
+      )}
+      {(dialog?.type === 'reveal' || force) && (
+        <Modal title={force ? '例外強制揭曉' : '揭曉結果'} onClose={closeBallot}>
           <p>
-            已投票 {voted} / {playerCount} 人。未投票視為棄權，揭曉後公開身分與指認，無法更改。
+            已投票 {voted} / {playerCount} 人。{force && `未投票的 ${pending.length} 人視為棄權。`}
+            揭曉後公開身分與指認，無法更改。
           </p>
-          {confirm !== event.revision && <p role="alert">進度已變更，請關閉後重新確認。</p>}
           <button
-            className="button primary"
-            disabled={busy || confirm !== event.revision}
-            onClick={() => act({ type: 'reveal' })}
+            className={force ? 'button danger' : 'button primary'}
+            disabled={busy}
+            onClick={() => act({ type: 'reveal', forceReveal: force })}
           >
-            確認揭曉
+            {force ? '確認強制揭曉' : '確認揭曉'}
           </button>
         </Modal>
       )}
