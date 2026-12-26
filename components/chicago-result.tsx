@@ -1,9 +1,13 @@
 import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { seatNames, vulNames } from '@/lib/board-labels';
-import { standardBoardMetadata } from '@/lib/domain/board-factory';
+import { seatNames } from '@/lib/board-labels';
+import {
+  chicagoDealLabel,
+  type ChicagoBoard,
+  type ChicagoResult,
+  type ChicagoRound,
+} from '@/lib/chicago-history';
 import { Modal } from './event-dialogs';
-import type { ChicagoBoard, ChicagoResult, ChicagoRound } from '@/lib/chicago-history';
 import { resultText } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
 
@@ -75,7 +79,6 @@ export function ChicagoBoardRow({
   const played = !!result && result !== 'cancelled' && !!score;
   const delta = played ? (ns ? score.nsDelta : score.ewDelta) : 0;
   const side = ns ? '南北' : '東西';
-  const { dealer, vulnerability } = standardBoardMetadata(number);
   return (
     <>
       <button
@@ -104,7 +107,7 @@ export function ChicagoBoardRow({
                 <ChicagoContract result={result} />
               </strong>
               <span>
-                {seatNames[dealer]}發牌 · {vulNames[vulnerability]} · 底注 {amount(base)}
+                {chicagoDealLabel(number)} · 底注 {amount(base)}
               </span>
             </div>
             <div className="chicago-points">

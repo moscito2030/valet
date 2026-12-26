@@ -1,4 +1,6 @@
+import { seatNames, vulNames } from './board-labels';
 import { chicagoScore } from './chicago';
+import { standardBoardMetadata } from './domain/board-factory';
 import { resultKey, type BridgeEvent, type Result, type Standing } from './model';
 import { isPlayed } from './result-status';
 
@@ -9,6 +11,11 @@ export type ChicagoResult = Pick<
   'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'nsScore' | 'hcp'
 >;
 export type ChicagoBoard = ChicagoResult | 'cancelled' | null;
+
+export function chicagoDealLabel(number: number) {
+  const { dealer, vulnerability } = standardBoardMetadata(number);
+  return `${seatNames[dealer]}發牌 · ${vulNames[vulnerability]}`;
+}
 
 export function chicagoBoard(result?: Result | null): ChicagoBoard {
   if (!result) return null;
