@@ -258,9 +258,10 @@ for (const backend of ['local', 'PGlite'])
     const firstBoard = (await first.json()).table.boards[0];
     assert.equal(firstBoard.result.nsScore, 90);
     assert.equal(firstBoard.peer, undefined);
-    assert.ok(!('lead' in firstBoard.result));
+    assert.equal(firstBoard.result.lead, 'HT');
     const waiting = await request(phone, id, { token: tokens[closed.player.id] });
     const hidden = (await waiting.json()).table.boards[0];
+    assert.equal(hidden.result, undefined);
     assert.equal(hidden.peer, undefined);
     assert.equal(hidden.comparison, undefined);
     assert.deepEqual((await (await request('events/[id]', id)).json()).results, {});
@@ -271,12 +272,15 @@ for (const backend of ['local', 'PGlite'])
     const readPhone = async (c: JungleCard): Promise<JungleCard> =>
       (await request(phone, id, { token: tokens[c.player.id] })).json();
     const ownOnly = (card: JungleCard) => {
-      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"lead"|"bam/i);
+      const isOpen = card.table!.room === 'open';
+      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"bam/i);
+      assert.doesNotMatch(JSON.stringify(card.table), isOpen ? /"C7"/ : /"HT"/);
       assert.equal(card.totalBam, undefined);
       for (const b of card.table!.boards) {
         if (!b.result) continue;
         assert.equal(b.result.assignmentId, card.table!.id);
-        assert.equal(b.result.nsScore, card.table?.room === 'open' ? 90 : b.displayNumber === 1 ? -50 : -100);
+        assert.equal(b.result.lead, isOpen ? 'HT' : 'C7');
+        assert.equal(b.result.nsScore, isOpen ? 90 : b.displayNumber === 1 ? -50 : -100);
       }
     };
     ownOnly(await second.json());
@@ -386,7 +390,8 @@ for (const backend of ['local', 'PGlite'])
       assert.equal(card.previous.length, round - 1);
       assert.ok(card.previous[0].boards[0].peer);
       assert.equal(card.table!.boards[0].peer, undefined);
-      assert.doesNotMatch(JSON.stringify(card.table), /"lead"|"peer"|"comparison"/);
+      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"/);
+      assert.equal(card.table!.boards[1].result.lead, 'SQ');
       assert.equal(card.previous[0].boards[0].result.lead, 'HT');
       assert.equal(card.totalBam, round === 2 ? 10 : 14);
       assert.equal((await direct({ type: round === 3 ? 'open' : 'finish' })).status, 200);

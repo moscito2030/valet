@@ -586,6 +586,7 @@ for (const kind of ['teams', 'pairs'] as const) {
       });
       expect(right).toBe(0);
       expect(left > 0).toBe(width > 560);
+      await expect(input).toHaveCSS('font-size', width <= 560 ? '16px' : '11px');
       if (team) {
         const number = table.getByText('T1', { exact: true });
         await expect(number).toBeVisible();
@@ -644,6 +645,10 @@ test('director adds two penalties for one round and revokes only the chosen entr
   const form = page.locator('.penalty-form');
   const rows = page.locator('.penalty-list li');
   await expect(form.locator('[name=round]')).toHaveValue('1');
+  const mobile = page.viewportSize()!.width === 390;
+  await expect(form.locator('[name=participantId]')).toHaveCSS('font-size', mobile ? '16px' : '12px');
+  await expect(form.locator('[name=round]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
+  await expect(form.locator('[name=amount]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
   for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
     await form.locator('[name=round]').selectOption('2');
     await form.locator('[name=amount]').fill(amount);

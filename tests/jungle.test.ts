@@ -8,7 +8,7 @@ import test from 'node:test';
 import { createEvent } from '../lib/domain/event-factory';
 import { junglePairs } from '../lib/domain/jungle';
 import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jungle';
-import { createSchema, type BridgeEvent } from '../lib/model';
+import { createSchema, resultKey, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
 import { jungleCard, comparison } from '../lib/read-models/jungle';
@@ -367,7 +367,7 @@ test('only finalized rounds contribute to totals, including byes and direct roun
         if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
         else
           for (const b of card.table.boards) {
-            assert.equal(!!b.result?.lead, published);
+            assert.deepEqual(b.result, e.results[resultKey(card.table.id, b.number)]);
             assert.equal('peer' in b, published);
             assert.equal('comparison' in b, published);
           }

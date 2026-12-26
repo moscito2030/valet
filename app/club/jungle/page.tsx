@@ -157,7 +157,7 @@ function BoardDetail({
               </td>
             ))}
           </tr>
-          {comparison && (
+          {(comparison || result.lead) && (
             <tr>
               <th scope="row">首引</th>
               {rooms.map((r, i) => (
@@ -489,7 +489,7 @@ function PhoneCard({ id, token }: Link) {
               table={viewed}
               board={selected}
               onClose={() => setDetail(undefined)}
-              onEdit={() => edit(scoreFormFromResult({ ...selected.result, lead: '' }))}
+              onEdit={() => edit(scoreFormFromResult(selected.result))}
             />
           )}
         </section>

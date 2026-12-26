@@ -210,15 +210,16 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await save.click();
   await expect(first).toContainText('南北 +90');
   await first.click();
-  await expect(detail.locator('tr').filter({ hasText: '原始分' }).locator('td')).toHaveText(['+90']);
-  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|首引/);
+  const row = (name: string) => detail.locator('tr').filter({ hasText: name }).locator('td');
+  await expect(row('原始分')).toHaveText(['+90']);
+  await expect(row('首引')).toHaveText([/♥.*10/]);
+  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差/);
   await button(phone, '更正').click();
   await expect(phone.getByRole('radio', { name: '剛好完成，7 墩' })).toBeChecked();
+  await expect(leadSuit).toBeChecked();
+  await expect(leadRank).toBeChecked();
   await phone.getByRole('radio', { name: '超 1 墩，8 墩' }).click();
-  await expect(save).toBeDisabled();
-  await leadRank.click();
-  await expect(save).toBeDisabled();
-  await leadSuit.click();
+  await expect(save).toBeEnabled();
   await save.click();
   await expect(first).toContainText('南北 +120');
   const centers = await first.locator(':scope > *').evaluateAll((cells) =>
@@ -238,6 +239,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(save).toHaveCount(0);
   await first.click();
   await expect(detail).toBeVisible();
+  await expect(row('首引')).toHaveText([/♥.*10/]);
   await expect(button(phone, '更正')).toHaveCount(0);
   await button(phone, '關閉').click();
   await goto(open);
@@ -247,7 +249,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await pass(1);
   await pass(2);
   await first.click();
-  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT|120/);
+  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT|120|♥/);
   await expect(detail).toContainText('PASS');
   const publicPage = await viewer.newPage();
   await publicPage.goto(origin + '/?event=' + id);
@@ -295,7 +297,6 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(detail.locator('thead th')).toHaveText(['', '開室南北', '閉室南北'], {
     timeout: 12000,
   });
-  const row = (name: string) => detail.locator('tr').filter({ hasText: name }).locator('td');
   await expect(row('合約')).toHaveText([/1NT.*北.*=/, /PASS/]);
   await expect(row('首引')).toHaveText([/♥.*10/, '']);
   await expect(row('原始分')).toHaveText(['+90', '0']);

@@ -41,7 +41,7 @@ export function jungleCard(event: BridgeEvent, hash: string) {
           displayNumber,
           vulnerability,
           dealer,
-          result: result && !published ? { ...result, lead: undefined } : result,
+          result,
           ...(peer &&
             result && {
               peer,
