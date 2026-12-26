@@ -1,8 +1,13 @@
 import { DomainError } from '../domain-error';
-import type { BridgeEvent } from '../model';
+import { normalizeLead } from '../lead-mismatches';
+import type { BridgeEvent, ResultInput } from '../model';
 import type { JungleSettings, JungleState, JunglePlayer } from '../jungle';
 
 export const jungleTiming = { vp: 'round', contract: 'round', hands: 'manual' } as const;
+
+export function validJungleLead({ level, lead }: ResultInput) {
+  return level === 0 ? !lead : !!normalizeLead(lead);
+}
 
 export function configureJungle(event: BridgeEvent, settings: JungleSettings) {
   event.jungle = { settings, players: [], spies: {}, hashes: {}, votes: {}, voting: false };

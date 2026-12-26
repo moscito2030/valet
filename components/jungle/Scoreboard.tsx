@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { ChevronRight, Search } from 'lucide-react';
 import { resultKey, type PublicEvent, type Result } from '@/lib/model';
+import { participantNumber } from '@/lib/participant-number';
 import { comparison } from '@/lib/read-models/jungle';
-import { Contract, signed, type Tab } from '../scoreboard-shared';
+import { Contract, OpeningLead, signed, type Tab } from '../scoreboard-shared';
 import { Modal } from '../event-dialogs';
 import { RoundPicker } from '../round-picker';
 
@@ -82,68 +83,73 @@ export function JungleBoards({
   const open = matches.find((a) => a.boards.includes(board)) ?? matches[0];
   if (!open) return <p className="empty">本圈無對戰</p>;
   const closed = event.assignments.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
-  const published = event.projection.matches.find((m) => m.id === open.matchId)?.bamBoards;
+  const match = event.projection.matches.find((m) => m.id === open.matchId);
   const label = (a: typeof open) => `${name(a.ns)} 對 ${name(a.ew)}`;
   function room(a: typeof open, number: number, i: number, result?: Result) {
-    const cell = result ? (
+    const cell = result && (
       <>
         <Contract result={result} />
-        <small>南北 {signed(result.nsScore)}</small>
+        <small className="block mono team-raw-score">{signed(result.nsScore)}</small>
       </>
-    ) : onEdit ? (
-      '登分'
-    ) : (
-      '—'
     );
     return (
-      <td>
-        {onEdit ? (
-          <button
-            className="button subtle"
-            aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${i + 1} ${result ? '更正' : '登分'}`}
-            onClick={() => onEdit(a.id, number)}
-          >
-            {cell}
-          </button>
-        ) : (
-          cell
-        )}
-      </td>
+      <>
+        <td>
+          {onEdit ? (
+            <button
+              className="contract-link"
+              aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${i + 1} ${result ? '更正' : '登分'}`}
+              onClick={() => onEdit(a.id, number)}
+            >
+              {cell ?? '登分'}
+            </button>
+          ) : (
+            cell
+          )}
+        </td>
+        <td>
+          <OpeningLead lead={result?.lead} />
+        </td>
+      </>
     );
   }
   return (
-    <section className="panel jungle-section jungle-boards">
-      {matches.length > 1 ? (
-        <select
-          aria-label="對戰場次"
-          value={open.boards[0]}
-          onChange={(e) => selectBoard(Number(e.target.value))}
-        >
-          {matches.map((a) => (
-            <option key={a.id} value={a.boards[0]}>
-              {label(a)}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <h3>{label(open)}</h3>
-      )}
-      {!published && !onEdit ? (
-        <p>{progress(event, open.matchId)} · 尚未公開</p>
-      ) : (
-        <table>
+    <section className="panel player-results jungle-boards">
+      <div className="panel-heading team-results-heading">
+        <div className="team-result-intro">
+          {matches.length > 1 ? (
+            <label className="participant-picker">
+              <select
+                aria-label="對戰場次"
+                value={open.boards[0]}
+                onChange={(e) => selectBoard(Number(e.target.value))}
+              >
+                {matches.map((a) => (
+                  <option key={a.id} value={a.boards[0]}>
+                    {label(a)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <h3>{label(open)}</h3>
+          )}
+          {!match?.bamBoards && <span className="badge">尚未公開</span>}
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table className="team-player-results">
           <thead>
             <tr>
               <th>牌號</th>
-              <th>
-                開室<small>{name(open.ns)}</small>
-              </th>
-              <th>
-                閉室<small>{name(closed.ns)}</small>
-              </th>
+              <th>開室南北</th>
+              <th aria-label="開室首引">首引</th>
+              <th>閉室南北</th>
+              <th aria-label="閉室首引">首引</th>
               <th>主隊淨差</th>
               <th>
-                BAM<small>主 / 客</small>
+                BAM
+                <br />主 / 客
               </th>
             </tr>
           </thead>
@@ -157,14 +163,29 @@ export function JungleBoards({
                   <td>{i + 1}</td>
                   {room(open, n, i, a)}
                   {room(closed, n, i, b)}
-                  <td>{points ? signed(points.diff) : '—'}</td>
-                  <td>{points ? `${points.home} / ${points.away}` : '—'}</td>
+                  <td>{points && signed(points.diff)}</td>
+                  <td>{points && `${points.home} / ${points.away}`}</td>
                 </tr>
               );
             })}
           </tbody>
+          {match?.bamBoards && (
+            <tfoot>
+              <tr>
+                <td colSpan={7}>
+                  <div className="team-match-summary">
+                    <span>BAM 合計</span>
+                    <span className="mono">
+                      <span>{match.vpA}</span>
+                      <span>{match.vpB}</span>
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            </tfoot>
+          )}
         </table>
-      )}
+      </div>
     </section>
   );
 }
@@ -187,7 +208,7 @@ function Individuals({ event }: { event: PublicEvent }) {
   const normalize = (name: string) => name.replace(/\s/g, '').toLowerCase();
   const search = normalize(query);
   const players = (showSpies ? agents : regular).filter((p) =>
-    [p.name, team(p.team)].some((name) => normalize(name).includes(search)),
+    [p.name, team(p.team), participantNumber(p.team)].some((name) => normalize(name).includes(search)),
   );
   const spy = agents.find((p) => p.team === selected);
   return (
@@ -224,17 +245,17 @@ function Individuals({ event }: { event: PublicEvent }) {
         <table className="jungle-players">
           <thead>
             <tr>
-              <th>排名</th>
-              <th>選手</th>
-              <th>{showSpies ? '對手 BAM' : '隊伍 BAM'}</th>
-              <th>{showSpies ? '得票' : '加分'}</th>
-              <th>總分</th>
+              <th>名次</th>
+              <th>隊號</th>
+              <th>姓名</th>
+              <th>分數</th>
             </tr>
           </thead>
           <tbody>
             {players.map((p) => (
               <tr key={p.id}>
                 <td>{p.rank || '—'}</td>
+                <td>{participantNumber(p.team)}</td>
                 <td>
                   <button
                     aria-haspopup="dialog"
@@ -243,17 +264,14 @@ function Individuals({ event }: { event: PublicEvent }) {
                     onClick={() => setSelected(p.team)}
                   >
                     <span className="jungle-name">{p.name}</span>
-                    {'multiplier' in p && !p.multiplier ? (
-                      <small className="jungle-out">三燈獎出局</small>
-                    ) : (
-                      <small>{team(p.team)}</small>
-                    )}
                   </button>
                 </td>
-                <td>{'opponents' in p ? p.opponents : p.bam}</td>
-                <td>{'count' in p ? p.count : signed(p.bonus)}</td>
                 <td>
-                  <b>{p.score}</b>
+                  {'multiplier' in p && !p.multiplier ? (
+                    <b className="jungle-out">三燈獎出局</b>
+                  ) : (
+                    <b>{p.score}</b>
+                  )}
                   <ChevronRight size={14} aria-hidden="true" />
                 </td>
               </tr>

@@ -21,3 +21,21 @@
 @import './styles/tournament.css';
 @import './styles/round-picker.css';
 @import './styles/jungle.css';
+
+/* Avoid iOS focus zoom only on standalone, full-width fields. */
+@media (max-width: 768px) {
+  .search > input,
+  .password-input > input,
+  .club-link-card > input,
+  .jungle-scores > select,
+  .field:not(.form-grid > *, .penalty-form > *, table *) >
+    :is(textarea, select, input:not([type]), input[type="text"], input[type="search"], input[type="url"]),
+  .create-details-wide > :is(input, select) {
+    font-size: 16px;
+  }
+  @container (max-width: 520px) {
+    .event-identity-form .field:nth-child(-n + 2) input {
+      font-size: 16px;
+    }
+  }
+}

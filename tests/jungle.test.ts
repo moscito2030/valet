@@ -67,7 +67,7 @@ function collect(event: BridgeEvent) {
             strain: 'NT',
             declarer: 'N',
             doubled: 1,
-            lead: '',
+            lead: a.room === 'open' ? 'HT' : 'C7',
             tricks: a.room === 'open' ? 7 : 6,
           },
         },
@@ -272,6 +272,19 @@ test('one team receives a bye without fabricating a table', () => {
   assert.equal(agents[0].score, 0);
 });
 
+test('a complete ballot remains private until the director reveals it', () => {
+  let e = command(draw(8, jungleSettings.parse({ totalRounds: 1, boardsPerRound: 1 })), { type: 'next' });
+  e = command(collect(e), { type: 'open' });
+  for (const player of e.jungle!.players) {
+    const target = e.jungle!.players.find((p) => p.team === player.team && p.id !== player.id)!;
+    e = command(e, { type: 'proxy', playerId: player.id, target: target.id });
+  }
+  const cup = publicSnapshot(e).jungleCup!;
+  assert.equal(cup.voted, cup.playerCount);
+  assert.equal(cup.reveal, undefined);
+  assert.ok(publicSnapshot(command(e, { type: 'reveal' })).jungleCup?.reveal);
+});
+
 test('changing private seats, player IDs and tables leaves the entire public view unchanged', () => {
   let e = draw(20);
   for (let round = 1; round <= 3; round++) {
@@ -354,6 +367,7 @@ test('only finalized rounds contribute to totals, including byes and direct roun
         if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
         else
           for (const b of card.table.boards) {
+            assert.equal(!!b.result?.lead, published);
             assert.equal('peer' in b, published);
             assert.equal('comparison' in b, published);
           }
@@ -384,17 +398,24 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
         selectBoard: () => {},
       }),
     );
-  let e = collect(command(draw(8, jungleSettings.parse({ boardsPerRound: 1 })), { type: 'next' }));
-  for (const tab of ['rounds', 'boards'] as const) {
-    const html = render(e, tab);
-    assert.match(html, /已收 2 \/ 2 筆/);
-    assert.doesNotMatch(html, /選手|隊伍總排名|BAM|主隊淨差|1NT|開室|閉室|[+]90/);
-  }
+  let e = collect(command(draw(8), { type: 'next' }));
+  const rounds = render(e, 'rounds');
+  assert.match(rounds, /已收 16 \/ 16 筆/);
+  assert.match(rounds, /class="round-picker"/);
+  assert.doesNotMatch(rounds, /選手|隊伍總排名|BAM|主隊淨差|1NT|開室|閉室|[+]90/);
+  const hidden = render(e, 'boards');
+  assert.match(hidden, /class="team-player-results"/);
+  assert.match(hidden, /開室首引/);
+  assert.match(hidden, /閉室首引/);
+  for (let n = 1; n <= 8; n++) assert.ok(hidden.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(6)}</tr>`));
+  assert.doesNotMatch(hidden, /1NT|[+]90|suit-symbol|BAM 合計/);
   e = command(e, { type: 'finish' });
   assert.match(render(e, 'rounds'), /總 BAM/);
   assert.doesNotMatch(render(e, 'rounds'), /主隊淨差|1NT/);
   assert.match(render(e, 'boards'), /主隊淨差/);
   assert.match(render(e, 'boards'), /1NT/);
+  assert.match(render(e, 'boards'), /data-suit="H"/);
+  assert.match(render(e, 'boards'), /BAM 合計/);
   for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
   e = command(e, { type: 'open' });
   e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
@@ -407,7 +428,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   assert.match(final, /aria-pressed="true">非間諜/);
   assert.match(final, /aria-pressed="false">間諜/);
   assert.match(final, /搜尋姓名或隊名/);
-  assert.match(final, /隊伍 BAM/);
+  assert.match(final, /<th>名次<\/th><th>隊號<\/th><th>姓名<\/th><th>分數<\/th>/);
   assert.equal((final.match(/aria-haspopup="dialog"/g) ?? []).length, 6);
   assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog/);
 });

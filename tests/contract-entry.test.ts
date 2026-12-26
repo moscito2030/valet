@@ -16,6 +16,17 @@ function trickSection(html: string) {
   return html.slice(start);
 }
 
+test('the lead is optional unless the caller requires it for played contracts', () => {
+  const entry = (showLead: boolean | 'required', level: number) =>
+    renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...emptyContractChoice(), level }, showLead, onChange() {},
+    }));
+  assert.match(entry(true, 1), /首引（選填）/);
+  assert.match(entry('required', 1), /首引（必填）/);
+  assert.match(entry('required', 0), /首引（免填）/);
+  assert.doesNotMatch(entry(false, 1), /首引/);
+});
+
 test('level 7 centre page shows only −2 −1 = and hides the up pager', () => {
   const html = trickSection(render({ ...emptyContractChoice(), level: 7, tricks: 13 }));
   assert.match(html, /data-pager-start="true"/);

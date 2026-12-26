@@ -9,7 +9,7 @@ import {
   scoreFormFromResult,
   type ScoreFormState,
 } from '@/lib/contract-choice';
-import { normalizeLead } from '@/lib/lead-mismatches';
+import { validJungleLead } from '@/lib/domain/jungle';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
 import { RoundPicker } from '../round-picker';
@@ -262,14 +262,14 @@ export default function JungleAdmin({
         >
           <ContractEntry
             value={draft.choice}
-            showLead
+            showLead="required"
             disabled={busy}
             onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
           />
           <p>南北原始分 {result ? signed(contractScore(result, selectedBoard.vulnerability)) : '—'}</p>
           <button
             className="button primary"
-            disabled={busy || !result || (!!result.lead && !normalizeLead(result.lead))}
+            disabled={busy || !result || !validJungleLead(result)}
             onClick={() => result && act({ type: 'score', result }, editor.revision)}
           >
             儲存這副成績

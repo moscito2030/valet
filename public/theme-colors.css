@@ -41,7 +41,11 @@
   --follow-star: #8a641c;
 
   /* Jungle Cup identity cards retain their colors across themes. */
-  --jungle-forest: #183d32;
+  --jungle-charcoal: #17191f;
+  --jungle-slate: #323640;
+  --jungle-blue: #114fa7;
+  --jungle-navy: #0a3068;
+  --jungle-red: #be2338;
   --jungle-gold: #efcd86;
   --jungle-wine: #792839;
   --jungle-cream: #fff8e7;

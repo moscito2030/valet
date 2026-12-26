@@ -97,7 +97,7 @@ export function RoundPicker({
     >
       <button
         type="button"
-        className="button subtle"
+        className="icon-button"
         aria-label={'上一' + unit}
         disabled={disabled || round <= 1}
         onClick={() => onSelect(round - 1)}
@@ -117,7 +117,7 @@ export function RoundPicker({
       </button>
       <button
         type="button"
-        className="button subtle"
+        className="icon-button"
         aria-label={'下一' + unit}
         disabled={disabled || round >= last}
         onClick={() => onSelect(round + 1)}
@@ -138,7 +138,7 @@ export function RoundPicker({
             type="button"
             key={i}
             disabled={disabled}
-            className={round === i + 1 ? 'button primary' : 'button subtle'}
+            className={round === i + 1 ? 'button primary' : 'icon-button'}
             title={named ? label : undefined}
             aria-label={`${title(label)}${published?.[i] ? '（已完整公布）' : ''}`}
             aria-current={round === i + 1 ? 'step' : undefined}

@@ -1,9 +1,8 @@
 import { randomInt } from 'node:crypto';
 import { DomainError } from '../domain-error';
 import { emptyBoard } from '../domain/board-slots';
-import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
+import { configureJungle, junglePairs, junglePlayer, jungleSeat, validJungleLead } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
-import { normalizeLead } from '../lead-mismatches';
 import { resultKey, type BridgeEvent, type ResultInput } from '../model';
 import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
@@ -93,7 +92,7 @@ function settle(event: BridgeEvent) {
 }
 
 function saveScore({ event, at, changes }: MutationContext, result: ResultInput) {
-  if (result.miniBridge || (result.lead && (!result.level || !normalizeLead(result.lead))))
+  if (result.miniBridge || !validJungleLead(result))
     throw new DomainError('請核對合約與首引');
   const key = resultKey(result.assignmentId, result.board);
   const before = event.results[key] ?? null;

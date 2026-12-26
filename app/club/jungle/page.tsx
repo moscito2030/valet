@@ -10,13 +10,13 @@ import {
   scoreFormFromResult,
   type ScoreFormState,
 } from '@/lib/contract-choice';
-import { normalizeLead } from '@/lib/lead-mismatches';
+import { validJungleLead } from '@/lib/domain/jungle';
 import { contractScore } from '@/lib/scoring';
 import type { JungleCard } from '@/lib/read-models/jungle';
 import type { JungleCommand } from '@/lib/jungle';
 import { Modal } from '@/components/event-dialogs';
 import { ContractEntry } from '@/components/contract-entry';
-import { api, Contract, responseError, signed } from '@/components/scoreboard-shared';
+import { api, Contract, OpeningLead, responseError, signed } from '@/components/scoreboard-shared';
 
 type Table = NonNullable<JungleCard['table']>;
 type Board = Table['boards'][number];
@@ -82,30 +82,41 @@ function IdentityCard({ isSpy }: { isSpy: boolean }) {
         if (e.key === ' ' || e.key === 'Enter') hide();
       }}
     >
-      <svg className="jungle-back" viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
-        <path d="M24 2 46 24 24 46 2 24Z M10 10H38V38H10Z M24 13 35 24 24 35 13 24Z" />
-        <path fill="currentColor" d="m24 19 4 5-4 5-4-5Z" />
-      </svg>
-      <span className="jungle-face spy" data-active={shown && isSpy} aria-hidden="true">
-        <svg viewBox="0 0 88 80" fill="currentColor">
-          <path d="m23 24 7-19q1-3 5-2l9 3 9-3q4-1 5 2l7 19q-21-4-42 0Z" />
-          <path d="M5 34q39-17 78 0-39 7-78 0ZM23 39q21 3 42 0l-3 8q-2 9-12 5l-6-7-6 7q-10 4-12-5Z" />
-          <path d="m6 78 11-13-7-17 17 8 12 22-16-12 5 12ZM82 78 71 65l7-17-17 8-12 22 16-12-5 12ZM39 60h10l-3 6 2 12h-8l2-12Z" />
+      <span className="jungle-back" aria-hidden="true">
+        <svg viewBox="0 0 340 104" preserveAspectRatio="none" fill="none" stroke="currentColor">
+          <path vectorEffect="non-scaling-stroke" d="M18 8H322L332 18V86L322 96H18L8 86V18Z" />
+          <path
+            vectorEffect="non-scaling-stroke"
+            opacity=".56"
+            d="M12 26H26V12H314V26H328V78H314V92H26V78H12Z M18 8V18H8 M322 8V18H332 M18 96V86H8 M322 96V86H332"
+          />
+        </svg>
+        <svg viewBox="0 0 160 64" fill="none" stroke="currentColor">
+          <path d="M8 32H52L80 4 108 32 80 60 52 32 M108 32H152 M43 32 60 15H100L117 32 100 49H60Z" />
+          <path d="M63 32 80 15 97 32 80 49Z" />
+          <path fill="currentColor" d="M74 32 80 26 86 32 80 38Z M3 32l3-3 3 3-3 3Z M151 32l3-3 3 3-3 3Z" />
         </svg>
       </span>
       <span className="jungle-face" data-active={shown && !isSpy} aria-hidden="true">
-        <svg viewBox="0 0 80 80" fill="currentColor">
-          <path
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            d="M40 3Q25 11 8 12v25q0 24 32 40 32-16 32-40V12Q55 11 40 3Z"
-          />
-          <path d="M38 29q-6 0-6-5 0-4 8-11 8 7 8 11 0 6-7 5l3 4h-8l3-4ZM24 36c-5-6-14-1-8 7l8 8 8-8c6-8-3-13-8-7ZM56 30l8 11-8 11-8-11Z" />
-          <circle cx="40" cy="50" r="5" />
-          <circle cx="35" cy="57" r="5" />
-          <circle cx="45" cy="57" r="5" />
-          <path d="m40 54 4 12h-8Z" />
+        <svg viewBox="0 0 96 96" fill="none" stroke="currentColor">
+          <circle cx="48" cy="48" r="39" strokeOpacity=".55" />
+          <circle cx="48" cy="48" r="33" strokeWidth="2" />
+          {[0, 90, 180, 270].map((angle) => (
+            <g key={angle} transform={`rotate(${angle} 48 48)`}>
+              <path fill="currentColor" d="M48 2 54 13 48 19 42 13Z" />
+              <path strokeWidth="3" d="M25 39V25H39 M32 43 48 27 64 43" />
+            </g>
+          ))}
+          <circle cx="48" cy="48" r="14" strokeWidth="2" />
+          <path fill="currentColor" d="M48 39 57 48 48 57 39 48Z" />
+        </svg>
+      </span>
+      <span className="jungle-face spy" data-active={shown && isSpy} aria-hidden="true">
+        <svg viewBox="0 0 128 104" fill="currentColor">
+          <path fillRule="evenodd" d="M8 59 55 12H88L38 66H15Z M28 50H44L68 24H54Z" />
+          <path d="M44 92 95 37H119L66 92Z M75 82 117 40 103 67Z" />
+          <path d="M18 104 74 41 64 44 109 0 77 38 86 35Z" />
+          <path fill="none" stroke="currentColor" d="M1 52 46 7H76 M120 55 78 97H51" />
         </svg>
       </span>
     </button>
@@ -146,6 +157,16 @@ function BoardDetail({
               </td>
             ))}
           </tr>
+          {comparison && (
+            <tr>
+              <th scope="row">首引</th>
+              {rooms.map((r, i) => (
+                <td key={i}>
+                  <OpeningLead lead={r.lead} />
+                </td>
+              ))}
+            </tr>
+          )}
           <tr>
             <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
             {rooms.map((r, i) => (
@@ -303,6 +324,7 @@ function PhoneCard({ id, token }: Link) {
   const draft = editor?.draft;
   const board = table?.boards.find((b) => b.number === draft?.board);
   const scored = draft && parsedResult(draft);
+  const canSave = scored && validJungleLead(scored) && !busy;
   const voting = card.voting;
   const length = table?.boards.length ?? 0;
   const half = Math.ceil(length / 2);
@@ -387,7 +409,7 @@ function PhoneCard({ id, token }: Link) {
           className="panel club-section"
           onSubmit={(e) => {
             e.preventDefault();
-            if (scored) void submit({ type: 'score', result: scored }, editor.revision);
+            if (canSave) void submit({ type: 'score', result: scored }, editor.revision);
           }}
         >
           <h2>
@@ -396,7 +418,7 @@ function PhoneCard({ id, token }: Link) {
           <ContractEntry
             key={board.number}
             value={draft.choice}
-            showLead
+            showLead="required"
             disabled={busy}
             onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
           />
@@ -407,10 +429,7 @@ function PhoneCard({ id, token }: Link) {
             </span>
           </div>
           <div className="button-row">
-            <button
-              className="button primary"
-              disabled={busy || !scored || (!!scored.lead && !normalizeLead(scored.lead))}
-            >
+            <button className="button primary" disabled={!canSave}>
               儲存這副成績
             </button>
             <button type="button" className="button subtle" onClick={() => setEditor(undefined)}>
@@ -470,7 +489,7 @@ function PhoneCard({ id, token }: Link) {
               table={viewed}
               board={selected}
               onClose={() => setDetail(undefined)}
-              onEdit={() => edit(scoreFormFromResult(selected.result))}
+              onEdit={() => edit(scoreFormFromResult({ ...selected.result, lead: '' }))}
             />
           )}
         </section>

@@ -206,10 +206,16 @@ for (const backend of ['local', 'PGlite'])
         declarer: 'N',
         tricks: c === open ? 7 : 6,
         doubled: 1,
-        lead: '',
+        lead: c === open ? 'HT' : 'C7',
       },
     });
     const input = score(open, 0);
+    for (const lead of [undefined, '', 'S', 'K', 'ZZ']) {
+      const incomplete = { type: 'score', result: { ...input.result, lead } };
+      assert.equal((await submit(open.player.id, incomplete)).status, 400);
+      assert.equal((await direct(incomplete)).status, 400);
+    }
+    assert.deepEqual((await read()).results, {});
     assert.equal((await submit(closed.player.id, input)).status, 403);
     assert.equal((await submit(cards.find((c) => !c.table?.ns)!.player.id, input)).status, 403);
     assert.equal((await submit(open.player.id, { ...input, playerId: closed.player.id })).status, 400);
@@ -252,6 +258,7 @@ for (const backend of ['local', 'PGlite'])
     const firstBoard = (await first.json()).table.boards[0];
     assert.equal(firstBoard.result.nsScore, 90);
     assert.equal(firstBoard.peer, undefined);
+    assert.ok(!('lead' in firstBoard.result));
     const waiting = await request(phone, id, { token: tokens[closed.player.id] });
     const hidden = (await waiting.json()).table.boards[0];
     assert.equal(hidden.peer, undefined);
@@ -264,7 +271,7 @@ for (const backend of ['local', 'PGlite'])
     const readPhone = async (c: JungleCard): Promise<JungleCard> =>
       (await request(phone, id, { token: tokens[c.player.id] })).json();
     const ownOnly = (card: JungleCard) => {
-      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"bam/i);
+      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"lead"|"bam/i);
       assert.equal(card.totalBam, undefined);
       for (const b of card.table!.boards) {
         if (!b.result) continue;
@@ -298,7 +305,7 @@ for (const backend of ['local', 'PGlite'])
         assert.equal(m.vpA, null);
         assert.equal(m.vpB, null);
       }
-      assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"tricks"|"declarer"|"diff"/);
+      assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"tricks"|"declarer"|"lead"|"HT"|"C7"|"diff"/);
       noSeats(JSON.stringify(snapshot));
     };
     for (const route of ['events/[id]', 'events/[id]/standings/[tag]', 'admin/events/[id]']) {
@@ -308,13 +315,13 @@ for (const backend of ['local', 'PGlite'])
     assert.equal(receipts.collectionProgress.received, 4);
     for (const route of ['events', 'competitions', 'events/[id]/progress', 'events/[id]/published.pbn']) {
       const text = await (await request(route, id)).text();
-      assert.doesNotMatch(text, /"nsScore"|"tricks"|"declarer"|"diff"|"bamBoards"/);
+      assert.doesNotMatch(text, /"nsScore"|"tricks"|"declarer"|"lead"|"HT"|"C7"|"diff"|"bamBoards"/);
     }
     const pending = await repo.getEvent(id);
     checkHidden(audienceEvent(pending.event, pending.projection));
     assert.doesNotMatch(
       JSON.stringify(audienceScoring(pending.event)),
-      /"audit"|"nsScore"|"tricks"|"declarer"/,
+      /"audit"|"nsScore"|"tricks"|"declarer"|"lead"|"HT"|"C7"/,
     );
     const oldStaffTag = `"v6.staff.${pending.event.revision}.${pending.event.competition!.revision}"`;
     checkHidden(await adminResponse(pending, false, oldStaffTag).json());
@@ -339,18 +346,33 @@ for (const backend of ['local', 'PGlite'])
     const released = await readPhone(east);
     assert.deepEqual(released.table!.boards[0].comparison, { diff: 140, home: 5, away: 0 });
     assert.equal(released.table!.boards[0].peer!.nsScore, -50);
+    assert.equal(released.table!.boards[0].result.lead, 'HT');
+    assert.equal(released.table!.boards[0].peer!.lead, 'C7');
     assert.equal(released.totalBam, 0);
     assert.equal((await readPhone(open)).totalBam, 10);
     assert.equal((await submit(open.player.id, input, await revision())).status, 403);
     const published = async () => await (await request('events/[id]', id)).json();
-    assert.equal(Object.keys((await published()).results).length, 4);
+    const firstResults = (await published()).results;
+    assert.equal(Object.keys(firstResults).length, 4);
+    assert.deepEqual(
+      Object.values<{ lead: string }>(firstResults)
+        .map((r) => r.lead)
+        .sort(),
+      ['C7', 'C7', 'HT', 'HT'],
+    );
     for (const round of [2, 3]) {
       assert.equal((await direct({ type: 'next' })).status, 200);
       const current = await read();
       for (const table of current.assignments.filter((a) => a.round === round)) {
         for (const board of table.boards) {
-          const result = { ...input.result, assignmentId: table.id, board };
-          assert.equal((await direct({ type: 'score', result })).status, 200);
+          const result = { ...input.result, assignmentId: table.id, board, lead: 'SQ' };
+          if (board === table.boards[0]) {
+            const scorer = cards.find((c) => c.player.name === table.playerNames!.N)!;
+            const pass = { type: 'score', result: { ...result, level: 0, tricks: 0, lead: undefined } };
+            assert.equal((await submit(scorer.player.id, pass, await revision())).status, 200);
+          } else {
+            assert.equal((await direct({ type: 'score', result })).status, 200);
+          }
         }
       }
       const held = await published();
@@ -364,6 +386,8 @@ for (const backend of ['local', 'PGlite'])
       assert.equal(card.previous.length, round - 1);
       assert.ok(card.previous[0].boards[0].peer);
       assert.equal(card.table!.boards[0].peer, undefined);
+      assert.doesNotMatch(JSON.stringify(card.table), /"lead"|"peer"|"comparison"/);
+      assert.equal(card.previous[0].boards[0].result.lead, 'HT');
       assert.equal(card.totalBam, round === 2 ? 10 : 14);
       assert.equal((await direct({ type: round === 3 ? 'open' : 'finish' })).status, 200);
       const visible = await published();
