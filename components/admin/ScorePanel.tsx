@@ -17,7 +17,7 @@ import { tableIdentityKey } from '@/lib/scoring-context';
 import { adjustedGrades, resultKey, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
-import { dealHcp } from '@/lib/recorded-hcp';
+import { dealHcp, hcpProblem } from '@/lib/recorded-hcp';
 import { participantNumber } from '@/lib/participant-number';
 import { contractScore } from '@/lib/scoring';
 import { knockoutSlots } from '@/lib/knockout-display';
@@ -25,7 +25,7 @@ import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import { RoundPicker } from '../round-picker';
 import { Check } from 'lucide-react';
-import { DeclarerWarning, HcpFields } from '../hcp-fields';
+import { ChicagoHcpFields, DeclarerWarning, HcpFields } from '../hcp-fields';
 import { MiniContractFields } from '../mini-contract-fields';
 import {
   AdminEvent,
@@ -104,7 +104,7 @@ export function ScorePanel({
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
   const fields = storedContract(form.choice, { passDefaults: form.passDefaults, miniBridge: mini });
   const scored = fields && assignment ? asResult(fields, form) : null;
-  const savable = selected?.boards.includes(board) ? parsedResult(form) : null;
+  const savable = selected?.boards.includes(board) && (!event.chicago || !hcpProblem(form.hcp)) ? parsedResult(form) : null;
   const vulnerability = event.boards.find((b) => b.number === board)?.vulnerability ?? 'None';
 
   return (
@@ -177,7 +177,8 @@ export function ScorePanel({
             const method = event.pairMethod ?? 'mp';
             const score = standing?.score;
             const summary = id
-              ? event.knockout ? participantNumber(id) : `${participantNumber(id)} / ${score == null ? '—' : `${score >= 0 && method !== 'mp' ? '+' : ''}${number(score, method === 'butler' && Number.isInteger(score) ? 0 : 2)}${event.kind === 'teams' ? ' VP' : method === 'mp' ? '%' : ' IMP'}`}${standing ? ` / #${standing.rank}` : ''}`
+              ? event.chicago ? `資產 ${score?.toLocaleString('zh-TW')} / 底注 ${selected?.base?.toLocaleString('zh-TW')}`
+                : event.knockout ? participantNumber(id) : `${participantNumber(id)} / ${score == null ? '—' : `${score >= 0 && method !== 'mp' ? '+' : ''}${number(score, method === 'butler' && Number.isInteger(score) ? 0 : 2)}${event.kind === 'teams' ? ' VP' : method === 'mp' ? '%' : ' IMP'}`}${standing ? ` / #${standing.rank}` : ''}`
               : '—';
             return (
               <div className="seating-participant" key={side}>
@@ -216,6 +217,7 @@ export function ScorePanel({
             <MiniContractFields value={miniFieldsValue(form)} onChange={(value) => setInput(applyMiniContract(form, value))} />
           </>
         )}
+        {event.chicago && <ChicagoHcpFields value={form.hcp} onChange={hcp => setInput({ ...input, hcp })} />}
         <ContractEntry
           key={correctionVersion}
           value={input.choice}
@@ -247,7 +249,7 @@ export function ScorePanel({
           {existing ? '更正原因（選填）' : '紀錄說明（選填）'}
           <input maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
-        {existing && (
+        {event.chicago && existing?.status === 'cancelled' ? <p>本副已取消，可補登完整成績。</p> : existing && (
           <p className="footnote">
             目前紀錄：{displayContract(existing)} {existing.declarer} {resultText(existing)}
             ，南北 {signed(existing.nsScore)}。提交後會保留前後差異。
@@ -260,13 +262,13 @@ export function ScorePanel({
               busy || correctionConflict || !savable ||
               !canCorrect ||
               !!existing?.split ||
-              existing?.status === 'cancelled'
+              (!event.chicago && existing?.status === 'cancelled')
             }
           >
             <Check size={16} />
             {busy ? '儲存中…' : existing ? '儲存更正並重算' : '提交成績'}
           </button>
-          <button
+          {!event.chicago && <button
             type="button"
             className={existing?.status === 'cancelled' ? 'button subtle' : 'button danger'}
             disabled={busy || correctionConflict || !canCorrect || !!existing?.split}
@@ -281,7 +283,7 @@ export function ScorePanel({
             }
           >
             {existing?.status === 'cancelled' ? '恢復取消前狀態' : '取消此副'}
-          </button>
+          </button>}
           {existing && (
             <button
               type="button"
@@ -304,7 +306,7 @@ export function ScorePanel({
         )}
         </>}
       </form>
-      {event.canDirect && selected?.boards.includes(board) && (
+      {!event.chicago && event.canDirect && selected?.boards.includes(board) && (
         <form
           key={`adjusted:${adjustmentKey}`}
           hidden={correctionPending}

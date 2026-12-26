@@ -293,8 +293,8 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
       return new Response(null, { status: 304, headers: { ETag: version, 'Cache-Control': 'private, no-cache' } });
   }
   const [row] = await sql`SELECT sw.mode, sw.per_table_at, s.id, p.projection, s.public_version, s.archived OR c.archived AS archived,
-      s.settings->>'kind' AS kind, s.settings->'publicTiming' AS timing,
-      CASE WHEN s.settings->>'kind' = 'teams' THEN
+      s.settings->>'gameMode' AS game_mode, s.settings->>'kind' AS kind, s.settings->'publicTiming' AS timing,
+      CASE WHEN s.settings->>'kind' = 'teams' OR s.settings->>'gameMode' = 'chicago' THEN
         (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) END AS version,
       c.document AS competition, c.revision, o.document->>'name' AS organizer
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}

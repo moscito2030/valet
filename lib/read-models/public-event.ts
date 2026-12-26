@@ -128,6 +128,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
     teamFormat: event.teamFormat,
     bam: event.bam,
     gameMode: event.gameMode,
+    chicago: event.chicago,
     date: event.date,
     endDate: event.endDate,
     venue: event.venue,
@@ -181,7 +182,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       captain: p.captain,
       group: p.group,
     })),
-    assignments: event.assignments.map((a) => ({
+    assignments: event.chicago ? [] : event.assignments.map((a) => ({
       id: a.id,
       round: a.round,
       table: a.table,
@@ -212,6 +213,8 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {
+  // Chicago publishes balances only. Never expose contracts, HCP or a traveller.
+  if (event.chicago) return { results: {}, boards: [], projection: projection ?? project(event) };
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
   return {

@@ -1,3 +1,4 @@
+import { ChicagoStandings } from '../chicago-standings';
 import { isImpKnockout } from '@/lib/knockout-status';
 import { formatScore } from '@/lib/score-format';
 import { displayedTeamScore } from '@/lib/scoring';
@@ -43,6 +44,12 @@ export function StandingsView({
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
+  if (event.chicago) return <section className="panel">
+    <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0} live={event.chicago.liveStandings} />
+    {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
+      <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
+    </div>}
+  </section>;
   if (isImpKnockout(event) && !event.knockout)
     return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)

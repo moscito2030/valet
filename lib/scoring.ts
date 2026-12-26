@@ -1,3 +1,6 @@
+import { chicagoStandings } from './chicago';
+import { imps } from './imps';
+export { imps } from './imps';
 import { adjustedImps, adjustedMatchpoints, matchAward, neubergMatchpoints } from './adjusted-score';
 import { penaltyTotal } from './penalties';
 import { isImpKnockout } from './knockout-status';
@@ -119,15 +122,8 @@ export function impPairScore(
   const datum = roundedDatum(mean);
   return { value: imps(score - datum), datum };
 }
-const thresholds = [
-  20, 50, 90, 130, 170, 220, 270, 320, 370, 430, 500, 600, 750, 900, 1100, 1300, 1500, 1750, 2000,
-  2250, 2500, 3000, 3500, 4000,
-];
 export function roundedDatum(mean: number) {
   return Math.sign(mean) * Math.round(Math.abs(mean) / 10) * 10;
-}
-export function imps(difference: number) {
-  return Math.sign(difference) * thresholds.filter((t) => Math.abs(difference) >= t).length;
 }
 export function miniGameLevel(strain: ResultInput['strain']) {
   return strain === 'NT' ? 3 : strain === 'H' || strain === 'S' ? 4 : 5;
@@ -205,6 +201,7 @@ export function vp(margin: number, boards: number): number {
 }
 type ProjectionInput = Pick<
   BridgeEvent,
+  | 'chicago'
   | 'kind'
   | 'participants'
   | 'assignments'
@@ -321,6 +318,13 @@ export function storedWithProjection(event: BridgeEvent, requests: string[]) {
 }
 
 export function project(e: ProjectionInput): Projection {
+  const counts = { received: Object.keys(e.results).length, expected: expectedResultCount(e) };
+  if (e.chicago) return {
+    ...counts,
+    standings: rankStandings(chicagoStandings(e, e.chicago)),
+    matches: [],
+    pairScores: {},
+  };
   const standing: Standing[] = e.participants.map((p) => ({
     ...p,
     rank: 0,
@@ -334,8 +338,7 @@ export function project(e: ProjectionInput): Projection {
     standings: standing,
     matches: [],
     pairScores: {},
-    received: Object.keys(e.results).length,
-    expected: expectedResultCount(e),
+    ...counts,
   };
   for (const a of e.assignments) for (const id of [a.ns, a.ew]) byId[id].total += a.boards.length;
   if (e.kind === 'teams') {

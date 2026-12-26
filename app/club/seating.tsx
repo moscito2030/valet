@@ -120,6 +120,9 @@ export function Seating({ view, options, pending, cancel, onDone }: {
       <h2 id="seating-title">入座</h2>
       <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · 牌號 {boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}</span>
     </div>
+    {view.gameMode === 'chicago' && options.side && <p>
+      你坐{labels[options.side]} · 對手 {view.names?.[options.side === 'ns' ? 'ew' : 'ns']} · 底注 {view.assignment?.base?.toLocaleString('zh-TW')}
+    </p>}
     <div className="seating-rows">
       {axes.map(side => {
         const label = labels[side];

@@ -89,7 +89,7 @@ export function useReviewPublicationDialog(
   suppressPrompt = false,
 ) {
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const groups = useMemo(() => event?.canDirect && stagePhase(event) === 'review'
+  const groups = useMemo(() => event?.canDirect && !event.chicago && stagePhase(event) === 'review'
     ? reviewBoardGroups(event).map((group) => group.map((board) => board.number))
     : [], [event]);
   const key = event && groups.length ? reviewKey(event.id, groups) : null;

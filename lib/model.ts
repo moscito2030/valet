@@ -1,7 +1,8 @@
 import { knockoutCommands, MAX_KNOCKOUT_TEAMS, type Bracket } from './knockout-schema';
 import { MAX_PLAYER_BOARDS, playerBoardError } from './schedule-limits';
 import { z } from 'zod';
-import { recordedHcpSchema } from './recorded-hcp';
+import { chicagoSchema, type ChicagoRules } from './chicago-schema';
+import { resultHcpSchema } from './recorded-hcp';
 export const dateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -36,7 +37,7 @@ export type BoardBox = { number: number; dealer: Seat; vulnerability: Vulnerabil
 export type BoardNumberChange = { number: number; before: BoardBox; after: BoardBox };
 export type Board = {
   number: number;
-  /** Stable internal number above. Only knockout deals have a local display number. */
+  /** Stable internal number above. Knockout and Chicago deals have a local display number. */
   displayNumber?: number;
   /** Restore an approved nonstandard deal if its original box is used again. */
   originalBox?: BoardBox;
@@ -61,6 +62,8 @@ export type Assignment = {
   ew: string;
   boards: number[];
   matchId: string;
+  /** Chicago stake fixed when this table is paired. */
+  base?: number;
   /** Results that remain settled when substituting other boards at this table. */
   lockedBoards?: number[];
   playerNames?: Partial<Record<Seat, string>>;
@@ -78,7 +81,7 @@ export const resultSchema = z
     tricks: z.number().int().min(0).max(13),
     lead: z.string().max(4).default(''),
     miniBridge: z.boolean().optional(),
-    hcp: recordedHcpSchema.optional(),
+    hcp: resultHcpSchema.optional(),
   })
   .strict()
   .refine(
@@ -155,7 +158,8 @@ export type BridgeEvent = {
   name: string;
   kind: Kind;
   rankingMode?: 'single' | 'double';
-  gameMode?: 'bridge' | 'minibridge';
+  gameMode?: 'bridge' | 'minibridge' | 'chicago';
+  chicago?: ChicagoRules;
   teamMethod?: 'imp' | 'bam';
   teamFormat?: 'league' | 'knockout';
   bam?: { win: number; draw: number; loss: number };
@@ -212,7 +216,8 @@ export const createSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
     kind: z.enum(['teams', 'pairs']),
-    gameMode: z.enum(['bridge', 'minibridge']).optional(),
+    gameMode: z.enum(['bridge', 'minibridge', 'chicago']).optional(),
+    chicago: chicagoSchema.optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
     teamFormat: z.enum(['league', 'knockout']).optional(),
     bam: bamSchema.optional(),
@@ -234,6 +239,11 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.gameMode === 'chicago') {
+      if (v.kind !== 'pairs' || v.rankingMode === 'double' || v.movementPlan || v.rounds || v.boardsPerRound ||
+          v.pairMethod || v.neuberg !== undefined || v.trim || v.adjustedSession !== undefined)
+        ctx.addIssue({ code: 'custom', message: '芝加哥限俱樂部雙人賽，請使用芝加哥計分與圈次設定' });
+    } else if (v.chicago) ctx.addIssue({ code: 'custom', message: '芝加哥設定僅適用芝加哥賽段' });
     if (v.teamFormat && v.kind !== 'teams') ctx.addIssue({ code: 'custom', message: '隊制賽制不適用雙人賽' });
     if (v.teamFormat === 'knockout' && (v.kind !== 'teams' || v.teamMethod === 'bam' || v.names.length === 1))
       ctx.addIssue({ code: 'custom', message: '純 IMP 淘汰賽需至少兩隊，且使用 IMP 計分' });
@@ -275,7 +285,8 @@ export const createSchema = z
       ctx.addIssue({ code: 'custom', message: '名稱不可重複' });
     if (v.names.length === 0 && (v.rounds || v.movementPlan)) ctx.addIssue({code:'custom', message:'請先設定名單，再安排賽程'});
     if (v.kind === 'teams' && v.names.length === 1) ctx.addIssue({code:'custom', message:'隊制賽至少兩隊'});
-    if (v.kind === 'pairs' && v.names.length > 0 && v.names.length < 4)
+    if (v.gameMode === 'chicago' && v.names.length === 1) ctx.addIssue({ code: 'custom', message: '芝加哥至少兩對' });
+    if (v.kind === 'pairs' && v.gameMode !== 'chicago' && v.names.length > 0 && v.names.length < 4)
       ctx.addIssue({ code: 'custom', message: '雙人賽至少四對' });
   });
 const publishGroupsSchema = z.array(z.number().int().positive()).max(MAX_PLAYER_BOARDS * MAX_KNOCKOUT_TEAMS);
@@ -302,7 +313,14 @@ export const seatingSubmission = z.strictObject({
 });
 export type SeatingSubmission = z.infer<typeof seatingSubmission>;
 
+const chicagoCommand = {
+  requestId: z.string().uuid(),
+  revision: z.number().int().positive(),
+  reason: z.string().trim().min(2).max(200),
+};
 export const mutationSchema = z.discriminatedUnion('action', [
+  z.strictObject({ ...chicagoCommand, action: z.literal('chicago-config'), chicago: chicagoSchema }),
+  z.strictObject({ ...chicagoCommand, action: z.literal('chicago-next') }),
   z.object({
     action: z.literal('adjusted-score'),
     revision: z.number().int().min(1),
@@ -736,6 +754,8 @@ export type Mutation = z.infer<typeof mutationSchema>;
 export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {
+  /** Chicago only. Missing rounds are still awaiting publication. */
+  roundDeltas?: Record<number, number>;
   group?: 'NS' | 'EW';
   id: string;
   name: string;
