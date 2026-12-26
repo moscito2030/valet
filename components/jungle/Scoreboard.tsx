@@ -130,7 +130,7 @@ function Rounds({
           return (
             <section key={match.id} className="panel jungle-section">
               <h3>
-                第 {open.table} 桌 · {name(match.a)} 對 {name(match.b)}
+                {name(match.a)} 對 {name(match.b)}
               </h3>
               <p>
                 開室南北 {name(match.a)} · 閉室南北 {name(match.b)}
@@ -172,13 +172,13 @@ function Rounds({
 }
 
 function Individuals({ event }: { event: PublicEvent }) {
-  const { reveal, players, voted } = event.jungleCup!;
+  const { reveal, playerCount, voted } = event.jungleCup!;
   if (!reveal)
     return (
       <section className="panel jungle-section">
         <h3>尚待裁判揭曉身分與個人排名</h3>
         <p>
-          已投票 {voted} / {players.length} 人
+          已投票 {voted} / {playerCount} 人
         </p>
       </section>
     );
@@ -251,7 +251,7 @@ function Individuals({ event }: { event: PublicEvent }) {
             ))}
           </tbody>
         </table>
-        <p className="footnote">對手 BAM 乘以倍率後四捨五入，輪空以和分計。</p>
+        <p className="footnote">對手 BAM 不含輪空分，乘以倍率後四捨五入。</p>
       </section>
       <section className="panel jungle-section">
         <h3>各隊身分與投票揭曉</h3>
@@ -262,11 +262,11 @@ function Individuals({ event }: { event: PublicEvent }) {
               <h4>
                 {t.name} · 間諜 {spy.name} · {spy.count} 票{!spy.multiplier && ' · 三燈獎出局'}
               </h4>
-              {players
+              {votes
                 .filter((p) => p.team === t.id)
                 .map((p) => (
-                  <p key={p.id}>
-                    {p.name} → {players.find((target) => target.id === votes[p.id])?.name ?? '未投票'}
+                  <p key={p.name}>
+                    {p.name} → {p.target ?? '未投票'}
                   </p>
                 ))}
             </div>

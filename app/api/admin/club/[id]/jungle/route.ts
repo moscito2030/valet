@@ -54,6 +54,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     return Response.json(
       {
         revision: event.revision,
+        players: event.jungle.players,
         submitted: Object.keys(event.jungle.votes),
       },
       { headers: { 'Cache-Control': 'private, no-store' } },

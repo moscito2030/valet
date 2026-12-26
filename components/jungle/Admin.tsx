@@ -49,7 +49,8 @@ export default function JungleAdmin({
   refresh: () => Promise<void>;
   onAccessLost: () => void;
 }) {
-  const { settings, players, voted, voting } = event.jungleCup!;
+  const { settings, playerCount, voted, voting } = event.jungleCup!;
+  const [players, setPlayers] = useState<JunglePlayer[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<string[]>([]);
@@ -65,8 +66,11 @@ export default function JungleAdmin({
     async function poll() {
       if (document.hidden) return;
       try {
-        const data = await api<{ revision: number; submitted: string[] }>(url, { cache: 'no-store' });
+        const data = await api<{ revision: number; players: JunglePlayer[]; submitted: string[] }>(url, {
+          cache: 'no-store',
+        });
         if (!active) return;
+        setPlayers(data.players);
         setSubmitted(data.submitted);
         if (data.revision > event.revision) await refresh();
       } catch (e) {
@@ -115,7 +119,7 @@ export default function JungleAdmin({
       {error}
     </p>
   );
-  if (!players.length)
+  if (!playerCount)
     return (
       <form
         className="panel jungle-section"
@@ -158,7 +162,7 @@ export default function JungleAdmin({
           {finished
             ? '已揭曉結果'
             : voting
-              ? `已投票 ${voted} / ${players.length} 人`
+              ? `已投票 ${voted} / ${playerCount} 人`
               : event.currentRound
                 ? `第 ${event.currentRound} 圈 · ${ready ? '成績已收齊' : '收分中'}`
                 : '分隊完成'}
@@ -270,7 +274,7 @@ export default function JungleAdmin({
       {voting && confirm !== undefined && (
         <Modal title="揭曉結果" onClose={() => setConfirm(undefined)}>
           <p>
-            已投票 {voted} / {players.length} 人。未投票視為棄權，揭曉後公開身分與指認，無法更改。
+            已投票 {voted} / {playerCount} 人。未投票視為棄權，揭曉後公開身分與指認，無法更改。
           </p>
           {confirm !== event.revision && <p role="alert">進度已變更，請關閉後重新確認。</p>}
           <button

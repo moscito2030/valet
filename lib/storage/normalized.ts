@@ -362,6 +362,8 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
   const ETag = adminTag(event.revision, event.competition?.revision, director);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
+  if (!director && jungle)
+    return Response.json({ ...publicSnapshot(stored.event), canDirect: false }, { headers });
   if (!director) event.assignments = event.assignments.map(a => {
     const { seating, ...table } = a;
     return { ...table, playerNames: publicPlayerNames(event, a) };

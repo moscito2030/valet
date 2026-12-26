@@ -6,10 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createEvent } from '../lib/domain/event-factory';
+import { junglePairs } from '../lib/domain/jungle';
 import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jungle';
 import { createSchema, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
-import { publicSnapshot } from '../lib/read-models/public-event';
+import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
 import { jungleCard, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
@@ -170,7 +171,7 @@ test('3 × 8 deals, Swiss avoids rematches, all partnerships and match-local boa
   }
 });
 
-test('lowest eligible bye, cycling partnerships and opponent draw credit; SQLite document round trip', () => {
+test('lowest eligible bye, cycling partnerships and team-only bye points; SQLite document round trip', () => {
   let e = draw(12, jungleSettings.parse({ totalRounds: 4, boardsPerRound: 3, tiePoints: 3 }));
   const first = new Map<string, string>();
   for (let round = 1; round <= 4; round++) {
@@ -205,8 +206,14 @@ test('lowest eligible bye, cycling partnerships and opponent draw credit; SQLite
   }
   const view = publicSnapshot(command(e, { type: 'reveal' }));
   const agents = view.jungleCup!.reveal!.agents;
+  for (const spy of agents) {
+    // The home team wins every board. Only away games give a spy opponent BAM.
+    const awayGames = view.projection.matches.filter((m) => m.b === spy.team).length;
+    assert.equal(spy.opponents, awayGames * 15);
+    assert.equal(spy.score, awayGames * 15);
+  }
   assert.equal(
-    agents.reduce((sum, p) => sum + p.opponents, 0),
+    view.projection.standings.reduce((sum, team) => sum + team.score!, 0),
     4 * (15 + 9),
   );
   assert.equal(new Set(view.projection.byes!.slice(0, 3).map((b) => b.participantId)).size, 3);
@@ -230,7 +237,7 @@ test('individual standings, 0–3 votes, abstention, rounded multipliers and loc
   e = command(e, { type: 'reveal' });
   const view = publicSnapshot(e);
   const { regular, agents, votes } = view.jungleCup!.reveal!;
-  assert.equal(Object.keys(votes).length, 10);
+  assert.equal(votes.filter((vote) => vote.target !== null).length, 10);
   assert.equal(regular.length, 12);
   assert.equal(regular.filter((p) => p.bonus === 15).length, 6);
   assert.equal(agents.at(-1)?.rank, 0);
@@ -248,6 +255,59 @@ test('one team receives a bye without fabricating a table', () => {
   const e = command(draw(4, jungleSettings.parse({ totalRounds: 1 })), { type: 'next' });
   assert.equal(e.status, 'review');
   assert.equal(publicSnapshot(e).projection.standings[0].score, 16);
+  const final = publicSnapshot(command(command(e, { type: 'open' }), { type: 'reveal' }));
+  const { regular, agents } = final.jungleCup!.reveal!;
+  assert.ok(regular.every((p) => p.score === 16));
+  assert.equal(agents[0].opponents, 0);
+  assert.equal(agents[0].score, 0);
+});
+
+test('changing private seats, player IDs and tables leaves the entire public view unchanged', () => {
+  let e = draw(20);
+  for (let round = 1; round <= 3; round++) {
+    e = command(e, { type: 'next' });
+    checkPublicView(e);
+    e = complete(e);
+  }
+  e = command(e, { type: 'open' });
+  e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
+  checkPublicView(e);
+  checkPublicView(command(e, { type: 'reveal' }));
+
+  function checkPublicView(event: BridgeEvent) {
+    const other = structuredClone(event);
+    const cup = other.jungle!;
+    // Rotate every team one place, keeping identities and votes attached to names.
+    const ids = new Map<string, string>();
+    for (const team of other.participants) {
+      const members = cup.players.filter((p) => p.team === team.id);
+      const names = members.map((p) => p.name);
+      members.forEach((p, i) => {
+        p.name = names[(i + 1) % 4];
+        ids.set(members[(i + 1) % 4].id, p.id);
+      });
+      team.players = members.map((p) => p.name).join('、');
+      cup.spies[team.id] = ids.get(cup.spies[team.id])!;
+    }
+    cup.votes = Object.fromEntries(
+      Object.entries(cup.votes).map(([id, target]) => [ids.get(id)!, ids.get(target)!]),
+    );
+    for (const a of other.assignments) {
+      const room = a.room;
+      assert.ok(room !== 'pairs');
+      const pair = (team: string) =>
+        junglePairs(
+          cup.players.filter((p) => p.team === team),
+          a.round,
+        )[room];
+      const [N, S] = pair(a.ns),
+        [E, W] = pair(a.ew);
+      a.playerNames = { N: N.name, S: S.name, E: E.name, W: W.name };
+      a.table = 3 - Number(a.table);
+    }
+    assert.deepEqual(audienceEvent(other), audienceEvent(event));
+    assert.deepEqual(audienceScoring(other), audienceScoring(event));
+  }
 });
 
 test('public SSR renders all planned columns, hidden results, progress and revealed standings', () => {
@@ -262,6 +322,13 @@ test('public SSR renders all planned columns, hidden results, progress and revea
     );
   let e = command(draw(8, jungleSettings.parse({ boardsPerRound: 1 })), { type: 'next' });
   const standings = render(e, 'standings');
+  for (const team of e.participants) {
+    const names = e
+      .jungle!.players.filter((p) => p.team === team.id)
+      .map((p) => p.name)
+      .sort();
+    assert.ok(standings.includes(names.join('、')));
+  }
   for (const n of [1, 2, 3]) assert.ok(standings.includes('第' + n + '圈'));
   assert.equal((standings.match(/data-round=/g) ?? []).length, 6);
   assert.match(render(e, 'rounds'), /主隊淨差/);
@@ -278,6 +345,8 @@ test('public SSR renders all planned columns, hidden results, progress and revea
   assert.match(final, /非間諜組個人榜/);
   assert.match(final, /間諜組個人榜/);
   assert.match(final, /各隊身分與投票揭曉/);
+  assert.match(final, /對手 BAM 不含輪空分/);
+  assert.ok(final.includes(e.jungle!.players[0].name + ' → ' + e.jungle!.players[1].name));
   assert.doesNotMatch(final, /private\d/);
 });
 

@@ -60,13 +60,36 @@ export function jungleCard(event: BridgeEvent, hash: string) {
 }
 export type JungleCard = ReturnType<typeof jungleCard>;
 
+// Rebuild the roster from individual names, including for draws stored in seating order.
+export function publicJungleSchedule(event: BridgeEvent) {
+  const { players } = event.jungle!;
+  return {
+    participants: event.participants.map((team) => ({
+      ...team,
+      players: players
+        .filter((p) => p.team === team.id)
+        .map((p) => p.name)
+        .sort()
+        .join('、'),
+    })),
+    assignments: event.assignments.map(({ playerNames, seating, ...match }) => ({
+      ...match,
+      table: '',
+    })),
+  };
+}
+
 function reveal(cup: JungleState, projection: Projection) {
   const { spies, players, settings, votes } = cup;
   const totals = new Map(projection.standings.map((row) => [row.id, row.score ?? 0]));
+  // Both the private IDs and array order encode the partnership rotation. Use
+  // the unique names for the ballot and name order for ranking tie-breaks.
+  const names = new Map(players.map((p) => [p.id, p.name]));
+  const sorted = [...players].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const regular = [],
     agents = [];
-  for (const player of players) {
-    const { id, team } = player;
+  for (const [i, { id, name, team }] of sorted.entries()) {
+    const player = { id: String(i + 1), name, team };
     const spy = spies[team];
     if (id !== spy) {
       const bam = totals.get(team)!;
@@ -86,7 +109,6 @@ function reveal(cup: JungleState, projection: Projection) {
       if (m.a === team) opponents += m.vpB!;
       if (m.b === team) opponents += m.vpA!;
     }
-    for (const bye of projection.byes ?? []) if (bye.participantId === team) opponents += bye.vp!;
     agents.push({
       ...player,
       rank: 0,
@@ -102,7 +124,11 @@ function reveal(cup: JungleState, projection: Projection) {
       ...rankStandings(agents.filter((p) => p.multiplier > 0)),
       ...agents.filter((p) => !p.multiplier),
     ],
-    votes,
+    votes: sorted.map(({ id, name, team }) => ({
+      team,
+      name,
+      target: names.get(votes[id]) ?? null,
+    })),
   };
 }
 
@@ -111,7 +137,7 @@ export function publicJungle(event: BridgeEvent, projection: Projection) {
   const cup = event.jungle!;
   return {
     settings: cup.settings,
-    players: cup.players,
+    playerCount: cup.players.length,
     voting: cup.voting,
     voted: Object.keys(cup.votes).length,
     ...(event.status === 'finished' && { reveal: reveal(cup, projection) }),

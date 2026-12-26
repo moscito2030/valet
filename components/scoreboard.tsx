@@ -698,7 +698,11 @@ export default function Scoreboard() {
                         <strong>本圈進度最慢桌</strong>
                         {currentProgress.slowest.map(({ assignment, received, expected }) => (
                           <div key={assignment.id}>
-                            桌 {assignment.table}
+                            {jungle
+                              ? [assignment.ns, assignment.ew]
+                                  .map(id => event.participants.find(p => p.id === id)?.name)
+                                  .join(' 對 ')
+                              : <>桌 {assignment.table}</>}
                             {event.teamMovement
                               ? ''
                               : assignment.room === 'open'

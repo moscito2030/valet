@@ -39,9 +39,11 @@ function nextRound(event: BridgeEvent, cup: JungleState) {
     round === 1
       ? Array.from({ length: ids.length / 2 }, (_, i) => ids.slice(i * 2, i * 2 + 2))
       : matchSwiss(ids, scores, played, penalty)!.pairs;
+  // Public match and board order must not identify the physical tables.
+  const tables = shuffle(pairs.map((_, i) => i + 1));
   for (const [index, [home, away]] of pairs.entries()) {
-    const table = index + 1;
-    const matchId = `r${round}m${table}`;
+    const table = tables[index];
+    const matchId = `r${round}-${home}-${away}`;
     const boards = Array.from({ length: event.boardsPerRound }, (_, i) => {
       const number = event.boards.length + 1;
       event.boards.push({
@@ -148,7 +150,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         event.participants.push({
           id,
           name: `第 ${i / 4 + 1} 隊`,
-          players: members.map((p) => p.name).join('、'),
+          players: members.map((p) => p.name).sort().join('、'),
         });
         state.spies[id] = members[randomInt(4)].id;
       }

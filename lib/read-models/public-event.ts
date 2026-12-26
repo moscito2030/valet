@@ -1,4 +1,4 @@
-import { publicJungle } from './jungle';
+import { publicJungle, publicJungleSchedule } from './jungle';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
@@ -33,7 +33,7 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   );
   const allResultsVisible = Object.keys(results).length === Object.keys(event.results).length;
   const { jungle, ...stage } = event;
-  const publicScoring = { ...stage, results };
+  const publicScoring = { ...stage, ...(jungle && publicJungleSchedule(event)), results };
   if (!allResultsVisible && event.provisionalVp) {
     const active = new Set((projection ?? teamMatchScores(event)).matches.filter(match => match.provisional).map(match => match.id));
     publicScoring.provisionalVp = Object.fromEntries(Object.entries(event.provisionalVp).map(([id, item]) =>
@@ -110,6 +110,7 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
 export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
   const original = event;
   const phase = stagePhase(original);
+  if (event.jungle) event = { ...event, ...publicJungleSchedule(event) };
   if (event.knockout) {
     const {knockout,visible} = publicBracket(event.knockout);
     event = {...event,knockout,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
@@ -192,7 +193,7 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       ew: a.ew,
       boards: a.boards,
       matchId: a.matchId,
-      playerNames: event.jungle ? undefined : publicPlayerNames(event, a),
+      playerNames: publicPlayerNames(event, a),
     })),
     parentEventId: event.parentEventId,
     stageName: event.stageName,

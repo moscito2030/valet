@@ -132,6 +132,26 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await direct({ type: 'next' })).status, 200);
     const e = await read();
     const cup = e.jungle!;
+    const roster = await request(admin, id, { role: 'director' });
+    assert.match(roster.headers.get('cache-control')!, /no-store/);
+    assert.deepEqual((await roster.json()).players, cup.players);
+    const director = await (await request('admin/events/[id]', id, { role: 'director' })).json();
+    assert.deepEqual(director.assignments[0].playerNames, e.assignments[0].playerNames);
+    const progress = await (await request('events/[id]/progress', id)).json();
+    assert.equal(progress.collectionProgress.slowest.length, 2);
+    assert.doesNotMatch(JSON.stringify(progress), /playerNames|seating|測試\d|"table":\d/);
+    const publicView = await (await request('events/[id]', id)).json();
+    assert.equal(publicView.jungleCup.playerCount, 8);
+    for (const row of [...publicView.participants, ...publicView.projection.standings]) {
+      const names = cup.players
+        .filter((p) => p.team === row.id)
+        .map((p) => p.name)
+        .sort();
+      assert.equal(row.players, names.join('、'));
+    }
+    const noSeats = (text: string) => assert.doesNotMatch(text, /"p\d+"|"playerNames"|"seating"|"table":\d/);
+    noSeats(JSON.stringify(publicView));
+    noSeats(await (await request('admin/events/[id]', id, { role: 'staff' })).text());
     const privateValues = [...Object.values(tokens), old, ...Object.values(cup.hashes)];
     function sanitized(text: string) {
       assert.ok(!privateValues.some((secret) => text.includes(secret)), 'credential in response');
@@ -149,6 +169,10 @@ for (const backend of ['local', 'PGlite'])
       assert.match(res.headers.get('cache-control')!, /no-store/);
       const card = await res.json();
       assert.equal(card.player.id, playerId);
+      const assignment = e.assignments.find((a) => a.id === card.table.id)!;
+      assert.equal(card.table.number, assignment.table);
+      assert.ok(Object.values(assignment.playerNames!).includes(card.player.name));
+      assert.ok(Object.values(assignment.playerNames!).includes(card.partner));
       assert.equal(card.isSpy, cup.spies[card.player.team] === playerId);
       assert.equal(card.teammates.length, 3);
       assert.ok(
@@ -271,7 +295,9 @@ for (const backend of ['local', 'PGlite'])
     ]) {
       const response = await request(route, id);
       assert.ok(response.ok, route);
-      sanitized(await response.text());
+      const text = await response.text();
+      sanitized(text);
+      noSeats(text);
     }
     for (const route of [
       'admin/events/[id]',
@@ -297,16 +323,43 @@ for (const backend of ['local', 'PGlite'])
       sanitized(JSON.stringify(model));
     const snapshot = publicSnapshot(stage);
     assert.equal(snapshot.jungleCup?.voted, 2);
-    assert.deepEqual(Object.keys(snapshot.jungleCup!).sort(), ['players', 'settings', 'voted', 'voting']);
+    assert.deepEqual(Object.keys(snapshot.jungleCup!).sort(), ['playerCount', 'settings', 'voted', 'voting']);
     if (db) {
       const cache = await db.sql`SELECT projection FROM bridge_projection_cache WHERE event_id = ${id}`;
-      for (const row of cache) sanitized(JSON.stringify(row));
+      for (const row of cache) {
+        sanitized(JSON.stringify(row));
+        noSeats(JSON.stringify(row));
+      }
     }
     assert.equal((await direct({ type: 'reveal' }, v)).status, 409);
     assert.equal((await direct({ type: 'reveal' })).status, 200);
     const final = await (await request('events/[id]', id)).json();
-    assert.deepEqual(final.jungleCup.reveal.votes, { p1: 'p3', p2: 'p4' });
+    const votes = final.jungleCup.reveal.votes;
+    assert.equal(
+      votes.find((v: { name: string }) => v.name === cup.players[0].name).target,
+      cup.players[2].name,
+    );
+    assert.equal(
+      votes.find((v: { name: string }) => v.name === cup.players[1].name).target,
+      cup.players[3].name,
+    );
     assert.equal(final.jungleCup.reveal.agents.length, 2);
+    noSeats(JSON.stringify(final));
+    if (db) {
+      const [cache] =
+        await db.sql`SELECT projection FROM bridge_projection_cache WHERE event_id = ${id} AND audience = 'public'`;
+      noSeats(JSON.stringify(cache));
+      // An old persisted snapshot must never be served, even for a stale standings URL.
+      await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({
+        ...final,
+        publicVersion: 'v13',
+        assignments: e.assignments,
+        jungleCup: { players: cup.players },
+      })}::jsonb WHERE event_id = ${id} AND audience = 'public'`;
+      const rebuilt = await (await request('events/[id]/standings/[tag]', id)).json();
+      assert.deepEqual(rebuilt.jungleCup, final.jungleCup);
+      noSeats(JSON.stringify(rebuilt));
+    }
     assert.ok(!privateValues.some((value) => JSON.stringify(final).includes(value)));
     assert.equal((await submit('p1', vote('p2', 'p3'), final.revision)).status, 403);
     assert.equal((await direct({ type: 'proxy', playerId: 'p1', target: 'p2' })).status, 403);
