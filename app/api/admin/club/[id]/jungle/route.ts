@@ -3,14 +3,20 @@ import { z } from 'zod';
 import { isDirector } from '@/lib/auth';
 import { DomainError } from '@/lib/domain-error';
 import { errorResponse, readJson, requireAdmin } from '@/lib/http';
+import { resultSchema } from '@/lib/model';
 import { jungleAdminInput } from '@/lib/jungle';
 import { getEvent, mutateEvent } from '@/lib/store';
 
-const body = z.strictObject({ revision: z.number().int().positive(), input: jungleAdminInput });
+const body = z.strictObject({
+  revision: z.number().int().positive(),
+  input: jungleAdminInput.or(z.strictObject({ type: z.literal('score'), result: resultSchema })),
+});
 const reasons = {
   draw: '分隊與簽發個人連結',
   issue: '重發個人連結',
   next: '產生下一圈',
+  finish: '結束本圈並公開成績',
+  score: '裁判登分與更正',
   open: '開放指認',
   proxy: '裁判代登指認',
   reveal: '揭曉結果',
@@ -37,7 +43,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     await mutateEvent(
       id,
-      { action: 'jungle', input, hashes, requestId: randomUUID(), revision, reason: reasons[input.type] },
+      {
+        action: 'jungle',
+        input,
+        hashes,
+        requestId: randomUUID(),
+        revision,
+        reason: reasons[input.type],
+      },
       true,
     );
     return Response.json({ links }, { headers: { 'Cache-Control': 'private, no-store' } });
@@ -55,6 +68,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       {
         revision: event.revision,
         players: event.jungle.players,
+        results: event.results,
         submitted: Object.keys(event.jungle.votes),
       },
       { headers: { 'Cache-Control': 'private, no-store' } },

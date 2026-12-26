@@ -4,7 +4,7 @@ import { emptyBoard } from '../domain/board-slots';
 import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
 import { normalizeLead } from '../lead-mismatches';
-import { resultKey, type BridgeEvent } from '../model';
+import { resultKey, type BridgeEvent, type ResultInput } from '../model';
 import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
 import type { MutationContext } from './context';
@@ -20,8 +20,8 @@ function shuffle<T>(items: T[]) {
 
 function nextRound(event: BridgeEvent, cup: JungleState) {
   const round = (event.currentRound ?? 0) + 1;
-  if (!event.participants.length || round > event.rounds || (round > 1 && event.roundPhase !== 'break'))
-    throw new DomainError('請先完成分隊或收齊本圈成績');
+  if (!event.participants.length || round > event.rounds) throw new DomainError('請先完成分隊或核對圈次');
+  if (round > 1 && event.roundPhase !== 'break') settle(event);
   const { standings, matches, byes } = project(event);
   const ids = standings.map((s) => s.id);
   if (round === 1) shuffle(ids);
@@ -78,16 +78,29 @@ function nextRound(event: BridgeEvent, cup: JungleState) {
   }
   event.currentRound = round;
   event.roundPhase = 'playing';
-  settle(event);
+  if (!pairs.length) settle(event);
 }
 
 function settle(event: BridgeEvent) {
-  const round = event.currentRound!;
+  const round = event.currentRound;
+  if (!round || event.roundPhase !== 'playing') throw new DomainError('目前沒有進行中的圈次');
   const tables = event.assignments.filter((a) => a.round === round);
-  if (tables.some((a) => a.boards.some((n) => !event.results[resultKey(a.id, n)]))) return;
-  if (!event.club!.finalized.includes(round)) event.club!.finalized.push(round);
+  if (tables.some((a) => a.boards.some((n) => !event.results[resultKey(a.id, n)])))
+    throw new DomainError('本圈成績尚未收齊');
+  event.club!.finalized.push(round);
   event.roundPhase = 'break';
   if (round === event.rounds) event.status = 'review';
+}
+
+function saveScore({ event, at, changes }: MutationContext, result: ResultInput) {
+  if (result.miniBridge || (result.lead && (!result.level || !normalizeLead(result.lead))))
+    throw new DomainError('請核對合約與首引');
+  const key = resultKey(result.assignmentId, result.board);
+  const before = event.results[key] ?? null;
+  const board = event.boards.find((b) => b.number === result.board)!;
+  const after = { ...scoredInput(result, event, board), updatedAt: at };
+  event.results[key] = after;
+  changes.push({ key, before, after });
 }
 
 function vote(cup: JungleState, id: string, target: string) {
@@ -99,7 +112,7 @@ function vote(cup: JungleState, id: string, target: string) {
 }
 
 export function applyJungle(context: MutationContext, command: JungleCommand) {
-  const { event, at, changes } = context;
+  const { event } = context;
   const cup = event.jungle;
   if (!cup || event.status === 'finished' || event.stageArchived)
     throw new DomainError('叢林盃尚未建立、已封存或已揭曉', 403);
@@ -114,23 +127,14 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
     const { result } = input;
     const table = jungleSeat(event, player)?.table;
     if (
-      cup.voting ||
+      event.roundPhase !== 'playing' ||
       !table ||
       table.ns !== player.team ||
       table.id !== result.assignmentId ||
       !table.boards.includes(result.board)
     )
       throw new DomainError('僅本圈本桌南北可登分', 403);
-    if (result.miniBridge || (result.lead && (!result.level || !normalizeLead(result.lead))))
-      throw new DomainError('請核對合約與首引');
-    const key = resultKey(table.id, result.board);
-    const before = event.results[key] ?? null;
-    const board = event.boards.find((b) => b.number === result.board)!;
-    const after = { ...scoredInput(result, event, board), updatedAt: at };
-    event.results[key] = after;
-    changes.push({ key, before, after });
-    settle(event);
-    return;
+    return saveScore(context, result);
   }
   const { input, hashes } = command;
   switch (input.type) {
@@ -150,7 +154,10 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         event.participants.push({
           id,
           name: `第 ${i / 4 + 1} 隊`,
-          players: members.map((p) => p.name).sort().join('、'),
+          players: members
+            .map((p) => p.name)
+            .sort()
+            .join('、'),
         });
         state.spies[id] = members[randomInt(4)].id;
       }
@@ -162,7 +169,16 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
       return;
     case 'next':
       return nextRound(event, cup);
+    case 'finish':
+      return settle(event);
+    case 'score': {
+      const { assignmentId, board } = input.result;
+      if (!event.assignments.some((a) => a.id === assignmentId && a.boards.includes(board)))
+        throw new DomainError('請核對桌次與牌號');
+      return saveScore(context, input.result);
+    }
     case 'open':
+      if (event.currentRound === event.rounds && event.roundPhase === 'playing') settle(event);
       if (event.status !== 'review' || cup.voting) throw new DomainError('全部圈次收齊後才能開放指認');
       cup.voting = true;
       return;

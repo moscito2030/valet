@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { loginLocalDirector } from './stage';
+import { addStage, loginLocalDirector } from './stage';
+import type { PublicEvent } from '../../lib/model';
 import type { JungleCard } from '../../lib/read-models/jungle';
 
 test.use({ trace: 'off', screenshot: 'off', actionTimeout: 15000 });
@@ -28,29 +29,49 @@ async function fits(page: Page) {
 async function holdIdentity(phone: Page, role: string) {
   const card = phone.locator('.jungle-card');
   await expect(button(phone, '按住看身分')).toBeVisible();
-  await expect(card).not.toContainText(/間諜|隊員/);
+  await expect(card).toHaveText('');
+  await expect(card.locator('.jungle-back')).toBeVisible();
+  await expect(card).toHaveCSS('user-select', 'none');
+  await expect(card).toHaveCSS('touch-action', 'manipulation');
+  expect(
+    await card.evaluate((el) =>
+      el.dispatchEvent(new Event('contextmenu', { cancelable: true, bubbles: true })),
+    ),
+  ).toBe(false);
   const back = await card.screenshot();
-  const face = card.getByText(role, { exact: true });
+  const face = card.locator(role === '間諜' ? '.jungle-face.spy' : '.jungle-face:not(.spy)');
+  const shown = async () => {
+    await expect(card).toHaveAccessibleName(role);
+    await expect(face).toHaveCSS('opacity', '1');
+    await expect(face).toHaveCSS('transform', 'none');
+    await expect(face).toHaveCSS('transition-property', 'opacity');
+    await expect(face.locator('svg')).toBeVisible();
+    await expect(card).toHaveText('');
+  };
+  const hidden = async () => {
+    await expect(card).toHaveAccessibleName('按住看身分');
+    await expect(face).toHaveCSS('opacity', '0');
+  };
   await card.hover();
   await phone.mouse.down();
-  await expect(face).toBeVisible();
+  await shown();
   await phone.mouse.up();
-  await expect(face).toHaveCount(0);
+  await hidden();
   await phone.mouse.down();
-  await expect(face).toBeVisible();
+  await shown();
   await phone.mouse.move(0, 0);
-  await expect(face).toHaveCount(0);
+  await hidden();
   await phone.mouse.up();
   await card.focus();
   for (const key of ['Space', 'Enter']) {
     await phone.keyboard.down(key);
-    await expect(face).toBeVisible();
+    await shown();
     await phone.keyboard.up(key);
-    await expect(face).toHaveCount(0);
+    await hidden();
   }
   await phone.keyboard.down('Space');
   await phone.keyboard.press('Tab');
-  await expect(face).toHaveCount(0);
+  await hidden();
   await phone.keyboard.up('Space');
   if (await phone.evaluate(() => navigator.maxTouchPoints > 0)) {
     const cdp = await phone.context().newCDPSession(phone);
@@ -59,9 +80,9 @@ async function holdIdentity(phone: Page, role: string) {
     for (const type of ['touchEnd', 'touchCancel'] as const) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
       await phone.waitForTimeout(650);
-      await expect(face).toBeVisible();
+      await shown();
       await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
-      await expect(face).toHaveCount(0);
+      await hidden();
     }
     await cdp.detach();
   }
@@ -87,7 +108,6 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     false,
   );
   await dialog.locator('[name=spyMultiplier2]').fill('60');
-  await dialog.locator('[name=totalRounds]').fill('1');
   await dialog.locator('[name=boardsPerRound]').fill('2');
   await button(page, '建立賽段').click();
   await page.getByRole('link', { name: /手機測試/ }).click();
@@ -171,7 +191,8 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await save.click();
   await expect(first).toContainText('南北 +90');
   await first.click();
-  await expect(detail.locator('tr').filter({ hasText: '原始分' }).locator('td')).toHaveText(['+90', '—']);
+  await expect(detail.locator('tr').filter({ hasText: '原始分' }).locator('td')).toHaveText(['+90']);
+  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差/);
   await button(phone, '更正').click();
   await expect(phone.getByRole('radio', { name: '剛好完成，7 墩' })).toBeChecked();
   await phone.getByRole('radio', { name: '超 1 墩，8 墩' }).click();
@@ -203,29 +224,112 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await pass(1);
   await pass(2);
   await first.click();
-  await expect(detail.locator('thead th')).toHaveText(['', '開室南北', '閉室南北']);
+  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT|120/);
+  await expect(detail).toContainText('PASS');
+  const publicPage = await viewer.newPage();
+  await publicPage.goto(origin + '/?event=' + id);
+  const publicContent = publicPage.locator('.jungle');
+  await expect(publicContent).toContainText('已收 4 / 4 筆');
+  await expect(publicContent).not.toContainText(/BAM|開室|閉室|1NT|120|隊伍名單/);
+  await expect(button(publicPage, '隊伍總排名')).toHaveCount(0);
+  await expect(publicPage.locator('.mobile-tabs button')).toHaveText(['對戰', '逐副', '個人揭曉']);
+  await publicContent.locator('.jungle-matches button').click();
+  await expect(publicContent).toContainText('尚未公開');
+  await expect(publicContent.locator('table')).toHaveCount(0);
+  await fits(publicPage);
+  await expect(button(page, '結束本圈並公開成績')).toBeEnabled({ timeout: 15000 });
+  await button(page, '開室牌 1 更正').click();
+  await expect(dialog.getByRole('radio', { name: '超 1 墩，8 墩' })).toBeChecked();
+  await dialog.getByRole('radio', { name: '剛好完成，7 墩' }).click();
+  await fits(page);
+  await button(page, '儲存這副成績').click();
+  await expect(page.locator('.jungle-boards')).toContainText('南北 +90');
+  await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT/);
+  await button(page, '結束本圈並公開成績').click();
+  await expect(page.getByRole('heading', { name: '第 1 圈 · 圈間休息' })).toBeVisible();
+  await expect(publicContent).toContainText('主隊淨差', { timeout: 12000 });
+  await expect(publicContent).toContainText('南北 +90');
+  await fits(publicPage);
+  await button(publicPage, '對戰').click();
+  await expect(publicContent).toContainText('總 BAM 7');
+  await expect(publicContent.locator('table')).toHaveCount(0);
+  await fits(publicPage);
+  await expect(detail.locator('thead th')).toHaveText(['', '開室南北', '閉室南北'], {
+    timeout: 12000,
+  });
   const row = (name: string) => detail.locator('tr').filter({ hasText: name }).locator('td');
-  await expect(row('合約')).toHaveText([/1NT.*北.*\+1/, /PASS/]);
-  await expect(row('原始分')).toHaveText(['+120', '0']);
-  await expect(row('淨差')).toHaveText(['+120', '-120']);
+  await expect(row('合約')).toHaveText([/1NT.*北.*=/, /PASS/]);
+  await expect(row('原始分')).toHaveText(['+90', '0']);
+  await expect(row('淨差')).toHaveText(['+90', '-90']);
   await expect(row('BAM')).toHaveText(['5', '0']);
   await fits(phone);
   await phone.keyboard.press('Escape');
   await scores.locator('.jungle-result').last().click();
   await expect(row('BAM')).toHaveText(['2', '2']);
   await button(phone, '關閉').click();
-  await expect(button(page, '開放指認投票')).toBeVisible({ timeout: 12000 });
-  await button(page, '開放指認投票').click();
+  await expect(phone.getByText(/總 BAM 2$/)).toBeVisible();
+  for (const round of [2, 3]) {
+    await button(page, '產生下一圈（瑞士配對）').click();
+    await expect(page.getByRole('heading', { name: `第 ${round} 圈 · 收分中` })).toBeVisible();
+    await expect(phone.getByRole('heading', { name: new RegExp('第 ' + round + ' 圈 ·') })).toBeVisible({
+      timeout: 12000,
+    });
+    const roundChoice = phone.getByLabel('本桌成績圈次');
+    await expect(roundChoice).toHaveValue(String(round));
+    await roundChoice.selectOption('1');
+    await first.click();
+    await expect(row('BAM')).toHaveText(['5', '0']);
+    await expect(button(phone, '更正')).toHaveCount(0);
+    await button(phone, '關閉').click();
+    await roundChoice.selectOption(String(round));
+    const view: PublicEvent = await (await viewer.request.get('/api/events/' + id)).json();
+    for (const table of view.assignments.filter((a) => a.round === round)) {
+      for (const board of table.boards) {
+        const { revision } = await (await page.request.get(directorUrl)).json();
+        const response = await page.request.post(directorUrl, {
+          headers: { origin },
+          data: {
+            revision,
+            input: {
+              type: 'score',
+              result: {
+                assignmentId: table.id,
+                board,
+                level: 0,
+                strain: 'NT',
+                doubled: 1,
+                declarer: 'N',
+                tricks: 0,
+                lead: '',
+              },
+            },
+          },
+        });
+        expect(response.ok()).toBe(true);
+      }
+    }
+    const finish = button(page, round === 2 ? '結束本圈並公開成績' : '結束本圈並開放指認投票');
+    await expect(finish).toBeEnabled({ timeout: 15000 });
+    await expect(first).toContainText('PASS', { timeout: 12000 });
+    await first.click();
+    await expect(detail).not.toContainText(/BAM|淨差/);
+    await finish.click();
+    await expect(row('BAM')).toHaveText(['2', '2'], { timeout: 12000 });
+    await button(phone, '關閉').click();
+  }
+  await expect(phone.getByText(/總 BAM 10$/)).toBeVisible();
   const vote = phone.getByLabel('同隊隊友');
   await expect(vote).toBeVisible({ timeout: 12000 });
-  await expect(phone.locator('select option:not([disabled])')).toHaveCount(3);
+  await expect(vote.locator('option:not([disabled])')).toHaveCount(3);
   await vote.selectOption(closed.teammates.find((p) => p.id !== closedSpy.player.id)!.id);
   await button(phone, '送出指認').click();
   await expect(phone.getByText(/已指認/)).toBeVisible();
   await vote.selectOption(closedSpy.player.id);
   await button(phone, '更改指認').click();
   await expect(phone.getByText('已指認 ' + closedSpy.player.name)).toBeVisible();
-  await expect(page.getByRole('heading', { name: '已投票 1 / 8 人' })).toBeVisible({ timeout: 12000 });
+  await expect(page.getByRole('heading', { name: '已投票 1 / 8 人' })).toBeVisible({
+    timeout: 12000,
+  });
   for (const [i, voter] of openSpy.teammates.entries()) {
     await page.locator('.jungle-row').filter({ hasText: voter.name }).getByText('代登').click();
     await dialog.getByLabel('指認對象').selectOption(openSpy.player.id);
@@ -255,15 +359,14 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
       false,
     );
   }
-  const publicPage = await viewer.newPage();
-  await publicPage.goto(origin + '/?event=' + id + '&view=players');
-  await expect(publicPage.getByText('尚待裁判揭曉身分與個人排名')).toBeVisible();
+  await button(publicPage, '個人揭曉').click();
+  await expect(publicContent).toHaveText('已投票 4 / 8 人', { timeout: 12000 });
   await expect(button(publicPage, '間諜')).toHaveCount(0);
-  await button(publicPage, '逐圈對戰').click();
+  await button(publicPage, '逐副').click();
   await expect(publicPage.getByText('主隊淨差')).toBeVisible();
   await fits(publicPage);
-  await button(publicPage, '隊伍總排名').click();
-  await expect(publicPage.getByText('總分', { exact: true })).toBeVisible();
+  await button(publicPage, '對戰').click();
+  await expect(publicContent).toContainText('總 BAM 15');
   await fits(publicPage);
   await page.reload();
   await openAdmin(page);
@@ -280,11 +383,11 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await fits(publicPage);
   await search.fill(closed.player.name);
   await expect(rows).toHaveCount(1);
-  await expect(rows.locator('td').last()).toHaveText('17');
+  await expect(rows.locator('td').last()).toHaveText('25');
   await rows.click();
   await expect(votes).toContainText(closed.team + ' · 投票明細');
   await expect(votes).toContainText('間諜 ' + closedSpy.player.name + ' · 1 票');
-  await expect(votes).toContainText('對手 BAM 7 × 85% = 6');
+  await expect(votes).toContainText('對手 BAM 15 × 85% = 13');
   await expect(votes.locator('.jungle-votes > div')).toHaveCount(4);
   for (const c of cards.filter((c) => c.team === closed.team)) {
     await expect(votes).toContainText(
@@ -310,13 +413,13 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(rows.first().locator('td')).toHaveText([
     '1',
     new RegExp(closedSpy.player.name),
-    '7',
+    '15',
     '1',
-    '6',
+    '13',
   ]);
   await fits(publicPage);
   await rows.first().getByRole('button').press('Enter');
-  await expect(votes).toContainText('對手 BAM 7 × 85% = 6');
+  await expect(votes).toContainText('對手 BAM 15 × 85% = 13');
   await button(publicPage, '關閉').click();
   await rows.last().click({ position: { x: 8, y: 14 } });
   await expect(votes).toContainText('間諜 ' + openSpy.player.name + ' · 3 票 · 三燈獎出局');
@@ -327,4 +430,65 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await button(publicPage, '非間諜').click();
   await expect(rows).toHaveCount(6);
   await viewer.close();
+});
+
+test('match links select a single board comparison and keep the chosen round on reload', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    name: '本機多場測試' + randomUUID(),
+    kind: 'teams',
+    teamFormat: 'jungle',
+    names: [],
+    venue: '',
+    date: '2026-12-26',
+  });
+  const url = '/api/admin/club/' + id + '/jungle';
+  async function direct(input: object) {
+    const { revision } = await (await page.request.get(url)).json();
+    const response = await page.request.post(url, {
+      headers: { origin },
+      data: { revision, input },
+    });
+    expect(response.ok()).toBe(true);
+  }
+  await direct({
+    type: 'draw',
+    names: Array.from({ length: 20 }, (_, i) => '選手' + i),
+    settings: { boardsPerRound: 1 },
+  });
+  await direct({ type: 'next' });
+  const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();
+  for (const a of view.assignments) {
+    await direct({
+      type: 'score',
+      result: {
+        assignmentId: a.id,
+        board: a.boards[0],
+        level: 1,
+        strain: 'NT',
+        declarer: 'N',
+        doubled: 1,
+        tricks: a.boards[0] === 1 ? 7 : 8,
+        lead: '',
+      },
+    });
+  }
+  await direct({ type: 'next' });
+  await page.goto('/?event=' + id);
+  const matches = page.locator('.jungle-matches button');
+  await expect(matches).toHaveCount(2);
+  await expect(page.locator('.jungle-matches')).toContainText('輪空');
+  await button(page, '上一圈').click();
+  await matches.last().click();
+  const detail = page.locator('.jungle-boards');
+  await expect(detail).toContainText('南北 +120');
+  await expect(detail).not.toContainText('南北 +90');
+  await page.reload();
+  await expect(detail).toContainText('南北 +120');
+  await page.getByLabel('對戰場次').selectOption({ index: 0 });
+  await expect(detail).toContainText('南北 +90');
+  await expect(detail).not.toContainText('南北 +120');
+  await button(page, '下一圈').click();
+  await expect(detail).toContainText('尚未公開');
+  await expect(detail.locator('table')).toHaveCount(0);
+  await fits(page);
 });

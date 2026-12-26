@@ -45,6 +45,9 @@ function draw(n: number, settings = jungleSettings.parse({})) {
   });
 }
 function complete(event: BridgeEvent) {
+  return command(collect(event), { type: 'finish' });
+}
+function collect(event: BridgeEvent) {
   const round = event.currentRound!;
   for (const a of event.assignments.filter((a) => a.round === round)) {
     const player = event.jungle!.players.find((p) => p.name === a.playerNames!.N)!;
@@ -178,7 +181,7 @@ test('lowest eligible bye, cycling partnerships and team-only bye points; SQLite
     const previous = publicSnapshot(e).projection;
     e = command(e, { type: 'next' });
     const bye = publicSnapshot(e).projection.byes!.at(-1)!;
-    assert.equal(bye.vp, 9);
+    assert.equal(bye.vp, null);
     if (round <= 3) {
       const eligible = previous.standings.filter(
         (s) => !previous.byes?.some((b) => b.participantId === s.id),
@@ -192,6 +195,7 @@ test('lowest eligible bye, cycling partnerships and team-only bye points; SQLite
       if (round === 4) assert.equal(card.partner, first.get(p.id));
     }
     e = complete(e);
+    assert.equal(publicSnapshot(e).projection.byes!.at(-1)!.vp, 9);
   }
   const db = new DatabaseSync(':memory:');
   try {
@@ -222,7 +226,13 @@ test('lowest eligible bye, cycling partnerships and team-only bye points; SQLite
 test('individual standings, 0–3 votes, abstention, rounded multipliers and lock', () => {
   let e = draw(
     16,
-    jungleSettings.parse({ totalRounds: 1, boardsPerRound: 1, winPoints: 10, tiePoints: 4, lossPoints: 3 }),
+    jungleSettings.parse({
+      totalRounds: 1,
+      boardsPerRound: 1,
+      winPoints: 10,
+      tiePoints: 4,
+      lossPoints: 3,
+    }),
   );
   e = complete(command(e, { type: 'next' }));
   assert.throws(() => command(e, { type: 'reveal' }));
@@ -310,33 +320,85 @@ test('changing private seats, player IDs and tables leaves the entire public vie
   }
 });
 
-test('public SSR renders all planned columns, hidden results, progress and revealed standings', () => {
-  const render = (e: BridgeEvent, tab: 'standings' | 'rounds' | 'players') =>
+test('only finalized rounds contribute to totals, including byes and direct round changes', () => {
+  let e = draw(12, jungleSettings.parse({ boardsPerRound: 2 }));
+  for (let round = 1; round <= 3; round++) {
+    if (e.currentRound !== round) e = command(e, { type: 'next' });
+    assert.throws(() => command(e, { type: 'finish' }));
+    assert.throws(() => command(e, { type: 'open' }));
+    const previous = publicSnapshot(e);
+    e = collect(e);
+    assert.equal(e.roundPhase, 'playing');
+    // Older stages used board timing with both flags set, even on the last round.
+    e.publicTiming = { vp: 'board', contract: 'board', hands: 'manual' };
+    const held = publicSnapshot(e);
+    assert.deepEqual(held.results, previous.results);
+    assert.deepEqual(held.projection, previous.projection);
+    const checkTotals = (rounds: number) => {
+      const view = publicSnapshot(e);
+      assert.equal(
+        view.projection.standings.reduce((sum, row) => sum + (row.score ?? 0), 0),
+        rounds * 14,
+      );
+      for (const p of e.jungle!.players) {
+        const card = jungleCard(e, e.jungle!.hashes[p.id]);
+        assert.equal(
+          card.totalBam,
+          view.projection.standings.find((s) => s.id === p.team)!.score ?? undefined,
+        );
+        assert.ok(
+          card.previous.every((t) => t.round <= rounds && t.boards.every((b) => b.peer && b.comparison)),
+        );
+        const published = card.round <= rounds;
+        assert.equal(card.published, published);
+        if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
+        else
+          for (const b of card.table.boards) {
+            assert.equal('peer' in b, published);
+            assert.equal('comparison' in b, published);
+          }
+      }
+    };
+    checkTotals(round - 1);
+    e = command(e, { type: round === 1 ? 'finish' : round === 2 ? 'next' : 'open' });
+    checkTotals(round);
+    assert.equal(Object.keys(publicSnapshot(e).results).length, round * 4);
+    assert.deepEqual(
+      e.club?.finalized,
+      Array.from({ length: round }, (_, i) => i + 1),
+    );
+  }
+  assert.equal(e.status, 'review');
+  assert.equal(e.jungle?.voting, true);
+});
+
+test('public SSR separates matches, boards and voting progress until reveal', () => {
+  const render = (e: BridgeEvent, tab: 'boards' | 'rounds' | 'players') =>
     renderToStaticMarkup(
       createElement(JungleView, {
-        event: publicSnapshot(e),
+        event: audienceEvent(e),
         tab,
         round: 1,
+        board: 1,
         setRound: () => {},
+        selectBoard: () => {},
       }),
     );
-  let e = command(draw(8, jungleSettings.parse({ boardsPerRound: 1 })), { type: 'next' });
-  const standings = render(e, 'standings');
-  for (const team of e.participants) {
-    const names = e
-      .jungle!.players.filter((p) => p.team === team.id)
-      .map((p) => p.name)
-      .sort();
-    assert.ok(standings.includes(names.join('、')));
+  let e = collect(command(draw(8, jungleSettings.parse({ boardsPerRound: 1 })), { type: 'next' }));
+  for (const tab of ['rounds', 'boards'] as const) {
+    const html = render(e, tab);
+    assert.match(html, /已收 2 \/ 2 筆/);
+    assert.doesNotMatch(html, /選手|隊伍總排名|BAM|主隊淨差|1NT|開室|閉室|[+]90/);
   }
-  for (const n of [1, 2, 3]) assert.ok(standings.includes('第' + n + '圈'));
-  assert.equal((standings.match(/data-round=/g) ?? []).length, 6);
-  assert.match(render(e, 'rounds'), /主隊淨差/);
-  e = complete(e);
+  e = command(e, { type: 'finish' });
+  assert.match(render(e, 'rounds'), /總 BAM/);
+  assert.doesNotMatch(render(e, 'rounds'), /主隊淨差|1NT/);
+  assert.match(render(e, 'boards'), /主隊淨差/);
+  assert.match(render(e, 'boards'), /1NT/);
   for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
   e = command(e, { type: 'open' });
   e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
-  for (const tab of ['standings', 'rounds', 'players'] as const) {
+  for (const tab of ['boards', 'rounds', 'players'] as const) {
     const html = render(e, tab);
     assert.doesNotMatch(html, /private\d|間諜|指認|→|\b(NS|EW)\b|明手|北南|<details|<summary/);
   }

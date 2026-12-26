@@ -143,9 +143,9 @@ export default function Scoreboard() {
   const jungle = event?.jungleCup;
   const boardCount = jungle && event ? event.rounds * event.boardsPerRound : event?.boards.length;
   const navItems: [Tab, string, typeof Trophy][] = jungle ? [
-    ['standings', '隊伍總排名', Trophy],
-    ['rounds', '逐圈對戰', ClipboardList],
-    ['players', '個人揭曉榜', Users],
+    ['rounds', '對戰', ClipboardList],
+    ['boards', '逐副', Spade],
+    ['players', '個人揭曉', Users],
   ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
@@ -153,7 +153,7 @@ export default function Scoreboard() {
     ['players', event?.kind === 'pairs' ? '搭檔成績' : '隊伍成績', Users],
   ];
   const tab = requestedTab === 'admin' || navItems.some(([key]) => key === requestedTab)
-    ? requestedTab : 'standings';
+    ? requestedTab : jungle ? 'rounds' : 'standings';
   const roundTab = knockout ? 'standings' : 'rounds';
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
   const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
@@ -248,7 +248,7 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
     const params = requestedResults.current;
-    if (params.get('view') === roundTab) {
+    if (params.get('view') === roundTab || (event.jungleCup && params.get('view') === 'boards')) {
       const slot = Number(params.get('round'));
       if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
     }
@@ -263,7 +263,8 @@ export default function Scoreboard() {
     if (!id || !event || event.id !== id) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
     if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
-    if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
+    if (event.jungleCup && tab === 'boards') params.set('round', String(scoreboardRound(event, selectedRound)));
+    else if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players' && !event.jungleCup) {
       if (person) params.set('person', person);
       params.set('round', String(playerRound));
@@ -273,7 +274,7 @@ export default function Scoreboard() {
       currentParams.get('board') === String(board) && location.hash.startsWith('#comment-')
       ? location.hash : '';
     history.replaceState(null, '', `?${params}${commentHash}`);
-  }, [id, tab, board, person, playerRound, event?.id, roundTab, selectedRound, selectedBoard?.number]);
+  }, [id, tab, board, person, playerRound, event?.id, event?.jungleCup, event?.currentRound, roundTab, selectedRound, selectedBoard?.number]);
   const leaveAdmin = useCallback((role?: 'staff') => {
     setAdmin(role === 'staff');
     setAdminOpened(false);
@@ -634,7 +635,7 @@ export default function Scoreboard() {
                     <div>
                       {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${boardCount} 副牌。`}
                     </div>
-                    <div>實際對戰、牌組與輪空請見「{jungle ? '逐圈對戰' : knockout ? '對戰表' : '圈次與對戰'}」。</div>
+                    <div>實際對戰、牌組與輪空請見「{jungle ? '對戰' : knockout ? '對戰表' : '圈次與對戰'}」。</div>
                   </div>
                   <div
                     id="current-round-information"
@@ -731,7 +732,14 @@ export default function Scoreboard() {
                     tab === 'admin' ? (director && adminOpened
                       ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
                       : <p>叢林盃賽務僅限裁判操作。</p>)
-                    : <JungleView event={event} tab={tab} round={scoreboardRound(event, selectedRound)} setRound={setSelectedRound} />
+                    : <JungleView
+                        event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
+                        setRound={setSelectedRound} board={board}
+                        selectBoard={(number) => {
+                          setBoard(number);
+                          setTab('boards');
+                        }}
+                      />
                   ) : <>
                   {admin && adminOpened && (
                     <AdminPanel

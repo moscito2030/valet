@@ -2,9 +2,20 @@ import { useEffect, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import QRCode from 'qrcode';
 import { jungleRoster, type JungleAdminInput, type JunglePlayer } from '@/lib/jungle';
-import type { PublicEvent } from '@/lib/model';
+import { resultKey, type PublicEvent } from '@/lib/model';
+import {
+  emptyScoreForm,
+  parsedResult,
+  scoreFormFromResult,
+  type ScoreFormState,
+} from '@/lib/contract-choice';
+import { normalizeLead } from '@/lib/lead-mismatches';
+import { contractScore } from '@/lib/scoring';
+import { ContractEntry } from '../contract-entry';
+import { RoundPicker } from '../round-picker';
+import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
-import { api } from '../scoreboard-shared';
+import { api, signed } from '../scoreboard-shared';
 import { JungleFields, readSettings } from './Settings';
 
 function PrivateLink({ link }: { link: string }) {
@@ -58,6 +69,10 @@ export default function JungleAdmin({
   const [selected, setSelected] = useState<JunglePlayer>();
   const [proxy, setProxy] = useState<JunglePlayer>();
   const [confirm, setConfirm] = useState<number>();
+  const [scores, setScores] = useState<Pick<PublicEvent, 'revision' | 'results'>>();
+  const [selectedRound, setRound] = useState<number>();
+  const [board, setBoard] = useState(1);
+  const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number }>();
   const url = `/api/admin/club/${encodeURIComponent(event.id)}/jungle`;
   const finished = event.status === 'finished';
 
@@ -66,10 +81,16 @@ export default function JungleAdmin({
     async function poll() {
       if (document.hidden) return;
       try {
-        const data = await api<{ revision: number; players: JunglePlayer[]; submitted: string[] }>(url, {
+        const data = await api<{
+          revision: number;
+          results: PublicEvent['results'];
+          players: JunglePlayer[];
+          submitted: string[];
+        }>(url, {
           cache: 'no-store',
         });
         if (!active) return;
+        setScores({ revision: data.revision, results: data.results });
         setPlayers(data.players);
         setSubmitted(data.submitted);
         if (data.revision > event.revision) await refresh();
@@ -89,16 +110,17 @@ export default function JungleAdmin({
     };
   }, [url, refresh, event.revision, onAccessLost]);
 
-  async function act(input: JungleAdminInput) {
+  async function act(input: JungleAdminInput, revision = event.revision) {
     setBusy(true);
     setError('');
     try {
       const data = await api<{ links: Record<string, string> }>(url, {
         method: 'POST',
-        body: JSON.stringify({ revision: event.revision, input }),
+        body: JSON.stringify({ revision, input }),
       });
       setLinks((old) => ({ ...old, ...data.links }));
       if (input.type === 'reveal') setLinks({});
+      setEditor(undefined);
       setProxy(undefined);
       setConfirm(undefined);
       await refresh();
@@ -106,6 +128,7 @@ export default function JungleAdmin({
       const { status, message } = e as Error & { status: number };
       if (status === 403 || status === 401) return onAccessLost();
       setSelected(undefined);
+      setEditor(undefined);
       setProxy(undefined);
       setConfirm(undefined);
       setError(message);
@@ -154,7 +177,15 @@ export default function JungleAdmin({
       </form>
     );
 
-  const ready = !event.currentRound || event.roundPhase === 'break';
+  const current = event.currentRound ?? 0;
+  const playing = current > 0 && event.roundPhase === 'playing';
+  const progress = event.collectionProgress;
+  const complete = progress?.round === current && progress.received === progress.expected;
+  const last = current === event.rounds;
+  const draft = editor?.draft;
+  const result = draft && parsedResult(draft);
+  const selectedBoard = event.boards.find((b) => b.number === draft?.board);
+  const assignment = event.assignments.find((a) => a.id === draft?.assignmentId);
   return (
     <div className="jungle">
       <section className="panel jungle-section">
@@ -164,7 +195,7 @@ export default function JungleAdmin({
             : voting
               ? `已投票 ${voted} / ${playerCount} 人`
               : event.currentRound
-                ? `第 ${event.currentRound} 圈 · ${ready ? '成績已收齊' : '收分中'}`
+                ? `第 ${event.currentRound} 圈 · ${!playing ? '圈間休息' : complete ? '成績已收齊' : '收分中'}`
                 : '分隊完成'}
         </h3>
         {alert}
@@ -173,20 +204,78 @@ export default function JungleAdmin({
             <button className="button primary" disabled={busy} onClick={() => setConfirm(event.revision)}>
               揭曉結果
             </button>
-          ) : event.status === 'review' ? (
-            <button className="button primary" disabled={busy} onClick={() => act({ type: 'open' })}>
-              開放指認投票
-            </button>
-          ) : (
+          ) : last ? (
             <button
               className="button primary"
-              disabled={busy || !ready}
-              onClick={() => act({ type: 'next' })}
+              disabled={busy || (playing && !complete)}
+              onClick={() => act({ type: 'open' })}
             >
+              {playing ? '結束本圈並開放指認投票' : '開放指認投票'}
+            </button>
+          ) : playing ? (
+            <button
+              className="button primary"
+              disabled={busy || !complete}
+              onClick={() => act({ type: 'finish' })}
+            >
+              結束本圈並公開成績
+            </button>
+          ) : (
+            <button className="button primary" disabled={busy} onClick={() => act({ type: 'next' })}>
               產生下一圈（瑞士配對）
             </button>
           ))}
       </section>
+      {event.assignments.length > 0 && scores?.revision === event.revision && (
+        <>
+          {current > 1 && (
+            <RoundPicker
+              round={selectedRound ?? current}
+              live={current}
+              onSelect={setRound}
+              labels={Array.from({ length: current }, (_, i) => String(i + 1))}
+            />
+          )}
+          <JungleBoards
+            event={{ ...event, results: scores.results }}
+            round={selectedRound ?? current}
+            board={board}
+            selectBoard={setBoard}
+            onEdit={
+              finished
+                ? undefined
+                : (id, number) => {
+                    const saved = scores.results[resultKey(id, number)];
+                    setEditor({
+                      draft: saved ? scoreFormFromResult(saved) : emptyScoreForm(id, number),
+                      revision: scores.revision,
+                    });
+                  }
+            }
+          />
+        </>
+      )}
+      {editor && draft && selectedBoard && assignment && !finished && (
+        <Modal
+          title={`第 ${assignment.round} 圈 · ${assignment.room === 'open' ? '開室' : '閉室'} · 牌 ${selectedBoard.displayNumber}`}
+          onClose={() => setEditor(undefined)}
+        >
+          <ContractEntry
+            value={draft.choice}
+            showLead
+            disabled={busy}
+            onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
+          />
+          <p>南北原始分 {result ? signed(contractScore(result, selectedBoard.vulnerability)) : '—'}</p>
+          <button
+            className="button primary"
+            disabled={busy || !result || (!!result.lead && !normalizeLead(result.lead))}
+            onClick={() => result && act({ type: 'score', result }, editor.revision)}
+          >
+            儲存這副成績
+          </button>
+        </Modal>
+      )}
       {!finished && (
         <section className="panel jungle-section">
           <h3>{voting ? '指認進度與裁判代登' : '個人連結與 QR 碼'}</h3>

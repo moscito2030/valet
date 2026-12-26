@@ -32,7 +32,8 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
     ),
   );
   const allResultsVisible = Object.keys(results).length === Object.keys(event.results).length;
-  const { jungle, ...stage } = event;
+  // Audit changes contain the original contracts even when results are withheld.
+  const { jungle, audit, ...stage } = event;
   const publicScoring = { ...stage, ...(jungle && publicJungleSchedule(event)), results };
   if (!allResultsVisible && event.provisionalVp) {
     const active = new Set((projection ?? teamMatchScores(event)).matches.filter(match => match.provisional).map(match => match.id));

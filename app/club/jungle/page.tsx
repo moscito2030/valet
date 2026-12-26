@@ -15,7 +15,6 @@ import { contractScore } from '@/lib/scoring';
 import type { JungleCard } from '@/lib/read-models/jungle';
 import type { JungleCommand } from '@/lib/jungle';
 import { Modal } from '@/components/event-dialogs';
-import { SuitSymbol } from '@/components/suit-symbol';
 import { ContractEntry } from '@/components/contract-entry';
 import { api, Contract, responseError, signed } from '@/components/scoreboard-shared';
 
@@ -28,7 +27,10 @@ export default function JunglePhone() {
   const [link, setLink] = useState<Link>();
   useEffect(() => {
     const read = () =>
-      setLink({ id: new URLSearchParams(location.search).get('event') ?? '', token: location.hash.slice(1) });
+      setLink({
+        id: new URLSearchParams(location.search).get('event') ?? '',
+        token: location.hash.slice(1),
+      });
     read();
     window.addEventListener('hashchange', read);
     return () => window.removeEventListener('hashchange', read);
@@ -57,6 +59,7 @@ function IdentityCard({ isSpy }: { isSpy: boolean }) {
       type="button"
       className="jungle-card"
       aria-pressed={shown}
+      aria-label={shown ? (isSpy ? '間諜' : '隊員') : '按住看身分'}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
@@ -79,19 +82,31 @@ function IdentityCard({ isSpy }: { isSpy: boolean }) {
         if (e.key === ' ' || e.key === 'Enter') hide();
       }}
     >
-      <span className="jungle-flip">
-        <span className="jungle-back" aria-hidden={shown}>
-          <span aria-hidden="true">
-            <SuitSymbol suit="S" />
-          </span>
-          按住看身分
-          <span aria-hidden="true">
-            <SuitSymbol suit="S" />
-          </span>
-        </span>
-        <span className={shown && isSpy ? 'jungle-face spy' : 'jungle-face'} aria-live="polite">
-          {shown && (isSpy ? '間諜' : '隊員')}
-        </span>
+      <svg className="jungle-back" viewBox="0 0 48 48" fill="none" stroke="currentColor" aria-hidden="true">
+        <path d="M24 2 46 24 24 46 2 24Z M10 10H38V38H10Z M24 13 35 24 24 35 13 24Z" />
+        <path fill="currentColor" d="m24 19 4 5-4 5-4-5Z" />
+      </svg>
+      <span className="jungle-face spy" data-active={shown && isSpy} aria-hidden="true">
+        <svg viewBox="0 0 88 80" fill="currentColor">
+          <path d="m23 24 7-19q1-3 5-2l9 3 9-3q4-1 5 2l7 19q-21-4-42 0Z" />
+          <path d="M5 34q39-17 78 0-39 7-78 0ZM23 39q21 3 42 0l-3 8q-2 9-12 5l-6-7-6 7q-10 4-12-5Z" />
+          <path d="m6 78 11-13-7-17 17 8 12 22-16-12 5 12ZM82 78 71 65l7-17-17 8-12 22 16-12-5 12ZM39 60h10l-3 6 2 12h-8l2-12Z" />
+        </svg>
+      </span>
+      <span className="jungle-face" data-active={shown && !isSpy} aria-hidden="true">
+        <svg viewBox="0 0 80 80" fill="currentColor">
+          <path
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            d="M40 3Q25 11 8 12v25q0 24 32 40 32-16 32-40V12Q55 11 40 3Z"
+          />
+          <path d="M38 29q-6 0-6-5 0-4 8-11 8 7 8 11 0 6-7 5l3 4h-8l3-4ZM24 36c-5-6-14-1-8 7l8 8 8-8c6-8-3-13-8-7ZM56 30l8 11-8 11-8-11Z" />
+          <circle cx="40" cy="50" r="5" />
+          <circle cx="35" cy="57" r="5" />
+          <circle cx="45" cy="57" r="5" />
+          <path d="m40 54 4 12h-8Z" />
+        </svg>
       </span>
     </button>
   );
@@ -109,40 +124,48 @@ function BoardDetail({
   onEdit: () => void;
 }) {
   const { result, peer, comparison } = board;
-  const rooms = table.room === 'open' ? [result, peer] : [peer, result];
+  const rooms = !peer ? [result] : table.room === 'open' ? [result, peer] : [peer, result];
   return (
     <Modal title={`牌 ${board.displayNumber}`} onClose={onClose}>
       <table className="jungle-comparison">
-        <thead>
-          <tr>
-            <th />
-            <th>開室南北</th>
-            <th>閉室南北</th>
-          </tr>
-        </thead>
+        {comparison && (
+          <thead>
+            <tr>
+              <th />
+              <th>開室南北</th>
+              <th>閉室南北</th>
+            </tr>
+          </thead>
+        )}
         <tbody>
           <tr>
             <th scope="row">合約</th>
             {rooms.map((r, i) => (
-              <td key={i}>{r ? <Contract result={r} /> : '—'}</td>
+              <td key={i}>
+                <Contract result={r} />
+              </td>
             ))}
           </tr>
           <tr>
-            <th scope="row">原始分</th>
+            <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
             {rooms.map((r, i) => (
-              <td key={i}>{r ? signed(r.nsScore) : '—'}</td>
+              <td key={i}>{signed(r.nsScore)}</td>
             ))}
           </tr>
-          <tr>
-            <th scope="row">淨差</th>
-            <td>{comparison ? signed(comparison.diff) : '—'}</td>
-            <td>{comparison ? signed(-comparison.diff) : '—'}</td>
-          </tr>
-          <tr>
-            <th scope="row">BAM</th>
-            <td>{comparison?.home ?? '—'}</td>
-            <td>{comparison?.away ?? '—'}</td>
-          </tr>
+          {comparison && (
+            <>
+              <tr>
+                <th scope="row">淨差</th>
+                <td>{signed(comparison.diff)}</td>
+                <td>{signed(-comparison.diff)}</td>
+              </tr>
+              <tr>
+                <th scope="row">BAM</th>
+                <td>{comparison.home}</td>
+                <td>{comparison.away}</td>
+              </tr>
+            </>
+          )}
         </tbody>
       </table>
       {table.canScore && (
@@ -156,6 +179,7 @@ function BoardDetail({
 
 function PhoneCard({ id, token }: Link) {
   const [card, setCard] = useState<JungleCard>();
+  const [viewRound, setViewRound] = useState<number>();
   const [detail, setDetail] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -220,6 +244,11 @@ function PhoneCard({ id, token }: Link) {
       document.removeEventListener('visibilitychange', visibility);
     };
   }, [url, token, finished]);
+  useEffect(() => {
+    setViewRound(undefined);
+    setDetail(undefined);
+    setEditor(undefined);
+  }, [card?.round]);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
     form.current?.focus({ preventScroll: true });
@@ -263,7 +292,9 @@ function PhoneCard({ id, token }: Link) {
       </main>
     );
   const { table, teammates, round } = card;
-  const selected = table?.boards.find((b) => b.number === detail);
+  const tables = table ? [...card.previous, table] : card.previous;
+  const viewed = tables.find((t) => t.round === viewRound) ?? tables.at(-1);
+  const selected = viewed?.boards.find((b) => b.number === detail);
   const edit = (draft: ScoreFormState) => {
     setDetail(undefined);
     setError('');
@@ -277,7 +308,7 @@ function PhoneCard({ id, token }: Link) {
   const half = Math.ceil(length / 2);
   const first = table?.room === 'open' ? 1 : half + 1;
   const last = table?.room === 'open' ? half : length;
-  const scoreboard = `/?event=${encodeURIComponent(id)}&view=${finished ? 'players' : 'standings'}`;
+  const scoreboard = `/?event=${encodeURIComponent(id)}&view=${finished ? 'players' : 'rounds'}`;
   return (
     <main className="club-page jungle-phone">
       <header>
@@ -303,15 +334,20 @@ function PhoneCard({ id, token }: Link) {
             </h2>
             <p>
               搭檔 {card.partner}
-              {table ? ` · 對手 ${table.opponent}` : ` · 輪空得 ${card.byePoints} 分`}
+              {table ? ` · 對手 ${table.opponent}` : card.published && ` · 輪空得 ${card.byePoints} 分`}
             </p>
-            {table && !voting && (
+            {table && !card.published && (
               <p>
                 {first > last ? '等開室傳牌' : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
                 ，兩室交換共牌。
               </p>
             )}
           </>
+        )}
+        {card.totalBam != null && (
+          <p>
+            {card.published && !voting && !finished && '圈間休息 · '}總 BAM {card.totalBam}
+          </p>
         )}
       </section>
       {voting && (
@@ -383,12 +419,28 @@ function PhoneCard({ id, token }: Link) {
           </div>
         </form>
       )}
-      {table && !voting && !finished && (
+      {viewed && (
         <section className="panel club-section jungle-scores">
           <h2>本桌成績</h2>
-          {table.boards.map((b) => {
+          {(tables.length > 1 || !table) && (
+            <select
+              aria-label="本桌成績圈次"
+              value={viewed.round}
+              onChange={(e) => {
+                setEditor(undefined);
+                setViewRound(Number(e.target.value));
+              }}
+            >
+              {tables.map((t) => (
+                <option key={t.round} value={t.round}>
+                  第 {t.round} 圈 · {t.room === 'open' ? '開室' : '閉室'} · 對 {t.opponent}
+                </option>
+              ))}
+            </select>
+          )}
+          {viewed.boards.map((b) => {
             const number = <b>牌 {b.displayNumber}</b>;
-            if (!b.result && !table.canScore)
+            if (!b.result && !viewed.canScore)
               return (
                 <div key={b.number} className="jungle-result">
                   {number}
@@ -400,7 +452,7 @@ function PhoneCard({ id, token }: Link) {
                 className="jungle-result"
                 disabled={busy}
                 aria-haspopup={b.result ? 'dialog' : undefined}
-                onClick={() => (b.result ? setDetail(b.number) : edit(emptyScoreForm(table.id, b.number)))}
+                onClick={() => (b.result ? setDetail(b.number) : edit(emptyScoreForm(viewed.id, b.number)))}
               >
                 {number}
                 {b.result && (
@@ -415,7 +467,7 @@ function PhoneCard({ id, token }: Link) {
           })}
           {selected && (
             <BoardDetail
-              table={table}
+              table={viewed}
               board={selected}
               onClose={() => setDetail(undefined)}
               onEdit={() => edit(scoreFormFromResult(selected.result))}

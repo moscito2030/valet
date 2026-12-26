@@ -33,11 +33,12 @@ export const jungleAdminInput = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('draw'), names: jungleRoster, settings: jungleSettings }),
   z.strictObject({ type: z.literal('issue'), playerId }),
   z.strictObject({ type: z.literal('next') }),
+  z.strictObject({ type: z.literal('finish') }),
   z.strictObject({ type: z.literal('open') }),
   z.strictObject({ type: z.literal('proxy'), playerId, target: playerId }),
   z.strictObject({ type: z.literal('reveal') }),
 ]);
-export type JungleAdminInput = z.infer<typeof jungleAdminInput>;
+export type JungleAdminInput = z.infer<typeof jungleAdminInput> | { type: 'score'; result: ResultInput };
 export type JunglePlayer = { id: string; name: string; team: string };
 export type JungleState = {
   settings: JungleSettings;

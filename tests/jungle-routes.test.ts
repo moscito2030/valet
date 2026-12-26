@@ -41,7 +41,13 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
   return async (
     route: string,
     id: string,
-    options: { role?: string; data?: unknown; token?: string; method?: string; origin?: string } = {},
+    options: {
+      role?: string;
+      data?: unknown;
+      token?: string;
+      method?: string;
+      origin?: string;
+    } = {},
   ) => {
     role = options.role ?? '';
     const { data, token } = options;
@@ -98,11 +104,14 @@ for (const backend of ['local', 'PGlite'])
     const read = async () => (await repo.getEvent(id)).event;
     const revision = async () => (await read()).revision;
     const direct = async (input: object, version?: number) =>
-      request(admin, id, { role: 'director', data: { revision: version ?? (await revision()), input } });
+      request(admin, id, {
+        role: 'director',
+        data: { revision: version ?? (await revision()), input },
+      });
     const draw = {
       type: 'draw',
       names: Array.from({ length: 8 }, (_, i) => '測試' + i),
-      settings: { totalRounds: 1, boardsPerRound: 2 },
+      settings: { totalRounds: 3, boardsPerRound: 2 },
     };
     for (const role of ['', 'staff']) {
       assert.equal((await request(admin, id, { role })).status, 403);
@@ -251,26 +260,129 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await submit(open.player.id, input)).status, 409);
     const second = await submit(closed.player.id, score(closed, 0));
     assert.equal(second.status, 200);
-    const compared = (await second.json()).table.boards[0];
-    assert.deepEqual(compared.comparison, { diff: 140, home: 5, away: 0 });
-    assert.deepEqual(compared.peer, firstBoard.result);
     const east = cards.find((c) => c.table?.room === 'open' && !c.table.ns)!;
-    const observer = await request(phone, id, { token: tokens[east.player.id] });
-    const observed = (await observer.json()).table;
-    assert.equal(observed.canScore, false);
-    assert.deepEqual(observed.boards[0].peer, compared.result);
-    assert.deepEqual(observed.boards[0].comparison, compared.comparison);
-    assert.equal(Object.keys((await (await request('events/[id]', id)).json()).results).length, 2);
+    const readPhone = async (c: JungleCard): Promise<JungleCard> =>
+      (await request(phone, id, { token: tokens[c.player.id] })).json();
+    const ownOnly = (card: JungleCard) => {
+      assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"bam/i);
+      assert.equal(card.totalBam, undefined);
+      for (const b of card.table!.boards) {
+        if (!b.result) continue;
+        assert.equal(b.result.assignmentId, card.table!.id);
+        assert.equal(b.result.nsScore, card.table?.room === 'open' ? 90 : b.displayNumber === 1 ? -50 : -100);
+      }
+    };
+    ownOnly(await second.json());
+    const observed = await readPhone(east);
+    assert.equal(observed.table!.canScore, false);
+    ownOnly(observed);
+    assert.equal((await direct({ type: 'finish' })).status, 400);
     const simultaneous = await Promise.all([open, closed].map((c) => submit(c.player.id, score(c, 1))));
-    assert.deepEqual(
-      simultaneous.map((res) => res.status),
-      [200, 200],
+    for (const res of simultaneous) {
+      assert.equal(res.status, 200);
+      ownOnly(await res.json());
+    }
+    for (const card of cards) ownOnly(await readPhone(card));
+    assert.equal((await read()).roundPhase, 'playing');
+    const checkHidden = (snapshot: typeof publicView) => {
+      assert.deepEqual(snapshot.results, {});
+      for (const row of snapshot.projection.standings) {
+        assert.equal(row.score, null);
+        assert.equal(row.secondary, null);
+      }
+      for (const m of snapshot.projection.matches) {
+        assert.equal(m.completed, 0);
+        assert.equal(m.bamBoards, undefined);
+        assert.equal(m.bamA, null);
+        assert.equal(m.bamB, null);
+        assert.equal(m.vpA, null);
+        assert.equal(m.vpB, null);
+      }
+      assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"tricks"|"declarer"|"diff"/);
+      noSeats(JSON.stringify(snapshot));
+    };
+    for (const route of ['events/[id]', 'events/[id]/standings/[tag]', 'admin/events/[id]']) {
+      checkHidden(await (await request(route, id, { role: 'staff' })).json());
+    }
+    const receipts = await (await request('events/[id]/progress', id)).json();
+    assert.equal(receipts.collectionProgress.received, 4);
+    for (const route of ['events', 'competitions', 'events/[id]/progress', 'events/[id]/published.pbn']) {
+      const text = await (await request(route, id)).text();
+      assert.doesNotMatch(text, /"nsScore"|"tricks"|"declarer"|"diff"|"bamBoards"/);
+    }
+    const pending = await repo.getEvent(id);
+    checkHidden(audienceEvent(pending.event, pending.projection));
+    assert.doesNotMatch(
+      JSON.stringify(audienceScoring(pending.event)),
+      /"audit"|"nsScore"|"tricks"|"declarer"/,
     );
+    const oldStaffTag = `"v6.staff.${pending.event.revision}.${pending.event.competition!.revision}"`;
+    checkHidden(await adminResponse(pending, false, oldStaffTag).json());
+    checkHidden(await mutationResponse(pending, false).json());
+    assert.equal(
+      Object.keys((await (await request(admin, id, { role: 'director' })).json()).results).length,
+      4,
+    );
+    if (db) {
+      const [cached] =
+        await db.sql`SELECT projection FROM bridge_projection_cache WHERE event_id = ${id} AND audience = 'public'`;
+      checkHidden(cached.projection);
+      await db.sql`UPDATE bridge_projection_cache SET projection = ${JSON.stringify({
+        ...publicView,
+        publicVersion: 'v14',
+        results: pending.event.results,
+        projection: pending.projection,
+      })}::jsonb WHERE event_id = ${id} AND audience = 'public'`;
+      checkHidden(await (await request('events/[id]/standings/[tag]', id)).json());
+    }
+    assert.equal((await direct({ type: 'finish' })).status, 200);
+    const released = await readPhone(east);
+    assert.deepEqual(released.table!.boards[0].comparison, { diff: 140, home: 5, away: 0 });
+    assert.equal(released.table!.boards[0].peer!.nsScore, -50);
+    assert.equal(released.totalBam, 0);
+    assert.equal((await readPhone(open)).totalBam, 10);
+    assert.equal((await submit(open.player.id, input, await revision())).status, 403);
+    const published = async () => await (await request('events/[id]', id)).json();
+    assert.equal(Object.keys((await published()).results).length, 4);
+    for (const round of [2, 3]) {
+      assert.equal((await direct({ type: 'next' })).status, 200);
+      const current = await read();
+      for (const table of current.assignments.filter((a) => a.round === round)) {
+        for (const board of table.boards) {
+          const result = { ...input.result, assignmentId: table.id, board };
+          assert.equal((await direct({ type: 'score', result })).status, 200);
+        }
+      }
+      const held = await published();
+      assert.equal(Object.keys(held.results).length, 4 * (round - 1));
+      assert.equal(
+        held.projection.standings.reduce((sum: number, t: { score: number }) => sum + t.score, 0),
+        round === 2 ? 10 : 18,
+      );
+      assert.equal(held.projection.matches.at(-1).bamBoards, undefined);
+      const card = await readPhone(open);
+      assert.equal(card.previous.length, round - 1);
+      assert.ok(card.previous[0].boards[0].peer);
+      assert.equal(card.table!.boards[0].peer, undefined);
+      assert.equal(card.totalBam, round === 2 ? 10 : 14);
+      assert.equal((await direct({ type: round === 3 ? 'open' : 'finish' })).status, 200);
+      const visible = await published();
+      assert.equal(Object.keys(visible.results).length, round * 4);
+      assert.equal(visible.projection.matches.at(-1).vpA, 4);
+      assert.deepEqual((await readPhone(open)).table!.boards[0].comparison, {
+        diff: 0,
+        home: 2,
+        away: 2,
+      });
+    }
     assert.equal((await read()).status, 'review');
-    assert.equal((await direct({ type: 'open' })).status, 200);
     const v = await revision();
     assert.equal((await submit(open.player.id, input, v)).status, 403);
-    const vote = (target: string, previous: string | null = null) => ({ type: 'vote', target, previous });
+    const vote = (target: string, previous: string | null = null) => ({
+      type: 'vote',
+      target,
+      previous,
+    });
     assert.equal((await submit('p1', vote('p1'), v)).status, 400);
     assert.equal((await submit('p1', vote('p5'), v)).status, 400);
     assert.equal((await submit('p1', { ...vote('p2'), playerId: 'p3' }, v)).status, 400);

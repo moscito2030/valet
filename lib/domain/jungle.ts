@@ -2,6 +2,8 @@ import { DomainError } from '../domain-error';
 import type { BridgeEvent } from '../model';
 import type { JungleSettings, JungleState, JunglePlayer } from '../jungle';
 
+export const jungleTiming = { vp: 'round', contract: 'round', hands: 'manual' } as const;
+
 export function configureJungle(event: BridgeEvent, settings: JungleSettings) {
   event.jungle = { settings, players: [], spies: {}, hashes: {}, votes: {}, voting: false };
   event.club = { enabled: true, tokens: {}, confirmations: {}, finalized: [] };
@@ -10,7 +12,7 @@ export function configureJungle(event: BridgeEvent, settings: JungleSettings) {
   event.teamMethod = 'bam';
   event.bam = { win: settings.winPoints, draw: settings.tiePoints, loss: settings.lossPoints };
   event.byeVp = settings.boardsPerRound * settings.tiePoints;
-  event.publicTiming = { vp: 'board', contract: 'board', hands: 'manual' };
+  event.publicTiming = { ...jungleTiming };
 }
 
 export function junglePairs(players: JunglePlayer[], round: number) {
@@ -25,8 +27,7 @@ export function junglePlayer(cup: JungleState | undefined, hash: string) {
   return player;
 }
 
-export function jungleSeat(event: BridgeEvent, player: JunglePlayer) {
-  const round = event.currentRound;
+export function jungleSeat(event: BridgeEvent, player: JunglePlayer, round = event.currentRound) {
   if (!round) return;
   const pairs = junglePairs(
     event.jungle!.players.filter((p) => p.team === player.team),

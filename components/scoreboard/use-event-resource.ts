@@ -110,6 +110,8 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       finishedCache.write(next, catalogVersion);
     else if (current && (next.revision > current.revision ||
       (next.competition?.revision ?? 0) > (current.competition?.revision ?? 0))) finishedCache.write(next);
+    if (!current && next.jungleCup && next.status !== 'finished' && !disabled)
+      setAutoRefresh(true);
     if (next !== current) {
       latest.current = next;
       setEvent(next);
@@ -221,7 +223,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
   );
   useEffect(() => {
     if (!autoRefresh || autoRefreshDisabled || !event || event.status === 'finished' || tab === 'admin') return;
-    const interval = (event.audienceRefreshSeconds ?? 30) * 1000;
+    const interval = event.jungleCup ? 3000 : (event.audienceRefreshSeconds ?? 30) * 1000;
     const isActive = () => document.visibilityState === 'visible' && document.hasFocus();
     let active = isActive();
     let alive = true;
@@ -272,7 +274,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       window.removeEventListener('focus', onActivityChange);
       window.removeEventListener('blur', onActivityChange);
     };
-  }, [autoRefresh, autoRefreshDisabled, event?.id, event?.status, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
+  }, [autoRefresh, autoRefreshDisabled, event?.id, event?.status, event?.teamFormat, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
 
   return { event, resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled };
 }
