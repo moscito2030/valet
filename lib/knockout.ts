@@ -1,3 +1,4 @@
+import { stagePhase } from './stage-lifecycle';
 import { DomainError } from './domain-error';
 import { standardBoardMetadata } from './domain/board-factory';
 import type { Bracket, KnockoutCommand, Match, Round, Source } from './knockout-schema';
@@ -87,7 +88,7 @@ export function configureBracket(
     event.assignments.length ||
     event.boards.length ||
     event.swiss ||
-    Object.keys(event.results).length ||
+    stagePhase(event) !== 'preparing' ||
     Object.values(event.penalties ?? {}).some(entries => entries.length)
   )
     throw new DomainError('請使用尚未編排且沒有牌局、成績或判罰的淘汰賽賽段');

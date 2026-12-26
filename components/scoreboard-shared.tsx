@@ -38,7 +38,7 @@ export function latestSnapshot<T extends Pick<PublicEvent, 'id' | 'revision' | '
   if (stage.revision === other.revision) return other;
   return { ...stage, competition, venue: stageVenue(competition.venue, stage.venueOverride) };
 }
-export type AdminEvent = Omit<PublicEvent, 'boards' | 'penalties'> & Pick<BridgeEvent, 'penalties' | 'publicTiming' | 'club'> & {
+export type AdminEvent = Omit<PublicEvent, 'boards' | 'penalties'> & Pick<BridgeEvent, 'penalties' | 'publicTiming' | 'club' | 'clearedScoreRounds'> & {
   boards: (Omit<Board, 'deal'> & { deal?: Board['deal'] })[];
   stageRevision?: number;
   audit?: Audit[];

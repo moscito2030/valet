@@ -33,7 +33,7 @@ for (const kind of ['pairs', 'teams'] as const) test(`${kind}: create without ro
   assert.equal(event.rounds, 0);
   const a = next.event.assignments[0];
   const scored = applyMutation(next, command({ action: 'results', results: [{ assignmentId: a.id, board: a.boards[0], level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' }] }, 2));
-  assert.throws(() => applyMutation(scored, command({ action: 'movement-plan', plan: 'barometer', rounds: 4, boardsPerRound: 1 }, 3)), /尚未收分/);
+  assert.throws(() => applyMutation(scored, command({ action: 'movement-plan', plan: 'barometer', rounds: 4, boardsPerRound: 1 }, 3)), /開賽前/);
 });
 
 test('deferred double winner preserves groups and MiniBridge; invalid setup is atomic', () => {

@@ -28,8 +28,6 @@ export function applyBoardNumber(
 ) {
   const { event, changes, at } = context;
   const { boards, affected } = numberBoardSlots(event, maxBoardNumber);
-  if (affected.length && event.status === 'finished')
-    throw new DomainError('賽段已定案，不能變更已匯入或已收分牌局的發牌者或身價。');
 
   // Settings require the full stage revision, checked again under the storage lock.
   const confirmed = confirmation?.revision === event.revision && confirmation.maxBoardNumber === maxBoardNumber;

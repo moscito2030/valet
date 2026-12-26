@@ -15,7 +15,7 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey } from '../lib/model';
 import { buildMovement } from '../lib/movement-plans';
-import { isInReview } from '../lib/round-progress';
+import { stagePhase } from '../lib/stage-lifecycle';
 import { project } from '../lib/scoring';
 import { tableDeviceKey, tableDevices } from '../lib/table-device';
 import { createDemoRepository } from '../lib/storage/demo';
@@ -405,7 +405,7 @@ for (const kind of ['local', 'normalized'] as const)
     }
   });
 
-test('normalized tablet settlement allows explicit review publication while stored status is live', async (t) => {
+test('normalized tablet settlement enters review and allows explicit publication', async (t) => {
   const { sql, close } = await createTestDb();
   t.after(close);
   const repo = createNeonRepository(sql);
@@ -454,7 +454,7 @@ test('normalized tablet settlement allows explicit review publication while stor
         const before = (await repo.getEvent(id)).event;
         assert.equal(before.status, 'live');
         assert.equal(before.roundPhase, 'playing');
-        assert.equal(isInReview(before), false);
+        assert.equal(stagePhase(before), 'playing');
         await assert.rejects(repo.mutateEvent(id, publish(before.revision)), {
           status: 409, code: 'review-publication-changed',
         });
@@ -467,24 +467,18 @@ test('normalized tablet settlement allows explicit review publication while stor
     ({ event: saved } = await repo.getEvent(id));
   }
 
-  assert.equal(saved.status, 'live');
+  assert.equal(saved.status, 'review');
   assert.deepEqual(saved.club?.finalized, [1, 2, 3, 4, 5]);
   assert.equal(saved.roundPhase, 'break');
-  assert.equal(isInReview(saved), true);
+  assert.equal(stagePhase(saved), 'review');
   const latest = await (await readClubStatus(sql, id, null)).json();
-  assert.equal(latest.status, 'live');
+  assert.equal(latest.status, 'review');
   assert.ok(stageRevisionBeforeLastConfirmation !== undefined);
   assert.ok(latest.stageRevision > stageRevisionBeforeLastConfirmation);
 
-  const enter = command({ action: 'settings', status: 'review' }, saved.revision);
-  await assert.rejects(
-    repo.mutateEvent(id, { ...enter, reviewPublication: 'prompt' }),
-    (error) => error instanceof ReviewPublicationRequired && error.groups.length === publishGroups.length,
-  );
-  const beforePublish = await repo.getEvent(id);
-  assert.equal(beforePublish.event.revision, saved.revision);
-  assert.equal(beforePublish.event.status, 'live');
-  assert.ok(beforePublish.event.boards.every((board) => board.published === false));
+  const index = (await repo.listEventIndex()).find(row => row.event.id === id)!;
+  assert.equal(index.event.phase, 'review');
+  assert.ok(saved.boards.every((board) => board.published === false));
   const hidden = await (await readScoreboard(sql, id, null, false)).json();
   assert.equal(hidden.status, 'review');
   assert.deepEqual(hidden.results, {});

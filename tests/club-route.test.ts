@@ -157,17 +157,23 @@ for (const mode of ['pair', 'table'] as const)
     };
 
     const oldMethod = await prepare(first);
+    const setRound = (revision: number, round: 0 | 1) => repo.mutateEvent(id, {
+      action: 'round-control', round, phase: 'playing', requestId: randomUUID(), revision,
+      reason: round ? '開始第一圈' : '撤回尚未登分的第一圈',
+    });
+    const withdrawn = await setRound(event.revision, 0);
     const changed = await repo.mutateEvent(id, {
       action: 'settings', status: 'live', pairMethod: 'butler', requestId: randomUUID(),
-      revision: event.revision, reason: '修改計分方式',
+      revision: withdrawn.event.revision, reason: '修改計分方式',
     });
+    const restarted = await setRound(changed.event.revision, 1);
     await oldMethod(409);
     const rename = (revision: number, name: string) => repo.mutateEvent(id, {
       action: 'pair-name', participantId: first.ew, name, requestId: randomUUID(), revision, reason: '更正搭檔名稱',
     });
     const oldScore = await prepare(first);
     const otherScore = await prepare(other);
-    await rename(changed.event.revision, '更名搭檔');
+    await rename(restarted.event.revision, '更名搭檔');
     await oldScore(409);
     const freshScore = await prepare(first);
     await otherScore(200);

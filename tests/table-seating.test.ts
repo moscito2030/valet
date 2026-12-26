@@ -160,7 +160,9 @@ test('an identical schedule import preserves seating before the first score, a r
   assert.deepEqual(reimport().assignments[0].seating, a.seating);
   const changed = structuredClone(e);
   [changed.assignments[0].ns, changed.assignments[1].ns] = [e.assignments[1].ns, a.ns];
-  assert.equal(apply(e, { action: 'movement', csv: exportMovement(changed) }).assignments[0].seating, undefined);
+  assert.throws(() => apply(e, { action: 'movement', csv: exportMovement(changed) }), /已開始/);
+  const withdrawn = apply(e, { action: 'round-control', round: 0, phase: 'playing' });
+  assert.equal(apply(withdrawn, { action: 'movement', csv: exportMovement(changed) }).assignments[0].seating, undefined);
 });
 
 for (const room of ['open', 'closed']) test(`both matches settle after reimport with only the ${room} room seated`, () => {

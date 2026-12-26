@@ -11,6 +11,7 @@ import { CreateCompetitionDialog, CreateStageDialog, Modal } from './event-dialo
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 import { api } from './scoreboard-shared';
 import { dateRangeLabel, includesDate } from '@/lib/date-range';
+import { stageStatusLabel } from '@/lib/stage-lifecycle';
 import { competitionStatusLabel, mergeDirectorCatalog, publicCatalog, type Competition } from '@/lib/competitions';
 
 function request<T>(url: string, body: object, method = 'POST'): Promise<T> {
@@ -167,7 +168,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             <div className="competition-grid competition-list">{competition.stages.map(s => <a key={s.id} className="panel competition-card competition-card-compact" href={`/?event=${encodeURIComponent(s.id)}&view=standings`}>
               <span className={`event-icon ${s.kind}`} aria-hidden="true"><Users size={23} /></span>
               <div className="competition-card-copy"><h3>{s.name}</h3><p>{dateRangeLabel(s)} · {format(s)}</p><p>{s.venue || '地點未公布'}</p><p>{s.participants} {s.kind === 'pairs' ? '對搭檔' : '隊'} · {s.rounds} {s.teamFormat === 'knockout' ? '節' : '圈'} · {s.boards} 副牌</p></div>
-              <span className="competition-status">{s.stageArchived ? '已封存 · 僅裁判可見' : s.status === 'finished' ? '已結束' : s.status === 'review' ? '成績覆核中' : !s.rounds ? '待設定賽程' : '進行中'}</span>
+              <span className="competition-status">{s.stageArchived ? '已封存 · 僅裁判可見' : stageStatusLabel(s.phase, s.rounds)}</span>
             </a>)}</div>
             {!competition.stages.length && <p className="empty">尚未安排賽段，裁判可點選「新增賽段」。</p>}
           </section>

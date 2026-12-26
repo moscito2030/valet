@@ -1,4 +1,5 @@
 'use client';
+import { stageRules } from '@/lib/stage-lifecycle';
 import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 import { useState } from 'react';
@@ -36,7 +37,7 @@ export function SwissPanel({
   const [preview, setPreview] = useState<ReturnType<typeof swissPreview> | null>(null);
   const [error, setError] = useState('');
   if (event.participants.length < 2 || event.kind !== 'teams' || (!event.swiss && event.assignments.length)) return null;
-  const locked = event.status === 'finished';
+  const { canConfigureSwiss, canControlRounds } = stageRules(event);
   const removedTimes = Object.entries(event.roundTimes ?? {}).filter(([n]) => Number(n) > rounds);
   const removedBoards = editing ? event.boards.filter(b => b.number > rounds * boards) : [];
   const blocked = importedNumbers(removedBoards);
@@ -120,9 +121,8 @@ export function SwissPanel({
             className="button subtle"
             disabled={
               busy ||
-              locked ||
+              !canConfigureSwiss ||
               !!blocked.length ||
-              !!Object.keys(event.results).length ||
               rounds < 1 ||
               boards < 1 ||
               boards > 16 ||
@@ -151,7 +151,7 @@ export function SwissPanel({
               </ul>
               <div className="button-row">
                 <button className="button subtle" onClick={() => setConfirming(false)}>取消</button>
-                <button className="button primary" disabled={busy || locked} onClick={configure}>確認儲存</button>
+                <button className="button primary" disabled={busy || !canConfigureSwiss} onClick={configure}>確認儲存</button>
               </div>
             </Modal>
           )}
@@ -162,7 +162,7 @@ export function SwissPanel({
             {event.swiss.mode === 'current' ? '當圈安排' : '隔圈安排'} · {event.rounds} 圈，每圈 {event.boardsPerRound} 副
           </p>
           {!event.swiss.publications.length && (
-            <button className="button subtle" disabled={busy || locked} onClick={() => setEditing(true)}>
+            <button className="button subtle" disabled={busy || !canConfigureSwiss} onClick={() => setEditing(true)}>
               修改瑞士制設定
             </button>
           )}
@@ -188,7 +188,7 @@ export function SwissPanel({
           </div>
           <button
             className="button subtle"
-            disabled={busy || locked}
+            disabled={busy || !canControlRounds}
             onClick={() => {
               try {
                 setPreview(swissPreview(event, round, false));
@@ -246,7 +246,7 @@ export function SwissPanel({
               )}
               <button
                 className="button primary"
-                disabled={busy || locked || (!preview.pairs.length && !preview.bye)}
+                disabled={busy || !canControlRounds || (!preview.pairs.length && !preview.bye)}
                 onClick={async () => {
                   if (
                     await save({

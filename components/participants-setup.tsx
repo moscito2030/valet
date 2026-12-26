@@ -1,4 +1,5 @@
 'use client';
+import { stageRules } from '@/lib/stage-lifecycle';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { MAX_KNOCKOUT_TEAMS } from '@/lib/knockout-schema';
@@ -30,14 +31,7 @@ export function ParticipantsSetup({
   const [count, setCount] = useState(''),
     [error, setError] = useState('');
   const maximum = event.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : event.kind === 'teams' ? 32 : 80;
-  const locked =
-    event.status !== 'live' ||
-    !!event.assignments.length ||
-    !!Object.keys(event.results).length ||
-    !!event.knockout ||
-    !!event.swiss ||
-    !!Object.keys(event.club?.tokens ?? {}).length;
-  if (locked) return null;
+  if (!stageRules(event).canSetupParticipants) return null;
   const lines = (s: string) =>
     s
       .split(/\r?\n/)

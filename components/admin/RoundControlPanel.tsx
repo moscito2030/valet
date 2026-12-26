@@ -6,7 +6,8 @@ import { KnockoutView } from '../knockout-view';
 import { ScoreValue } from '../score-value';
 import { displayedTeamScore } from '@/lib/scoring';
 import { participantNumber } from '@/lib/participant-number';
-import { allRoundsComplete, isInReview, roundProgress } from '@/lib/round-progress';
+import { stagePhase } from '@/lib/stage-lifecycle';
+import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { roundLabel } from '@/lib/team-movement';
 import { StartRoundButton } from './StartRoundButton';
@@ -34,8 +35,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const settled = event.club?.enabled
     ? event.club.finalized.includes(round)
     : progress.received === progress.expected && (progress.expected > 0 || event.assignments.some((a) => a.round === round));
-  const finished = event.status === 'finished';
-  const reviewing = isInReview(event, entered);
+  const phase = stagePhase(event, { entered });
+  const finished = phase === 'finished';
+  const reviewing = phase === 'review';
   const paused = event.roundPhase === 'break' && !settled;
   const phaseLabel = settled ? '圈間休息' : paused ? '收分暫停' : '進行中';
   const collectingKnockout = event.knockout && round > 0 && !paused && !settled && !finished && !reviewing;
@@ -50,7 +52,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const canFinish = !finished && reviewing && event.canDirect && allRoundsComplete(event);
   const change = (target: number, phase: 'playing' | 'break', reason: string) =>
     save({ action: 'round-control', round: target, phase, reason });
-  const canWithdraw = round > 0 && !settled && !(roundActive ?? roundHasActivity(event, round));
+  const canWithdraw = round > 0 && !settled && !roundActive && !roundHasActivity(event, round);
   return (
     <section className="round-workflow" aria-label="圈次進度">
       <div className="round-workflow-heading">
@@ -63,7 +65,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
               : reviewing
                 ? '成績覆核中'
                 : round === 0
-                  ? '準備開始'
+                  ? phase === 'preparing' ? '準備開始' : '進行中'
                   : event.knockout
                     ? phaseLabel
                     : `第 ${roundLabel(event, round)} 圈 · ${phaseLabel}`}

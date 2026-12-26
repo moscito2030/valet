@@ -1,3 +1,4 @@
+import { canCorrectScores } from '@/lib/stage-lifecycle';
 import { recorderName } from '@/lib/table-seating';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { ContractEntry } from '@/components/contract-entry';
@@ -95,7 +96,8 @@ export function ScorePanel({
     ? canonical([editorKey, tableIdentityKey(event, otherRoom), event.results[resultKey(otherRoom.id, board)]]) : editorKey;
   const name = (id: string) => event.participants.find((p) => p.id === id)?.name ?? id;
   const adjusted = existing?.status === 'adjusted';
-  const adjustmentLocked = busy || correctionPending || event.status === 'finished' || !!existing?.split ||
+  const canCorrect = canCorrectScores(event);
+  const adjustmentLocked = busy || correctionPending || !canCorrect || !!existing?.split ||
     (!!selected && clubAssignmentFinalized(event, selected));
   const mini = event.gameMode === 'minibridge';
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
@@ -107,7 +109,7 @@ export function ScorePanel({
   return (
     <>
       {event.canDirect && selected && event.projection.matches.some(match => match.id === selected.matchId && match.provisional) && (
-        <button type="button" className="button danger" disabled={busy}
+        <button type="button" className="button danger" disabled={busy || !canCorrect}
           onClick={() => save({
             action: 'settings', status: event.status, reason: '移除暫定 VP',
             removeProvisionalVp: selected.matchId,
@@ -118,7 +120,7 @@ export function ScorePanel({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (busy || correctionPending || !savable || adjusted || correctionConflict) return;
+          if (!canCorrect || busy || correctionPending || !savable || adjusted || correctionConflict) return;
           await saveResult({ action: 'results', results: [savable] });
         }}
       >
@@ -301,7 +303,7 @@ export function ScorePanel({
             className="button subtle"
             disabled={
               busy || correctionConflict || !savable ||
-              event.status === 'finished' ||
+              !canCorrect ||
               !!existing?.split ||
               existing?.status === 'cancelled'
             }
@@ -312,7 +314,7 @@ export function ScorePanel({
           <button
             type="button"
             className={existing?.status === 'cancelled' ? 'button subtle' : 'button danger'}
-            disabled={busy || correctionConflict || event.status === 'finished' || !!existing?.split}
+            disabled={busy || correctionConflict || !canCorrect || !!existing?.split}
             onClick={() =>
               saveResult({
                 action: 'ruling',
@@ -329,7 +331,7 @@ export function ScorePanel({
             <button
               type="button"
               className="button danger"
-              disabled={busy || correctionConflict || event.status === 'finished' || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
+              disabled={busy || correctionConflict || !canCorrect || !!existing.split || !!event.club?.finalized.includes(selected?.round ?? 0)}
               onClick={() => {
                 if (!window.confirm('清除此桌第 ' + displayedBoardNumber(board, event) + ' 副成績，回到未收分？合約、首引與大牌點將清除，本桌須重新輸入及確認。原紀錄保留於操作紀錄。')) return;
                 void saveResult({ action: 'clear-result', assignmentId: assignment, board, reason });
@@ -342,7 +344,7 @@ export function ScorePanel({
         {existing && event.club?.finalized.includes(selected?.round ?? 0) && (
           <p className="footnote">本圈已結算，不開放清除單副成績。</p>
         )}
-        {event.status === 'finished' && (
+        {!canCorrect && (
           <p className="footnote">賽段已結束，成績已定案，不再接受更正。</p>
         )}
         </>}
@@ -402,7 +404,7 @@ export function ScorePanel({
             names={{ ns: name(selected.ns), ew: name(selected.ew) }}
             vulnerability={event.boards.find((b) => b.number === board)?.vulnerability ?? 'None'}
             miniBridge={event.gameMode === 'minibridge'}
-            disabled={busy || event.status === 'finished'}
+            disabled={busy || !canCorrect}
             save={saveResult}
           />
         )}

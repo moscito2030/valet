@@ -1,3 +1,4 @@
+import { changesScoring, stageRules } from '../stage-lifecycle';
 import { defaultBam } from '../team-method';
 import { applyBoardNumber } from './board-number';
 import { knockoutExemptAssignments } from '../knockout-status';
@@ -19,6 +20,10 @@ export function applySettingsCommand(
     e.stageArchived = command.archived;
     detail = command.archived ? '封存賽段，僅裁判可見' : '解除封存賽段';
   } else if (command.action === 'settings') {
+    if (changesScoring(command)) {
+      const { scoringLock } = stageRules(e);
+      if (scoringLock) throw new DomainError(scoringLock + '，計分規則已鎖定。');
+    }
     if (command.status === 'review' && e.status !== 'review' && !allRoundsComplete(e))
       throw new DomainError('全部圈次完成後才可進入成績覆核。');
     if (e.status === 'review' && command.status === 'live')
@@ -88,13 +93,6 @@ export function applySettingsCommand(
     }
     if (command.teamMethod !== undefined || command.bam !== undefined) {
       if (e.kind !== 'teams') throw new DomainError('隊制計分僅適用隊制賽');
-      if (
-        Object.keys(e.results).length ||
-        e.swiss?.publications.length ||
-        e.knockout ||
-        e.status === 'finished'
-      )
-        throw new DomainError('已有成績或已公布 Swiss 對戰，不能變更計分規則');
       const method = command.teamMethod ?? e.teamMethod ?? 'imp';
       if (e.teamFormat === 'knockout' && method === 'bam') throw new DomainError('純 IMP 淘汰賽不可改為 BAM');
       if (command.bam && method !== 'bam') throw new DomainError('請選擇 Board-A-Match 計分');
@@ -104,8 +102,6 @@ export function applySettingsCommand(
     }
     if (command.pairMethod !== undefined || command.trim !== undefined || command.neuberg !== undefined) {
       if (e.kind !== 'pairs') throw new DomainError('雙人計分僅適用雙人賽');
-      if (Object.keys(e.results).length || e.status === 'finished')
-        throw new DomainError('已有成績，不能變更計分規則');
       const method = command.pairMethod ?? e.pairMethod ?? 'mp';
       const conflict = pairPenaltyConflict(e, method);
       if (conflict) throw new DomainError(conflict);
@@ -118,7 +114,6 @@ export function applySettingsCommand(
     }
     if (command.adjustedSession !== undefined) {
       if (e.kind !== 'pairs') throw new DomainError('本賽段計分方式不適用調整分的賽段成績修正');
-      if (Object.keys(e.results).length) throw new DomainError('已有成績，不能變更計分規則');
       detail = [detail, `調整分賽段成績修正：${e.adjustedSession !== false ? '開啟' : '關閉'} → ${command.adjustedSession ? '開啟' : '關閉'}`].filter(Boolean).join('；');
       e.adjustedSession = command.adjustedSession;
     }

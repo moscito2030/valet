@@ -165,7 +165,7 @@ test('split validates kind, assignment, contract identity, revision and finished
         requestId: randomUUID(),
         reason: '測試',
       } as Mutation),
-    /重新開放/,
+    /成績已定案，不能更正/,
   );
 });
 

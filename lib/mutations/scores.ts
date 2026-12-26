@@ -101,7 +101,6 @@ export function applyScoresCommand(
     }
     detail = award ? `${assignmentId} · B${board} · NS ${award.ns} / EW ${award.ew}` : `${assignmentId} · B${board}`;
   } else if (command.action === 'clear-result') {
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
     const a = e.assignments.find(a => a.id === command.assignmentId);
     if (!a || !a.boards.includes(command.board)) throw new DomainError('桌次與牌號不符合賽程');
     if (clubAssignmentFinalized(e, a)) throw new DomainError('本圈已結算，不開放清除單副成績');
@@ -115,7 +114,6 @@ export function applyScoresCommand(
     if (e.club) delete e.club.confirmations[clubConfirmationKey(e, a)];
     detail = key + ': 清除成績，恢復為未收分';
   } else if (command.action === 'results' || command.action === 'results-import') {
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事，再更正成績。');
     const seen = new Set<string>();
     let rows: (ResultInput & { status?: 'cancelled' })[];
     try {
@@ -176,7 +174,6 @@ export function applyScoresCommand(
     detail = `${participantNumber(participant.id)} ${participant.name} · ${penaltyRound(entry.round)} · ${entry.amount} ${penaltyUnit(e)}`;
   } else if (command.action === 'split-contract') {
     if (e.kind !== 'teams') throw new DomainError('不平衡合約僅限隊制賽');
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
     const a = e.assignments.find((a) => a.id === command.assignmentId);
     const b = e.boards.find((b) => b.number === command.board);
     if (!a || !b || !a.boards.includes(b.number)) throw new DomainError('桌次與牌號不符合賽程');
@@ -199,7 +196,6 @@ export function applyScoresCommand(
     changes.push({ key, before, after });
     detail = `${key}: ${command.contracts ? 'NS/EW 分別指定合約' : '撤銷不平衡合約，恢復原始紀錄'}`;
   } else if (command.action === 'ruling') {
-    if (e.status === 'finished') throw new DomainError('請先重新開放賽事');
     const a = e.assignments.find((a) => a.id === command.assignmentId);
     const b = e.boards.find((b) => b.number === command.board);
     if (!a || !b || !a.boards.includes(b.number)) throw new DomainError('桌次與牌號不符合賽程');

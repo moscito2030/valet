@@ -1,3 +1,4 @@
+import { stageRules } from './stage-lifecycle';
 import { updateLineup } from './table-seating';
 import { MAX_KNOCKOUT_TEAMS } from './knockout-schema';
 import type { BridgeEvent, Mutation } from './model';
@@ -17,7 +18,7 @@ export function isRosterMutation(command: Mutation): command is RosterMutation {
 export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
   let detail = '';
   if (command.action === 'participants-setup') {
-    if(e.status!=='live'||e.assignments.length||Object.keys(e.results).length||e.knockout||e.swiss||Object.keys(e.club?.tokens??{}).length)throw new DomainError('名單須在編排與簽發收分連結前設定；已有賽程請使用名稱修改功能');
+    if (!stageRules(e).canSetupParticipants) throw new DomainError('名單須在編排與簽發收分連結前設定；已有賽程請使用名稱修改功能');
     const count=command.names.length, mode=command.rankingMode??e.rankingMode;
     if(new Set(command.names).size!==count)throw new DomainError('名稱不可重複');
     const limit = e.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : 32;

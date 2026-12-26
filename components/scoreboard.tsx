@@ -9,7 +9,8 @@ import { dateRangeLabel } from '@/lib/date-range';
 import { isImpKnockout, knockoutExemptAssignments } from '@/lib/knockout-status';
 import { knockoutSlots, roundTitle, tableProgress } from '@/lib/knockout-display';
 import { dashboardResultCounts } from '@/lib/result-status';
-import { allRoundsComplete, roundProgress } from '@/lib/round-progress';
+import { stagePhase, stageStatusLabel } from '@/lib/stage-lifecycle';
+import { roundProgress } from '@/lib/round-progress';
 import { scoreboardRound } from '@/lib/scoreboard-round';
 import { roundLabel } from '@/lib/team-movement';
 import {
@@ -337,7 +338,9 @@ export default function Scoreboard() {
   const competitionHref = event?.parentEventId ? `/?competition=${encodeURIComponent(event.parentEventId)}` : '/';
   const currentProgress = event ? (event.collectionProgress ?? roundProgress(event)) : null;
   const progressRound = currentProgress?.round ?? event?.currentRound ?? 0;
-  const competitionComplete = !!event && (event.status !== 'live' || allRoundsComplete(event));
+  const phase = event && stagePhase(event);
+  const competitionComplete = phase === 'review' || phase === 'finished';
+  const stageLabel = phase && event ? stageStatusLabel(phase, event.rounds) : undefined;
   const completionLabel = event?.status === 'finished'
     ? event.knockout ? '賽段已結束' : '最終排名'
     : '成績覆核中';
@@ -548,9 +551,7 @@ export default function Scoreboard() {
                           ? ` · ${completionLabel}`
                           : progressRound
                             ? slot ? ' · ' + slot.label : ` · 第 ${roundLabel(event, progressRound)} / ${roundLabel(event, event.rounds)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
-                            : event.rounds
-                              ? ' · 尚未開始'
-                              : ' · 待設定賽程')}
+                            : ` · ${stageLabel}`)}
                     </span>
                     <ChevronDown size={15} className={dashboardCollapsed ? 'collapsed' : ''} />
                   </button>
@@ -573,7 +574,7 @@ export default function Scoreboard() {
                         competitionComplete
                           ? (event.knockout ? undefined : completionLabel)
                           : !progressRound
-                            ? '尚未開始'
+                            ? stageLabel
                             : roundOnBreak
                               ? '圈間休息'
                               : undefined
@@ -639,7 +640,7 @@ export default function Scoreboard() {
                           ? '成績覆核中'
                           : progressRound
                             ? slot?.label ?? `第 ${roundLabel(event, progressRound)} 圈${roundOnBreak ? ' · 圈間休息' : ''}`
-                            : '比賽尚未開始'}
+                            : stageLabel}
                     </strong>
                     {event.status === 'finished' ? (
                       <>

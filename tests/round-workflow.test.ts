@@ -16,6 +16,7 @@ import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
 import { localClubStatus } from '../lib/storage/club-status';
+import { adminResponse } from '../lib/storage/normalized';
 import { AdminPanel } from '../components/admin-panel';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
@@ -108,6 +109,26 @@ test('linear controls cannot skip unsettled rounds, pause preserves scores, and 
   s.apply({ action: 'clear-result', assignmentId: a.id, board: a.boards[0] });
   assert.ok(roundHasActivity(s.state.event, 1));
   assert.throws(() => s.apply({ action: 'round-control', round: 0, phase: 'playing' }), /不能退圈/);
+});
+
+test('cleared scores still disable withdrawal in the admin snapshot and after an empty receipt poll', async () => {
+  const s = setup();
+  s.start(1);
+  const { id: assignmentId, boards: [board] } = s.state.event.assignments[0];
+  s.apply({ action: 'results', results: [
+    { assignmentId, board, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '' },
+  ] });
+  s.apply({ action: 'clear-result', assignmentId, board });
+  const event = await adminResponse(s.state, true, null).json();
+  assert.ok(!('audit' in event));
+  const receipt = localClubStatus(s.state.event);
+  for (const status of [null, { ...receipt, revision: receipt.revision + 1 }]) {
+    const html = renderToStaticMarkup(createElement(ClubAdmin, {
+      event, status, reload: async () => event, save: async () => true,
+    }));
+    const buttons = JSDOM.fragment(html).querySelectorAll('button');
+    assert.equal([...buttons].find(button => button.textContent === '撤回')?.disabled, true);
+  }
 });
 
 test('director confirms last table once, publishes cancelled outcomes, pauses, and last round enters review', () => {
@@ -975,7 +996,7 @@ test('director polling opens the review dialog after final table settlement; onl
   });
 });
 
-test('director polling opens review and enables the manual button when tablet settlement leaves status live', async (t) => {
+for (const status of ['review', 'live'] as const) test(`director polling opens review and enables the manual button after tablet settlement with status ${status}`, async (t) => {
   const s = beforeFinalSettlement('table');
   await withReviewAdmin(t, s, true, async ({ dialog, button, click, poll, writes }) => {
     const label = '公開全部成績與牌型';
@@ -985,8 +1006,7 @@ test('director polling opens review and enables the manual button when tablet se
     await click('比賽資訊');
 
     s.complete(3);
-    // The normalized tablet path settles separately and leaves the stored status live.
-    s.state.event.status = 'live';
+    s.state.event.status = status;
     await poll();
     assert.ok(dialog());
     assert.deepEqual(writes, []);
@@ -1253,6 +1273,7 @@ test('reapplying a movement confirms actual losses and keeps deals and roster', 
   s.apply({ action: 'lineups-import', csv: `assignmentId,N,E,S,W\n${first},小青,,,`, confirmAdditions: true });
   s.apply({ action: 'round-times-import', csv: 'round,startAt,endAt\n1,09:00,10:00' });
   s.start(1);
+  s.apply({ action: 'round-control', round: 0, phase: 'playing' });
   const before = s.state.event;
   await withReviewAdmin(t, s, true, async ({ click, dialog, container, writes }) => {
     await click('賽程與牌局管理');
@@ -1264,7 +1285,7 @@ test('reapplying a movement confirms actual losses and keeps deals and roster', 
     });
     await click('預覽完整賽程');
     await click('重新套用編排');
-    assert.match(dialog()!.textContent!, /1 筆入座名單.*1 圈的起訖時間.*5, 6.*尚未開始/);
+    assert.match(dialog()!.textContent!, /1 筆入座名單.*1 圈的起訖時間.*5, 6/);
     assert.doesNotMatch(dialog()!.textContent!, /確認紀錄|個別公開/);
     await click('取消', dialog()!);
     assert.deepEqual(writes, []);
@@ -1551,7 +1572,6 @@ test('a single-room correction poll cannot authorize an adjustment of the unobse
 
 test('reassigning the same table ID clears correction and adjustment drafts for the previous teams', async t => {
   const s = setup('table', 'teams');
-  s.start(1);
   await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
     await click('裁判更正成績');
     const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
@@ -1573,7 +1593,7 @@ for (const change of ['pair name', 'scoring method', 'team roster', 'other room 
   test(`a late full read reconciles correction and adjustment drafts after changing the ${change}`, async t => {
     const teams = change === 'team roster' || change === 'other room lineup';
     const s = teams ? setup('table', 'teams') : setup();
-    s.start(1);
+    if (change !== 'scoring method') s.start(1);
     const [selected, other] = s.state.event.assignments;
     if (change === 'other room lineup')
       s.apply({ action: 'team-roster', participantId: other.ns, players: ['賽員甲'], captain: '' });

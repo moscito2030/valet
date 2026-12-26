@@ -1,3 +1,5 @@
+import { planMovementImport } from '@/lib/movement-import';
+import { stageRules } from '@/lib/stage-lifecycle';
 import { ParticipantsSetup } from '../participants-setup';
 
 import { dealSetOptions, displayRange, knockoutSlots } from '@/lib/knockout-display';
@@ -7,8 +9,6 @@ import {
   exportMovement,
   exportPbn,
   exportResultsCsv,
-  parseByeVp,
-  parseMovement,
 } from '@/lib/imports';
 import { exportLineups, lineupRosterAdditions, parseLineups } from '@/lib/lineup-import';
 import type { BridgeEvent } from '@/lib/model';
@@ -55,6 +55,7 @@ export function ImportPanel({
   const [additions, setAdditions] = useState<ReturnType<typeof lineupRosterAdditions>>([]);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState('');
+  const { canImportMovement, canCorrect } = stageRules(event);
   const sets = event.knockout ? dealSetOptions(event.knockout) : [];
   const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
   const pbnOpen = !event.knockout || importType === 'pbn';
@@ -110,14 +111,14 @@ export function ImportPanel({
       } else if (importType === 'pbn') {
         pbn.validate(text);
       } else {
-        const rows = parseMovement(text, event as BridgeEvent);
+        const { rows, byeVp, replaceDefault } = planMovementImport(event as BridgeEvent, text);
         const byes = teamByes({
           ...event,
           assignments: rows,
-          byeVp: parseByeVp(text) ?? event.byeVp,
+          byeVp: byeVp ?? event.byeVp,
         });
         setPreview(
-          `共 ${rows.length} 組桌次安排。${isInterleaved(rows) ? '交錯循環須完整匯入，已有成績後禁止重匯；每場依同一對戰的兩桌實際圈次比較。' : event.kind === 'teams' ? '僅更新所列圈次，未列出的圈次保持不變，已收分圈次不得改動。' : '首次匯入會取代尚未收分的預設賽程。'}${byes.length ? '\n輪空：' + byes.map((b) => `第 ${b.round} 圈 ${event.participants.find((p) => p.id === b.participantId)?.name}，${b.vp} VP`).join('；') : ''}`,
+          `共 ${rows.length} 組桌次安排。${isInterleaved(rows) ? '交錯循環依同一對戰的兩桌實際圈次比較。' : replaceDefault ? '首次匯入會取代預設賽程。' : '僅更新所列圈次，已開始及未列出的圈次保持不變。'}${byes.length ? '\n輪空：' + byes.map((b) => `第 ${b.round} 圈 ${event.participants.find((p) => p.id === b.participantId)?.name}，${b.vp} VP`).join('；') : ''}`,
         );
       }
     } catch (e) {
@@ -168,14 +169,14 @@ export function ImportPanel({
           name="maxBoardNumber"
           type="number"
           min="0"
-          disabled={busy}
+          disabled={busy || !canCorrect}
           defaultValue={event.maxBoardNumber ?? (event.kind === 'pairs' ? 0 : 32)}
         />
       </label>
       <p className="footnote">
         超過上限後從牌號 1 重新開始。留空或填 0 表示不設上限。
       </p>
-      <button className="button subtle" disabled={busy}>
+      <button className="button subtle" disabled={busy || !canCorrect}>
         儲存最大牌號
       </button>
     </form>
@@ -262,7 +263,7 @@ export function ImportPanel({
           >
             <option value="pbn">牌型 PBN</option>
             <option value="round-times">各圈時間區間 CSV</option>
-            {!event.swiss && event.teamFormat !== 'knockout' && <option value="movement">賽程編排 CSV</option>}
+            {!event.swiss && event.teamFormat !== 'knockout' && <option value="movement" disabled={!canImportMovement}>賽程編排 CSV</option>}
             {event.kind === 'teams' && <option value="rosters">隊伍賽員名單 CSV</option>}
             {event.kind === 'teams' && <option value="lineups">入座名單 CSV</option>}
           </select>
@@ -339,7 +340,7 @@ export function ImportPanel({
           </button>
           <button
             className="button primary"
-            disabled={busy || (importType === 'pbn' ? !pbn.payload : !preview)}
+            disabled={busy || (importType === 'movement' && !canImportMovement) || (importType === 'pbn' ? !pbn.payload : !preview)}
             onClick={() => additions.length ? setConfirming(true) : void submitImport()}
           >
             {busy ? '匯入中…' : '確認匯入'}
@@ -364,7 +365,7 @@ export function ImportPanel({
               ? '欄位：assignmentId,N,E,S,W。名單外的姓名經確認後加入所屬隊伍。空白座位表示清除，未列出的桌次保持不變。'
               : importType === 'round-times'
                 ? '欄位：round,startAt,endAt。時間使用 HH:mm（賽段開始日期）或 YYYY-MM-DD HH:mm，皆為臺灣時間。只更新所列圈次；開始與結束皆留空可清除該圈時間。時間不會自動切換圈次。'
-                : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已收分的圈次不可更改，已結束賽段不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須在收分前一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
+                : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已開始的圈次不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
         </p>}
       </section>
       <section className="import-export-section">

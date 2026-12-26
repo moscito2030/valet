@@ -89,7 +89,7 @@ test('3 and 4 table MiniBridge club matches finalize and rank CrossIMP independe
         if (i) assert.ok(rows[i - 1].score! >= row.score! - 1e-8);
       });
     }
-    assert.throws(() => apply({ action: 'movement-plan', plan: 'barometer' }), /尚未收分/);
+    assert.throws(() => apply({ action: 'movement-plan', plan: 'barometer' }), /開賽前/);
   }
 });
 
