@@ -27,6 +27,7 @@ import {
   Spade,
   Trophy,
   Users,
+  VenetianMask,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -146,7 +147,8 @@ export default function Scoreboard() {
   const navItems: [Tab, string, typeof Trophy][] = jungle ? [
     ['rounds', '對戰', ClipboardList],
     ['boards', '逐副', Spade],
-    ['players', '個人揭曉', Users],
+    ['players', '探員', Users],
+    ['spies', '間諜', VenetianMask],
   ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
@@ -202,7 +204,7 @@ export default function Scoreboard() {
         setId(list.find((e) => e.id === requested)?.id ?? '');
         if (!list.some((e) => e.id === requested)) setError('找不到賽事或賽段，請返回賽事入口。');
         const view = params.get('view');
-        if (['standings', 'rounds', 'boards', 'players'].includes(view ?? '')) setTab(view as Tab);
+        if (['standings', 'rounds', 'boards', 'players', 'spies'].includes(view ?? '')) setTab(view as Tab);
         const b = Number(params.get('board'));
         if (Number.isSafeInteger(b) && b > 0) setBoard(b);
       })
@@ -253,6 +255,13 @@ export default function Scoreboard() {
       const slot = Number(params.get('round'));
       if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
     }
+    if (event.jungleCup && params.get('view') === 'boards') {
+      const team = event.participants.find(p => p.id === params.get('person'));
+      // Existing match links identify the open room by its first board.
+      const number = Number(params.get('board'));
+      const open = event.assignments.find(a => a.room === 'open' && a.boards.includes(number));
+      setPerson(team?.id ?? open?.ns ?? '');
+    }
     const selection = resultsSelection(params, event);
     requestedResults.current = null;
     if (selection) {
@@ -263,8 +272,10 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!id || !event || event.id !== id) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
-    if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
-    if (event.jungleCup && tab === 'boards') params.set('round', String(scoreboardRound(event, selectedRound)));
+    if (event.jungleCup && tab === 'boards') {
+      if (person) params.set('person', person);
+      params.set('round', String(scoreboardRound(event, selectedRound)));
+    } else if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
     else if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players' && !event.jungleCup) {
       if (person) params.set('person', person);
@@ -736,14 +747,14 @@ export default function Scoreboard() {
                       : <p>叢林盃賽務僅限裁判操作。</p>)
                     : <JungleView
                         event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
-                        setRound={setSelectedRound} board={board}
+                        setRound={setSelectedRound} team={person || event.participants[0]?.id}
                         onCorrect={director && event.status !== 'finished' ? (assignmentId, board) => {
                           setJungleEdit({ assignmentId, board });
                           setAdminOpened(true);
                           setTab('admin');
                         } : undefined}
-                        selectBoard={(number) => {
-                          setBoard(number);
+                        selectTeam={(team) => {
+                          setPerson(team);
                           setTab('boards');
                         }}
                       />

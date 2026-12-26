@@ -31,16 +31,10 @@
 @media (max-width: 768px) {
   .password-input > input,
   .club-link-card > input,
-  .jungle-scores > select,
   .field:not(.form-grid > *, .penalty-form > *, table *) >
     :is(textarea, select, input:not([type]), input[type="text"], input[type="search"], input[type="url"]),
   .create-details-wide > :is(input, select) {
     font-size: 16px;
-  }
-  @container (max-width: 740px) {
-    .jungle-section .search > input {
-      font-size: 16px;
-    }
   }
   @container (max-width: 650px) {
     .penalty-form .field:first-child > select {

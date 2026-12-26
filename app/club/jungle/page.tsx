@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, ChevronRight } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import { seatNames, vulNames } from '@/lib/board-labels';
@@ -119,7 +119,6 @@ function BoardDetail({
 
 function PhoneCard({ id, token }: Link) {
   const [card, setCard] = useState<JungleCard>();
-  const [viewRound, setViewRound] = useState<number>();
   const [detail, setDetail] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -183,7 +182,6 @@ function PhoneCard({ id, token }: Link) {
     };
   }, [url, token, finished]);
   useEffect(() => {
-    setViewRound(undefined);
     setDetail(undefined);
     setEditor(undefined);
   }, [card?.round]);
@@ -229,9 +227,7 @@ function PhoneCard({ id, token }: Link) {
       </main>
     );
   const { table, teammates, round } = card;
-  const tables = table ? [...card.previous, table] : card.previous;
-  const viewed = tables.find((t) => t.round === viewRound) ?? tables.at(-1);
-  const selected = viewed?.boards.find((b) => b.number === detail);
+  const selected = table?.boards.find((b) => b.number === detail);
   const edit = (draft: ScoreFormState) => {
     setDetail(undefined);
     setError('');
@@ -331,31 +327,12 @@ function PhoneCard({ id, token }: Link) {
           </div>
         </form>
       )}
-      {viewed && (
+      {table && (
         <section className="panel club-section jungle-scores">
-          {tables.length > 1 || !table ? (
-            <select
-              aria-label="本桌成績圈次"
-              value={viewed.round}
-              onChange={(e) => {
-                setEditor(undefined);
-                setViewRound(Number(e.target.value));
-              }}
-            >
-              {tables.map((t) => (
-                <option key={t.round} value={t.round}>
-                  {t === table
-                    ? `本桌成績 · 第 ${t.round} 圈`
-                    : `第 ${t.round} 圈 · ${t.room === 'open' ? '開室' : '閉室'} · 對 ${t.opponent}`}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <h2>本桌成績</h2>
-          )}
-          {viewed.boards.map((b) => {
+          <h2>本桌成績</h2>
+          {table.boards.map((b) => {
             const number = <b>牌 {b.displayNumber}</b>;
-            if (!b.result && !viewed.canScore)
+            if (!b.result && !table.canScore)
               return (
                 <div key={b.number} className="jungle-result">
                   {number}
@@ -368,23 +345,22 @@ function PhoneCard({ id, token }: Link) {
                 disabled={busy}
                 aria-haspopup={b.result ? 'dialog' : undefined}
                 onClick={() =>
-                  b.result ? setDetail(b.number) : edit(emptyScoreForm(viewed.id, b.number))
+                  b.result ? setDetail(b.number) : edit(emptyScoreForm(table.id, b.number))
                 }
               >
                 {number}
                 {b.result && (
                   <>
                     <Contract result={b.result} />
-                    <span>南北 {signed(b.result.nsScore)}</span>
+                    <span>{signed(table.ns ? b.result.nsScore : -b.result.nsScore)}</span>
                   </>
                 )}
-                <ChevronRight size={16} aria-hidden="true" />
               </button>
             );
           })}
           {selected && (
             <BoardDetail
-              table={viewed}
+              table={table}
               board={selected}
               onClose={() => setDetail(undefined)}
               onEdit={() => edit(scoreFormFromResult(selected.result))}
@@ -418,8 +394,8 @@ function PhoneCard({ id, token }: Link) {
           </div>
         </section>
       )}
-      <a className="button subtle full" href={scoreboard} target="_blank" rel="noreferrer">
-        {finished ? '個人揭曉榜' : '公開記分板'}
+      <a className="club-results-link" href={scoreboard} target="_blank" rel="noopener noreferrer">
+        公開記分板 <span aria-hidden="true">↗</span>
       </a>
     </main>
   );

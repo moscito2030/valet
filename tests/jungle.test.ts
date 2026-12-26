@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import Individuals from '../components/jungle/Individuals';
 import JungleView from '../components/jungle/Scoreboard';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -258,10 +259,18 @@ test('individual standings, 0–3 votes, abstention, rounded multipliers and loc
   assert.equal(regular.filter((p) => p.bonus === 15).length, 6);
   assert.equal(agents.at(-1)?.rank, 0);
   assert.equal(agents.at(-1)?.count, 3);
+  const leaderboard = renderToStaticMarkup(
+    createElement(Individuals, { event: audienceEvent(e), showSpies: true }),
+  );
+  assert.equal(leaderboard.match(/×/g)?.length, 2);
+  assert.match(leaderboard, /class="jungle-out".*<td><b>0<\/b><\/td>/);
   for (const p of agents) {
     assert.equal(p.multiplier, [100, 85, 60, 0][p.count]);
     assert.equal(p.opponents, 13 - view.projection.standings.find((s) => s.id === p.team)!.score!);
     assert.equal(p.score, Math.round((p.opponents * p.multiplier) / 100));
+    if (p.count === 1 || p.count === 2)
+      assert.ok(leaderboard.includes(`${p.opponents}×${p.multiplier}% = </span><b>${p.score}</b>`));
+    else assert.ok(leaderboard.includes(`<td><b>${p.score}</b></td>`));
   }
   for (const rows of [regular, agents]) assert.ok(rows.every((p, i) => !i || rows[i - 1].score >= p.score));
   assert.throws(() => command(e, { type: 'proxy', playerId: 'p1', target: 'p2' }));
@@ -404,22 +413,25 @@ test('only finalized rounds contribute to totals, including byes and direct roun
 });
 
 test('public SSR separates matches, boards and voting progress until reveal', () => {
-  const render = (e: BridgeEvent, tab: 'boards' | 'rounds' | 'players') =>
+  const render = (e: BridgeEvent, tab: 'boards' | 'rounds' | 'players' | 'spies') =>
     renderToStaticMarkup(
       createElement(JungleView, {
         event: audienceEvent(e),
         tab,
         round: 1,
-        board: 1,
+        team: e.assignments[0].ns,
         setRound: () => {},
-        selectBoard: () => {},
+        selectTeam: () => {},
       }),
     );
   let e = collect(command(draw(8), { type: 'next' }));
   const rounds = render(e, 'rounds');
   assert.match(rounds, /未公開/);
   assert.match(rounds, /class="round-picker"/);
-  assert.match(rounds, /<th>桌號<\/th><th>南北<\/th><th>東西<\/th><th>完成<\/th>/);
+  assert.match(rounds, /第 1 桌/);
+  assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
+  assert.equal(rounds.match(/jungle-pair jungle-home/g)?.length, 2);
+  assert.equal(rounds.match(/jungle-pair jungle-away/g)?.length, 2);
   assert.equal(rounds.match(/8\/8/g)?.length, 2);
   for (const p of e.jungle!.players) assert.ok(rounds.includes(p.name));
   assert.doesNotMatch(rounds, /隊伍總排名|BAM|淨差|1NT|[+]90|累計 \d/);
@@ -429,7 +441,12 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   for (let n = 1; n <= 8; n++) assert.ok(hidden.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(4)}</tr>`));
   assert.doesNotMatch(hidden, /首引|1NT|[+]90|suit-symbol|BAM 合計|aria-haspopup="dialog"/);
   e = command(e, { type: 'finish' });
-  assert.match(render(e, 'rounds'), /累計 40 · #1/);
+  assert.match(render(e, 'rounds'), /40 · #1/);
+  assert.match(render(e, 'rounds'), /class="winner">40</);
+  const split = structuredClone(e);
+  split.assignments[1].table = 2;
+  split.assignments.reverse();
+  assert.match(render(split, 'rounds'), /開室第 1 桌 · 閉室第 2 桌/);
   assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT/);
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
@@ -440,18 +457,27 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
   e = command(e, { type: 'open' });
   e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
-  for (const tab of ['boards', 'rounds', 'players'] as const) {
+  for (const tab of ['boards', 'rounds', 'players', 'spies'] as const) {
     const html = render(e, tab);
     assert.doesNotMatch(html, /private\d|間諜|指認|→|\b(NS|EW)\b|明手|北南|<details|<summary/);
   }
   assert.match(render(e, 'players'), /已投票 1 \/ 8 人/);
-  const final = render(command(e, { type: 'reveal' }), 'players');
-  assert.match(final, /aria-pressed="true">探員/);
-  assert.match(final, /aria-pressed="false">間諜/);
-  assert.match(final, /搜尋姓名、隊名或隊號/);
-  assert.match(final, /<th>名次<\/th><th>隊<\/th><th>姓名<\/th><th>本隊<\/th><th>指認<\/th><th>總分<\/th>/);
-  assert.equal((final.match(/aria-haspopup="dialog"/g) ?? []).length, 6);
-  assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog/);
+  assert.equal(render(e, 'players'), render(e, 'spies'));
+  assert.doesNotMatch(render(e, 'rounds'), /jungle-spy/);
+  e = command(e, { type: 'reveal' });
+  const revealed = render(e, 'rounds');
+  for (const p of e.jungle!.players) {
+    assert.equal(
+      revealed.includes(`<span class="jungle-spy">${p.name}</span>`),
+      p.id === e.jungle!.spies[p.team],
+    );
+  }
+  for (const tab of ['players', 'spies'] as const) {
+    const final = render(e, tab);
+    assert.match(final, /<th>名次<\/th><th>隊<\/th><th>姓名<\/th><th>得分<\/th>/);
+    assert.equal(final.match(/aria-haspopup="dialog"/g)?.length, tab === 'players' ? 6 : 2);
+    assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog|搜尋|aria-pressed/);
+  }
 });
 
 test('a previous round credential remains valid but cannot alter a previous table or board', () => {

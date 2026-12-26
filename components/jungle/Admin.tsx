@@ -12,7 +12,6 @@ import {
 import { validJungleLead } from '@/lib/jungle-lead';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
-import { RoundPicker } from '../round-picker';
 import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
 import { api, signed } from '../scoreboard-shared';
@@ -75,7 +74,11 @@ export default function JungleAdmin({
   const [selectedRound, setRound] = useState(
     () => event.assignments.find((a) => a.id === initialEdit?.assignmentId)?.round,
   );
-  const [board, setBoard] = useState(initialEdit?.board ?? 1);
+  const [team, setTeam] = useState(() =>
+    event.assignments.find((a) =>
+      a.room === 'open' && (initialEdit ? a.boards.includes(initialEdit.board) : a.round === event.currentRound),
+    )?.ns,
+  );
   const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number } | undefined>(() => {
     if (!initialEdit) return;
     const saved = event.results[resultKey(initialEdit.assignmentId, initialEdit.board)];
@@ -187,8 +190,12 @@ export default function JungleAdmin({
 
   const current = event.currentRound ?? 0;
   const playing = current > 0 && event.roundPhase === 'playing';
-  const progress = event.collectionProgress;
-  const complete = progress?.round === current && progress.received === progress.expected;
+  // Public progress can lag the director's scores by one poll.
+  const complete =
+    scores?.revision === event.revision &&
+    event.assignments
+      .filter((a) => a.round === current)
+      .every((a) => a.boards.every((n) => scores.results[resultKey(a.id, n)]));
   const last = current === event.rounds;
   const draft = editor?.draft;
   const result = draft && parsedResult(draft);
@@ -235,33 +242,25 @@ export default function JungleAdmin({
           ))}
       </section>
       {event.assignments.length > 0 && scores?.revision === event.revision && (
-        <>
-          {current > 1 && (
-            <RoundPicker
-              round={selectedRound ?? current}
-              live={current}
-              onSelect={setRound}
-              labels={Array.from({ length: current }, (_, i) => String(i + 1))}
-            />
-          )}
-          <JungleBoards
-            event={{ ...event, results: scores.results }}
-            round={selectedRound ?? current}
-            board={board}
-            selectBoard={setBoard}
-            onEdit={
-              finished
-                ? undefined
-                : (id, number) => {
-                    const saved = scores.results[resultKey(id, number)];
-                    setEditor({
-                      draft: saved ? scoreFormFromResult(saved) : emptyScoreForm(id, number),
-                      revision: scores.revision,
-                    });
-                  }
-            }
-          />
-        </>
+        <JungleBoards
+          event={{ ...event, results: scores.results }}
+          round={selectedRound ?? current}
+          rounds={current}
+          setRound={setRound}
+          team={team ?? event.participants[0].id}
+          selectTeam={setTeam}
+          onEdit={
+            finished
+              ? undefined
+              : (id, number) => {
+                  const saved = scores.results[resultKey(id, number)];
+                  setEditor({
+                    draft: saved ? scoreFormFromResult(saved) : emptyScoreForm(id, number),
+                    revision: scores.revision,
+                  });
+                }
+          }
+        />
       )}
       {editor && draft && selectedBoard && assignment && !finished && (
         <Modal

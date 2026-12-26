@@ -16,6 +16,7 @@
   --score-negative: #b33a3d;
   --team-home: #315e86;
   --team-away: #984850;
+  --jungle-spy: #841345;
   --suit-red: #a3484c;
   --entry-suit-red: var(--suit-red);
   --entry-suit-black: var(--text-primary);
@@ -244,6 +245,7 @@
   --score-negative: #f09aa6;
   --team-home: #8cbbe5;
   --team-away: #f09aa6;
+  --jungle-spy: #ffacd0;
   --suit-red: #f09aa6;
   --switch-off: #566176;
   --switch-thumb: #eceff4;
@@ -308,6 +310,7 @@
   --score-negative: #ff929d;
   --team-home: #8be9fd;
   --team-away: #ff929d;
+  --jungle-spy: #ffa6c6;
   --suit-red: #ff7f7f;
   --suit-S: #7aa2ff;
   --suit-H: #ff7f7f;

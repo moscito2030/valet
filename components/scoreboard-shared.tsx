@@ -24,7 +24,7 @@ export type EventSummary = {
   received: number;
   expected: number;
 };
-export type Tab = 'standings' | 'rounds' | 'boards' | 'players' | 'admin';
+export type Tab = 'standings' | 'rounds' | 'boards' | 'players' | 'spies' | 'admin';
 
 // The two revisions are independent in both directions. PATCH may have read
 // the competition before a rename, and public standings can lag private scores.
