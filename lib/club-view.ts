@@ -1,3 +1,4 @@
+import { project } from './scoring';
 import { seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
@@ -5,7 +6,7 @@ import { knockoutExemptAssignments } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
-import type { Assignment, BridgeEvent } from './model';
+import type { Assignment, BridgeEvent, Standing } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
 import { roundLabel } from './team-movement';
@@ -54,6 +55,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
   passingAssignments?: BoardPassingAssignment[];
+  standings?: Standing[];
 }, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
@@ -98,7 +100,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     !scheduledPairs.has(id);
   const opponentId = next ? (next.ns === pair ? next.ew : next.ns) : null;
   const guide =
-    tableMode || !showGuide
+    tableMode || event.chicago || !showGuide
       ? null
       : complete
         ? { kind: 'complete' as const }
@@ -147,6 +149,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
+    ...(event.chicago && { standings: device?.standings ?? project(event).standings, liveStandings: event.chicago.liveStandings }),
     name: event.stageName,
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,

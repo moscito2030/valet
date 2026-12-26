@@ -1,15 +1,35 @@
 import { z } from 'zod';
-export const recordedHcpSchema = z.object({
-  N: z.number().int().min(0).max(37).optional(),
-  E: z.number().int().min(0).max(37).optional(),
-  S: z.number().int().min(0).max(37).optional(),
-  W: z.number().int().min(0).max(37).optional(),
-}).strict().refine(h => {
-  const values = Object.values(h).filter((v): v is number => v !== undefined);
+import { DomainError } from './domain-error';
+
+const points = '每家大牌點須為 0 到 40 的整數';
+const seatPoints = z.number(points).int(points).min(0, points).max(40, points).optional();
+const hcp = z.strictObject({ N: seatPoints, E: seatPoints, S: seatPoints, W: seatPoints });
+export type RecordedHcp = z.infer<typeof hcp>;
+
+export function hcpProblem(h: RecordedHcp = {}, required = true) {
+  const values = [h.N, h.E, h.S, h.W].filter((v): v is number => v !== undefined);
+  if (values.some(v => !Number.isInteger(v) || v < 0 || v > 40)) return points;
   const sum = values.reduce((a, b) => a + b, 0);
-  return sum <= 40 && (values.length < 4 || sum === 40);
-}, '大牌點合計不可超過 40；四家填完時必須合計 40');
-export type RecordedHcp = z.infer<typeof recordedHcpSchema>;
+  if (values.length < 4 && !required && sum <= 40) return;
+  if (sum !== 40 || values.length < 4) {
+    const gap = sum < 40 ? `，還差 ${40 - sum} 點` : sum > 40 ? `，超出 ${sum - 40} 點` : '';
+    return `請填齊四家大牌點，合計須為 40 點。目前 ${sum} 點${gap}。`;
+  }
+}
+
+export function assertCompleteHcp(h?: RecordedHcp): asserts h is Record<keyof RecordedHcp, number> {
+  const message = hcpProblem(h);
+  if (message) throw new DomainError(message);
+}
+
+// The wire format is shared. Each stage enforces its own required seats and upper limit.
+export const resultHcpSchema = hcp.superRefine((value, ctx) => {
+  const message = hcpProblem(value, false);
+  if (message) ctx.addIssue({ code: 'custom', message });
+});
+export const recordedHcpSchema = resultHcpSchema.refine(
+  value => Object.values(value).every(v => (v ?? 0) <= 37), '每家大牌點最多 37 點',
+);
 export function hcpDeclarer(h: RecordedHcp, dealer: 'N'|'E'|'S'|'W') {
   if ([h.N,h.E,h.S,h.W].some(v => v === undefined)) return undefined;
   if (h.N! + h.S! === 20) return null;

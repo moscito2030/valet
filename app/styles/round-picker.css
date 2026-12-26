@@ -4,6 +4,7 @@
   align-items: center;
   width: 100%;
   max-width: 342px;
+  padding-inline: 12px;
   margin-inline: auto;
   gap: 6px;
 }
@@ -15,22 +16,19 @@
 :is(.round-panel, .bracket-panel) > .round-picker {
   margin-block: 16px;
 }
-:is(.round-panel:has(> .match-grid), .bracket-panel) > .round-picker {
-  width: calc(100% - 30px);
-}
 .round-panel > .round-picker + .match-grid {
   padding-top: 0;
 }
-.round-picker .button,
-.round-picker-trigger {
+.round-picker > .icon-button,
+.round-picker-grid button {
   min-width: 44px;
   min-height: 44px;
   padding: 4px;
 }
+.round-picker .icon-button { color: var(--ink); }
 .round-picker-trigger {
   font-size: 1rem;
   font-weight: 400;
-  color: var(--ink);
 }
 .round-picker-trigger:active,
 .round-picker-trigger[aria-expanded='true'] {
@@ -56,6 +54,7 @@
 }
 .round-picker-grid button {
   position: relative;
+  font-size: 1rem;
 }
 .round-picker button:focus-visible {
   outline-offset: -3px;

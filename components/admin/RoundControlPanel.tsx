@@ -1,3 +1,5 @@
+import { ChicagoRounds } from './ChicagoRounds';
+import { ChicagoStandings } from '../chicago-standings';
 import { AdminEvent } from '../scoreboard-shared';
 import { useState } from 'react';
 import { Modal } from '../event-dialogs';
@@ -81,7 +83,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
         ) : null}
       </div>
       {!collectingKnockout && <p className="round-workflow-description">
-        {event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
+        {event.chicago && !finished && !reviewing
+          ? !round ? '第一圈依報名順序配對，開始後鎖定計分設定。' : settled ? '本圈已結算。' : receipts
+          : event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
           ? '成績已定案，不再接受更正。'
           : reviewing
             ? '處理更正請求後，完成覆核並結束賽段。'
@@ -95,7 +99,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                     ? '全桌確認後自動結算。'
                     : '收齊後自動結算，由裁判開始下一圈。'}
       </p>}
-      {collection && !reviewing && !finished && (
+      {event.chicago && collection && !reviewing && !finished &&
+        <ChicagoRounds event={event} busy={locked} collection={collection} save={save} />}
+      {!event.chicago && collection && !reviewing && !finished && (
         <>
           <div className="round-console" role="group" aria-label="收分控制台">
             <button
@@ -164,7 +170,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
         </>
       )}
       <div className="button-row round-workflow-actions">
-        {event.canDirect && reviewing && onOpenReviewPublication && (
+        {!event.chicago && event.canDirect && reviewing && onOpenReviewPublication && (
           <button type="button" className="button primary" disabled={busy} aria-haspopup="dialog" onClick={onOpenReviewPublication}>
             {reviewPublicationLabel}
           </button>
@@ -241,7 +247,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
           </div>
         </Modal>
       )}
-      {!finished && !reviewing && (round === 0 || settled) && nextProblem && (
+      {!event.chicago && !finished && !reviewing && (round === 0 || settled) && nextProblem && (
         <p className="footnote" role="status">
           {nextProblem}
         </p>
@@ -253,6 +259,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
 // Public standings can omit unpublished results. Review the complete projection
 // from the same admin snapshot that authorizes the irreversible write.
 function FinishStandings({ event }: { event: AdminEvent }) {
+  if (event.chicago) return <ChicagoStandings rows={event.projection.standings} current={event.currentRound ?? 0} live={event.chicago.liveStandings} />;
   if (event.knockout) return <KnockoutView event={event} director />;
   const teams = event.kind === 'teams';
   const mp = !teams && (event.pairMethod ?? 'mp') === 'mp';

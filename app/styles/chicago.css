@@ -1,0 +1,182 @@
+/* Asset changes follow Taiwan's market colours, independent of bridge scores. */
+.chicago-gain { color: var(--score-negative); }
+.chicago-loss { color: var(--score-positive); }
+.chicago-flat { color: var(--text-muted); }
+
+.chicago-candles {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.chicago-standings h3 { flex-shrink: 0; }
+.chicago-standings h3 small { font-weight: 400; color: var(--text-muted); }
+.chicago-standings .search { min-width: 0; min-height: 44px; }
+.chicago-standings .round-picker { margin-block: 4px; }
+.chicago-standings table { table-layout: fixed; }
+.chicago-standings :is(.score-value, td:last-child), .chicago-round .player-points-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chicago-standings .rank-col { width: 9%; }
+.chicago-standings .score-col { width: 24%; }
+.chicago-standings .chicago-share { width: 12%; }
+.chicago-standings tr > :last-child { text-align: right; padding-right: 24px; }
+.chicago-standings tbody tr { position: relative; }
+.chicago-standings tbody tr:has(.participant-link) { cursor: pointer; }
+.chicago-standings tbody tr:is([aria-current], :focus-within) { background: var(--surface-control-hover); }
+.chicago-standings tr[aria-current] .participant-link { font-weight: 700; }
+.chicago-standings a.participant-link::after { content: ''; position: absolute; inset: 0; }
+.chicago-bankrupt { opacity: .68; }
+.chicago-bankrupt small { color: var(--text-muted); }
+.chicago-balance { display: grid; grid-template-columns: 1fr minmax(0, 5em); align-items: center; }
+.chicago-balance .score-value { grid-column: 2; }
+.chicago-bar { height: 4px; background: var(--border-default); }
+.chicago-bar i { display: block; height: 100%; background: var(--team-home); }
+@container (max-width: 740px) {
+  .chicago-standings .rank-col { width: 10%; }
+  .chicago-standings .pair-ranking-table th:nth-child(2) { width: auto; }
+  .chicago-standings .score-col { width: 21%; }
+  .chicago-standings .chicago-share { width: 16%; }
+  .chicago-standings tr > :last-child { width: 20%; padding-right: 10px; }
+  .chicago-balance { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
+  .chicago-bar { height: 3px; }
+}
+@container (max-width: 490px) {
+  .chicago-standings h3 { display: grid; gap: 2px; }
+}
+
+.chicago-trend { margin-top: 24px; padding: 16px 24px; }
+.chicago-trend .button { min-height: 44px; padding: 8px 12px; }
+.chicago-plot { display: block; overflow: visible; }
+.chicago-plot .pair-chart-label { font-size: 11px; }
+.chicago-plot .pair-chart-label[aria-current] { fill: var(--text-primary); font-weight: 700; }
+.chicago-plot g[role=button] { outline: none; }
+.chicago-series { cursor: pointer; }
+.chicago-series:focus-visible { opacity: 1; }
+.chicago-series:focus-visible .chicago-series-hit {
+  stroke: currentColor;
+  stroke-opacity: .22;
+  stroke-linejoin: round;
+}
+.chicago-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 0 12px;
+}
+.chicago-legend button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.chicago-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chicago-legend i { flex: 0 0 20px; height: 3px; }
+.chicago-legend button[data-active=true] { background: var(--surface-control-hover); font-weight: 600; }
+.chicago-ohlc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; text-align: center; }
+.chicago-ohlc dt { color: var(--text-muted); font-size: 12px; }
+.chicago-ohlc dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.chicago-plot .pair-chart-candle:is(:hover, [aria-pressed=true]) .pair-chart-hit {
+  fill: var(--text-primary);
+  fill-opacity: .06;
+}
+.chicago-plot .pair-chart-candle:focus-visible .pair-chart-hit {
+  rx: 4px;
+  stroke-opacity: .75;
+}
+.chicago-round-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding-inline: 12px;
+  font-size: 12px;
+  letter-spacing: normal;
+}
+.chicago-round[data-active=true] th { box-shadow: inset 3px 0 var(--selection-indicator); }
+.chicago-stake { margin-left: auto; text-align: right; color: var(--text-primary); white-space: normal; }
+.chicago-round tr:has(.text-button) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@container (max-width: 480px) {
+  .chicago-ohlc dd { font-size: 14px; }
+}
+@media (max-width: 560px) {
+  .chicago-trend { padding: 10px 15px; }
+  .chicago-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.chicago-seating {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+  text-align: center;
+}
+.chicago-seating > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding-inline: 10px; }
+.chicago-seating > div + div { border-left: 1px solid var(--border-default); }
+.chicago-seating span { color: var(--text-muted); font-size: 13px; }
+.chicago-seating [aria-current] span { color: var(--text-primary); font-weight: 600; }
+.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.45; font-weight: 500; }
+.chicago-seating b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.club-page .chicago-heading { font-size: 15px; line-height: 1.8; margin-bottom: 8px; }
+.chicago-boards { clear: both; grid-template-columns: minmax(0, 1fr); margin: 0; }
+.chicago-boards .club-board-result { padding: 0; min-height: 44px; }
+button.chicago-board, .chicago-subtotal {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+button.chicago-board {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+}
+.chicago-boards .club-board-result > .chicago-board { margin: 0; }
+@media (hover: hover) {
+  button.chicago-board:not(:disabled):hover { background: var(--surface-control-hover); }
+}
+.chicago-board:disabled { opacity: 1; cursor: default; }
+.chicago-board > span:first-child, .chicago-board svg, .chicago-board > small { color: var(--text-muted); }
+.chicago-board svg { flex-shrink: 0; }
+.chicago-board > strong, .chicago-subtotal > strong:last-child, .chicago-board > span:first-child + svg { margin-left: auto; }
+.chicago-subtotal { padding-right: 26px; }
+.chicago-subtotal small { color: var(--text-muted); }
+
+.modal:has(> .chicago-detail) { width: min(390px, calc(100% - 24px)); padding: 16px; }
+.modal:has(> .chicago-editor) { width: min(690px, calc(100% - 16px)); padding: 12px; }
+.modal:has(> .chicago-editor, > .chicago-detail) .modal-heading { margin-bottom: 10px; }
+.modal:has(> .chicago-editor, > .chicago-detail) .modal-heading h2 { margin: 0; font-size: 18px; }
+#club-score-editor.chicago-editor { padding: 0; margin: 0; container: club-editor / inline-size; }
+.chicago-detail { font-size: 14px; font-variant-numeric: tabular-nums; }
+.chicago-deal, .chicago-points, .chicago-settlement {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chicago-deal > span, .chicago-detail .muted { color: var(--text-muted); }
+.chicago-deal > span { font-size: 13px; }
+.chicago-points { margin: 16px 0 10px; }
+.chicago-detail table { border-block: 1px solid var(--border-default); }
+.chicago-detail :is(td, th) {
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 6px 0;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: right;
+}
+.chicago-detail thead th { color: var(--text-muted); font-size: 13px; }
+.chicago-detail tbody th { text-align: left; }
+.chicago-settlement { margin-top: 12px; overflow-wrap: anywhere; }
+.chicago-settlement strong { font-size: 17px; }
+.chicago-detail .button { margin-top: 16px; min-height: 44px; }

@@ -8,7 +8,7 @@ export function ParticipantsSetup({
   busy,
   save,
 }: {
-  event: BridgeEvent;
+  event: Parameters<typeof stageRules>[0] & Pick<BridgeEvent, 'kind' | 'rankingMode' | 'chicago'>;
   busy: boolean;
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
@@ -63,7 +63,7 @@ export function ParticipantsSetup({
           });
         }}
       >
-        {event.kind === 'pairs' && (
+        {event.kind === 'pairs' && !event.chicago && (
           <label className="field">
             排名方式
             <select
@@ -87,7 +87,7 @@ export function ParticipantsSetup({
           {event.kind === 'teams' ? '隊數' : '搭檔數'}（選填，可先產生暫名）
           <input
             type="number"
-            min={event.kind === 'teams' ? 2 : grouped ? 6 : 4}
+            min={event.kind === 'teams' || event.chicago ? 2 : grouped ? 6 : 4}
             max={maximum}
             value={count}
             onChange={(e) => setCount(e.target.value)}
@@ -101,11 +101,11 @@ export function ParticipantsSetup({
             const n = Number(count);
             if (
               !Number.isInteger(n) ||
-              n < (event.kind === 'teams' ? 2 : grouped ? 6 : 4) ||
+              n < (event.kind === 'teams' || event.chicago ? 2 : grouped ? 6 : 4) ||
               n > maximum ||
               (grouped && n % 2)
             ) {
-              setError('請填有效人數；Double Winner 須為偶數且至少六對');
+              setError(event.chicago ? '請填 2 到 80 對' : '請填有效人數；Double Winner 須為偶數且至少六對');
               return;
             }
             setError('');
@@ -140,7 +140,7 @@ export function ParticipantsSetup({
         )}
         <p className="footnote">
           草稿共 {entries.length} {event.kind === 'teams' ? '隊' : '對'}
-          。儲存後再選擇賽程編排；整份留空可保留為待設定賽段。
+          {event.chicago ? '。第一圈依名單順序配對。' : '。儲存後再選擇賽程編排；整份留空可保留為待設定賽段。'}
         </p>
         {error && (
           <p role="alert" className="error-text">

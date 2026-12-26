@@ -129,7 +129,7 @@ export function applyScoresCommand(
       if (e.results[key]?.status === 'adjusted') throw new DomainError('請先由裁判撤銷調整分', 403);
       if (e.results[key]?.split)
         throw new DomainError('請先由裁判撤銷不平衡合約，再更正原始成績', 403);
-      if (e.results[key]?.status === 'cancelled' && command.action !== 'results-import')
+      if (!e.chicago && e.results[key]?.status === 'cancelled' && command.action !== 'results-import')
         throw new DomainError('Cancelled 成績只能由裁判恢復。', 403);
       if (seen.has(key)) throw new DomainError('同一批資料包含重複成績。');
       seen.add(key);

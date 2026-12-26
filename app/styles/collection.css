@@ -404,3 +404,42 @@
 @media (max-width: 480px) {
   #club-score-editor.club-section { padding: 16px 6px; }
 }
+
+.hcp-fields:has(.chicago-hcp) { padding: 0; border: 0; }
+.chicago-hcp {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.chicago-hcp .field, .chicago-hcp input { text-align: center; margin: 0; min-width: 0; }
+.chicago-payment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.chicago-payment { flex: 1 0 100%; justify-content: space-between; font-size: 14px; font-variant-numeric: tabular-nums; }
+.chicago-tables {
+  margin-block: 14px;
+  table-layout: fixed;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.chicago-tables :is(th, td) {
+  text-align: right;
+  padding: 12px 8px;
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chicago-tables :is(th, td):first-child { text-align: center; width: 3.25rem; }
+.chicago-tables :is(th, td):nth-child(2),
+.chicago-tables :is(th, td):nth-child(3) {
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 560px) {
+  .chicago-tables :is(th, td) { font-size: 14px; padding-inline: 2px; }
+}

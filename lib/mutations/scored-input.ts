@@ -1,11 +1,17 @@
+import { assertCompleteHcp, recordedHcpSchema } from '../recorded-hcp';
 import { DomainError } from '../domain-error';
 import type { Board, BridgeEvent, Result, ResultInput, Vulnerability } from '../model';
 import { isPlayed } from '../result-status';
 import { contractScore } from '../scoring';
 export function scoredInput(r: ResultInput, event: BridgeEvent, board: Board) {
   const miniBridge = event.gameMode === 'minibridge';
+  if (event.chicago) assertCompleteHcp(r.hcp);
+  else if (r.hcp) {
+    if (!miniBridge) throw new DomainError('四家大牌點僅適用迷你橋牌或芝加哥');
+    const parsed = recordedHcpSchema.safeParse(r.hcp);
+    if (!parsed.success) throw new DomainError(parsed.error.issues[0].message);
+  }
   try {
-    if (r.hcp && !miniBridge) throw new Error('四家大牌點僅適用迷你橋牌');
     return { ...r, miniBridge, nsScore: contractScore(r, board.vulnerability, miniBridge) };
   } catch (error) {
     throw new DomainError((error as Error).message);

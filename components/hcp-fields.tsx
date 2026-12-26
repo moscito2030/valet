@@ -1,5 +1,5 @@
 import type { ResultInput, Seat } from '@/lib/model';
-import { hcpDeclarer, hcpMismatches, recordedHcpSchema, type RecordedHcp } from '@/lib/recorded-hcp';
+import { hcpProblem, hcpDeclarer, hcpMismatches, recordedHcpSchema, type RecordedHcp } from '@/lib/recorded-hcp';
 const labels = { N: '北', S: '南', E: '東', W: '西' };
 export function HcpFields({ value, onChange, expected }: { value: ResultInput; onChange: (v: ResultInput) => void; dealer: Seat; expected?: RecordedHcp }) {
   const hcp = value.hcp ?? {};
@@ -15,6 +15,30 @@ export function HcpFields({ value, onChange, expected }: { value: ResultInput; o
     {!valid.success && <p role="alert">{valid.error.issues[0].message}</p>}
   </fieldset>;
 }
+export function ChicagoHcpFields({ value = {}, onChange }: {
+  value?: RecordedHcp;
+  onChange: (value: RecordedHcp) => void;
+}) {
+  const problem = hcpProblem(value);
+  return <fieldset className="hcp-fields">
+    <legend>四家大牌點（必填）</legend>
+    <div className="chicago-hcp">{(['N', 'E', 'S', 'W'] as const).map(seat =>
+      <label key={seat} className="field">{labels[seat]}
+        <input aria-label={`${labels[seat]}家大牌點`} type="number" inputMode="numeric"
+          min={0} max={40} step={1} required value={value[seat] ?? ''}
+          onChange={e => {
+            const next = { ...value };
+            if (!e.target.value) delete next[seat];
+            else next[seat] = e.target.valueAsNumber;
+            onChange(next);
+          }} />
+      </label>)}</div>
+    <p aria-live="polite" className={problem && Object.keys(value).length === 4 ? 'error-text' : 'footnote'}>
+      {problem ?? '合計 40 點'}
+    </p>
+  </fieldset>;
+}
+
 export function HcpSummary({ hcp }: { hcp?: ResultInput['hcp'] }) {
   return hcp && Object.keys(hcp).length ? <small>大牌點：{(['N','E','S','W'] as const).map(s => `${labels[s]} ${hcp[s] ?? '—'}`).join(' · ')}</small> : null;
 }

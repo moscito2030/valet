@@ -600,6 +600,33 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   assert.equal(button('更改入座'), undefined);
 });
 
+test('pair swaps keep focus on the control and move the recorder with the player', async t => {
+  const { s, tables: [a] } = howell();
+  const { window, container, button, click, render, close } = tabletPage(t);
+  t.after(close);
+  window.history.replaceState(null, '', '/club?event=' + s.e.id + '#local-table');
+  const view = () => clubView(s.e, s.key(a));
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (options.method !== 'POST') return Response.json(view());
+    s.apply({ ...JSON.parse(String(options.body)), action: 'club-seat', tokenHash: s.hash(a), revision: s.e.revision });
+    return Response.json({ ok: true });
+  });
+
+  await render();
+  assert.match(container.querySelector('.seating-heading')!.textContent!, /牌號 1, 2/);
+  await click('北家 甲，指定為輸入者');
+  const swap = button('南北對調')!;
+  swap.focus();
+  for (const direction of ['南', '北', '南']) {
+    await click('南北對調');
+    assert.equal(window.document.activeElement, swap);
+    assert.ok(button(direction + '家 甲，輸入者'));
+  }
+  await click('入座完成');
+  assert.deepEqual(view().seating?.swapped, { ns: true, ew: false });
+  assert.equal(view().seating?.recorderSeat, 'S');
+});
+
 test('shared tablet starts with partial CSV seats, remembers an offline choice and replays without names', async t => {
   const s = setup('teams', 2);
   const a = s.e.assignments[0];

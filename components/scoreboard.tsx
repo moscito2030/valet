@@ -23,6 +23,7 @@ import {
   Flag,
   LayoutDashboard,
   LoaderCircle,
+  RefreshCw,
   Settings2,
   Spade,
   Trophy,
@@ -138,7 +139,10 @@ export default function Scoreboard() {
   const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
-  const navItems: [Tab, string, typeof Trophy][] = [
+  const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [
+    ['standings', '總排名', Trophy],
+    ['players', '搭檔成績', Users],
+  ] : [
     ['standings', knockout ? '對戰表' : '總排名', Trophy],
     ...(!knockout ? [['rounds', '圈次與對戰', ClipboardList] as [Tab, string, typeof Trophy]] : []),
     ['boards', '逐副成績', Spade],
@@ -258,7 +262,7 @@ export default function Scoreboard() {
     if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players') {
       if (person) params.set('person', person);
-      params.set('round', String(playerRound));
+      if (!event.chicago) params.set('round', String(playerRound));
     }
     const currentParams = new URLSearchParams(location.search);
     const commentHash = tab === 'boards' && currentParams.get('event') === id &&
@@ -359,6 +363,7 @@ export default function Scoreboard() {
       !!currentProgress?.expected &&
       currentProgress.received === currentProgress.expected);
   const currentTiming = event?.roundTimes?.[progressRound];
+  const boardCount = event?.chicago ? event.rounds * event.boardsPerRound : event?.boards.length;
   const pairMethod = event?.pairMethod ?? 'mp';
   return (
     <div className="app-shell">
@@ -515,21 +520,27 @@ export default function Scoreboard() {
                       <div className="event-meta">
                         <span className="event-format">
                           {event.gameMode === 'minibridge' && '迷你橋牌 · 無身價 · '}
-                          {event.kind === 'teams'
+                          {event.chicago ? '芝加哥 · 俱樂部收分' : event.kind === 'teams'
                             ? teamScoringLabel(event)
                             : `${methodNames[pairMethod]} · ${event.participants.every((p) => p.group) ? dashboardText('NS/EW 分組排名') : '合併排名'} · ${event.trim === 'one' ? '各去一筆' : event.trim === 'ten-percent' ? '各去 10%' : '不去頭尾'}`}
                         </span>
                       </div>
                     </div>
                     <div className="event-refresh-controls">
-                      <RefreshButton
+                      {event.chicago ? (
+                        <button type="button" className="button subtle event-refresh-button"
+                          disabled={refreshing || refreshCooldown} onClick={manualRefresh}>
+                          <RefreshCw size={16} aria-hidden />
+                          {refreshing ? '更新中' : '更新成績'}
+                        </button>
+                      ) : <RefreshButton
                         autoRefresh={autoRefresh}
                         autoRefreshDisabled={autoRefreshDisabled}
                         disabled={refreshing || refreshCooldown}
                         refreshing={refreshing}
                         onRefresh={manualRefresh}
                         onToggleAuto={() => setAutoRefresh(!autoRefresh)}
-                      />
+                      />}
                     </div>
                   </section>
                   {event.demo && (
@@ -587,7 +598,7 @@ export default function Scoreboard() {
                     />
                     <Stat
                       label={slot && !competitionComplete ? '本節牌數' : '比賽牌數'}
-                      value={slot && !competitionComplete ? slot.items[0].boards.length : event.boards.length}
+                      value={slot && !competitionComplete ? slot.items[0].boards.length : boardCount}
                       suffix="副"
                       icon={<Spade />}
                       popoverTarget="movement-information"
@@ -624,9 +635,11 @@ export default function Scoreboard() {
                       {dashboardText(event.movementDescription || '尚未提供詳細說明')}
                     </div>
                     <div>
-                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${event.boards.length} 副牌。`}
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${boardCount} 副牌。`}
                     </div>
-                    <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>
+                    {event.chicago
+                      ? <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>
+                      : <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>}
                   </div>
                   <div
                     id="current-round-information"
@@ -646,7 +659,7 @@ export default function Scoreboard() {
                     </strong>
                     {event.status === 'finished' ? (
                       <>
-                        <div>已完成 {event.knockout ? event.knockout.rounds.length + ' 輪' : roundLabel(event, event.rounds) + ' 圈'} · 共 {event.boards.length} 副牌</div>
+                        <div>已完成 {event.knockout ? event.knockout.rounds.length + ' 輪' : roundLabel(event, event.rounds) + ' 圈'} · 共 {boardCount} 副牌</div>
                         <div className="muted">成績已定案，不再接受更正。</div>
                       </>
                     ) : (
@@ -683,6 +696,8 @@ export default function Scoreboard() {
                       '尚未指定目前圈數'
                     ) : !currentProgress.expected ? (
                       '本圈尚未安排賽程'
+                    ) : event.chicago && currentProgress.received < currentProgress.expected ? (
+                      `本圈還有 ${currentProgress.expected - currentProgress.received} 筆成績待收。`
                     ) : currentProgress.slowest.length === 0 ? (
                       '本圈成績已收齊'
                     ) : (
@@ -811,7 +826,7 @@ export default function Scoreboard() {
                       Valet <span>/</span> 由臺灣大學橋藝社自主研發
                     </span>
                     <span>
-                      {event.kind === 'teams' ? teamScoringLabel(event) : methodNames[pairMethod]}　♠ ♥ ♦ ♣
+                      {event.chicago ? '芝加哥' : event.kind === 'teams' ? teamScoringLabel(event) : methodNames[pairMethod]}　♠ ♥ ♦ ♣
                     </span>
                   </footer>
                 </>

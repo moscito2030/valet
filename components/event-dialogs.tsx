@@ -1,6 +1,7 @@
 'use client';
 import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
+import { ChicagoFields, readChicagoConfig } from './chicago-settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -72,7 +73,7 @@ export function CreateStageDialog({
     [busy, setBusy] = useState(false);
   const [method, setMethod] = useState('mp');
   const [rankingMode, setRankingMode] = useState<'single' | 'double'>('single');
-  const [gameMode, setGameMode] = useState<'bridge' | 'minibridge'>('bridge');
+  const [gameMode, setGameMode] = useState<'bridge' | 'minibridge' | 'chicago'>('bridge');
   const [eventDate, setEventDate] = useState(() =>
     new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }),
   );
@@ -82,14 +83,18 @@ export function CreateStageDialog({
     setBusy(true);
     setError('');
     try {
+      const chicago = gameMode === 'chicago' ? readChicagoConfig(form) : null;
+      if (chicago && !chicago.success) return setError(chicago.error.issues[0].message);
       const stage = {
-        kind,
-        ...(kind === 'teams' ? teamScoringPayload(form) : {}),
         gameMode,
-        ...(kind === 'pairs' ? { rankingMode } : {}),
-        pairMethod: kind === 'pairs' ? method : 'mp',
-        neuberg: kind === 'pairs' && method === 'mp' && form.get('neuberg') === 'true',
-        trim: kind === 'pairs' && method !== 'mp' ? form.get('trim') : 'none',
+        ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
+          kind,
+          ...(kind === 'teams' ? teamScoringPayload(form) : {}),
+          ...(kind === 'pairs' ? { rankingMode } : {}),
+          pairMethod: kind === 'pairs' ? method : 'mp',
+          neuberg: kind === 'pairs' && method === 'mp' && form.get('neuberg') === 'true',
+          trim: kind === 'pairs' && method !== 'mp' ? form.get('trim') : 'none',
+        }),
         name: form.get('name'),
         date: form.get('date'),
         ...(form.get('endDate') ? { endDate: form.get('endDate') } : {}),
@@ -115,10 +120,11 @@ export function CreateStageDialog({
           橋牌模式
           <select
             value={gameMode}
-            onChange={(e) => setGameMode(e.target.value as 'bridge' | 'minibridge')}
+            onChange={(e) => setGameMode(e.target.value as 'bridge' | 'minibridge' | 'chicago')}
           >
             <option value="bridge">一般橋牌</option>
             <option value="minibridge">迷你橋牌</option>
+            <option value="chicago">芝加哥（俱樂部收分）</option>
           </select>
         </label>
         {gameMode === 'minibridge' && <p>五種花色 × 一線/成局，共 10 種合約；無身價、不加倍。</p>}
@@ -127,6 +133,7 @@ export function CreateStageDialog({
           <br />
           此賽段使用獨立日期、名單、賽制與成績。
         </p>
+        {gameMode === 'chicago' ? <ChicagoFields /> : <>
         <div className="segmented">
           <button
             type="button"
@@ -220,6 +227,7 @@ export function CreateStageDialog({
             </div>
           </div>
         )}
+        </>}
         <label className="field">
           新賽段名稱
           <input
@@ -246,7 +254,7 @@ export function CreateStageDialog({
             <input name="venueOverride" maxLength={80} placeholder="例如：704" />
           </label>
         </div>
-        {kind === 'pairs' && <label className="field">排名方式
+        {gameMode !== 'chicago' && kind === 'pairs' && <label className="field">排名方式
           <select value={rankingMode} onChange={e => setRankingMode(e.target.value as 'single' | 'double')}>
             <option value="single">Single Winner（合併排名）</option>
             <option value="double">Double Winner（南北/東西分別排名）</option>
@@ -254,7 +262,7 @@ export function CreateStageDialog({
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
         <p className="footnote">
-          先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。
+          {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。' : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}
         </p>
         {error && (
           <p className="error-text" role="alert">
