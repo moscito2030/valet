@@ -308,7 +308,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       boards().map((row) => row.textContent),
       ['牌 1', '牌 2', '牌 3', '牌 4'],
     );
-    assert.ok(boards().every((row) => row.querySelector('svg')));
+    assert.ok(boards().every((row) => !row.querySelector('svg')));
     await act(async () => boards()[0].click());
     assert.ok(document.querySelector('dialog[open] #club-score-editor'));
     await act(async () => button('Pass')!.click());
@@ -334,7 +334,8 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.equal(save().disabled, false);
     await act(async () => save().click());
     assert.equal(scores, 1);
-    assert.match(boards()[0].textContent!, /牌 1PASS\s+—南北 −1,500/);
+    assert.match(boards()[0].textContent!, /牌 1PASS\s+—原始分0損益−1,500/);
+    assert.equal(boards()[0].querySelector('svg'), null);
     assert.equal(boards()[0].getAttribute('aria-haspopup'), 'dialog');
     assert.equal(document.querySelector('.chicago-subtotal')!.textContent, '本圈小計南北 −1,500');
     await act(async () => boards()[0].click());
@@ -352,11 +353,19 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       fields().map((input) => input.value),
       ['12', '8', '11', '9'],
     );
-    await set(0, 11);
-    await set(1, 9);
+    await set(0, 14);
+    await set(1, 6);
+    for (const label of ['1 階', '無將', '北', '剛好完成，7 墩']) {
+      const chip = document.querySelector<HTMLButtonElement>(
+        `#club-score-editor [aria-label="${label}"]`,
+      );
+      await act(async () => chip!.click());
+    }
     await act(async () => save().click());
     assert.equal(scores, 2);
-    assert.match(boards()[0].textContent!, /牌 1PASS\s+—南北 −1,000/);
+    assert.equal(boards()[0].querySelector('.chicago-raw-score')!.textContent, '+90');
+    assert.equal(boards()[0].querySelector('.chicago-loss')!.textContent, '−1,000');
+    assert.doesNotMatch(boards()[0].textContent!, /南北|東西/);
     assert.equal(document.querySelector('dialog[open]'), null);
     await act(async () => button('更改入座')!.click());
     assert.deepEqual(matchup(), ['南北陳柏宇 / 林佳穎9,000', '東西張家豪 / 許雅婷11,000']);
@@ -373,7 +382,9 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       '.chicago-boards .chicago-board',
     );
     assert.ok(empty.disabled);
-    assert.equal(saved.querySelector('.chicago-gain')!.textContent, '東西 +1,000');
+    assert.equal(saved.querySelector('.chicago-raw-score')!.textContent, '−90');
+    assert.equal(saved.querySelector('.chicago-gain')!.textContent, '+1,000');
+    assert.doesNotMatch(saved.textContent!, /南北|東西/);
     await act(async () => saved.click());
     assert.match(
       document.querySelector('dialog[open]')!.textContent!,

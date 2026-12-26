@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { seatNames } from '@/lib/board-labels';
 import { chicagoDealLabel, type ChicagoBoard, type ChicagoRound } from '@/lib/chicago-history';
@@ -48,8 +47,6 @@ export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: 
   const { number, ns, result, score, onEdit } = board;
   const [open, setOpen] = useState(false);
   const played = !!result && result !== 'cancelled' && !!score;
-  const delta = played ? (ns ? score.nsDelta : score.ewDelta) : 0;
-  const side = ns ? '南北' : '東西';
   return (
     <>
       <button
@@ -65,10 +62,14 @@ export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: 
           <>
             <Contract result={result} />
             {pending && <small>待送</small>}
-            <ChicagoChange side={side} delta={delta} />
+            <span className="sr-only">原始分</span>
+            <small className="chicago-raw-score">
+              {signed(ns ? result.nsScore : -result.nsScore)}
+            </small>
+            <span className="sr-only">損益</span>
+            <ChicagoChange delta={ns ? score.nsDelta : score.ewDelta} />
           </>
         )}
-        {(played || onEdit) && <ChevronRight size={16} aria-hidden />}
       </button>
       {open && <ChicagoDetail {...board} onClose={() => setOpen(false)} />}
     </>

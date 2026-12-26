@@ -152,11 +152,10 @@ button.chicago-board {
   button.chicago-board:not(:disabled):hover { background: var(--surface-control-hover); }
 }
 .chicago-board:disabled { opacity: 1; cursor: default; }
-.chicago-board > span:first-child, .chicago-board svg, .chicago-board > small { color: var(--text-muted); }
-.chicago-board svg { flex-shrink: 0; }
-.chicago-board > strong, .chicago-subtotal > strong:last-child, .chicago-board > span:first-child + svg { margin-left: auto; }
-.chicago-subtotal { padding-right: 26px; }
-.chicago-subtotal small { color: var(--text-muted); }
+.chicago-board > span:first-child { flex: 0 0 3em; text-align: left; color: var(--text-muted); }
+.chicago-board > small, .chicago-subtotal small { color: var(--text-muted); }
+.chicago-raw-score, .chicago-subtotal > strong:last-child { margin-left: auto; }
+.chicago-board > strong { min-width: 8ch; text-align: right; }
 
 .modal:has(> .chicago-detail) { width: min(390px, calc(100% - 24px)); padding: 16px; }
 .modal:has(> .chicago-editor) { width: min(690px, calc(100% - 16px)); padding: 12px; }
