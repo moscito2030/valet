@@ -1,3 +1,4 @@
+import { PencilLine } from 'lucide-react';
 import { useState } from 'react';
 import { seatNames } from '@/lib/board-labels';
 import { chicagoDealLabel, type ChicagoBoard, type ChicagoRound } from '@/lib/chicago-history';
@@ -17,11 +18,10 @@ export function payment(nsDelta: number) {
   );
 }
 
-export function ChicagoChange({ delta, side }: { delta: number; side?: string }) {
+export function ChicagoChange({ delta }: { delta: number }) {
   const value = signed(delta);
   return (
     <strong className={tone(delta)} title={value}>
-      {side && side + ' '}
       {Math.abs(delta) < 1e9
         ? value
         : delta.toLocaleString('zh-TW', {
@@ -51,17 +51,25 @@ export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: 
     <>
       <button
         type="button"
-        className="chicago-board"
+        className={result ? 'chicago-board' : 'chicago-board is-empty'}
         disabled={!played && !onEdit}
         aria-haspopup={played || onEdit ? 'dialog' : undefined}
         onClick={played ? () => setOpen(true) : onEdit}
       >
-        <span>牌 {number}</span>
+        <span>
+          牌 {number}
+          {pending && <small>待送</small>}
+        </span>
+        {!result && (
+          <>
+            <PencilLine size={16} strokeWidth={1.75} aria-hidden />
+            <span aria-hidden>—</span>
+          </>
+        )}
         {result === 'cancelled' && '取消'}
         {played && (
           <>
             <Contract result={result} />
-            {pending && <small>待送</small>}
             <span className="sr-only">原始分</span>
             <small className="chicago-raw-score">
               {signed(ns ? result.nsScore : -result.nsScore)}
@@ -89,6 +97,8 @@ export function ChicagoDetail({
   if (!result || result === 'cancelled' || !score) return null;
   const delta = ns ? score.nsDelta : score.ewDelta;
   const side = ns ? '南北' : '東西';
+  const units = ns ? score.nsUnits : -score.nsUnits;
+  const capped = score.nsImp - score.nsHcpAdvantage !== score.nsUnits;
   return (
     <Modal title={`牌 ${number} · 第 ${round} 圈`} onClose={onClose}>
       <div className="chicago-detail">
@@ -113,7 +123,7 @@ export function ChicagoDetail({
               <th>原始分</th>
               <th>IMP</th>
               <th>點力差</th>
-              <th>單位差</th>
+              <th>{capped ? '封頂後' : '單位差'}</th>
             </tr>
           </thead>
           <tbody>
@@ -131,7 +141,9 @@ export function ChicagoDetail({
         <div className="chicago-settlement">
           <span>{side}結算</span>
           <span>
-            底注 {amount(base)} × {signed(ns ? score.nsUnits : -score.nsUnits)} ={' '}
+            {delta === base * units
+              ? `底注 ${amount(base)} × ${signed(units)} = `
+              : `負債地板 · ${units > 0 ? '實收' : '實付'} `}
             <strong className={tone(delta)}>{signed(delta)}</strong>
           </span>
         </div>

@@ -259,7 +259,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
 // Public standings can omit unpublished results. Review the complete projection
 // from the same admin snapshot that authorizes the irreversible write.
 function FinishStandings({ event }: { event: AdminEvent }) {
-  if (event.chicago) return <ChicagoStandings rows={event.projection.standings} current={event.currentRound ?? 0} live={event.chicago.liveStandings} />;
+  if (event.chicago) return <ChicagoStandings rows={event.projection.standings} current={event.currentRound ?? 0} />;
   if (event.knockout) return <KnockoutView event={event} director />;
   const teams = event.kind === 'teams';
   const mp = !teams && (event.pairMethod ?? 'mp') === 'mp';

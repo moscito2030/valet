@@ -215,8 +215,8 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {
-  // Hand-shuffled tables have independent results, never a shared traveller.
-  if (event.chicago) return { results: {}, boards: [], projection: projection ?? project(event) };
+  // A supplied projection may include the director’s provisional Chicago standings.
+  if (event.chicago) return { results: {}, boards: [], projection: project(event) };
   const publicScoring = audienceScoring(event, projection);
   const { results } = publicScoring;
   return {

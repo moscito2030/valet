@@ -1,5 +1,5 @@
 import { amount, ChicagoChange, signed } from '@/components/chicago-result';
-import { chicagoBoard, chicagoRound } from '@/lib/chicago-history';
+import { chicagoBoard, chicagoOpening, chicagoRound } from '@/lib/chicago-history';
 import type { ClubView } from '@/lib/club-view';
 import type { OutboxEntry } from '@/lib/club-outbox';
 import { contractScore } from '@/lib/scoring';
@@ -14,7 +14,13 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
       ? { ...pending, nsScore: contractScore(pending, board.vulnerability, false) }
       : chicagoBoard(board.result);
   });
-  return { boards, ...chicagoRound(boards, view.assignment!.base!), ns: view.role === 'input' };
+  const rules = view.chicago!;
+  const opening = chicagoOpening(view.standings!, view.assignment!, rules.initialBankroll);
+  return {
+    boards,
+    ...chicagoRound(boards, view.assignment!.base!, rules, opening),
+    ns: view.role === 'input',
+  };
 }
 
 type Card = ReturnType<typeof chicagoCard>;
@@ -47,16 +53,49 @@ export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'e
   );
 }
 
-export function ChicagoSubtotal({ card, pending }: { card: Card; pending: boolean }) {
-  if (!card.played) return null;
+export function ChicagoCardHeader({
+  view,
+  card,
+  pending,
+}: {
+  view: ClubView;
+  card: Card;
+  pending: boolean;
+}) {
+  const table = view.assignment!;
+  const received = card.boards.filter(Boolean).length;
   return (
-    <div className="chicago-subtotal">
-      <strong>本圈小計</strong>
-      {pending && <small>含待送</small>}
-      <ChicagoChange
-        side={card.ns ? '南北' : '東西'}
-        delta={card.ns ? card.nsDelta : -card.nsDelta}
-      />
-    </div>
+    <>
+      <h2 className="chicago-heading">
+        <span>
+          第 {view.roundLabel} 圈 · 第 {table.table} 桌<small>底注 {amount(table.base!)}</small>
+        </span>
+        {received === card.boards.length ? (
+          <span className="chicago-total">
+            <small>{pending ? '總計含待送' : '總計'}</small>{' '}
+            <ChicagoChange delta={card.ns ? card.nsDelta : -card.nsDelta} />
+          </span>
+        ) : (
+          <small className="chicago-progress">
+            {received} / {card.boards.length} 副
+          </small>
+        )}
+      </h2>
+      <div className="chicago-matchup" role="group" aria-label="本桌配對">
+        {sides.map((seat) => {
+          const name = view.names?.[seat] || table[seat].toUpperCase();
+          const mine = table[seat] === view.pair;
+          return (
+            <div key={seat} aria-current={mine || undefined}>
+              <small>
+                {seat === 'ns' ? '南北' : '東西'}
+                {mine && ' · 我方'}
+              </small>
+              <strong title={name}>{name}</strong>
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }

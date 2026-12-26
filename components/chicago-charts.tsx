@@ -151,6 +151,8 @@ export function ChicagoTrend({
   const [hovered, hover] = useState('');
   const active = hovered || selected;
   const id = useId();
+  // The latest round has no data point until the whole round is published.
+  if (!rows.some((row) => row.roundDeltas?.[current] !== undefined)) current--;
   if (current <= 0) return null;
 
   const series = chicagoTrend(rows, initial, current);

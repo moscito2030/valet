@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { chicagoHistory, type ChicagoRound } from '@/lib/chicago-history';
+import { chicagoHistory, chicagoSettlements, type ChicagoRound } from '@/lib/chicago-history';
 import type { PublicEvent } from '@/lib/model';
 import { ChicagoCandles } from './chicago-charts';
 import { ChicagoDetail, signed, tone } from './chicago-result';
@@ -19,7 +19,7 @@ function RoundBoards({
   onOpen: (index: number) => void;
 }) {
   const { round, table, ns, scores } = history;
-  return table?.boards.map((result, index) => {
+  return table?.boards?.map((result, index) => {
     const number = index + 1;
     const score = scores[index];
     const recorded = result && result !== 'cancelled' ? result : null;
@@ -88,11 +88,15 @@ export function ChicagoPairResults({
   const [selected, select] = useState(0);
   const [hovered, hover] = useState(0);
   const [detail, setDetail] = useState<{ round: number; index: number }>();
+  const tables = event.chicagoTables ?? [];
+  const current = event.currentRound ?? 0;
+  const waiting = tables.find((t) => t.round === current && !t.boards);
   const rounds = chicagoHistory(
-    event.chicagoTables ?? [],
+    tables,
     person,
     event.chicago!.initialBankroll,
-    event.currentRound ?? 0,
+    waiting ? current - 1 : current,
+    chicagoSettlements(tables, event.chicago!),
   );
   const tableRounds = rounds.filter((r) => r.table);
   const active = rounds[(hovered || selected || rounds.length) - 1];
@@ -108,7 +112,7 @@ export function ChicagoPairResults({
           {!person ? (
             <p className="empty compact">尚未設定參賽名單</p>
           ) : !active ? (
-            <p className="empty compact">尚未開始</p>
+            <p className="empty compact">{waiting ? '本圈尚未結算' : '尚未開始'}</p>
           ) : !tableRounds.length ? (
             <p className="empty compact">輪空</p>
           ) : (
@@ -156,7 +160,7 @@ export function ChicagoPairResults({
           />
         )}
       </div>
-      {detail && opened?.table && (
+      {detail && opened?.table?.boards && (
         <ChicagoDetail
           number={detail.index + 1}
           round={opened.round}

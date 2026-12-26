@@ -1,5 +1,6 @@
 import blossom from 'edmonds-blossom';
 import { chicagoBase, chicagoStandings } from '../chicago';
+import { chicagoFields, chicagoScoringDefaults } from '../chicago-schema';
 import { emptyBoard } from '../domain/board-slots';
 import { DomainError } from '../domain-error';
 import type { Assignment, BridgeEvent, Mutation } from '../model';
@@ -89,19 +90,28 @@ export function applyChicagoCommand(
         rules.initialBankroll !== before.initialBankroll ||
         rules.minBet !== before.minBet ||
         rules.baseDivisor !== before.baseDivisor ||
-        rules.oneNegativeBase !== before.oneNegativeBase)
+        rules.oneNegativeBase !== before.oneNegativeBase ||
+        rules.maxUnitsPerBoard !==
+          (before.maxUnitsPerBoard ?? chicagoScoringDefaults.maxUnitsPerBoard) ||
+        rules.debtFloor !== (before.debtFloor ?? chicagoScoringDefaults.debtFloor))
     )
       throw new DomainError('已產生對戰，只能切換即時更新排行榜。');
     event.rounds = totalRounds;
     event.boardsPerRound = boardsPerRound;
-    event.chicago = rules;
-    context.detail = rules.liveStandings ? '逐副更新排行榜' : '每桌收齊後更新排行榜';
+    // A display change must not backfill limits on a previously paired stage.
+    event.chicago = current ? { ...before, liveStandings: rules.liveStandings } : rules;
+    context.detail = rules.liveStandings ? '逐副更新裁判排行榜' : '每桌收齊後更新裁判排行榜';
     return;
   }
   if (event.status !== 'live' || current >= event.rounds) throw new DomainError('已到最後一圈。');
   if (event.participants.length < 2) throw new DomainError('請先設定至少兩對搭檔。');
   if (current && !event.club.finalized.includes(current))
     throw new DomainError('本圈尚未結算。請先收齊並確認，或由裁判核對未完成的桌次。');
+  if (!current) {
+    event.chicago.maxUnitsPerBoard ??= chicagoScoringDefaults.maxUnitsPerBoard;
+    event.chicago.debtFloor ??= chicagoScoringDefaults.debtFloor;
+  }
+  const maxUnits = event.chicago.maxUnitsPerBoard ?? chicagoFields.maxUnitsPerBoard.max;
   const round = current + 1;
   const rows = chicagoStandings(event, event.chicago);
   const scores = new Map(rows.map((row) => [row.id, row.score]));
@@ -112,9 +122,11 @@ export function applyChicagoCommand(
     const a = scores.get(ns)!,
       b = scores.get(ew)!;
     const base = chicagoBase(a, b, event.chicago);
-    // Each deal moves at most 24 IMP plus 20 HCP. Never round an integer balance.
+    // Never round an integer balance.
     if (
-      !Number.isSafeInteger(Math.max(Math.abs(a), Math.abs(b)) + 44 * base * event.boardsPerRound)
+      !Number.isSafeInteger(
+        Math.max(Math.abs(a), Math.abs(b)) + maxUnits * base * event.boardsPerRound,
+      )
     )
       throw new DomainError('本桌底注過大，資產超出可精確計分的範圍。');
     const boards = Array.from({ length: event.boardsPerRound }, (_, i) => {

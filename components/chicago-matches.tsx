@@ -1,4 +1,4 @@
-import { chicagoHistory } from '@/lib/chicago-history';
+import { chicagoHistory, chicagoSettlements } from '@/lib/chicago-history';
 import type { PublicEvent } from '@/lib/model';
 import { amount, signed, tone } from './chicago-result';
 import { MatchCard, MatchTeam } from './scoreboard/MatchCard';
@@ -16,32 +16,34 @@ export function ChicagoMatches({
   const matches = tables.filter((t) => t.round === round);
   if (!matches.length) return <p className="empty compact">本圈賽程尚未公布</p>;
 
+  const initial = event.chicago!.initialBankroll;
+  const settlements = chicagoSettlements(tables, event.chicago!);
   const pairs = event.participants.map(({ id, name }) => ({
     id,
     name,
-    ...chicagoHistory(tables, id, event.chicago!.initialBankroll, round)[round - 1],
+    ...chicagoHistory(tables, id, initial, round, settlements)[round - 1],
   }));
   const byId = new Map(pairs.map((p) => [p.id, p]));
   const bye = pairs.find((p) => !p.table);
   return (
     <div className="match-grid">
-      {matches.map(({ table, base, ns, ew, boards }) => {
+      {matches.map(({ table, base, ns, ew, boards, received, total }) => {
         const northSouth = byId.get(ns)!;
         const { played, units, delta } = northSouth;
-        const partial = boards.includes(null);
-        const hasBalance = played > 0 || !partial;
+        const clipped = units * base !== delta;
         return (
           <MatchCard
             key={table}
+            className={boards ? undefined : 'chicago-pending'}
             title={`第 ${table} 桌 · 底注 ${amount(base)}`}
             progress={
-              played ? (
+              !boards ? (
+                `${received} / ${total} 副`
+              ) : played ? (
                 <span className="chicago-stake">
-                  南北{partial && '暫計'} {signed(units)} IMP ×{amount(base)} ={' '}
+                  南北 {clipped ? '實際變動' : `${signed(units)} IMP ×${amount(base)} =`}{' '}
                   <strong className={tone(delta)}>{signed(delta)}</strong>
                 </span>
-              ) : partial ? (
-                '—'
               ) : (
                 '取消'
               )
@@ -55,15 +57,16 @@ export function ChicagoMatches({
                 nameClass="tournament-name"
                 onSelect={() => onPair(pair.id)}
                 score={
-                  <>
-                    <span title={partial ? '暫計資產' : '圈後資產'}>
-                      {hasBalance ? amount(pair.close) : '—'}
-                    </span>
-                    {hasBalance && <small className={tone(pair.delta)}>{signed(pair.delta)}</small>}
-                  </>
+                  boards && (
+                    <>
+                      <span title="圈後資產">{amount(pair.close)}</span>
+                      <small className={tone(pair.delta)}>{signed(pair.delta)}</small>
+                    </>
+                  )
                 }
               >
-                {pair.ns ? '南北' : '東西'} · 賽前 {amount(pair.open)}
+                {pair.ns ? '南北' : '東西'}
+                {boards && ` · 賽前 ${amount(pair.open)}`}
               </MatchTeam>
             ))}
           </MatchCard>
@@ -76,7 +79,7 @@ export function ChicagoMatches({
             name={bye.name}
             nameClass="tournament-name"
             onSelect={() => onPair(bye.id)}
-            score={amount(bye.close)}
+            score={matches[0].boards && amount(bye.close)}
           />
         </MatchCard>
       )}

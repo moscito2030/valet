@@ -5,10 +5,12 @@ import {
   chicagoChips,
   chicagoHistory,
   chicagoRound,
+  chicagoSettlements,
   chicagoTrend,
   type ChicagoResult,
   type ChicagoTable,
 } from '../lib/chicago-history';
+import { chicagoSchema } from '../lib/chicago-schema';
 import type { Standing } from '../lib/model';
 
 const chips = (...scores: number[]) =>
@@ -101,4 +103,31 @@ test('History keeps local order, omits missing and cancelled boards, and switche
   assert.equal(chicagoHistory(tables, 'A', 500, 1).length, 1);
   assert.equal(chicagoRound([null, 'cancelled', pass], 500).nsDelta, -2000);
   assert.equal(chicagoRound([game, pass], 0).nsDelta, 0);
+});
+
+test('Cross-table history replays an opponent’s earlier losses before a switch of seats', () => {
+  const rules = chicagoSchema.parse({ initialBankroll: 500, maxUnitsPerBoard: 7, debtFloor: -111 });
+  const win = { ...pass, hcp: { N: 0, S: 0, E: 20, W: 20 } };
+  const lose = { ...pass, hcp: { N: 20, S: 20, E: 0, W: 0 } };
+  const tables: ChicagoTable[] = [
+    { round: 2, table: 1, ns: 'B', ew: 'C', base: 100, boards: [lose, win, lose] },
+    { round: 1, table: 1, ns: 'A', ew: 'B', base: 100, boards: [win] },
+    { round: 3, table: 1, ns: 'A', ew: 'C', base: 100, received: 2, total: 2 },
+  ];
+  const settlements = chicagoSettlements(tables, rules);
+  const history = (id: string) => chicagoHistory(tables, id, rules.initialBankroll, 3, settlements);
+  const [first, second] = history('B');
+  assert.equal(first.close, -111);
+  assert.deepEqual(
+    second.scores.map((s) => s!.nsDelta),
+    [0, 611, -611],
+  );
+  assert.equal(second.high, 500);
+  assert.equal(second.low, -111);
+  assert.deepEqual(
+    history('C')[1].scores.map((s) => s!.ewDelta),
+    [0, -611, 611],
+  );
+  assert.equal(history('C')[2].played, 0);
+  assert.equal(history('C')[2].close, 500);
 });

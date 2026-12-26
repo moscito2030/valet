@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { chicagoFields, chicagoSchema, type ChicagoConfig } from '@/lib/chicago-schema';
+import {
+  chicagoFields,
+  chicagoSchema,
+  type ChicagoConfig,
+  type ChicagoRules,
+} from '@/lib/chicago-schema';
 import type { AdminEvent } from './scoreboard-shared';
 
 const keys = Object.keys(chicagoFields) as (keyof typeof chicagoFields)[];
@@ -11,12 +16,21 @@ export function readChicagoConfig(form: FormData) {
   });
 }
 
-export function ChicagoFields({ config, locked }: { config?: ChicagoConfig; locked?: boolean }) {
+type StoredConfig = ChicagoRules & Pick<ChicagoConfig, 'totalRounds' | 'boardsPerRound'>;
+
+export function ChicagoFields({ config, locked }: { config?: StoredConfig; locked?: boolean }) {
   return (
     <>
-      <div className="form-grid create-details-grid">
+      <div className="form-grid create-details-grid chicago-fields">
         {keys.map((key) => {
           const { label, value, ...limits } = chicagoFields[key];
+          if (locked && config?.[key] === undefined)
+            return (
+              <label key={key} className="field">
+                {label}
+                <input readOnly value="未設限" />
+              </label>
+            );
           return (
             <label key={key} className="field">
               {label}
@@ -34,9 +48,9 @@ export function ChicagoFields({ config, locked }: { config?: ChicagoConfig; lock
       </div>
       <label className="checkbox-label">
         <input name="liveStandings" type="checkbox" defaultChecked={config?.liveStandings} />
-        即時更新排行榜
+        即時更新排行榜（僅裁判）
       </label>
-      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊再計入。</p>
+      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊。選手和觀眾一律整圈結算後更新。</p>
     </>
   );
 }
@@ -62,7 +76,10 @@ export function ChicagoSettings({
       className="import-export-section"
       onSubmit={(e) => {
         e.preventDefault();
-        const parsed = readChicagoConfig(new FormData(e.currentTarget));
+        const form = new FormData(e.currentTarget);
+        const parsed = event.currentRound
+          ? chicagoSchema.safeParse({ ...config, liveStandings: form.has('liveStandings') })
+          : readChicagoConfig(form);
         if (!parsed.success) return setError(parsed.error.issues[0].message);
         setError('');
         void save({ action: 'chicago-config', chicago: parsed.data, reason: '儲存芝加哥設定' });

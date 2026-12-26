@@ -1,5 +1,5 @@
 import { publicPlayerNames } from '../table-names';
-import { publicVersion } from '../public-version';
+import { chicagoSnapshotVersion, publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
 import { staffBoards } from '../public-event';
@@ -20,7 +20,7 @@ import { DomainError } from '../domain-error';
 import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
-import { storedWithProjection } from '../scoring';
+import { project, storedWithProjection } from '../scoring';
 import { applyVersionedMutation, seedResultWrites } from './cell-write';
 import { captureSql, commitSql, isConflict } from './batch';
 import { inheritCompetition } from '../competitions';
@@ -304,10 +304,13 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
     WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
   if (!row.projection || !row.competition) throw new DomainError('找不到賽事', 404);
-  const { publicVersion: storedVersion, manualScores, ...stored } = row.projection as PublicEvent & { publicVersion?: string; manualScores?: boolean };
+  const { publicVersion: storedVersion, chicagoVersion, manualScores, ...stored } = row.projection as PublicEvent & {
+    publicVersion?: string; chicagoVersion?: string; manualScores?: boolean;
+  };
   const { publication: tag, live } = publicationState({ ...row, format: storedVersion, manualScores });
   let snapshot: PublicEvent = stored;
-  if (live || storedVersion !== publicVersion) {
+  const oldChicago = row.game_mode === 'chicago' && chicagoVersion !== chicagoSnapshotVersion;
+  if (live || storedVersion !== publicVersion || oldChicago) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate
     // from the original schedule, switches and scores without writing on read.
     const key = JSON.stringify([id, tag]);
@@ -359,7 +362,7 @@ export async function readMutationCompetition(sql: Sql, id: string, director: bo
 export function adminResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, validator: string | null) {
   const { audit, ...event } = stored.event;
   if ((event.stageArchived || event.competition?.archived) && !director) throw new DomainError('找不到賽事', 404);
-  const ETag = adminTag(event.revision, event.competition?.revision, director);
+  const ETag = adminTag(event.revision, event.competition?.revision, director, !!event.chicago);
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
   if (!director) event.assignments = event.assignments.map(a => {
@@ -367,7 +370,8 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
     return { ...table, playerNames: publicPlayerNames(event, a) };
   });
   const boards = director ? event.boards : staffBoards(stored.event);
-  return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection: stored.projection, canDirect: director }, { headers });
+  const projection = event.chicago ? project(event, director) : stored.projection;
+  return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection, canDirect: director }, { headers });
 }
 
 export function mutationResponse(stored: StoredEvent & { stageRevision?: number }, director: boolean, competition?: CompetitionInfo) {

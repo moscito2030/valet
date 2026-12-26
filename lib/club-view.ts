@@ -1,3 +1,4 @@
+import { chicagoTables } from './chicago-history';
 import { project } from './scoring';
 import { seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
@@ -6,7 +7,7 @@ import { knockoutExemptAssignments } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
-import type { Assignment, BridgeEvent, Standing } from './model';
+import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
 import { roundLabel } from './team-movement';
@@ -51,11 +52,22 @@ function tableDepartures(
   });
 }
 
+// The SQL poller can cache this across pairs, never their private scorecards.
+export function chicagoClubResults(event: BridgeEvent) {
+  const round = event.currentRound ?? 0;
+  return {
+    standings: project(event).standings,
+    ...(event.club?.finalized.includes(round) && {
+      chicagoTables: chicagoTables(event).filter((table) => table.round === round),
+    }),
+  };
+}
+
 export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
   passingAssignments?: BoardPassingAssignment[];
-  standings?: Standing[];
+  chicagoResults?: ReturnType<typeof chicagoClubResults>;
 }, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
@@ -149,7 +161,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
-    ...(event.chicago && { standings: device?.standings ?? project(event).standings, liveStandings: event.chicago.liveStandings }),
+    ...(event.chicago && {
+      chicago: event.chicago,
+      ...(device?.chicagoResults ?? chicagoClubResults(event)),
+    }),
     name: event.stageName,
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,

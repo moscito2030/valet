@@ -16,7 +16,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const sql = normalizedSql();
     if (sql) return await readScoreboard(sql, id, request.headers.get('if-none-match'), await isDirector());
     const { event, projection } = await getEvent(id);
-    const headers = { 'Cache-Control': 'private, no-cache', ETag: `"${publicTag(event.revision, event.competition?.revision)}"` };
+    const publication = publicTag(event.revision, event.competition?.revision, event.chicago && event.revision);
+    const headers = { 'Cache-Control': 'private, no-cache', ETag: `"${publication}"` };
     if (request.headers.get('if-none-match') === headers.ETag) return new Response(null, { status: 304, headers });
     return NextResponse.json(publicSnapshot(event, projection), { headers });
   } catch (e) {

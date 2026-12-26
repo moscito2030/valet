@@ -8,7 +8,7 @@ import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { ChicagoBoardRow } from '@/components/chicago-result';
-import { ChicagoSubtotal, chicagoCard } from './chicago';
+import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
 import { hcpProblem } from '@/lib/recorded-hcp';
 import { ChicagoHcpFields, DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
@@ -683,8 +683,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
       </form>
   );
+  const changeSeating = canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
+    onClick={() => {
+      setChangingSeats(data.assignment!.id);
+      if (data.kind === 'teams') { version.current = ''; void poll(); }
+    }}>更改入座</button>;
   return <main data-game-mode={data?.gameMode} className={showSeats ? 'club-page club-seating' : 'club-page'}>
     <header className="club-page-heading">
+      {card && !showSeats && changeSeating}
       <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>
       <h1>{showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
         data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
@@ -801,16 +807,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <h2>等待裁判公布下一圈安排</h2><p>下一圈對手或桌次尚未確定，請先等候。安排公布後，這裡會自動更新入座資訊。</p>
         </> : <><h2>沒有下一圈</h2><p>本賽段賽程已到最後，請依裁判指示結束。</p></>}
       </section>}
-      <section className={data.mode === 'pair' ? 'club-section club-pair-round'
+      <section className={card ? 'panel club-section club-pair-round chicago-scorecard'
+        : data.mode === 'pair' ? 'club-section club-pair-round'
         : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
-        {canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
-          onClick={() => {
-            setChangingSeats(data.assignment!.id);
-            if (data.kind === 'teams') { version.current = ''; void poll(); }
-          }}>更改入座</button>}
-        <h2 className={chicago ? 'chicago-heading' : data.segmentLabel ? 'club-segment' : undefined}>
-          {card ? <>第 {data.roundLabel} 圈 · 第 {data.assignment!.table} 桌 · {card.ns ? '南北' : '東西'} · 底注 {data.assignment!.base?.toLocaleString('zh-TW')}</>
-            : data.segmentLabel ? <>
+        {!card && changeSeating}
+        {card ? <ChicagoCardHeader view={data} card={card} pending={pendingCount > 0} /> : (
+          <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
+            {data.segmentLabel ? <>
                 <span className="tournament-name" title={data.segmentLabel}>
                   {partStart < 0 ? data.segmentLabel : data.segmentLabel.slice(0, partStart)}
                 </span>
@@ -819,8 +822,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
                   {data.boards.length > 0 && <> · 牌號 {boardRange(data.boards.map(b => displayBoardNumber(b.number)))}</>}
                 </span>
               </>
-            : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
-        </h2>
+              : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
+          </h2>
+        )}
         {data.assignment ? <>
           {!chicago && <ScrollingNames className="club-matchup" aria-label="本桌搭檔">
             {(['ns', 'ew'] as const).map(side => <div key={side}>
@@ -872,7 +876,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               </button>}
             </div>;
           })}</div>
-          {card && <ChicagoSubtotal card={card} pending={pendingCount > 0} />}
           {tableRoundActive && entryHint}
           {!chicago && <p>{accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}</p>}
           {card?.ns && active && !missing && <p>待對方確認</p>}

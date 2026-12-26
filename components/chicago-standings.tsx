@@ -1,7 +1,7 @@
 import { Search } from 'lucide-react';
 import { useState } from 'react';
-import type { Result, Standing } from '@/lib/model';
-import { chicagoScore } from '@/lib/chicago';
+import type { Standing } from '@/lib/model';
+import type { chicagoScore } from '@/lib/chicago';
 import { chicagoChips } from '@/lib/chicago-history';
 import { participantNumber } from '@/lib/participant-number';
 import { participantResultsLink } from '@/lib/scoreboard-link';
@@ -9,19 +9,23 @@ import { rankStandings } from '@/lib/scoring';
 import { amount, payment, signed, tone } from './chicago-result';
 
 export function ChicagoPayment({
-  result,
+  score,
   base,
 }: {
-  result: Pick<Result, 'nsScore' | 'hcp'>;
+  score: ReturnType<typeof chicagoScore>;
   base: number;
 }) {
-  const { nsImp, nsHcpAdvantage, nsDelta } = chicagoScore(result, base);
+  const { nsImp, nsHcpAdvantage, nsDelta, nsUnits } = score;
+  const clipped = nsDelta !== nsUnits * base;
   return (
     <div className="chicago-payment">
       <span>
         南北 IMP {signed(nsImp)} · 點力差 {signed(nsHcpAdvantage)}
       </span>
-      <strong className={tone(nsDelta)}>{payment(nsDelta)}</strong>
+      <strong className={tone(nsDelta)}>
+        {clipped && '負債地板 · '}
+        {clipped && nsDelta === 0 ? '實付 0' : payment(nsDelta)}
+      </strong>
     </div>
   );
 }
@@ -46,6 +50,7 @@ export function ChicagoStandings({
   current,
   pair,
   live,
+  refreshing,
   onPair,
   eventId,
 }: {
@@ -53,6 +58,7 @@ export function ChicagoStandings({
   current: number;
   pair?: string;
   live?: boolean;
+  refreshing?: boolean;
   onPair?: (id: string) => void;
   eventId?: string;
 }) {
@@ -68,7 +74,8 @@ export function ChicagoStandings({
       {!club && (
         <div className="panel-heading">
           <h3>
-            排行榜{live !== undefined && <small>{live ? '逐副更新' : '各桌收齊後更新'}</small>}
+            排行榜
+            {live !== undefined && <small>暫計 · {live ? '逐副更新' : '各桌收齊後更新'}</small>}
           </h3>
           {rows.length > 0 && (
             <label className="search">
@@ -84,7 +91,7 @@ export function ChicagoStandings({
           )}
         </div>
       )}
-      {!visible.length ? (
+      {refreshing ? null : !visible.length ? (
         <p className="empty compact">{rows.length ? '查無搭檔' : '尚未設定參賽名單'}</p>
       ) : (
         <table

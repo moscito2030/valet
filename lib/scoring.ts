@@ -202,6 +202,7 @@ export function vp(margin: number, boards: number): number {
 type ProjectionInput = Pick<
   BridgeEvent,
   | 'chicago'
+  | 'club'
   | 'kind'
   | 'participants'
   | 'assignments'
@@ -317,11 +318,11 @@ export function storedWithProjection(event: BridgeEvent, requests: string[]) {
   return { event, requests, get projection() { return projection ??= project(event); } };
 }
 
-export function project(e: ProjectionInput): Projection {
+export function project(e: ProjectionInput, chicagoDirector = false): Projection {
   const counts = { received: Object.keys(e.results).length, expected: expectedResultCount(e) };
   if (e.chicago) return {
     ...counts,
-    standings: rankStandings(chicagoStandings(e, e.chicago)),
+    standings: rankStandings(chicagoStandings(e, e.chicago, chicagoDirector)),
     matches: [],
     pairScores: {},
   };

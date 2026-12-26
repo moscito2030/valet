@@ -33,10 +33,14 @@ export async function publicHead(sql: Sql, id: string, director: boolean): Promi
 export const rebuiltSnapshots = publicCache<PublicEvent>(32);
 
 export function publicationState(head: Record<string, unknown>) {
+  const changed = Number(head.version) > Number(head.public_version);
+  if (head.game_mode === 'chicago') {
+    const version = changed ? head.version : head.public_version;
+    return { publication: publicTag(head.public_version, head.revision, version), live: changed };
+  }
   const base = publicTag(head.public_version, head.revision);
-  const live = Number(head.version) > Number(head.public_version) &&
-    (head.game_mode === 'chicago' || (head.kind === 'teams' &&
-      (Object.values(head.timing ?? {}).includes('board') || head.manualScores === true || head.format !== publicVersion)));
+  const live = changed && head.kind === 'teams' &&
+    (Object.values(head.timing ?? {}).includes('board') || head.manualScores === true || head.format !== publicVersion);
   return { publication: live ? `${base}.${head.version}` : base, live };
 }
 

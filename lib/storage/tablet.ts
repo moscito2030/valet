@@ -1,9 +1,10 @@
 import { publicCache } from './public-cache';
+import { chicagoSnapshotVersion } from '../public-version';
 import { enterReviewIfComplete } from '../stage-lifecycle';
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
 import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
-import { clubView, type ClubView } from '../club-view';
+import { chicagoClubResults, clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
 import {
   resultKey,
@@ -13,7 +14,6 @@ import {
   type Mutation,
   type Participant,
   type Result,
-  type Standing,
 } from '../model';
 import { applyCollectionCommand } from '../mutations/collection';
 import type { MutationContext } from '../mutations/context';
@@ -26,7 +26,8 @@ import { loadStage, queueStage } from './rows';
 import { storedWithProjection } from '../scoring';
 import { assertNormalizedMode, missingStorage } from './switch';
 
-const rankings = publicCache<Standing[]>(32);
+const rankings = publicCache<ReturnType<typeof chicagoClubResults>>(32);
+const rankingVersion = (stage: unknown, table: unknown) => `${chicagoSnapshotVersion}.${stage}.${table}`;
 
 async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false) {
   const [row] =
@@ -54,7 +55,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     revision: Number(row.revision),
     assignmentId: row.assignment_id as string | null,
     version: Number(row.version),
-    rankingVersion: `c${row.revision}.${row.ranking_version}`,
+    rankingVersion: rankingVersion(row.revision, row.ranking_version),
     v: row.assignment_id ? `${row.revision}.${row.version}` : String(row.revision),
   };
 }
@@ -116,18 +117,17 @@ export async function pollTablet(
   ]);
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
-  let standings: Standing[] | undefined;
+  let chicagoResults: ReturnType<typeof chicagoClubResults> | undefined;
   let version = head.v;
   if (settings.chicago) {
-    // Cache only the public aggregate. Contracts, tokens and cell versions
-    // always come from the requesting pair's own card.
-    if (withRankings) standings = rankings(sql, id + ':' + head.rankingVersion);
-    if (standings) version = head.rankingVersion;
+    // Other tables' contracts are included only after the entire round is final.
+    if (withRankings) chicagoResults = rankings(sql, id + ':' + head.rankingVersion);
+    if (chicagoResults) version = head.rankingVersion;
     else {
       const full = await loadStage(sql, id, false);
       if (!full) throw new DomainError('找不到賽事', 404);
-      version = `c${full.stageVersion}.${Math.max(0, ...Object.values(full.assignmentVersions))}`;
-      standings = rankings(sql, id + ':' + version, full.stored.projection.standings);
+      version = rankingVersion(full.stageVersion, Math.max(0, ...Object.values(full.assignmentVersions)));
+      chicagoResults = rankings(sql, id + ':' + version, chicagoClubResults(full.stored.event));
     }
   }
   const round = settings.currentRound ?? 0;
@@ -182,7 +182,7 @@ export async function pollTablet(
   return {
     ...clubView(event, head.pair, {
       assignment,
-      standings,
+      chicagoResults,
       next,
       nextRound,
       label,

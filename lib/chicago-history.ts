@@ -1,8 +1,11 @@
 import { seatNames, vulNames } from './board-labels';
-import { chicagoScore } from './chicago';
+import { chicagoRound, type ChicagoScoring } from './chicago';
+import { chicagoScoringDefaults } from './chicago-schema';
 import { standardBoardMetadata } from './domain/board-factory';
-import { resultKey, type BridgeEvent, type Result, type Standing } from './model';
+import { resultKey, type Assignment, type BridgeEvent, type Result, type Standing } from './model';
 import { isPlayed } from './result-status';
+
+export { chicagoRound };
 
 // Only these fields belong in the individual results. Board positions are local
 // to the table, even when the same numbers recur across tables and rounds.
@@ -24,36 +27,40 @@ export function chicagoBoard(result?: Result | null): ChicagoBoard {
   return { level, strain, doubled, declarer, tricks, nsScore, hcp };
 }
 
+export type ChicagoTable = Pick<Assignment, 'round' | 'table' | 'ns' | 'ew'> & { base: number } & (
+    | { received: number; total: number; boards?: never }
+    | { boards: ChicagoBoard[]; received?: never; total?: never }
+  );
+
 export function chicagoTables(
-  event: Pick<BridgeEvent, 'assignments' | 'results' | 'currentRound'>,
-) {
+  event: Pick<BridgeEvent, 'assignments' | 'results' | 'currentRound' | 'club'>,
+): ChicagoTable[] {
+  const settled = new Set(event.club?.finalized);
   return event.assignments
     .filter((a) => a.round <= (event.currentRound ?? 0))
-    .map((a) => ({
-      round: a.round,
-      table: a.table,
-      ns: a.ns,
-      ew: a.ew,
-      base: a.base!,
-      boards: a.boards.map((n) => chicagoBoard(event.results[resultKey(a.id, n)])),
-    }));
+    .map((a) => {
+      const table = { round: a.round, table: a.table, ns: a.ns, ew: a.ew, base: a.base! };
+      const results = a.boards.map((n) => event.results[resultKey(a.id, n)]);
+      if (!settled.has(a.round))
+        return { ...table, received: results.filter(Boolean).length, total: results.length };
+      return { ...table, boards: results.map(chicagoBoard) };
+    });
 }
 
-export type ChicagoTable = ReturnType<typeof chicagoTables>[number];
-
-export function chicagoRound(boards: ChicagoBoard[], base: number) {
-  let nsDelta = 0;
-  let nsUnits = 0;
-  let played = 0;
-  const scores = boards.map((result) => {
-    if (!result || result === 'cancelled') return null;
-    const score = chicagoScore(result, base);
-    nsDelta += score.nsDelta;
-    nsUnits += score.nsUnits;
-    played++;
-    return score;
-  });
-  return { scores, nsDelta, nsUnits, played };
+// A card may include unsent edits or the director's provisional scores.
+// Only previous rounds contribute to either player's opening balance.
+export function chicagoOpening(
+  rows: Standing[],
+  table: Pick<ChicagoTable, 'ns' | 'ew' | 'round'>,
+  initial: number,
+) {
+  function before(id: string) {
+    const deltas = rows.find((row) => row.id === id)?.roundDeltas;
+    let balance = initial;
+    for (let i = 1; i < table.round; i++) balance += deltas?.[i] ?? 0;
+    return balance;
+  }
+  return { ns: before(table.ns), ew: before(table.ew) };
 }
 
 export function chicagoCandle(open: number, deltas: readonly number[]) {
@@ -68,13 +75,29 @@ export function chicagoCandle(open: number, deltas: readonly number[]) {
   return { open, high, low, close };
 }
 
-// Unlike the standings, the scorecard includes every entered board. Never
-// derive the opening balance from the current (possibly withheld) ranking.
+// Replay both sides: an opponent's earlier results can limit today's payment.
+export function chicagoSettlements(tables: ChicagoTable[], rules: ChicagoScoring) {
+  const initial = rules.initialBankroll;
+  const balances = new Map<string, number>();
+  const settlements = new Map<ChicagoTable, ReturnType<typeof chicagoRound>>();
+  for (const table of [...tables].sort((a, b) => a.round - b.round)) {
+    if (!table.boards) continue;
+    const ns = balances.get(table.ns) ?? initial;
+    const ew = balances.get(table.ew) ?? initial;
+    const result = chicagoRound(table.boards, table.base, rules, { ns, ew });
+    balances.set(table.ns, ns + result.nsDelta);
+    balances.set(table.ew, ew - result.nsDelta);
+    settlements.set(table, result);
+  }
+  return settlements;
+}
+
 export function chicagoHistory(
   tables: ChicagoTable[],
   pair: string,
   initial: number,
   current: number,
+  settlements = chicagoSettlements(tables, { ...chicagoScoringDefaults, initialBankroll: initial }),
 ) {
   const mine = new Map(
     tables.filter((t) => t.ns === pair || t.ew === pair).map((t) => [t.round, t]),
@@ -84,14 +107,25 @@ export function chicagoHistory(
     const round = i + 1;
     const table = mine.get(round);
     const ns = table?.ns === pair;
-    const { scores, played, nsUnits } = chicagoRound(table?.boards ?? [], table?.base ?? 0);
+    const result = table && settlements.get(table);
+    const scores = result?.scores ?? [];
     const candle = chicagoCandle(
       balance,
       scores.flatMap((score) => (score ? [ns ? score.nsDelta : score.ewDelta] : [])),
     );
     balance = candle.close;
-    const units = ns ? nsUnits : -nsUnits;
-    return { round, table, ns, scores, played, units, ...candle, delta: candle.close - candle.open };
+    const played = result?.played ?? 0;
+    const units = (ns ? 1 : -1) * (result?.nsUnits ?? 0);
+    return {
+      round,
+      table,
+      ns,
+      scores,
+      played,
+      units,
+      ...candle,
+      delta: candle.close - candle.open,
+    };
   });
 }
 
