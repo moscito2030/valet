@@ -768,9 +768,9 @@ test('opening lead is optional, accepts either order, switches independently and
   assert.equal(editor()!.querySelector('input'), null);
   assert.deepEqual([...lead().querySelectorAll('.lead-suits button')].map(b => b.getAttribute('data-suit')), ['S', 'H', 'D', 'C']);
   assert.deepEqual([...lead().querySelectorAll('.lead-ranks button')].map(b => b.textContent),
-    ['A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3', '2']);
-  assert.deepEqual(selected(), ['首引黑桃', '首引 10']);
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♠\uFE0E10');
+    ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2']);
+  assert.deepEqual(selected(), ['首引黑桃', '首引 T']);
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♠\uFE0ET');
   await click('首引方塊');
   await click('首引 K');
   assert.equal(preview(), '3NT N · 9 墩 · 首引 ♦\uFE0EK');
@@ -803,6 +803,14 @@ test('opening lead is optional, accepts either order, switches independently and
   assert.equal(button('更正')?.disabled, true);
 });
 
+test('the scorecard displays a rank-only ten as T and keeps the trick count numeric', async t => {
+  const { render, first, container } = scoreTablet(t);
+  first.result!.lead = '10';
+  first.result!.tricks = 10;
+  await render();
+  assert.match(container.querySelector('.club-board-result')!.textContent, /10 墩 · 首引 T/);
+});
+
 test('lead buttons respect pending saves and prefill the local card after a replay conflict', async t => {
   const { render, click, button, first, server, accept, posts, editor, row, box, reload, preview } = queuedTablet(t);
   const slow = Promise.withResolvers<Response>();
@@ -810,14 +818,14 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   await render();
   await click('更正');
   await click('首引紅心');
-  await click('首引 10');
+  await click('首引 T');
   await click(saveScore);
   assert.equal(posts[0].result.lead, 'HT');
   assert.equal(editor()!.querySelector('.contract-lead button:enabled'), null);
   assert.equal(box().entries[0].submission.result.lead, 'HT');
   await act(async () => { slow.reject(new TypeError('Failed to fetch')); });
   assert.equal(editor(), null);
-  assert.match(row(0).textContent!, /首引 ♥\uFE0E10.*待送/);
+  assert.match(row(0).textContent!, /首引 ♥\uFE0ET.*待送/);
   assert.equal(button('更正', row(0))?.disabled, true);
   server.save = () => {
     first.result = { ...first.result!, lead: 'C5', updatedAt: 'director' };
@@ -829,8 +837,8 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   assert.match(row(0).textContent!, /首引 ♣\uFE0E5.*衝突/);
   await click('重新輸入');
   assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
-  assert.equal(button('首引 10')?.getAttribute('aria-checked'), 'true');
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♥\uFE0E10');
+  assert.equal(button('首引 T')?.getAttribute('aria-checked'), 'true');
+  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♥\uFE0ET');
   server.save = accept;
   await click('首引黑桃');
   await click(saveScore);
