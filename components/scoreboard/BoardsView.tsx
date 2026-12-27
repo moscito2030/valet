@@ -1,6 +1,6 @@
 import { isPlayed } from '@/lib/result-status';
 import { DiscussionProvider } from '../board-discussion-context';
-import { PairScoreValue } from '../score-value';
+import { DecimalScore, PairScoreValue } from '../score-value';
 import { BoardDanmaku } from '../board-danmaku';
 import { BoardDiscussion } from '../board-discussion';
 import { knockoutBoardGroups } from '@/lib/knockout-display';
@@ -473,7 +473,7 @@ export function BoardsView({
                             {x?.status === 'cancelled' || y?.status === 'cancelled'
                               ? '取消'
                               : points
-                                ? signed(points[awayPerspective ? 1 : 0])
+                                ? <DecimalScore text={signed(points[awayPerspective ? 1 : 0])} />
                                 : '—'}
                           </td>
                         </tr>
@@ -567,10 +567,8 @@ export function BoardsView({
                               ? signed(awardedResult(r, scoreSide)!.nsScore * sideSign)
                               : '—'}
                           </td>
-                          <td
-                            className={`mono ${scoreTone}`}
-                          >
-                            {<PairScoreValue value={mp?.[travellerSide]} top={mp?.top ?? 0} method={pairMethod} />}
+                          <td className={`mono ${scoreTone}`} data-method={pairMethod}>
+                            <PairScoreValue value={mp?.[travellerSide]} top={mp?.top ?? 0} method={pairMethod} />
                             {mp?.provisional && <small className="block muted">暫定</small>}
                           </td>
                         </tr>

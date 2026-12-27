@@ -9,7 +9,7 @@
 }
 @media (max-width: 560px) {
   .round-picker {
-    max-width: none;
+    max-width: 280px;
   }
 }
 :is(.round-panel, .bracket-panel) > .round-picker {

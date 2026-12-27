@@ -201,13 +201,13 @@ test('admin polling updates lead issues from status alone and refreshes stale re
     assert.ok(trigger);
     assert.equal(trigger.getAttribute('aria-label'), '第 1 圈 · 第 1 桌 · 第 1 副成績核對');
     assert.deepEqual([...trigger.closest('tr')!.cells].map(cell => cell.textContent), [
-      '1', '第 1 桌', '1', '1NT 北 =', '♠︎♤10', '東',
+      '1', '第 1 桌', '1', '1NT 北 =', '♠︎♤T', '東',
     ]);
     assert.ok(footnotes().some(note => note?.includes('未上傳牌型不比對')));
     await act(async () => { trigger.click(); trigger.click(); });
     assert.deepEqual(requests, [statusUrl, adminUrl]);
     const dialog = container.querySelector('dialog[open]')!;
-    assert.match(dialog.textContent!, /第 1 圈 · 第 1 桌 成績核對.*第 1 副.*首引：10S/);
+    assert.match(dialog.textContent!, /第 1 圈 · 第 1 桌 成績核對.*第 1 副.*首引：ST/);
 
     requests.length = 0;
     const other = event.assignments[1];
@@ -216,7 +216,7 @@ test('admin polling updates lead issues from status alone and refreshes stale re
     event.revision++;
     await poll();
     assert.deepEqual(requests, [statusUrl]);
-    assert.match(dialog.textContent!, /首引：10S/);
+    assert.match(dialog.textContent!, /首引：ST/);
 
     changeReceipt = () => {};
     requests.length = 0;

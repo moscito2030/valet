@@ -148,7 +148,7 @@ export function MovementPanel({
   return (
     <section className="import-export-section">
       <h4>{event.kind === 'teams' ? '循環賽' : '指定賽程編排'}</h4>
-      <p>
+      <p className="mono">
         {event.participants.length} {event.kind === 'teams' ? '隊' : '對'} ·{' '}
         {event.rounds ? `目前 ${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌` : '待設定賽程'}
       </p>
@@ -232,6 +232,7 @@ export function MovementPanel({
               <label className="field">
                 牌組對照（選填）
                 <input
+                  className="mono"
                   value={groupOrderText}
                   disabled={locked}
                   placeholder="例如：3, 1, 2"
@@ -282,7 +283,7 @@ export function MovementPanel({
               )}
               <div className="form-grid">
                 {(pairOrder ?? event.participants.map((p) => p.id)).map((id, index) => (
-                  <label className="field" key={index}>
+                  <label className="field mono" key={index}>
                     名單順序 {index + 1}
                     <select
                       value={id}
@@ -374,7 +375,7 @@ export function MovementPanel({
                 仍使用連續圈號。
               </p>
               {groups.map((cycle, c) => (
-                <fieldset key={c} disabled={locked || busy}>
+                <fieldset className="mono" key={c} disabled={locked || busy}>
                   <legend>
                     第 {c + 1} 循環（{c + 1}-1 至 {c + 1}-{size - 1}）
                   </legend>
@@ -439,7 +440,7 @@ export function MovementPanel({
               ))}
             </div>
           )}
-          <p>
+          <p className="mono">
             共 {plan.option.groups} 組牌、{plan.boardCount} 副。
             {plan.byes.length
               ? '每圈有一隊輪空。'
@@ -468,7 +469,7 @@ export function MovementPanel({
           {preview && (
             <>
               <div className="table-scroll">
-                <table>
+                <table className="movement-preview">
                   <thead>
                     <tr>
                       <th>圈次</th>
@@ -497,7 +498,7 @@ export function MovementPanel({
                 </table>
               </div>
               {plan.byes.length > 0 && (
-                <ul>
+                <ul className="mono">
                   {plan.byes.map((bye) => (
                     <li key={bye.round}>
                       第 {bye.round} 圈：{name(bye.participantId)} 輪空，{bye.vp} VP
@@ -514,7 +515,7 @@ export function MovementPanel({
               </button>
               {confirming && (
                 <Modal title="重新套用編排？" onClose={() => setConfirming(false)}>
-                  <p>{directionLabels(plan.option.label)} · {rounds} 圈，每圈 {boardsPerRound} 副</p>
+                  <p className="mono">{directionLabels(plan.option.label)} · {rounds} 圈，每圈 {boardsPerRound} 副</p>
                   <ul>
                     <li>重新安排桌次、對戰和牌號{event.movementDescription && '，取代原有賽程說明'}。</li>
                     {event.kind === 'pairs' && event.participants.some((p, i) => p.group !== plan.participants[i]?.group) &&

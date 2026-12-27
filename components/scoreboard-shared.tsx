@@ -113,7 +113,7 @@ type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' |
 };
 export function Contract({ result, labels }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
   const adjustment = adjustedLabel(result, labels);
-  if (adjustment) return <span>{adjustment}</span>;
+  if (adjustment) return <span className="adjusted-contract">{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;
   return result ? (
     <span data-suit={result.level ? result.strain : undefined} className={`contract ${result.strain === 'H' || result.strain === 'D' ? 'red' : ''}`}>

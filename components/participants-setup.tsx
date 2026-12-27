@@ -42,7 +42,7 @@ export function ParticipantsSetup({
   return (
     <section className="import-export-section">
       <h4>參賽名單</h4>
-      <p>
+      <p className="mono">
         {event.participants.length
           ? `目前 ${event.participants.length} ${event.kind === 'teams' ? '隊' : '對'}`
           : '尚未設定名單。請先設定名單，再安排賽程。'}
@@ -138,7 +138,7 @@ export function ParticipantsSetup({
             <textarea value={names} onChange={(e) => setNames(e.target.value)} rows={6} />
           </label>
         )}
-        <p className="footnote">
+        <p className="footnote mono">
           草稿共 {entries.length} {event.kind === 'teams' ? '隊' : '對'}
           。儲存後再選擇賽程編排；整份留空可保留為待設定賽段。
         </p>

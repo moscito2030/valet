@@ -45,7 +45,7 @@ export function BoardNumberDialog({ event, preview, onClose, onConfirm }: {
                     {side ? (side === 'ns' ? '南北裁定 ' : '東西裁定 ') : result?.split && '原合約 '}
                     {contract && <Contract labels={sideNames} result={contract} />}
                   </span>
-                  <strong>{before} → {after}</strong>
+                  <strong>{before} → <span>{after}</span></strong>
                 </div>
               );
             })}

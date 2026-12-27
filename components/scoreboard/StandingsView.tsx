@@ -225,8 +225,10 @@ export function StandingsView({
                       )}
                       {hasPairPenalty && <td className="mono penalty">{penalty}</td>}
                       <td className="big-score">
+                        {s.provisional && <small className="muted">（含暫定）</small>}
                         <button
                           className="contract-link"
+                          data-method={team ? undefined : pairMethod}
                           popoverTarget={`standing-${s.id}`}
                           onClick={(e) => positionDetail(e.currentTarget)}
                           aria-label={`查看 ${s.name} 總分明細`}
@@ -237,7 +239,6 @@ export function StandingsView({
                             unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
                           />
                         </button>
-                        {s.provisional && <small className="muted">（含暫定）</small>}
                         <div
                           id={`standing-${s.id}`}
                           popover="auto"

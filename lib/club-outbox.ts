@@ -44,6 +44,8 @@ const outboxSchema = z.object({
     submission: seatingSubmission, conflict: z.boolean().optional(),
   }).optional(),
   seatingDiscarded: z.boolean().optional(),
+  lockedRecorder: replaySchema.pick({ round: true, assignmentId: true, table: true, room: true, ns: true, ew: true })
+    .extend({ side: z.enum(['ns', 'ew']), reviewTag: z.string().optional() }).optional(),
   entries: z.array(entrySchema).refine(rows =>
     new Set(rows.map(e => e.submission.requestId)).size === rows.length &&
     new Set(rows.map(e => e.submission.result.board)).size === rows.length),
@@ -83,11 +85,16 @@ export function readOutbox(key: string): ClubOutbox | null {
   }
 }
 
+export function hasOutboxData(box: ClubOutbox) {
+  return !!(box.seating || box.seatingDiscarded || box.lockedRecorder || box.entries.length ||
+    box.discarded.length || box.replays.length || box.replacedScores?.length);
+}
+
 export function writeOutbox(key: string, box: ClubOutbox) {
   try {
     // Serialize only the queue schema, never a card, editor, or request options.
     const data = outboxSchema.parse(box);
-    if (!data.seating && !data.seatingDiscarded && !data.entries.length && !data.discarded.length && !data.replays.length && !data.replacedScores?.length) window.localStorage.removeItem(key);
+    if (!hasOutboxData(data)) window.localStorage.removeItem(key);
     else {
       const value = JSON.stringify(data);
       if (privateData.test(value)) return false;
@@ -113,18 +120,53 @@ export function sameSeats(a: Assignment, b: Pick<Assignment, 'table' | 'room' | 
 }
 
 export function queueSeating(box: ClubOutbox, a: Assignment, submission: SeatingSubmission): ClubOutbox {
-  return { ...box, seating: {
+  return { ...box, lockedRecorder: undefined, seating: {
     submission, createdAt: Date.now(), table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
   } };
 }
 
+// The review version includes lineup changes and result timestamps. Keep only
+// a fingerprint (FNV-1a) so a locked card doesn't leave its scores in storage.
+function reviewTag(view: ClubView) {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(view.reviewVersion))
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16);
+}
+
+// Capture the side before the confirmation POST. An in-flight seating POST
+// can be rejected by that very lock before the card is read back.
+export function rememberRecorder(box: ClubOutbox, view: ClubView, now = Date.now()): ClubOutbox {
+  const entry = box.seating;
+  const a = view.assignment;
+  if (!entry || !a || view.kind !== 'teams' || view.mode !== 'table' || view.knockout) return box;
+  if (box.lockedRecorder) box = { ...box, lockedRecorder: undefined };
+  const { round, assignmentId, recorderSeat, revision } = entry.submission;
+  if (!recorderSeat || entry.conflict || now - entry.createdAt > maxAge || revision !== view.seating?.revision ||
+      round !== view.round || assignmentId !== a.id || !sameSeats(a, entry)) return box;
+  const { table, room, ns, ew } = entry;
+  return { ...box, lockedRecorder: { round, assignmentId, table, room, ns, ew,
+    side: seatSide(recorderSeat), reviewTag: reviewTag(view) } };
+}
+
+export function reviewedRecorderSide(box: ClubOutbox, view: ClubView) {
+  const saved = box.lockedRecorder;
+  const a = view.assignment;
+  if (saved && a && view.kind === 'teams' && view.mode === 'table' && !view.knockout &&
+      saved.round === view.round && saved.assignmentId === a.id && sameSeats(a, saved) &&
+      saved.reviewTag === reviewTag(view)) return saved.side;
+}
+
 function reconcileSeating(box: ClubOutbox, view: ClubView, now: number): ClubOutbox {
+  const { assignment: a, seating: options } = view;
+  // An earlier poll can still show the reviewed scores as unlocked until readback.
+  if (box.lockedRecorder && ((!view.locked && !box.seating) || !reviewedRecorderSide(box, view)))
+    box = { ...box, lockedRecorder: undefined };
   const entry = box.seating;
   if (!entry) return box;
-  const { assignment: a, seating: options } = view;
   const { round, assignmentId, recorderSeat, revision, seating } = entry.submission;
-  if (!a || view.locked || view.finalized || view.status !== 'live' || round !== view.round || assignmentId !== a.id || !sameSeats(a, entry) ||
-      now - entry.createdAt > maxAge)
+  const current = a && round === view.round && assignmentId === a.id && sameSeats(a, entry) && now - entry.createdAt <= maxAge;
+  if (!current || view.locked || view.finalized || view.status !== 'live')
     return { ...box, seating: undefined, seatingDiscarded: true };
   if (!options) return view.phase === 'break' ? box : { ...box, seating: undefined, seatingDiscarded: true };
   // A reply may have been lost after commit. Only a matching card proves delivery.

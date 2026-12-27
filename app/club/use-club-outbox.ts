@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  emptyOutbox, queueScore, queueSeating, readOutbox, reconcileOutbox, settleScore, writeOutbox,
+  emptyOutbox, hasOutboxData, queueScore, queueSeating, readOutbox, reconcileOutbox, rememberRecorder, settleScore, writeOutbox,
   type ClubOutbox, type ScoreSubmission,
 } from '@/lib/club-outbox';
 import type { ClubView } from '@/lib/club-view';
@@ -15,9 +15,7 @@ export function useClubOutbox() {
   function publish(key: string, snapshot: ClubOutbox, dirty: boolean) {
     const previous = current.current.box;
     current.current = { key, box: snapshot, dirty };
-    if (snapshot !== previous && (snapshot.seating || previous.seating || snapshot.seatingDiscarded || previous.seatingDiscarded ||
-        snapshot.replacedScores?.length || previous.replacedScores?.length || snapshot.entries.length || snapshot.discarded.length || snapshot.replays.length ||
-        previous.entries.length || previous.discarded.length || previous.replays.length)) setBox(snapshot);
+    if (snapshot !== previous && (hasOutboxData(snapshot) || hasOutboxData(previous))) setBox(snapshot);
   }
 
   function update(key: string, change: (box: ClubOutbox) => ClubOutbox, enqueue = false) {
@@ -37,10 +35,9 @@ export function useClubOutbox() {
 
   // Re-read the current key, never an event's potentially stale newValue.
   // Confirmation also calls this synchronously, before a queued event can run.
-  function sync() {
-    const { key, dirty } = current.current;
-    const stored = key && !dirty && readOutbox(key);
-    if (stored) publish(key, stored, false);
+  function sync(confirming?: ClubView) {
+    update(current.current.key, box => confirming && !box.entries.length && !box.replays.length
+      ? rememberRecorder(box, confirming) : box);
     return current.current.box;
   }
 

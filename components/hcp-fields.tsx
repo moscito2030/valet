@@ -16,7 +16,7 @@ export function HcpFields({ value, onChange, expected }: { value: ResultInput; o
   </fieldset>;
 }
 export function HcpSummary({ hcp }: { hcp?: ResultInput['hcp'] }) {
-  return hcp && Object.keys(hcp).length ? <small>大牌點：{(['N','E','S','W'] as const).map(s => `${labels[s]} ${hcp[s] ?? '—'}`).join(' · ')}</small> : null;
+  return hcp && Object.keys(hcp).length ? <small className="mono">大牌點：{(['N','E','S','W'] as const).map(s => `${labels[s]} ${hcp[s] ?? '—'}`).join(' · ')}</small> : null;
 }
 
 export function DeclarerWarning({ value, dealer, actualHcp }: { value: ResultInput; dealer: Seat; actualHcp?: RecordedHcp }) {

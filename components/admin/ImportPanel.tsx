@@ -247,7 +247,7 @@ export function ImportPanel({
             {dealSetId ? 'Board 請填所選牌組的顯示牌號。' : '可逐圈或整場匯入，Board 請填流水牌號。'}
             {event.gameMode === 'minibridge' && '迷你橋牌一律無身價。'}
             <br />
-            <strong>已匯入 {(dealSetId && event.knockout ? displayRange(event, importedNumbers(event.boards).filter(n => event.knockout!.dealSets[dealSetId].includes(n))) : boardRange(importedNumbers(event.boards))) || '無'}</strong>
+            <strong className="mono">已匯入 {(dealSetId && event.knockout ? displayRange(event, importedNumbers(event.boards).filter(n => event.knockout!.dealSets[dealSetId].includes(n))) : boardRange(importedNumbers(event.boards))) || '無'}</strong>
           </p>
         )}
         <label className="field">

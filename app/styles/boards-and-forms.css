@@ -245,6 +245,7 @@
   margin-left: auto;
   white-space: nowrap;
 }
+.board-score-change strong span { display: inline-block; min-width: 5ch; text-align: right; }
 .modal > p {
   font-size: 12px;
   line-height: 1.8;
@@ -429,6 +430,7 @@
   white-space: nowrap;
 }
 .penalty-list [title] { overflow: hidden; text-overflow: ellipsis; }
+.penalty-list li > :first-child,
 .penalty-list .mono { text-align: right; }
 .penalty-list .button { padding: 8px 12px; }
 @container (max-width: 650px) {
