@@ -419,6 +419,29 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
   });
 });
 
+test('Chicago pairing waits for confirmation and warns about locking scoring on the first round', async (t) => {
+  const stage = fixture();
+  const event = { ...stage, canDirect: true, projection: project(stage) };
+  const save = t.mock.fn(async (_payload: Record<string, unknown>) => true);
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(ClubAdmin, { event, save, reload: async () => event }));
+    const pair = () => button('產生下一圈（瑞士配對）')!.click();
+    const dialog = () => document.querySelector('dialog[open]');
+    await act(pair);
+    assert.equal(save.mock.callCount(), 0);
+    assert.match(dialog()?.textContent ?? '', /計分設定將鎖定/);
+    await act(async () => button('取消')!.click());
+    assert.equal(dialog(), null);
+    assert.equal(save.mock.callCount(), 0);
+
+    await act(pair);
+    await act(async () => button('確認配對')!.click());
+    assert.equal(dialog(), null);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(save.mock.calls[0].arguments[0].action, 'chicago-next');
+  });
+});
+
 test('Chicago card opens empty rows for entry and saved rows for details and versioned correction', async (t) => {
   let stored = applyMutation(storedWithProjection(fixture(), []), {
     action: 'chicago-next',
