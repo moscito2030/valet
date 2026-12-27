@@ -15,11 +15,12 @@ test('opening lead fits a landscape tablet and wraps on a phone', async ({ page 
   await page.getByRole('button', { name: '輸入', exact: true }).first().click();
   const editor = page.locator('#club-score-editor');
   if (!mobile) await expect(editor).toBeInViewport({ ratio: 0.99 });
-  for (const name of ['3 階', '無將', '北', '剛好完成，9 墩', '首引紅心', '首引 10']) {
+  for (const name of ['3 階', '無將', '北', '剛好完成，9 墩', '首引紅心', '首引 T']) {
     await editor.getByRole('radio', { name, exact: true }).click();
   }
   const ranks = editor.getByRole('radiogroup', { name: '首引點數' }).getByRole('radio');
   await expect(ranks).toHaveCount(13);
+  await expect(ranks.nth(4)).toHaveText('T');
   const sizes = await ranks.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
   expect(new Set(sizes.map(size => size.y)).size).toBe(mobile ? 2 : 1);
   expect(sizes.every(size => size.width >= 44 && size.height >= 44)).toBe(true);
