@@ -342,14 +342,18 @@ tbody tr.followed {
   display: grid;
   grid-template-columns: 5ch;
   justify-content: center;
+  justify-items: end;
+  align-items: baseline;
   text-align: right;
   white-space: nowrap;
 }
 table:has(.butler-imp) .team-raw-score {
   grid-template-columns: 5ch 4.5ch;
+  column-gap: 4px;
 }
 .butler-imp {
-  align-self: baseline;
+  justify-self: start;
+  text-align: left;
   font-size: 10px;
 }
 .muted {

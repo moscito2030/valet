@@ -428,16 +428,18 @@ export function PlayersView({
                       return (
                         <td key={index}>
                           <button
-                            className="contract-link"
+                            className="contract-link full"
                             aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '公開' : '關閉'}室成績`}
                             title="查看牌局" onClick={() => openBoard(assignment)}
                           >
                             <Contract result={result} />
 
                             <small className="block mono team-raw-score">
-                              {result?.status === 'cancelled' || ownScore === null
+                              <span>
+                                {result?.status === 'cancelled' || ownScore === null
                                   ? '—'
                                   : signed(ownScore)}
+                              </span>
                               {showContractButler && butler !== null && (
                                 <span
                                   className="muted butler-imp"
