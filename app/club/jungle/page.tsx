@@ -134,11 +134,12 @@ function PhoneCard({ id, token }: Link) {
     if (next.revision < revision.current) return;
     revision.current = next.revision;
     const boards = next.table?.boards;
-    setEditor((edit) =>
-      edit && isCancelled(boards?.find((b) => b.number === edit.draft.board)?.result)
-        ? undefined
-        : edit,
-    );
+    setEditor((edit) => {
+      if (!edit) return;
+      const board = boards?.find((b) => b.number === edit.draft.board);
+      if (!board || isCancelled(board.result) || (board.scoreVersion ?? 0) > edit.revision) return;
+      return edit;
+    });
     setDetail((number) =>
       boards?.some((b) => b.number === number && b.result) ? number : undefined,
     );
@@ -253,9 +254,6 @@ function PhoneCard({ id, token }: Link) {
   const voting = card.voting;
   const length = table?.boards.length ?? 0;
   const entered = table?.boards.filter((b) => b.result).length ?? 0;
-  const half = Math.ceil(length / 2);
-  const first = table?.room === 'open' ? 1 : half + 1;
-  const last = table?.room === 'open' ? half : length;
   const scoreboard = `/?event=${encodeURIComponent(id)}&view=${finished ? 'players' : 'rounds'}`;
   return (
     <main className="club-page jungle-phone">
@@ -353,14 +351,6 @@ function PhoneCard({ id, token }: Link) {
               {table.ns ? table.opponent : card.team}
             </div>
           </div>
-        )}
-        {entered < length && (
-          <small>
-            {first > last
-              ? '等開室傳牌'
-              : `先洗牌 ${first === last ? first : first + '–' + last} 副`}
-            ，兩室交換共牌。
-          </small>
         )}
         {table?.boards.map((b) => {
           const className = b.result ? 'jungle-result' : 'jungle-result jungle-unscored';

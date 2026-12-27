@@ -39,13 +39,13 @@ test('director PBN import controls', async (context) => {
   });
   const admin = { ...event, projection: project(event), canDirect: true, maxBoardNumber: 2 };
   const saved: Record<string, unknown>[] = [];
-  function Panel() {
+  function Panel({ stage = admin }: { stage?: typeof admin }) {
     const [importType, setImportType] = useState('pbn');
     const [importReason, setImportReason] = useState('');
     const [text, setText] = useState('');
     const [, setError] = useState('');
     return createElement(ImportPanel, {
-      event: admin, busy: false, importType, setImportType, importReason, setImportReason,
+      event: stage, busy: false, importType, setImportType, importReason, setImportReason,
       text, setText, setError,
       save: async (payload) => { saved.push(payload); return true; },
     });
@@ -224,5 +224,28 @@ test('director PBN import controls', async (context) => {
     await preview([makeBoard(4)]);
     assert.equal(submit.disabled, false);
     assert.equal(section.querySelector('[role=alert]'), null);
+  });
+
+  await context.test('Jungle uses just the PBN upload and cannot override board metadata', async () => {
+    const jungle = createEvent({
+      name: '預發牌測試', kind: 'teams', teamFormat: 'jungle', date: '2026-11-20', venue: '', names: [],
+    });
+    const stage = { ...jungle, projection: project(jungle), canDirect: true, maxBoardNumber: 0 };
+    await act(async () => root.render(createElement(Panel, { key: jungle.id, stage })));
+    assert.ok(container.querySelector('input[accept=".pbn"]'));
+    assert.equal(container.querySelector('select, input[name="maxBoardNumber"]'), null);
+    const field = container.querySelector('textarea')!;
+    const board = makeBoard(7);
+    await edit(field, exportPbn({ boards: [{ ...board, dealer: 'N' }] }));
+    await click(button('驗證並預覽'));
+    assert.match(container.querySelector('[role=alert]')!.textContent!, /標準發牌者與身價/);
+    assert.equal(container.querySelector('input[type=checkbox]'), null);
+    assert.equal(button('確認匯入').disabled, true);
+    const pbn = exportPbn({ boards: [board] });
+    await edit(field, pbn);
+    await click(button('驗證並預覽'));
+    assert.match(container.textContent!, /本次新增 7/);
+    await click(button('確認匯入'));
+    assert.deepEqual(saved.at(-1), { action: 'pbn', pbn, reason: '' });
   });
 });

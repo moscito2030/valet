@@ -16,6 +16,7 @@ import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
 import { PairScoreChart } from './PairScoreChart';
+import { ParticipantPicker, positionDetail } from './PlayerDetail';
 
 type Props = {
   showContractButler?: boolean;
@@ -49,34 +50,6 @@ export function PlayersView({
   setTab,
   setTravellerSide,
 }: Props) {
-  function positionDetail(trigger: HTMLButtonElement) {
-    const target = trigger.getAttribute('popovertarget');
-    requestAnimationFrame(() => {
-      const popup = target ? document.getElementById(target) : null;
-      if (!popup || !popup.matches(':popover-open')) return;
-      const anchor = trigger.getBoundingClientRect();
-      const box = popup.getBoundingClientRect();
-      const left = Math.max(
-        8,
-        Math.min(anchor.left + anchor.width / 2 - box.width / 2, window.innerWidth - box.width - 8),
-      );
-      const top =
-        anchor.bottom + box.height + 8 <= window.innerHeight
-          ? anchor.bottom + 6
-          : Math.max(8, anchor.top - box.height - 6);
-      popup.style.left = `${left}px`;
-      popup.style.top = `${top}px`;
-      const scroller = popup.querySelector<HTMLElement>('.vp-scale-scroll');
-      const current = popup.querySelector<HTMLElement>('.vp-scale-current');
-      if (scroller) {
-        scroller.scrollTop = current
-          ? scroller.scrollTop + current.getBoundingClientRect().top -
-            scroller.getBoundingClientRect().top -
-            (scroller.clientHeight - current.offsetHeight) / 2
-          : 0;
-      }
-    });
-  }
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const playerId = person || event?.participants[0]?.id;
   const [hoveredRow, setHoveredRow] = useState<{ playerId: string; board: number } | null>(null);
@@ -226,53 +199,7 @@ export function PlayersView({
   const participantPicker = (id: string) => (
     <div className="participant-picker">
       <span className="participant-picker-label">查看{event.kind === 'teams' ? '隊伍' : '搭檔'}</span>
-      <button
-        type="button"
-        className="participant-picker-trigger"
-        aria-label="選擇參賽者"
-        aria-describedby={`${id}-selection`}
-        popoverTarget={id}
-        onClick={(e) => positionDetail(e.currentTarget)}
-      >
-        <span id={`${id}-selection`}>
-          <span className="participant-picker-number">{participantNumber(playerId)}</span>
-          {event.kind === 'pairs' ? name(playerId).trim().replace(/\s+/g, ' ') : name(playerId)}
-        </span>
-      </button>
-      <div
-        id={id}
-        popover="auto"
-        className="player-detail-popover participant-options"
-        onToggle={(e) => {
-          if (e.newState === 'open')
-            e.currentTarget.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-        }}
-      >
-        {event.participants.map((p) => (
-          <button
-            type="button"
-            key={p.id}
-            aria-pressed={p.id === playerId}
-            onKeyDown={(e) => {
-              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-              e.preventDefault();
-              const option = e.key === 'ArrowUp'
-                ? e.currentTarget.previousElementSibling
-                : e.currentTarget.nextElementSibling;
-              (option as HTMLButtonElement | null)?.focus();
-            }}
-            onClick={(e) => {
-              setPerson(p.id);
-              e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
-            }}
-          >
-            <span>
-              <span className="participant-picker-number">{participantNumber(p.id)}</span>
-              {event.kind === 'pairs' ? p.name.trim().replace(/\s+/g, ' ') : p.name}
-            </span>
-          </button>
-        ))}
-      </div>
+      <ParticipantPicker id={id} event={event} playerId={playerId} setPerson={setPerson} />
     </div>
   );
 

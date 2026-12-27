@@ -104,7 +104,7 @@ export default function Scoreboard() {
   const [events, setEvents] = useState<EventSummary[]>([]),
     [id, setId] = useState('');
   const [requestedTab, setTab] = useState<Tab>('standings'),
-    [board, setBoard] = useState(1),
+    [chosenBoard, setBoard] = useState(0),
     [person, setPerson] = useState('');
   const [selectedRound, setSelectedRound] = useState<number | null>(null);
   const [query, setQuery] = useState(''),
@@ -118,7 +118,6 @@ export default function Scoreboard() {
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
   const [adminOpened, setAdminOpened] = useState(false);
-  const [jungleEdit, setJungleEdit] = useState<{ assignmentId: string; board: number }>();
   const [refreshCooldown, setRefreshCooldown] = useState(false);
   const manualRefreshUntil = useRef(0);
   useEffect(() => {
@@ -164,6 +163,9 @@ export default function Scoreboard() {
   const roundTab = knockout ? 'standings' : 'rounds';
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
   const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
+  const board = chosenBoard || (event && jungle
+    ? (scoreboardRound(event, selectedRound) - 1) * event.boardsPerRound + 1
+    : 1);
   const selectedBoard = event?.boards.find(b => b.number === board) ??
     (event?.knockout ? event.boards.find(b => b.number === firstScheduledBoard) : event?.boards[0]);
   const { privateDeal, setPrivateDeal, previewing, previewDeal } = usePrivatePreview(
@@ -242,7 +244,7 @@ export default function Scoreboard() {
     setPerson('');
     setSelectedRound(null);
     setPlayerRound(0);
-    if (!firstLoad.current) setBoard(1);
+    if (!firstLoad.current) setBoard(0);
     firstLoad.current = false;
     refreshEvent(controller.signal).catch((e) => {
       if (e.name !== 'AbortError') setError(e.message);
@@ -255,16 +257,9 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
     const params = requestedResults.current;
-    if (params.get('view') === roundTab || (event.jungleCup && params.get('view') === 'boards')) {
+    if (params.get('view') === roundTab) {
       const slot = Number(params.get('round'));
       if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
-    }
-    if (event.jungleCup && params.get('view') === 'boards') {
-      const team = event.participants.find(p => p.id === params.get('person'));
-      // Existing match links identify the open room by its first board.
-      const number = Number(params.get('board'));
-      const open = event.assignments.find(a => a.room === 'open' && a.boards.includes(number));
-      setPerson(team?.id ?? open?.ns ?? '');
     }
     const selection = resultsSelection(params, event);
     requestedResults.current = null;
@@ -276,10 +271,7 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!id || !event || event.id !== id) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
-    if (event.jungleCup && tab === 'boards') {
-      if (person) params.set('person', person);
-      params.set('round', String(scoreboardRound(event, selectedRound)));
-    } else if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
+    if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
     else if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
     if (tab === 'players' && !event.jungleCup) {
       if (person) params.set('person', person);
@@ -330,7 +322,6 @@ export default function Scoreboard() {
     } catch {}
   }
   function openAdmin() {
-    setJungleEdit(undefined);
     setShowPassword(false);
     if (!admin) setShowLogin(true);
     else if (!id && director) location.assign('/');
@@ -758,18 +749,19 @@ export default function Scoreboard() {
                   </div>
                   {jungle ? (
                     tab === 'admin' ? (director && adminOpened
-                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} initialEdit={jungleEdit} />
+                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
                       : <p>叢林盃賽務僅限裁判操作。</p>)
-                    : <JungleView
+                    : tab !== 'boards' && <JungleView
                         event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
-                        setRound={setSelectedRound} team={person || event.participants[0]?.id}
-                        onCorrect={director && event.status !== 'finished' ? (assignmentId, board) => {
-                          setJungleEdit({ assignmentId, board });
-                          setAdminOpened(true);
-                          setTab('admin');
-                        } : undefined}
-                        selectTeam={(team) => {
-                          setPerson(team);
+                        setRound={(round) => {
+                          setSelectedRound(round);
+                          setBoard(0);
+                          setSelectedResult('');
+                        }}
+                        onMatch={(open) => {
+                          setBoard(open.boards[0]);
+                          setSelectedResult(open.id);
+                          setAwayPerspective(false);
                           setTab('boards');
                         }}
                       />
@@ -825,6 +817,25 @@ export default function Scoreboard() {
                       title={event.kind === 'teams' ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'}
                     />
                   )}
+                  {tab === 'players' && (!knockout || event.participants.length > 0) && (
+                    <PlayersView
+                      showContractButler={showContractButler}
+                      setShowContractButler={setShowContractButler}
+                      event={event}
+                      person={person || followedParticipant(follow, id, event.participants)}
+                      playerRound={playerRound}
+                      playerSort={playerSort}
+                      setBoard={setBoard}
+                      setPerson={setPerson}
+                      setPlayerRound={setPlayerRound}
+                      setPlayerSort={setPlayerSort}
+                      setRound={setSelectedRound}
+                      setSelectedResult={setSelectedResult}
+                      setTab={setTab}
+                      setTravellerSide={setTravellerSide}
+                    />
+                  )}
+                  </>}
                   {tab === 'boards' && selectedBoard && (
                     <BoardsView
                       awayPerspective={awayPerspective}
@@ -847,25 +858,6 @@ export default function Scoreboard() {
                       travellerSide={travellerSide}
                     />
                   )}
-                  {tab === 'players' && (!knockout || event.participants.length > 0) && (
-                    <PlayersView
-                      showContractButler={showContractButler}
-                      setShowContractButler={setShowContractButler}
-                      event={event}
-                      person={person || followedParticipant(follow, id, event.participants)}
-                      playerRound={playerRound}
-                      playerSort={playerSort}
-                      setBoard={setBoard}
-                      setPerson={setPerson}
-                      setPlayerRound={setPlayerRound}
-                      setPlayerSort={setPlayerSort}
-                      setRound={setSelectedRound}
-                      setSelectedResult={setSelectedResult}
-                      setTab={setTab}
-                      setTravellerSide={setTravellerSide}
-                    />
-                  )}
-                  </>}
                   <footer className="page-footer">
                     <span>
                       Valet <span>/</span> 由臺灣大學橋藝社自主研發

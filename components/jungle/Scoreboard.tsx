@@ -5,6 +5,7 @@ import { isCancelled } from '@/lib/result-status';
 import { Contract, OpeningLead, seatNames, signed, vulNames, type Tab } from '../scoreboard-shared';
 import { Modal } from '../event-dialogs';
 import { RoundPicker } from '../round-picker';
+import { ParticipantPicker } from '../scoreboard/PlayerDetail';
 import Individuals from './Individuals';
 
 function pairNames(event: PublicEvent, room: Assignment, side: 'ns' | 'ew') {
@@ -30,7 +31,7 @@ function Matches({
 }: {
   event: PublicEvent;
   round: number;
-  onSelect: (team: string) => void;
+  onSelect: (open: Assignment) => void;
 }) {
   const { standings, byes, matches } = event.projection;
   const { tables } = event.jungleCup!;
@@ -59,7 +60,7 @@ function Matches({
           const progress = !m.bamBoards && received < m.total && `${received}/${m.total}`;
           return (
             <article key={m.id} className="match-card">
-              <button className="jungle-match-heading" onClick={() => onSelect(m.a)}>
+              <button className="jungle-match-heading" onClick={() => onSelect(open)}>
                 {team(home, 'team-home')}
                 <span className="jungle-match-center jungle-number">
                   {m.bamBoards && m.vpA != null && m.vpB != null ? (
@@ -140,7 +141,6 @@ function BoardDetail({
   closed,
   number,
   onClose,
-  onEdit,
 }: {
   event: PublicEvent;
   team: string;
@@ -148,7 +148,6 @@ function BoardDetail({
   closed: Assignment;
   number: number;
   onClose: () => void;
-  onEdit?: EditScore;
 }) {
   const board = event.boards.find((b) => b.number === number)!;
   const rooms = [open, closed].map((a) => ({
@@ -160,7 +159,7 @@ function BoardDetail({
   const points = boardPoints(event, open, closed, number, team)!;
   return (
     <Modal
-      title={`牌 ${board.displayNumber} · ${seatNames[board.dealer]}家發牌 · ${vulNames[board.vulnerability]}`}
+      title={`牌 ${number} · ${seatNames[board.dealer]}家發牌 · ${vulNames[board.vulnerability]}`}
       onClose={onClose}
     >
       <table className="jungle-comparison jungle-board-detail">
@@ -208,25 +207,6 @@ function BoardDetail({
               </td>
             ))}
           </tr>
-          {onEdit && (
-            <tr>
-              <th />
-              {rooms.map((r) => (
-                <td key={r.id}>
-                  <button
-                    className="button subtle"
-                    aria-label={`更正${r.label}`}
-                    onClick={() => {
-                      onClose();
-                      onEdit(r.id, number);
-                    }}
-                  >
-                    更正
-                  </button>
-                </td>
-              ))}
-            </tr>
-          )}
         </tbody>
       </table>
       <div className="jungle-board-points player-results jungle-number">
@@ -245,19 +225,17 @@ type BoardProps = {
   team: string;
   selectTeam: (team: string) => void;
   onEdit?: EditScore;
-  onCorrect?: EditScore;
 };
 
-function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: BoardProps) {
+function BoardTable({ event, round, team, selectTeam, onEdit }: BoardProps) {
   const [detail, setDetail] = useState<number>();
   const teamPicker = (
-    <select aria-label="選擇隊伍" value={team} onChange={(e) => selectTeam(e.target.value)}>
-      {event.participants.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.name}
-        </option>
-      ))}
-    </select>
+    <ParticipantPicker
+      id="jungle-participant-options"
+      event={event}
+      playerId={team}
+      setPerson={selectTeam}
+    />
   );
   const open = event.assignments.find(
     (a) => a.round === round && a.room === 'open' && (a.ns === team || a.ew === team),
@@ -280,7 +258,7 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
   const match = event.projection.matches.find((m) => m.id === open.matchId)!;
   const opponent = event.participants.find((p) => p.id === (open.ns === team ? open.ew : open.ns))!;
   const score = open.ns === team ? match.vpA : match.vpB;
-  function room(a: Assignment, number: number, i: number) {
+  function room(a: Assignment, number: number) {
     const result = event.results[resultKey(a.id, number)];
     const cell = result && (
       <>
@@ -295,7 +273,7 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
         {onEdit ? (
           <button
             className="contract-link"
-            aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${i + 1} ${isCancelled(result) ? '已取消' : result ? '更正' : '登分'}`}
+            aria-label={`${a.room === 'open' ? '開室' : '閉室'}牌 ${number} ${isCancelled(result) ? '已取消' : result ? '更正' : '登分'}`}
             onClick={() => onEdit(a.id, number)}
           >
             {cell ?? '登分'}
@@ -331,7 +309,7 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
               </tr>
             </thead>
             <tbody>
-              {open.boards.map((n, i) => {
+              {open.boards.map((n) => {
                 const points = boardPoints(event, open, closed, n, team);
                 return (
                   <tr key={n}>
@@ -340,17 +318,17 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
                         <button
                           className="jungle-detail-trigger"
                           aria-haspopup="dialog"
-                          aria-label={`牌 ${i + 1} 明細`}
+                          aria-label={`牌 ${n} 明細`}
                           onClick={() => setDetail(n)}
                         >
-                          {i + 1}
+                          {n}
                         </button>
                       ) : (
-                        i + 1
+                        n
                       )}
                     </td>
-                    {room(open, n, i)}
-                    {room(closed, n, i)}
+                    {room(open, n)}
+                    {room(closed, n)}
                     <td className="jungle-number">{points?.net}</td>
                     <td className="jungle-number">{points?.bam}</td>
                   </tr>
@@ -376,7 +354,6 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
           closed={closed}
           number={detail}
           onClose={() => setDetail(undefined)}
-          onEdit={onCorrect}
         />
       )}
     </>
@@ -402,16 +379,25 @@ export function JungleBoards({ setRound, rounds, ...props }: Controls & { rounds
   );
 }
 
-export default function JungleView({ tab, ...props }: Controls & { tab: Tab }) {
-  const { event, round, setRound, selectTeam } = props;
+export default function JungleView({
+  event,
+  tab,
+  round,
+  setRound,
+  onMatch,
+}: {
+  event: PublicEvent;
+  tab: Tab;
+  round: number;
+  setRound: (round: number) => void;
+  onMatch: (open: Assignment) => void;
+}) {
   return (
     <div className="jungle">
       {tab === 'players' || tab === 'spies' ? (
         <Individuals event={event} showSpies={tab === 'spies'} />
       ) : !event.participants.length ? (
         <p className="empty">尚未分隊</p>
-      ) : tab === 'boards' ? (
-        <JungleBoards {...props} rounds={event.rounds} />
       ) : (
         <>
           <RoundPicker
@@ -424,7 +410,7 @@ export default function JungleView({ tab, ...props }: Controls & { tab: Tab }) {
           {round > (event.currentRound ?? 0) ? (
             <p className="empty">本圈尚未配對</p>
           ) : (
-            <Matches event={event} round={round} onSelect={selectTeam} />
+            <Matches event={event} round={round} onSelect={onMatch} />
           )}
         </>
       )}

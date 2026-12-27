@@ -38,7 +38,7 @@ export type BoardBox = { number: number; dealer: Seat; vulnerability: Vulnerabil
 export type BoardNumberChange = { number: number; before: BoardBox; after: BoardBox };
 export type Board = {
   number: number;
-  /** Stable internal number above. Knockout, Chicago and Jungle Cup deals have a local display number. */
+  /** Stable internal number above. Knockout and Chicago deals have a local display number. */
   displayNumber?: number;
   /** Restore an approved nonstandard deal if its original box is used again. */
   originalBox?: BoardBox;

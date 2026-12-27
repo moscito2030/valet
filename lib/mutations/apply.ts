@@ -19,7 +19,9 @@ export function applyMutation(
   clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
-  if (stored.event.jungle && !['jungle', 'jungle-player', 'stage-archive'].includes(command.action))
+  if (stored.event.jungle &&
+    !['jungle', 'jungle-player', 'stage-archive', 'pbn'].includes(command.action) &&
+    !(command.action === 'board-publication' && (command.item ?? 'hands') === 'hands'))
     throw new DomainError('請使用叢林盃專屬入口', 403);
   // A stale confirmation needs a fresh comparison. The import handler rejects
   // the old revision even when no rows would now be overwritten.

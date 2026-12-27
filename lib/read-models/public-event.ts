@@ -6,7 +6,7 @@ import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
-import { presentBoards, publicBoards } from '../public-event';
+import { presentBoards, publicBoards, staffBoards } from '../public-event';
 import { eventProgress } from '../round-progress';
 import { stagePhase } from '../stage-lifecycle';
 import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
@@ -35,7 +35,11 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const allResultsVisible = Object.keys(results).length === Object.keys(event.results).length;
   // Audit changes contain the original contracts even when results are withheld.
   const { jungle, audit, ...stage } = event;
-  const publicScoring = { ...stage, ...(jungle && publicJungleSchedule(event)), results };
+  const publicScoring = {
+    ...stage,
+    ...(jungle && { ...publicJungleSchedule(event), boards: staffBoards(event) }),
+    results,
+  };
   if (!allResultsVisible && event.provisionalVp) {
     const active = new Set((projection ?? teamMatchScores(event)).matches.filter(match => match.provisional).map(match => match.id));
     publicScoring.provisionalVp = Object.fromEntries(Object.entries(event.provisionalVp).map(([id, item]) =>

@@ -6,11 +6,11 @@ const percent = z.number().int().min(0).max(100);
 export const jungleSettings = z
   .strictObject({
     totalRounds: z.number().int().min(1).max(32).default(3),
-    boardsPerRound: z.number().int().min(1).max(16).default(8),
+    boardsPerRound: z.number().int().min(1).max(16).default(6),
     winPoints: points.default(5),
     tiePoints: points.default(2),
     lossPoints: points.default(0),
-    correctAccusationBonus: points.default(15),
+    correctAccusationBonus: points.default(11),
     spyMultiplier0: percent.default(100),
     spyMultiplier1: percent.default(85),
     spyMultiplier2: percent.default(60),
@@ -60,7 +60,7 @@ export type JungleState = {
 
 // Internal commands only. The generic event PATCH and agent schemas never parse these.
 export type JungleCommand = { requestId: string; revision: number; reason: string } & (
-  | { action: 'jungle'; input: JungleAdminInput; hashes: Record<string, string> }
+  | { action: 'jungle'; input: JungleAdminInput; hashes: Record<string, string>; draftRevision?: number }
   | {
       action: 'jungle-player';
       tokenHash: string;

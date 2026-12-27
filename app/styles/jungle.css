@@ -279,17 +279,10 @@
   background: color-mix(in srgb, var(--theme-warning-bg) 75%, var(--surface-bg));
 }
 
+.jungle-traveller .hidden-deal { min-height: 120px; gap: 8px; }
 .jungle-boards .panel-heading { padding: 6px 16px; gap: 8px; }
 .jungle-boards .panel-heading h3 { gap: 6px; }
-.jungle-boards .panel-heading select {
-  appearance: none;
-  min-height: 44px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--action-secondary);
-  cursor: pointer;
-}
+.jungle-boards .participant-picker-trigger { width: auto; font: inherit; }
 .jungle-boards .contract-link { width: 100%; min-height: 44px; text-align: center; }
 .jungle-boards tbody tr { position: relative; height: 54px; }
 .jungle-boards .team-player-results thead th:nth-child(n) { width: 18%; }
@@ -328,7 +321,6 @@ button.jungle-match-heading:focus-visible::after {
 }
 .jungle-board-detail { table-layout: fixed; overflow-wrap: anywhere; }
 .jungle-board-detail th:first-child { width: 24%; }
-.jungle-board-detail .button { min-height: 44px; }
 @media (max-width: 380px) {
   .jungle-boards.player-results .team-player-results tr > :first-child { padding-inline: 2px; }
   .jungle-board-detail :is(th, td) { font-size: 12px; }

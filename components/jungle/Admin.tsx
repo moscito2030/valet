@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { isAccessDenied } from '@/lib/access-response';
 import QRCode from 'qrcode';
 import { jungleRoster, type JungleAdminInput, type JunglePlayer } from '@/lib/jungle';
@@ -12,6 +13,8 @@ import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
 import { api, signed } from '../scoreboard-shared';
 import { JungleFields, readSettings } from './Settings';
+
+const Deals = dynamic(() => import('./Deals'));
 
 function PrivateLink({ link }: { link: string }) {
   const [qr, setQr] = useState('');
@@ -46,23 +49,30 @@ function PrivateLink({ link }: { link: string }) {
   );
 }
 
-type BoardEdit = { assignmentId: string; board: number; results: PublicEvent['results'] };
+type Scores = Pick<PublicEvent, 'revision' | 'results'> & { scoreVersions: Record<string, number> };
+type BoardEdit = {
+  assignmentId: string;
+  board: number;
+  revision: number;
+  saved?: PublicEvent['results'][string];
+};
 
 function BoardEditor({
   event,
   edit,
+  scoreVersions,
   busy,
   onClose,
   submit,
 }: {
   event: PublicEvent;
   edit: BoardEdit;
+  scoreVersions: Scores['scoreVersions'];
   busy: boolean;
   onClose: () => void;
   submit: (input: JungleAdminInput) => void;
 }) {
-  const { assignmentId, board } = edit;
-  const saved = edit.results[resultKey(assignmentId, board)];
+  const { assignmentId, board, saved } = edit;
   const [mode, setMode] = useState<'score' | 'cancel' | 'cancelled' | 'reenter'>(
     isCancelled(saved) ? 'cancelled' : 'score',
   );
@@ -73,12 +83,11 @@ function BoardEditor({
   const slot = event.boards.find((b) => b.number === board)!;
   const room = event.assignments.find((a) => a.id === draft.assignmentId)!;
   const other = event.assignments.find((a) => a.matchId === room.matchId && a.id !== room.id)!;
-  const title = `第 ${room.round} 圈 · 牌 ${slot.displayNumber}`;
-  // Votes and scores on other boards can advance the revision during entry.
-  const changed = [room, other].some((a) => {
-    const key = resultKey(a.id, board);
-    return edit.results[key]?.updatedAt !== event.results[key]?.updatedAt;
-  });
+  const title = `第 ${room.round} 圈 · 牌 ${slot.number}`;
+  // A new deal advances both cells even if neither room has a result yet.
+  const changed = [room, other].some(
+    (a) => (scoreVersions[resultKey(a.id, board)] ?? 0) > edit.revision,
+  );
   if (changed)
     return (
       <Modal title={title} onClose={onClose}>
@@ -133,7 +142,7 @@ function BoardEditor({
   return (
     <Modal
       key={room.id}
-      title={`第 ${room.round} 圈 · ${room.room === 'open' ? '開室' : '閉室'} · 牌 ${slot.displayNumber}`}
+      title={`第 ${room.round} 圈 · ${room.room === 'open' ? '開室' : '閉室'} · 牌 ${slot.number}`}
       onClose={onClose}
     >
       <ContractEntry
@@ -184,12 +193,10 @@ export default function JungleAdmin({
   event,
   refresh,
   onAccessLost,
-  initialEdit,
 }: {
   event: PublicEvent;
-  refresh: () => Promise<void>;
+  refresh: (signal?: AbortSignal, force?: boolean) => Promise<void>;
   onAccessLost: () => void;
-  initialEdit?: { assignmentId: string; board: number };
 }) {
   const { settings, playerCount, voted, voting } = event.jungleCup!;
   const [players, setPlayers] = useState<JunglePlayer[]>([]);
@@ -205,22 +212,11 @@ export default function JungleAdmin({
     | { type: 'proxy'; player: JunglePlayer; revision: number }
     | { type: 'pending' | 'reveal' | 'force'; revision: number }
   >();
-  const [scores, setScores] = useState<Pick<PublicEvent, 'revision' | 'results'>>();
-  const [selectedRound, setRound] = useState(
-    () => event.assignments.find((a) => a.id === initialEdit?.assignmentId)?.round,
-  );
-  const [team, setTeam] = useState(
-    () =>
-      event.assignments.find(
-        (a) =>
-          a.room === 'open' &&
-          (initialEdit ? a.boards.includes(initialEdit.board) : a.round === event.currentRound),
-      )?.ns,
-  );
-  const [editor, setEditor] = useState<BoardEdit | undefined>(() => {
-    if (!initialEdit) return;
-    return { ...initialEdit, results: event.results };
-  });
+  const [scores, setScores] = useState<Scores>();
+  const [selectedRound, setRound] = useState<number>();
+  const [team, setTeam] = useState<string>();
+  const [editor, setEditor] = useState<BoardEdit>();
+  const [manageDeals, setManageDeals] = useState(false);
   const url = `/api/admin/club/${encodeURIComponent(event.id)}/jungle`;
   const finished = event.status === 'finished';
 
@@ -229,9 +225,7 @@ export default function JungleAdmin({
     async function poll() {
       if (document.hidden) return;
       try {
-        const data = await api<{
-          revision: number;
-          results: PublicEvent['results'];
+        const data = await api<Scores & {
           players: JunglePlayer[];
           spies: Record<string, string>;
           submitted: string[];
@@ -239,11 +233,11 @@ export default function JungleAdmin({
           cache: 'no-store',
         });
         if (!active) return;
-        setScores({ revision: data.revision, results: data.results });
+        setScores((old) => old && old.revision > data.revision ? old : data);
         setPlayers(data.players);
         setSpies(data.spies);
         setSubmitted(data.submitted);
-        if (data.revision > event.revision) await refresh();
+        if (data.revision > event.revision) await refresh(undefined, true);
       } catch (e) {
         if (!active) return;
         if (isAccessDenied((e as { status: number }).status)) onAccessLost();
@@ -260,13 +254,13 @@ export default function JungleAdmin({
     };
   }, [url, refresh, event.revision, onAccessLost]);
 
-  async function act(input: JungleAdminInput) {
+  async function act(input: JungleAdminInput, draftRevision?: number) {
     setBusy(true);
     setError('');
     try {
       const data = await api<{ links: Record<string, string> }>(url, {
         method: 'POST',
-        body: JSON.stringify({ revision: event.revision, input }),
+        body: JSON.stringify({ revision: event.revision, draftRevision, input }),
       });
       setLinks((old) => ({ ...old, ...data.links }));
       if (input.type === 'reveal') setLinks({});
@@ -290,42 +284,69 @@ export default function JungleAdmin({
       {error}
     </p>
   );
+  const dealsButton = (
+    <button
+      type="button"
+      className="button subtle"
+      aria-haspopup="dialog"
+      disabled={busy}
+      onClick={() => setManageDeals(true)}
+    >
+      牌局管理
+    </button>
+  );
+  const deals = manageDeals && (
+    <Deals
+      event={event}
+      refresh={refresh}
+      onAccessLost={onAccessLost}
+      onClose={() => setManageDeals(false)}
+    />
+  );
   if (!playerCount)
     return (
-      <form
-        className="panel jungle-section"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const form = new FormData(e.currentTarget);
-          const roster = jungleRoster.safeParse(
-            String(form.get('names'))
-              .split(/\r?\n/)
-              .map((s) => s.trim())
-              .filter(Boolean),
-          );
-          if (!roster.success) return setError(roster.error.issues[0].message);
-          try {
-            void act({ type: 'draw', names: roster.data, settings: readSettings(form) });
-          } catch (err) {
-            setError((err as Error).message);
-          }
-        }}
-      >
-        <h3>叢林盃設定</h3>
-        <JungleFields settings={settings} />
-        <label className="field">
-          報名選手（每行一人）
-          <textarea name="names" rows={8} required />
-        </label>
-        {alert}
-        <p className="footnote">每 4 人一隊。分隊後鎖定名單與設定。</p>
-        <button className="button primary" disabled={busy}>
-          隨機分 4 人隊並暗抽間諜
-        </button>
-      </form>
+      <>
+        {deals}
+        <form
+          className="panel jungle-section"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            const roster = jungleRoster.safeParse(
+              String(form.get('names'))
+                .split(/\r?\n/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+            );
+            if (!roster.success) return setError(roster.error.issues[0].message);
+            try {
+              void act({ type: 'draw', names: roster.data, settings: readSettings(form) });
+            } catch (err) {
+              setError((err as Error).message);
+            }
+          }}
+        >
+          <div className="round-workflow-heading">
+            <h3>叢林盃設定</h3>
+            {dealsButton}
+          </div>
+          <JungleFields settings={settings} />
+          <label className="field">
+            報名選手（每行一人）
+            <textarea name="names" rows={8} required />
+          </label>
+          {alert}
+          <p className="footnote">每 4 人一隊。分隊後鎖定名單與設定。</p>
+          <button className="button primary" disabled={busy}>
+            隨機分 4 人隊並暗抽間諜
+          </button>
+        </form>
+      </>
     );
 
   const current = event.currentRound ?? 0;
+  const round = selectedRound ?? current;
+  const first = event.assignments.find((a) => a.round === round && a.room === 'open');
   const playing = current > 0 && event.roundPhase === 'playing';
   const pending = players.filter((p) => !submitted.includes(p.id));
   const results = scores?.revision === event.revision ? scores.results : undefined;
@@ -350,16 +371,20 @@ export default function JungleAdmin({
   const closeAdvance = () => setAdvanceRevision(undefined);
   return (
     <div className="jungle">
+      {deals}
       <section className="panel jungle-section">
-        <h3>
-          {finished
-            ? '已揭曉結果'
-            : voting
-              ? `已投票 ${voted} / ${playerCount} 人`
-              : event.currentRound
-                ? `第 ${event.currentRound} 圈 · ${!playing ? '圈間休息' : complete ? '成績已收齊' : '收分中'}`
-                : '分隊完成'}
-        </h3>
+        <div className="round-workflow-heading">
+          <h3>
+            {finished
+              ? '已揭曉結果'
+              : voting
+                ? `已投票 ${voted} / ${playerCount} 人`
+                : event.currentRound
+                  ? `第 ${event.currentRound} 圈 · ${!playing ? '圈間休息' : complete ? '成績已收齊' : '收分中'}`
+                  : '分隊完成'}
+          </h3>
+          {dealsButton}
+        </div>
         {alert}
         {!finished &&
           (voting ? (
@@ -404,25 +429,32 @@ export default function JungleAdmin({
       {event.assignments.length > 0 && results && (
         <JungleBoards
           event={{ ...event, results }}
-          round={selectedRound ?? current}
+          round={round}
           rounds={current}
           setRound={setRound}
-          team={team ?? event.participants[0].id}
+          team={team ?? first?.ns ?? event.participants[0].id}
           selectTeam={setTeam}
           onEdit={
             finished
               ? undefined
-              : (assignmentId, board) => setEditor({ assignmentId, board, results })
+              : (assignmentId, board) =>
+                  setEditor({
+                    assignmentId,
+                    board,
+                    revision: event.revision,
+                    saved: results[resultKey(assignmentId, board)],
+                  })
           }
         />
       )}
-      {editor && !finished && (
+      {editor && scores && !finished && (
         <BoardEditor
-          event={{ ...event, results: results ?? editor.results }}
+          event={event}
           edit={editor}
+          scoreVersions={scores.scoreVersions}
           busy={busy || !results}
           onClose={() => setEditor(undefined)}
-          submit={act}
+          submit={(input) => act(input, editor.revision)}
         />
       )}
       {!finished && (

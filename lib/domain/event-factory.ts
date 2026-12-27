@@ -58,7 +58,11 @@ export function createEvent(
     revision: 1,
     updatedAt: now,
   };
-  if (data.teamFormat === 'jungle') configureJungle(e, data.jungle ?? jungleSettings.parse({}));
+  if (data.teamFormat === 'jungle') {
+    configureJungle(e, data.jungle ?? jungleSettings.parse({}));
+    e.audit = [{ at: now, action: '建立賽事', reason: '叢林盃', revision: 1 }];
+    return e;
+  }
   if (data.gameMode === 'chicago') {
     const { totalRounds, boardsPerRound, ...chicago } = data.chicago ?? chicagoSchema.parse({});
     return {
