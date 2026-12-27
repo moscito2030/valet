@@ -5,7 +5,7 @@ import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
 import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
-import { Contract, signed } from '@/components/scoreboard-shared';
+import { Contract } from '@/components/scoreboard-shared';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
@@ -16,10 +16,10 @@ import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
 import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
-import { outboxKey, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { outboxKey, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
-import { collectionScoreSide, collectionScoreLabel } from '@/lib/collection-score';
+import { collectionScoreSide, collectionScoreLabel, collectionScoreText } from '@/lib/collection-score';
 import { boardRange } from '@/lib/board-groups';
 import { sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
@@ -416,7 +416,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   async function send(submission: Submission) {
     if (submitting.current) return;
     if (submission.confirm) {
-      const current = outbox.sync();
+      const current = outbox.sync(data && !retry ? data : undefined);
       if (current.entries.length || current.replays.length) {
         setDialogReviewVersion(null);
         return;
@@ -635,8 +635,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const pendingTableScores = data?.mode === 'table' && (entries.length > 0 || replays.length > 0);
   const showSeats = canSeat && (editingSeats || (data.seating?.prompt && !seating && !pendingTableScores));
   const pendingSeats = !seating?.conflict ? seating?.submission : undefined;
-  const recorder = pendingSeats?.recorderSeat ?? data?.seating?.recorderSeat;
-  const ourSide = teamCard && editable && recorder ? seatSide(recorder) : undefined;
+  const recorder = (locked ? undefined : pendingSeats?.recorderSeat) ?? data?.seating?.recorderSeat;
+  const reviewedSide = data && (locked || retry || (reviewing && busy)) ? reviewedRecorderSide(outbox.box, data) : undefined;
+  const recorderSide = teamCard && data.mode === 'table'
+    ? reviewedSide ?? (recorder ? seatSide(recorder) : data.recorderSide) : undefined;
+  const ourSide = editable ? recorderSide : undefined;
+  const teamScoreSide = recorderSide === 'ew' ? 'EW' : 'NS';
+  const scoreTitle = `${sideNames[teamScoreSide]}原始分`;
   useLayoutEffect(() => {
     choosingTeam.current = !!showSeats && data?.kind === 'teams';
     if (!editingSeats) setChangingSeats(undefined);
@@ -648,6 +653,9 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
   const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
   const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
+  const previewNsScore = scored && board ? contractScore(scored, board.vulnerability, data?.gameMode === 'minibridge') : null;
+  const previewScore = teamCard && previewNsScore !== null
+    ? collectionScoreText({ nsScore: previewNsScore }, teamScoreSide) : previewNsScore;
   const savable = draft && completeLead ? parsedResult(draft) : null;
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const departures = data?.departures;
@@ -849,7 +857,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           ) : null}
           {teamCard && <div className="club-board-meta">
             <span>{data.boards.length - missing} / {data.boards.length} 副</span>
-            <span>南北原始分</span>
+            <span>{scoreTitle}</span>
           </div>}
           <div className="club-board-list">{data.boards.map(b => {
             const entry = entries.find(e => e.submission.result.board === b.number);
@@ -872,14 +880,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
                 {splitLabel || <Contract result={result} labels={sideNames} />}
                 {!split && result.lead && <small> 首引 {describeLead(result)}</small>}
               </span> : <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />}
-              <span className="club-board-score">{score ? signed(score.split?.ns.nsScore ?? score.nsScore) : '—'}</span>
+              <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) : '—'}</span>
             </>;
             return <div key={b.number} className="club-board-result">
               {teamCard ? <>
                 {canEdit && !entry
                   ? <button type="button" className={rowClass}
                     disabled={disabled} aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
-                    aria-label={`${editing ? '關閉' : result ? '更正' : '輸入'}牌 ${number}${result && score ? `，${describeContract(result)}，${collectionScoreLabel(score, scoreSide)}` : ''}`}
+                    aria-label={`${editing ? '關閉' : result ? '更正' : '輸入'}牌 ${number}${result && score ? `，${describeContract(result)}，${collectionScoreLabel(score, teamScoreSide)}` : ''}`}
                     onClick={toggle}>{row}</button>
                   : <div className={rowClass}>{row}</div>}
                 {pending && <small>待送</small>}
@@ -917,7 +925,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite"><span>合約與得分</span><strong>{scored ? describeContract(scored) : '—'}</strong><div className="score-preview-value">南北原始分 <b>{scored && board ? contractScore(scored, board.vulnerability, data.gameMode === 'minibridge') : '—'}</b></div>{data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}</div>
+        <div className="score-preview club-score-preview" aria-live="polite">
+          <span>合約與得分</span>
+          <strong>{scored ? describeContract(scored) : '—'}</strong>
+          <div className="score-preview-value">{scoreTitle} <b>{previewScore ?? '—'}</b></div>
+          {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}
+        </div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
       {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { clubReviewVersion } from '../lib/club-confirmation';
-import { emptyOutbox, queueSeating, reconcileOutbox } from '../lib/club-outbox';
+import { emptyOutbox, queueSeating, reconcileOutbox, rememberRecorder } from '../lib/club-outbox';
 import { audienceEvent, clubView, type ClubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
 import { resultKey, type Assignment, type BridgeEvent, type Kind, type SeatingSubmission } from '../lib/model';
@@ -251,6 +251,35 @@ test('seating outbox keeps indices only, checks readback, stale seating, expiry 
   assert.ok(reconcileOutbox(box, { ...initial, assignment: { ...a, ns: 'new' } }).box.seatingDiscarded);
   seatTable(e, a, submit);
   assert.equal(reconcileOutbox(box, clubView(e, key)).box.seating, undefined);
+});
+
+test('only a valid pending recorder can override the same locked team card', () => {
+  const { e, a, key } = fixture('teams');
+  for (const board of a.boards) {
+    e.results[resultKey(a.id, board)] = { ...result(a.id, board), nsScore: 0, updatedAt: 'original' };
+  }
+  const initial = clubView(e, key);
+  const pending = queueSeating(emptyOutbox(), a, seat(a, teams));
+  const locked = { ...initial, locked: true, seating: undefined, recorderSide: 'ew' as const };
+  const reviewed = rememberRecorder(pending, initial);
+  const saved = reconcileOutbox(reviewed, locked).box;
+  assert.equal(saved.lockedRecorder?.side, 'ns');
+  assert.equal(saved.seating, undefined);
+  assert.doesNotMatch(JSON.stringify(saved), /original|reviewVersion/);
+  const legacy = { ...saved, lockedRecorder: { ...saved.lockedRecorder!, reviewTag: undefined } };
+  assert.equal(reconcileOutbox(legacy, locked).box.lockedRecorder, undefined);
+  assert.equal(reconcileOutbox(saved, initial).box.lockedRecorder, undefined);
+  const newLineup = clubView(e, key, undefined, {}, { [a.id]: 3 });
+  for (const other of [{ ...locked, round: 2 }, { ...locked, assignment: { ...a, ns: 'new' } },
+    { ...locked, reviewVersion: newLineup.reviewVersion }]) {
+    assert.equal(reconcileOutbox(saved, other).box.lockedRecorder, undefined);
+    assert.equal(reconcileOutbox(reviewed, other).box.lockedRecorder, undefined);
+  }
+  assert.equal(reconcileOutbox(pending, locked).box.lockedRecorder, undefined);
+  const conflict = reconcileOutbox(pending, newLineup).box;
+  assert.equal(rememberRecorder(conflict, initial).lockedRecorder, undefined);
+  assert.equal(rememberRecorder({ ...reviewed, seating: conflict.seating }, initial).lockedRecorder, undefined);
+  assert.equal(rememberRecorder(pending, initial, Date.now() + 49 * 3600000).lockedRecorder, undefined);
 });
 
 for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async t => {
