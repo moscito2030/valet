@@ -53,6 +53,7 @@ export type JungleState = {
   players: JunglePlayer[];
   hashes: Record<string, string>;
   spies: Record<string, string>;
+  cards?: Record<string, 'seen' | 'destroyed'>;
   votes: Record<string, string>;
   voting: boolean;
 };

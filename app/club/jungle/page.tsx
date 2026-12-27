@@ -264,7 +264,7 @@ function PhoneCard({ id, token }: Link) {
         <h1>
           {card.player.name} · {card.team}
         </h1>
-        <IdentityCard isSpy={card.isSpy} />
+        <IdentityCard url={url} token={token} playerId={card.player.id} identitySeen={card.identitySeen} />
       </header>
       {alert}
       {table?.canScore && editor && draft && board && (

@@ -33,6 +33,11 @@ export function publishJungleCancellations(
   }
 }
 
+export function jungleIdentity(cup: JungleState, hash: string) {
+  const { id, team } = junglePlayer(cup, hash);
+  return { face: cup.cards?.[id] !== 'destroyed' && cup.spies[team] === id ? 'spy' : 'agent' };
+}
+
 export function jungleCard(event: BridgeEvent, hash: string) {
   const cup = event.jungle!;
   const player = junglePlayer(cup, hash);
@@ -94,9 +99,9 @@ export function jungleCard(event: BridgeEvent, hash: string) {
     status: event.status,
     round,
     player,
+    identitySeen: !!cup.cards?.[player.id],
     team: teamName(player.team),
     partner: seat?.partner.name,
-    isSpy: cup.spies[player.team] === player.id,
     voting: cup.voting,
     vote: cup.votes[player.id] ?? null,
     teammates: cup.players.filter((p) => p.team === player.team && p.id !== player.id),

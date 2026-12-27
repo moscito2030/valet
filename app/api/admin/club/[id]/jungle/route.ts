@@ -83,6 +83,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
       {
         revision: event.revision,
         players: event.jungle.players,
+        spies: event.jungle.spies,
         results: event.results,
         submitted: Object.keys(event.jungle.votes),
       },

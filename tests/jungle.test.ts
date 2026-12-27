@@ -12,7 +12,7 @@ import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jung
 import { createSchema, resultKey, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
-import { jungleCard, comparison } from '../lib/read-models/jungle';
+import { jungleCard, jungleIdentity, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { standardBoardMetadata } from '../lib/domain/board-factory';
 import { jungleNames } from './helpers/jungle-names';
@@ -121,9 +121,10 @@ test('3 × 8 deals, Swiss avoids rematches, all partnerships and match-local boa
   const partners = new Map<string, Set<string>>();
   const matches = new Set<string>();
   for (const team of e.participants) {
-    const members = e.jungle!.players.filter((p) => p.team === team.id);
+    const cup = e.jungle!;
+    const members = cup.players.filter((p) => p.team === team.id);
     assert.equal(members.length, 4);
-    assert.equal(members.filter((p) => jungleCard(e, e.jungle!.hashes[p.id]).isSpy).length, 1);
+    assert.equal(members.filter((p) => jungleIdentity(cup, cup.hashes[p.id]).face === 'spy').length, 1);
   }
   for (let round = 1; round <= 3; round++) {
     e = command(e, { type: 'next' });

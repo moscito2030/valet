@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Request } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { addStage, loginLocalDirector } from './stage';
 import { jungleNames } from '../helpers/jungle-names';
@@ -13,6 +13,26 @@ async function openAdmin(page: Page) {
   await button(page, '登入身分：裁判').click();
   await page.locator('.identity-menu').click();
 }
+async function advance(page: Page, title: string) {
+  const trigger = button(page, title);
+  const dialog = page.getByRole('dialog').filter({ hasText: title });
+  let writes = 0;
+  const record = (request: Request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/jungle')) writes++;
+  };
+  page.on('request', record);
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await button(page, '取消').click();
+  await expect(dialog).toHaveCount(0);
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  expect(writes).toBe(0);
+  await button(page, '確認').click();
+  await expect.poll(() => writes).toBe(1);
+  page.off('request', record);
+}
+
 async function fits(page: Page) {
   expect(
     await page.evaluate(
@@ -74,7 +94,51 @@ async function deniableCard(
     };
   }
 
+  async function swipe(dx: number, seen: boolean) {
+    const before = await card.screenshot();
+    const finger = await hold();
+    if (cdp && finger) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ ...finger, x: finger.x + dx }],
+      });
+    } else {
+      const box = (await card.boundingBox())!;
+      await phone.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2);
+    }
+    // Even a swipe paused past the hold threshold must stay completely covered.
+    await phone.waitForTimeout(650);
+    expect((await card.screenshot()).equals(before)).toBe(true);
+    const saved =
+      seen &&
+      phone.waitForResponse(
+        (res) => res.request().method() === 'PATCH' && res.request().postDataJSON().type === 'destroy',
+      );
+    await release();
+    if (saved) expect(await (await saved).json()).toEqual({});
+    expect((await card.screenshot()).equals(before)).toBe(true);
+  }
+
   await visit(spy);
+  // Hold the first frame at zero opacity so this does not depend on fetch latency.
+  const delay = await phone.addStyleTag({
+    content: '.jungle-face[data-active="true"] { transition-delay: 30s !important; }',
+  });
+  const writes: string[] = [];
+  const record = (req: Request) => {
+    if (req.method() === 'PATCH') writes.push(req.postDataJSON().type);
+  };
+  phone.on('request', record);
+  await hold();
+  await expect(real).toHaveAttribute('data-active', 'true');
+  await expect(real).toHaveCSS('opacity', '0');
+  await release();
+  await delay.evaluate((el) => {
+    el.parentNode?.removeChild(el);
+  });
+  await swipe(100, false);
+  phone.off('request', record);
+  expect(writes).toEqual([]);
   const finger = await hold();
   const original = await inspect('spy-real-card', '間諜');
   if (cdp && finger) {
@@ -82,23 +146,21 @@ async function deniableCard(
       type: 'touchStart',
       touchPoints: [finger, { ...finger, id: 2, x: finger.x + 100 }],
     });
-  } else {
-    await release();
-    await phone.keyboard.down('Shift');
-    await phone.keyboard.down('Space');
-    await expect(card).toHaveAccessibleName('探員');
-    await phone.keyboard.up('Space');
-    await phone.keyboard.up('Shift');
-    // Move keyboard focus off the card before comparing both using a mouse.
-    await phone.keyboard.press('Tab');
+    await expect(card).toHaveAccessibleName('間諜');
   }
-  if (cdp) {
-    await expect(card).toHaveAccessibleName('探員');
-    await release();
-  }
-  const back = await inspect('spy-fake-agent-back');
+  await release();
+  await card.focus();
+  await phone.keyboard.down('Shift');
+  await phone.keyboard.down('Space');
+  await expect(card).toHaveAccessibleName('間諜');
+  await phone.keyboard.up('Space');
+  await phone.keyboard.up('Shift');
+  await phone.reload();
+  await expect(button(phone, '按住看身分')).toBeVisible();
+  await swipe(-100, true);
+  const back = await inspect('spy-destroyed-back');
   await hold();
-  const shown = await inspect('spy-fake-agent-card', '探員');
+  const shown = await inspect('spy-destroyed-card', '探員');
   expect(shown.image.equals(original.image)).toBe(false);
   if (cdp && finger) {
     await cdp.send('Input.dispatchTouchEvent', {
@@ -111,11 +173,12 @@ async function deniableCard(
   await phone.reload();
   await expect(button(phone, '按住看身分')).toBeVisible();
   await hold();
-  await expect(card).toHaveAccessibleName('間諜');
-  await expect(real).toHaveCSS('opacity', '1');
+  await expect(card).toHaveAccessibleName('探員');
+  await expect(face).toHaveCSS('opacity', '1');
   await release();
 
   await visit(agent);
+  await swipe(-100, false);
   const agentBack = await inspect('agent-back');
   await hold();
   const agentFace = await inspect('agent-card', '探員');
@@ -205,6 +268,112 @@ async function holdIdentity(phone: Page, role: string) {
   return back;
 }
 
+for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
+  test('Jungle Cup keeps a swipe after ' + scenario, async ({ page, browser }) => {
+    const id = await addStage(page.request, origin, {
+      name: '證件測試 ' + randomUUID(),
+      kind: 'teams',
+      teamFormat: 'jungle',
+      names: [],
+      venue: '',
+      date: '2026-12-26',
+    });
+    const admin = '/api/admin/club/' + id + '/jungle';
+    const url = '/api/club/' + id + '/jungle';
+    const { revision } = await (await page.request.get(admin)).json();
+    const input = { type: 'draw', names: jungleNames.slice(0, 8), settings: {} };
+    const draw = await page.request.post(admin, { headers: { origin }, data: { revision, input } });
+    const { links } = await draw.json();
+    const { spies } = await (await page.request.get(admin)).json();
+    const link = links[spies.t1];
+    const headers = { origin, Authorization: 'Bearer ' + link.split('#')[1] };
+    const serverFace = async () => (await page.request.get(url + '?identity', { headers })).json();
+    const card = page.locator('.jungle-card');
+    const hold = async (role: string, phone = page) => {
+      const card = phone.locator('.jungle-card');
+      await card.hover();
+      await phone.mouse.down();
+      await expect(card).toHaveAccessibleName(role);
+      await expect(card.locator('.jungle-face[data-active="true"]')).toHaveCSS('opacity', '1');
+      await phone.mouse.up();
+      await expect(card.locator('.jungle-face.spy')).toHaveCSS('opacity', '0');
+    };
+    await page.goto(link);
+    await expect(card).toBeVisible();
+    let delayed: string | undefined;
+    let offline = scenario === 'reload during outage';
+    if (scenario === 'delayed seen') {
+      // Keep the first request unresolved even across navigation, then deliver it last.
+      const seen = page.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const send = window.fetch;
+            window.fetch = (input, init) => {
+              if (init?.method === 'PATCH' && JSON.parse(String(init.body)).type === 'seen') {
+                resolve(String(init.body));
+                return new Promise<Response>(() => {});
+              }
+              return send(input, init);
+            };
+          }),
+      );
+      await hold('間諜');
+      delayed = await seen;
+    } else {
+      const seen = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.ok());
+      await hold('間諜');
+      await seen;
+      let failNext = true;
+      await page.context().route('**/jungle', (route) => {
+        const req = route.request();
+        if (req.method() === 'PATCH' && req.postDataJSON().type === 'destroy' && (failNext || offline)) {
+          failNext = false;
+          return route.fulfill({ status: 503, json: {} });
+        }
+        return route.continue();
+      });
+    }
+    const tab = offline && (await page.context().newPage());
+    if (tab) {
+      await tab.route('https://**/*', (route) => route.abort());
+      await tab.goto(link);
+      await expect(tab.locator('.jungle-card')).toBeVisible();
+    }
+    const failed = !delayed && page.waitForResponse((r) => r.status() === 503);
+    const box = (await card.boundingBox())!;
+    await card.hover();
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2);
+    await page.mouse.up();
+    if (failed) await failed;
+    if (delayed || offline) await page.reload();
+    else await page.waitForResponse((r) => r.url().endsWith(url) && r.status() === 304);
+    if (delayed) {
+      await expect.poll(serverFace).toEqual({ face: 'agent' });
+      const late = await page.request.patch(url, { headers, data: JSON.parse(delayed) });
+      expect(late.status()).toBe(200);
+    } else if (tab) {
+      await hold('探員');
+      await hold('探員', tab);
+      await tab.close();
+      expect(await serverFace()).toEqual({ face: 'spy' });
+      offline = false;
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    }
+    await expect.poll(serverFace, { timeout: 8000 }).toEqual({ face: 'agent' });
+    await expect
+      .poll(() => page.evaluate(() => Object.values(localStorage).includes('destroy')))
+      .toBe(false);
+    await page.reload();
+    await hold('探員');
+    const other = await browser.newPage({ baseURL: origin });
+    await other.route('https://**/*', (route) => route.abort());
+    await other.goto(link);
+    await hold('探員', other);
+    await other.close();
+  });
+}
+
 test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({ page, browser }) => {
   test.setTimeout(150000);
   const competition = await page.request.post('/api/competitions', {
@@ -269,7 +438,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await page.reload();
   await openAdmin(page);
   await expect(button(page, '重發連結')).toHaveCount(8);
-  await button(page, '產生下一圈（瑞士配對）').click();
+  await advance(page, '產生下一圈（瑞士配對）');
   await expect(phone.getByText(/第 1 圈 · 開室第 1 桌/)).toBeVisible({ timeout: 12000 });
   const cards: JungleCard[] = [];
   for (const link of Object.values(links)) {
@@ -281,22 +450,38 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
       ).json(),
     );
   }
-  const north = (room: string) => cards.find((c) => c.table?.room === room && c.table.ns && !c.isSpy)!;
+  const { spies: spyIds, revision } = await (await page.request.get(directorUrl)).json();
+  const isSpy = (c: JungleCard) => spyIds[c.player.team] === c.player.id;
+  const north = (room: string) =>
+    cards.find((c) => c.table?.room === room && c.table.ns && !isSpy(c))!;
   const open = north('open'),
     closed = north('closed');
   const goto = async (card: JungleCard) => {
     await phone.goto(origin + links[card.player.id]);
     await expect(phone.getByRole('heading', { name: card.player.name + ' · ' + card.team })).toBeVisible();
   };
-  const openSpy = cards.find((c) => c.team === open.team && c.isSpy)!;
-  const closedSpy = cards.find((c) => c.team === closed.team && c.isSpy)!;
-  await goto(openSpy);
+  const openSpy = cards.find((c) => c.team === open.team && isSpy(c))!;
+  const closedSpy = cards.find((c) => c.team === closed.team && isSpy(c))!;
+  const partner = cards.find((c) => c.player.name === openSpy.partner)!;
+  await deniableCard(phone, goto, openSpy, partner);
+  const spyToken = links[openSpy.player.id].split('#')[1];
+  const ownUrl = origin + '/api/club/' + id + '/jungle';
+  const headers = { Authorization: 'Bearer ' + spyToken };
+  expect(await (await viewer.request.get(ownUrl, { headers })).text()).not.toMatch(
+    /"isSpy"|"face"|"spies"|"cards"/,
+  );
+  expect(await (await viewer.request.get(ownUrl + '?identity', { headers })).json()).toEqual({
+    face: 'agent',
+  });
+  expect((await (await page.request.get(directorUrl)).json()).revision).toBe(revision);
+  await expect(page.locator('.jungle-section .footnote')).toHaveText('重發後舊連結失效');
+  await button(page, '查看身分').click();
+  await expect(dialog).toContainText(openSpy.team + ' · ' + openSpy.player.name);
+  await button(page, '關閉').click();
+  await goto(closedSpy);
   const spyBack = await holdIdentity(phone, '間諜');
   await goto(open);
   expect((await holdIdentity(phone, '探員')).equals(spyBack)).toBe(true);
-  const partner = cards.find((c) => c.player.name === openSpy.partner)!;
-  await deniableCard(phone, goto, openSpy, partner);
-  await goto(open);
 
   const scores = phone.locator('.jungle-scores');
   const detail = phone.getByRole('dialog');
@@ -474,7 +659,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await button(page, '儲存這副成績').click();
   await expect(page.locator('.jungle-boards')).toContainText('+90');
   await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT/);
-  await button(page, '結束本圈並公開成績').click();
+  await advance(page, '結束本圈並公開成績');
   await expect(page.getByRole('heading', { name: '第 1 圈 · 圈間休息' })).toBeVisible();
   await expect(publicContent).toContainText('BAM 合計', { timeout: 12000 });
   await expect(boardRows.first().locator('td')).toHaveText([
@@ -548,7 +733,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await button(phone, '關閉').click();
   await expect(phone.getByText(/總 BAM 2$/)).toBeVisible();
   for (const round of [2, 3]) {
-    await button(page, '產生下一圈（瑞士配對）').click();
+    await advance(page, '產生下一圈（瑞士配對）');
     await expect(page.getByRole('heading', { name: `第 ${round} 圈 · 收分中` })).toBeVisible();
     await expect(phone.getByRole('heading', { name: new RegExp('第 ' + round + ' 圈 ·') })).toBeVisible({
       timeout: 12000,
@@ -587,7 +772,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     await expect(first).toContainText('PASS', { timeout: 12000 });
     await first.click();
     await expect(detail).not.toContainText(/BAM|淨差/);
-    await finish.click();
+    await advance(page, round === 2 ? '結束本圈並公開成績' : '結束本圈並開放指認投票');
     await expect(row('BAM')).toHaveText(['2', '2'], { timeout: 12000 });
     await button(phone, '關閉').click();
   }
@@ -1002,7 +1187,8 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await expect(phoneDetail).toContainText(/♠.*K/);
   await button(phone, '關閉').click();
   await cancel();
-  await finish.click();
+  await direct({ type: 'finish' });
+  await advance(page, '開放指認投票');
   await expect(page.getByText('已投票 0 / 8 人')).toBeVisible();
   await expect(publicRow.locator('td')).toHaveText(['1', '取消', '取消', '—', '0'], {
     timeout: 12000,

@@ -275,6 +275,26 @@ export function createNormalizedRepository(query: Sql) {
     deleteEvent,
     deleteCompetition,
     mutateEvent,
+    async updateJungleCard(id, hash, action, seen = false) {
+      const cap = captureSql();
+      // Serialize with link reissues and archives without advancing the stage revision.
+      cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+      cap.sql`WITH player AS (
+          SELECT s.id, p.key, s.settings->'jungle'->'cards'->>p.key AS previous FROM bridge_stages s
+          JOIN bridge_competitions c ON c.id = s.competition_id
+          CROSS JOIN LATERAL jsonb_each_text(s.settings->'jungle'->'hashes') p
+          WHERE s.id = ${id} AND (s.archived OR c.archived) IS NOT TRUE AND p.value = ${hash}
+        ), changed AS (
+          UPDATE bridge_stages s SET settings = jsonb_set(settings, '{jungle,cards}',
+            coalesce(settings->'jungle'->'cards', '{}'::jsonb) ||
+            jsonb_build_object(p.key, ${action === 'seen' ? 'seen' : 'destroyed'}::text))
+          FROM player p WHERE s.id = p.id AND (
+            (p.previous IS NULL AND ${action === 'seen' || seen}) OR
+            (p.previous = 'seen' AND ${action === 'destroy'}))
+        ) SELECT 1 FROM player`;
+      const [, players] = await commitSql(sql(), cap.batches);
+      if (!players.length) throw new DomainError('個人連結已失效，請洽裁判', 403);
+    },
     appendClubConfirmationFailure,
     listCompetitionRecords,
     getCompetition,

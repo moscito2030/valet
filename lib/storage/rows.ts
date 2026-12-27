@@ -97,7 +97,11 @@ export function queueStage(
           (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
           (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) = ${expected}
         RETURNING 1) SELECT 1 / count(*)::int, ${expected}::bigint AS previous_version FROM upd`;
-      if (settingsChanged) sql`UPDATE bridge_stages SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${event.id}`;
+      // A phone can change its card after this scoring snapshot without changing the revision.
+      if (settingsChanged && event.jungle) {
+        sql`UPDATE bridge_stages SET settings = jsonb_set(${JSON.stringify(settings)}::jsonb,
+          '{jungle,cards}', coalesce(settings->'jungle'->'cards', '{}'::jsonb)) WHERE id = ${event.id}`;
+      } else if (settingsChanged) sql`UPDATE bridge_stages SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${event.id}`;
     }
   }
   if (event.organizerId !== before?.organizerId || (before && stageCompetitionId(before) !== stageCompetitionId(event))) {

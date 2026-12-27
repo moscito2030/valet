@@ -49,6 +49,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
       token?: string;
       method?: string;
       origin?: string;
+      query?: string;
     } = {},
   ) => {
     role = options.role ?? '';
@@ -60,7 +61,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
       delete require.cache[file];
     });
     return (await api[method](
-      new Request('https://valet.test/api/' + route, {
+      new Request('https://valet.test/api/' + route + (options.query ?? ''), {
         headers: {
           host: 'valet.test',
           origin: options.origin ?? 'https://valet.test',
@@ -136,16 +137,53 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await request(phone, (await create()).event.id, { token: tokens.p1 })).status, 403);
     assert.equal((await request('club/[id]', id, { token: tokens.p1 })).status, 403);
     assert.equal((await direct(draw)).status, 400);
-    const old = tokens.p1;
-    tokens.p1 = (await (await direct({ type: 'issue', playerId: 'p1' })).json()).links.p1.split('#')[1];
+    const face = async (playerId: string) => {
+      const response = await request(phone, id, { token: tokens[playerId], query: '?identity' });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('cache-control')!, /no-store/);
+      return response.json();
+    };
+    const patch = async (playerId: string, type: 'seen' | 'destroy', seen?: true) => {
+      const res = await request(phone, id, { token: tokens[playerId], method: 'PATCH', data: { type, seen } });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), {});
+    };
+    const drawn = await read();
+    const { t1: spy, t2: otherSpy } = drawn.jungle!.spies;
+    const old = tokens[spy];
+    const destroy = { method: 'PATCH', data: { type: 'destroy' } };
+    assert.equal((await request(phone, id, destroy)).status, 401);
+    assert.equal(
+      (await request(phone, id, { ...destroy, token: old, origin: 'https://other.test' })).status,
+      403,
+    );
+    const impersonation = { method: 'PATCH', token: old, data: { type: 'seen', playerId: otherSpy } };
+    assert.equal((await request(phone, id, impersonation)).status, 400);
+    await patch(spy, 'destroy');
+    assert.deepEqual(await face(spy), { face: 'spy' });
+    await patch(spy, 'seen');
+    assert.deepEqual(await face(spy), { face: 'spy' });
+    await patch(spy, 'destroy');
+    assert.deepEqual(await face(spy), { face: 'agent' });
+    await patch(spy, 'destroy');
+    await patch(spy, 'seen');
+    assert.deepEqual(await face(spy), { face: 'agent' });
+    assert.equal(await revision(), drawn.revision);
+    const reissued = await direct({ type: 'issue', playerId: spy }, drawn.revision);
+    tokens[spy] = (await reissued.json()).links[spy].split('#')[1];
     assert.equal((await request(phone, id, { token: old })).status, 403);
+    assert.equal((await request(phone, id, { token: old, query: '?identity' })).status, 403);
+    assert.equal((await request(phone, id, { ...destroy, token: old })).status, 403);
+    assert.deepEqual(await face(spy), { face: 'agent' });
     assert.equal((await direct({ type: 'open' })).status, 400);
     assert.equal((await direct({ type: 'next' })).status, 200);
     const e = await read();
     const cup = e.jungle!;
     const roster = await request(admin, id, { role: 'director' });
     assert.match(roster.headers.get('cache-control')!, /no-store/);
-    assert.deepEqual((await roster.json()).players, cup.players);
+    const rosterData = await roster.json();
+    assert.deepEqual(rosterData.players, cup.players);
+    assert.deepEqual(rosterData.spies, drawn.jungle!.spies);
     const director = await (await request('admin/events/[id]', id, { role: 'director' })).json();
     assert.deepEqual(director.assignments[0].playerNames, e.assignments[0].playerNames);
     const progress = await (await request('events/[id]/progress', id)).json();
@@ -176,7 +214,7 @@ for (const backend of ['local', 'PGlite'])
     function sanitized(text: string) {
       assert.ok(!privateValues.some((secret) => text.includes(secret)), 'credential in response');
       assert.ok(
-        !/"(spyPlayerId|spies|isSpy|votes|vote|agents|regular|count|reveal|hashes|submitted|pending|proxy|multiplier|opponents|target)"\s*:/.test(
+        !/"(spyPlayerId|spies|isSpy|cards|face|votes|vote|agents|regular|count|reveal|hashes|submitted|pending|proxy|multiplier|opponents|target)"\s*:/.test(
           text,
         ),
         'private field in response',
@@ -189,6 +227,7 @@ for (const backend of ['local', 'PGlite'])
       assert.match(res.headers.get('cache-control')!, /no-store/);
       const card = await res.json();
       assert.equal(card.player.id, playerId);
+      assert.equal(card.identitySeen, playerId === spy);
       const assignment = e.assignments.find((a) => a.id === card.table.id)!;
       assert.equal(card.table.number, assignment.table);
       const { N, S, E, W } = assignment.playerNames!;
@@ -197,7 +236,8 @@ for (const backend of ['local', 'PGlite'])
       assert.doesNotMatch(JSON.stringify(card.table), /"playerNames"|"seating"|"spies"|"isSpy"/);
       assert.ok(Object.values(assignment.playerNames!).includes(card.player.name));
       assert.ok(Object.values(assignment.playerNames!).includes(card.partner));
-      assert.equal(card.isSpy, cup.spies[card.player.team] === playerId);
+      assert.deepEqual(await face(playerId), { face: playerId === otherSpy ? 'spy' : 'agent' });
+      assert.equal('isSpy' in card, false);
       assert.equal(card.teammates.length, 3);
       assert.ok(
         card.teammates.every(
@@ -268,9 +308,15 @@ for (const backend of ['local', 'PGlite'])
       ).status,
       403,
     );
-    const first = await submit(open.player.id, input);
+    const agent = cards.find((c) => !c.table?.ns && c.player.id !== cup.spies[c.player.team])!.player.id;
+    await patch(agent, 'seen');
+    const [first] = await Promise.all([submit(open.player.id, input), patch(agent, 'destroy')]);
     assert.equal(first.status, 200);
-    const firstBoard = (await first.json()).table.boards[0];
+    assert.equal((await read()).jungle!.cards?.[agent], 'destroyed');
+    assert.deepEqual(await face(agent), { face: 'agent' });
+    const firstCard = await first.json();
+    assert.doesNotMatch(JSON.stringify(firstCard), /"isSpy"|"spies"|"cards"|"face"/);
+    const firstBoard = firstCard.table.boards[0];
     assert.equal(firstBoard.result.nsScore, 90);
     assert.equal(firstBoard.peer, undefined);
     assert.equal(firstBoard.result.lead, 'HT');
@@ -500,7 +546,14 @@ for (const backend of ['local', 'PGlite'])
       ).status,
       403,
     );
-    assert.equal((await submit('p1', vote('p2'), v)).status, 200);
+    // The first reveal may arrive after both the swipe and a concurrent vote.
+    const [voted] = await Promise.all([submit('p1', vote('p2'), v), patch(otherSpy, 'destroy', true)]);
+    assert.equal(voted.status, 200);
+    assert.doesNotMatch(await voted.text(), /"isSpy"|"spies"|"cards"|"face"/);
+    assert.deepEqual(await face(otherSpy), { face: 'agent' });
+    await patch(otherSpy, 'seen');
+    await patch(otherSpy, 'destroy', true);
+    assert.deepEqual(await face(otherSpy), { face: 'agent' });
     assert.equal((await submit('p1', vote('p3', 'p2'), v)).status, 200);
     assert.equal((await submit('p1', vote('p4', 'p2'), v)).status, 409);
     assert.equal((await direct({ ...proxy, target: 'p2' })).status, 400);
@@ -528,7 +581,7 @@ for (const backend of ['local', 'PGlite'])
     for (const [key, token] of Object.entries(tokens)) {
       const own = await (await request(phone, id, { token })).json();
       assert.equal(own.vote, key === 'p1' ? 'p3' : key === 'p2' ? 'p4' : null);
-      const { vote, isSpy, ...rest } = own;
+      const { vote, ...rest } = own;
       sanitized(JSON.stringify(rest));
       assert.deepEqual(own, JSON.parse(JSON.stringify(jungleCard(stage, cup.hashes[key]))));
     }
@@ -598,7 +651,11 @@ for (const backend of ['local', 'PGlite'])
       votes.find((v: { name: string }) => v.name === cup.players[1].name).target,
       cup.players[3].name,
     );
-    assert.equal(final.jungleCup.reveal.agents.length, 2);
+    assert.deepEqual(
+      final.jungleCup.reveal.agents.map((p: { name: string }) => p.name).sort(),
+      cup.players.filter((p) => p.id === spy || p.id === otherSpy).map((p) => p.name).sort(),
+    );
+    for (const playerId of [spy, otherSpy]) assert.deepEqual(await face(playerId), { face: 'agent' });
     noSeats(JSON.stringify(final));
     if (db) {
       const [cache] =

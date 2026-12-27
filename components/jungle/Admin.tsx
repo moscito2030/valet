@@ -193,11 +193,14 @@ export default function JungleAdmin({
 }) {
   const { settings, playerCount, voted, voting } = event.jungleCup!;
   const [players, setPlayers] = useState<JunglePlayer[]>([]);
+  const [spies, setSpies] = useState<Record<string, string>>({});
+  const [showSpies, setShowSpies] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<JunglePlayer>();
+  const [advanceRevision, setAdvanceRevision] = useState<number>();
   const [ballot, setBallot] = useState<
     | { type: 'proxy'; player: JunglePlayer; revision: number }
     | { type: 'pending' | 'reveal' | 'force'; revision: number }
@@ -230,6 +233,7 @@ export default function JungleAdmin({
           revision: number;
           results: PublicEvent['results'];
           players: JunglePlayer[];
+          spies: Record<string, string>;
           submitted: string[];
         }>(url, {
           cache: 'no-store',
@@ -237,6 +241,7 @@ export default function JungleAdmin({
         if (!active) return;
         setScores({ revision: data.revision, results: data.results });
         setPlayers(data.players);
+        setSpies(data.spies);
         setSubmitted(data.submitted);
         if (data.revision > event.revision) await refresh();
       } catch (e) {
@@ -336,7 +341,13 @@ export default function JungleAdmin({
     event.assignments
       .filter((a) => a.round === current)
       .every((a) => a.boards.every((n) => results[resultKey(a.id, n)]));
-  const last = current === event.rounds;
+  const advance = current === event.rounds ? 'open' : playing ? 'finish' : 'next';
+  const advanceTitle = {
+    next: '產生下一圈（瑞士配對）',
+    finish: '結束本圈並公開成績',
+    open: playing ? '結束本圈並開放指認投票' : '開放指認投票',
+  }[advance];
+  const closeAdvance = () => setAdvanceRevision(undefined);
   return (
     <div className="jungle">
       <section className="panel jungle-section">
@@ -361,32 +372,35 @@ export default function JungleAdmin({
             >
               揭曉結果
             </button>
-          ) : last ? (
-            <button
-              className="button primary"
-              disabled={busy || (playing && !complete)}
-              onClick={() => act({ type: 'open' })}
-            >
-              {playing ? '結束本圈並開放指認投票' : '開放指認投票'}
-            </button>
-          ) : playing ? (
-            <button
-              className="button primary"
-              disabled={busy || !complete}
-              onClick={() => act({ type: 'finish' })}
-            >
-              結束本圈並公開成績
-            </button>
           ) : (
             <button
               className="button primary"
-              disabled={busy}
-              onClick={() => act({ type: 'next' })}
+              disabled={busy || (playing && !complete)}
+              onClick={() => setAdvanceRevision(event.revision)}
             >
-              產生下一圈（瑞士配對）
+              {advanceTitle}
             </button>
           ))}
       </section>
+      {advanceRevision === event.revision && (
+        <Modal title={advanceTitle} onClose={closeAdvance}>
+          <div className="button-row score-actions">
+            <button
+              className="button primary"
+              disabled={busy}
+              onClick={() => {
+                closeAdvance();
+                void act({ type: advance });
+              }}
+            >
+              確認
+            </button>
+            <button className="button subtle" onClick={closeAdvance}>
+              取消
+            </button>
+          </div>
+        </Modal>
+      )}
       {event.assignments.length > 0 && results && (
         <JungleBoards
           event={{ ...event, results }}
@@ -413,8 +427,17 @@ export default function JungleAdmin({
       )}
       {!finished && (
         <section className="panel jungle-section">
-          <h3>{voting ? '指認進度與裁判代登' : '個人連結與 QR 碼'}</h3>
-          <p className="footnote">離開後台後須重新簽發個人連結，舊連結將失效。</p>
+          <div className="round-workflow-heading">
+            <h3>{voting ? '指認進度與裁判代登' : '個人連結與 QR 碼'}</h3>
+            <button
+              className="button subtle"
+              disabled={!players.length}
+              onClick={() => setShowSpies(true)}
+            >
+              查看身分
+            </button>
+          </div>
+          <p className="footnote">重發後舊連結失效</p>
           {event.participants.map((t) => {
             const members = players.filter((p) => p.team === t.id);
             return (
@@ -452,6 +475,15 @@ export default function JungleAdmin({
             );
           })}
         </section>
+      )}
+      {!finished && showSpies && (
+        <Modal title="各隊間諜" onClose={() => setShowSpies(false)}>
+          {event.participants.map((t) => (
+            <div key={t.id} className="jungle-row">
+              {t.name} · {players.find((p) => p.id === spies[t.id])!.name}
+            </div>
+          ))}
+        </Modal>
       )}
       {!finished && selected && (
         <Modal title={selected.name} onClose={() => setSelected(undefined)}>

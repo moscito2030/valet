@@ -1,19 +1,139 @@
-import { useEffect, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import { api } from '@/components/scoreboard-shared';
 
-export function IdentityCard({ isSpy }: { isSpy: boolean }) {
-  const [held, setHeld] = useState<number | 'keyboard'>();
-  const shown = held !== undefined;
-  // One way until reload: repeating the gesture must never expose a spy.
-  const [spyFace, setSpyFace] = useState(isSpy);
-  const hide = () => setHeld(undefined);
-  const release = (e: PointerEvent<HTMLButtonElement>) => {
-    if (e.pointerId === held) hide();
+type Press = {
+  id: number | 'keyboard';
+  x: number;
+  y: number;
+  timer?: number;
+  moved?: boolean;
+  multi?: boolean;
+  shown?: boolean;
+};
+
+type CardAction = 'seen' | 'destroy';
+type Props = { url: string; token: string; playerId: string; identitySeen: boolean };
+
+export function IdentityCard({ url, token, playerId, identitySeen }: Props) {
+  const press = useRef<Press | null>(null);
+  const card = useRef<HTMLButtonElement>(null);
+  const [face, setFace] = useState<'spy' | 'agent'>();
+  const shown = face !== undefined;
+  const spyFace = face === 'spy';
+  const seen = useRef(identitySeen);
+  const key = `valet:jungle:${url}:${playerId}`;
+  const pending = useRef<CardAction | null>(null);
+  const sending = useRef<CardAction | null>(null);
+
+  // A swipe supersedes an in-flight reveal. Its acknowledgement must stand on its own.
+  const save = useCallback(
+    async (action?: CardAction) => {
+      if (action) {
+        pending.current = action;
+        try {
+          localStorage.setItem(key, action);
+        } catch {
+          // Storage may be disabled. Keep retrying in this page.
+        }
+      }
+      const type = pending.current;
+      if (!type || sending.current === type) return;
+      sending.current = type;
+      try {
+        await api(url, {
+          method: 'PATCH',
+          headers: { Authorization: 'Bearer ' + token },
+          body: JSON.stringify(type === 'destroy' ? { type, seen: true } : { type }),
+          keepalive: true,
+          signal: AbortSignal.timeout(12000),
+        });
+        if (pending.current !== type) return;
+        pending.current = null;
+        if (localStorage.getItem(key) === type) localStorage.removeItem(key);
+      } catch {
+        // Retry on reconnect, on the next interval, or when the link is opened again.
+      } finally {
+        if (sending.current === type) sending.current = null;
+      }
+    },
+    [url, token, key],
+  );
+
+  useEffect(() => {
+    if (!face || seen.current) return;
+    const current = press.current;
+    const active = card.current?.querySelector('.jungle-face[data-active="true"]');
+    if (!current || !active) return;
+    // data-active starts the fade at zero opacity. Wait for a visible frame to be painted.
+    let frame: number;
+    const check = () => {
+      if (press.current !== current || document.hidden) return;
+      if (Number(getComputedStyle(active).opacity) > 0) {
+        frame = requestAnimationFrame(() => {
+          if (press.current !== current || document.hidden) return;
+          seen.current = true;
+          void save('seen');
+        });
+      } else frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
+  }, [face, save]);
+
+  async function reveal(current: Press) {
+    const result =
+      pending.current === 'destroy'
+        ? { face: 'agent' as const }
+        : await api<{ face: 'spy' | 'agent' }>(url + '?identity', {
+            headers: { Authorization: 'Bearer ' + token },
+            cache: 'no-store',
+            signal: AbortSignal.timeout(12000),
+          }).catch(() => null);
+    if (!result || press.current !== current || current.moved) return;
+    current.shown = true;
+    setFace(result.face);
+  }
+
+  const hide = () => {
+    window.clearTimeout(press.current?.timer);
+    press.current = null;
+    setFace(undefined);
   };
+  const cancel = (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId === press.current?.id) hide();
+  };
+  useEffect(() => {
+    const retry = () => void save();
+    const restore = (event?: StorageEvent) => {
+      if (event && (event.key !== key || event.newValue !== 'destroy')) return;
+      try {
+        const saved = event ? event.newValue : localStorage.getItem(key);
+        if (saved !== 'seen' && saved !== 'destroy') return;
+        if (event) hide(); // Cancel any reveal started before a swipe in another tab.
+        seen.current = true;
+        pending.current = saved;
+        retry();
+      } catch {
+        // Storage may be disabled.
+      }
+    };
+    restore();
+    const timer = window.setInterval(retry, 3000);
+    window.addEventListener('online', retry);
+    window.addEventListener('storage', restore);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', retry);
+      window.removeEventListener('storage', restore);
+    };
+  }, [key, save]);
+
   useEffect(() => {
     window.addEventListener('blur', hide);
     window.addEventListener('pagehide', hide);
     document.addEventListener('visibilitychange', hide);
     return () => {
+      hide();
       window.removeEventListener('blur', hide);
       window.removeEventListener('pagehide', hide);
       document.removeEventListener('visibilitychange', hide);
@@ -22,34 +142,57 @@ export function IdentityCard({ isSpy }: { isSpy: boolean }) {
   return (
     <button
       type="button"
+      ref={card}
       className="jungle-card"
       aria-pressed={shown}
       aria-label={shown ? (spyFace ? '間諜' : '探員') : '按住看身分'}
       onContextMenu={(e) => e.preventDefault()}
       onPointerDown={(e) => {
-        if (!e.isPrimary) {
-          if (e.pointerType === 'touch' && typeof held === 'number') setSpyFace(false);
+        if (press.current) {
+          press.current.multi = true;
           return;
         }
-        if (e.button !== 0) return;
+        if (!e.isPrimary || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        if (e.shiftKey) setSpyFace(false);
-        setHeld(e.pointerId);
+        const current: Press = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        press.current = current;
+        current.timer = window.setTimeout(() => void reveal(current), 500);
       }}
-      onPointerUp={release}
-      onPointerCancel={release}
-      onLostPointerCapture={release}
+      onPointerMove={(e) => {
+        const current = press.current;
+        if (current?.id !== e.pointerId || current.shown) return;
+        if (Math.hypot(e.clientX - current.x, e.clientY - current.y) > 10) {
+          current.moved = true;
+          window.clearTimeout(current.timer);
+        }
+      }}
+      onPointerUp={(e) => {
+        const current = press.current;
+        if (current?.id !== e.pointerId) return;
+        const dx = Math.abs(e.clientX - current.x);
+        if (
+          (seen.current || identitySeen) &&
+          !current.shown &&
+          !current.multi &&
+          dx >= 48 &&
+          dx > Math.abs(e.clientY - current.y)
+        )
+          void save('destroy');
+        hide();
+      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
       onBlur={hide}
       onKeyDown={(e) => {
         if (e.key === ' ' || e.key === 'Enter') {
           e.preventDefault();
-          if (e.repeat) return;
-          if (e.shiftKey) setSpyFace(false);
-          setHeld('keyboard');
+          if (e.repeat || press.current) return;
+          press.current = { id: 'keyboard', x: 0, y: 0 };
+          void reveal(press.current);
         }
       }}
       onKeyUp={(e) => {
-        if (held === 'keyboard' && (e.key === ' ' || e.key === 'Enter')) hide();
+        if (press.current?.id === 'keyboard' && (e.key === ' ' || e.key === 'Enter')) hide();
       }}
     >
       <svg viewBox="0 0 366 140" aria-hidden="true">

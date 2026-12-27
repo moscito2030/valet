@@ -22,6 +22,7 @@ import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
 import { demoRecords } from './demo';
 import { seedEvents } from '../domain/demo-events';
+import { junglePlayer } from '../domain/jungle';
 import { eventIndex, type EventIndex } from '../event-index';
 import { parseCsv } from '../imports';
 import { knockoutAssignments } from '../knockout-status';
@@ -60,6 +61,7 @@ function archived(data: StoredDocument[], event: BridgeEvent) {
 
 function stageContents(event: BridgeEvent) {
   const { revision, updatedAt, audit, results, club, ...stage } = event;
+  if (stage.jungle) stage.jungle = { ...stage.jungle, cards: undefined };
   return JSON.stringify({ ...stage, club: club && { ...club, confirmations: undefined } });
 }
 
@@ -315,6 +317,21 @@ export function createLocalRepository(directory: string): EventRepository & {
     deleteEvent,
     deleteCompetition,
     mutateEvent,
+    async updateJungleCard(id, hash, action, seen) {
+      return localLock(async () => {
+        const data = await localRead();
+        const stage = data.filter(isStage).find((s) => s.event.id === id);
+        if (!stage || archived(data, stage.event)) throw new DomainError('找不到賽段', 404);
+        const cup = stage.event.jungle!;
+        const player = junglePlayer(cup, hash);
+        const previous = cup.cards?.[player.id];
+        const next = action === 'seen' ? 'seen' : 'destroyed';
+        if (previous === 'destroyed' || previous === next) return;
+        if (action === 'destroy' && !previous && !seen) return;
+        (cup.cards ??= {})[player.id] = next;
+        await localSave(data);
+      });
+    },
     appendClubConfirmationFailure,
     listCompetitionRecords,
     getCompetition,

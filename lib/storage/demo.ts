@@ -32,6 +32,7 @@ export function createDemoRepository(): EventRepository {
     deleteCompetition: unavailable('展示模式無法刪除賽事。'),
     mutateEvent: unavailable('展示模式無法儲存，請先設定資料庫。'),
     appendClubConfirmationFailure: unavailable('展示模式無法儲存，請先設定資料庫。'),
+    updateJungleCard: unavailable('展示模式無法儲存，請先設定資料庫。'),
     insertCompetition: unavailable('展示模式無法儲存，請先設定資料庫。'),
     mutateCompetition: unavailable('展示模式無法修改賽事'),
     insertStage: unavailable('展示模式無法新增賽段'),
