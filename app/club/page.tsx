@@ -35,15 +35,33 @@ import { participantResultsLink } from '@/lib/scoreboard-link';
 
 const suitText = { C: '♣\uFE0E', D: '♦\uFE0E', H: '♥\uFE0E', S: '♠\uFE0E', NT: 'NT' };
 function describeLead(r: ResultInput) {
-  if (!r.lead) return '';
-  const card = normalizeLead(r.lead);
-  return card ? suitText[card[0] as keyof typeof suitText] + card[1] : formatCardText(r.lead);
+  if (!r.level || !r.lead) return '';
+  const lead = formatCardText(r.lead);
+  const card = normalizeLead(lead);
+  return card ? suitText[card[0] as keyof typeof suitText] + card[1] : lead;
+}
+function contractWithoutLead(r: ResultInput) {
+  if (r.level === 0) return 'Pass';
+  const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
+  return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩`;
 }
 function describeContract(r: ResultInput) {
-  if (r.level === 0) return 'Pass';
   const lead = describeLead(r);
-  const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
-  return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩${lead ? ` · 首引 ${lead}` : ''}`;
+  return contractWithoutLead(r) + (lead ? ` · 首引 ${lead}` : '');
+}
+function TeamLead({ result }: { result: ResultInput }) {
+  const lead = describeLead(result);
+  return lead ? <small role="img" aria-label={`首引 ${lead}`}> <span className="club-lead-separator">/</span> {lead}</small> : null;
+}
+function TeamSplitContract({ split }: { split: NonNullable<Result['split']> }) {
+  const award = (result: ResultInput) => <>
+    <span className="club-split-tricks">{contractWithoutLead(result)}</span>
+    <Contract result={result} labels={sideNames} />
+    <TeamLead result={result} />
+  </>;
+  return <span className="club-board-split">
+    裁判不平衡合約：<span>南北 {award(split.ns)} / 東西 {award(split.ew)}</span>
+  </span>;
 }
 const reviewChanged = '成績剛有變動，請再核對一次後確認。';
 const confirmationFailed = '確認失敗，請再按一次；仍失敗請找裁判。';
@@ -680,6 +698,28 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       : data.role === 'input' ? '請由南北輸入全部成績，再由東西確認。'
       : '請由東西核對全部成績，有誤請告知南北更正。'}
   </p>;
+  const returnToReview = sharedReady && correcting &&
+    <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>;
+  const confirmation = data && (showConfirmation || confirmationError || (teamCard && returnToReview)) &&
+    <section className={teamCard ? 'club-team-review' : 'panel club-section'} aria-label="本圈確認">
+      {teamCard && returnToReview}
+      {showConfirmation && (reviewing
+        ? <p>請交給對方核對上方全部成績。</p>
+        : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
+      {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，請先補齊；未完成的牌請裁判處理。</p>}
+      {confirmationError && <div className="alert error"><span ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</span></div>}
+      {showConfirmation && <div className="button-row">
+        <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
+          setConfirmationError('');
+          dialogRevision.current = data.localRevision;
+          setDialogReviewVersion(data.reviewVersion);
+        }}>確認並鎖定</button>
+        {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
+          setConfirmationError('');
+          setCorrectingAssignment(data.assignment?.id);
+        }}>有誤，返回更正</button>}
+      </div>}
+    </section>;
   return <main className={showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
     <header className="club-page-heading">
       {!teamCard && <span className="eyebrow">{data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>}
@@ -873,15 +913,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const score: Pick<Result, 'nsScore' | 'split'> | null = pending
               ? { nsScore: contractScore(pending, b.vulnerability) } : isPlayed(b.result) ? b.result : null;
             const split = !pending && b.result?.split;
-            const splitLabel = split && `裁判不平衡合約：南北 ${describeContract(split.ns)} / 東西 ${describeContract(split.ew)}`;
+            const splitLabel = !teamCard && split && `裁判不平衡合約：南北 ${describeContract(split.ns)} / 東西 ${describeContract(split.ew)}`;
             const toggle = () => editing ? setDraft(null) : edit(b.number);
             const rowClass = result ? 'club-board-row' : 'club-board-row club-unscored';
             const row = teamCard && <>
               <strong>牌 {number}</strong>
-              {result ? <span>
-                {splitLabel || <Contract result={result} labels={sideNames} />}
-                {!split && result.lead && <small> 首引 {describeLead(result)}</small>}
-              </span> : <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />}
+              {!result ? <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
+                : split ? <TeamSplitContract split={split} />
+                : <span><Contract result={result} labels={sideNames} /><TeamLead result={result} /></span>}
               <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) : '—'}</span>
             </>;
             return <div key={b.number} className="club-board-result">
@@ -917,7 +956,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           {!teamCard && <p>
             {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
           </p>}
-          {sharedReady && correcting && <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>}
+          {teamCard ? confirmation : returnToReview}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
       {draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && <form ref={scoreEditor} inert={busy} id="club-score-editor" className="panel club-section" onSubmit={e => { e.preventDefault(); void submit(false); }}>
@@ -935,24 +974,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         </div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>關閉</button></div>
       </form>}
-      {(showConfirmation || confirmationError) && <section className="panel club-section" aria-label="本圈確認">
-        {showConfirmation && (reviewing
-          ? <p>請交給對方核對上方全部成績。</p>
-          : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
-        {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，請先補齊；未完成的牌請裁判處理。</p>}
-        {confirmationError && <div className="alert error"><span ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</span></div>}
-        {showConfirmation && <div className="button-row">
-          <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
-            setConfirmationError('');
-            dialogRevision.current = data.localRevision;
-            setDialogReviewVersion(data.reviewVersion);
-          }}>確認並鎖定</button>
-          {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
-            setConfirmationError('');
-            setCorrectingAssignment(data.assignment?.id);
-          }}>有誤，返回更正</button>}
-        </div>}
-      </section>}
+      {!teamCard && confirmation}
       {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
         <p>鎖定後，只有裁判能修改本桌本圈成績。</p>
         <div className="button-row">

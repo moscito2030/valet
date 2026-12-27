@@ -585,6 +585,7 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   await click('入座完成');
   assert.equal(view().seating?.completed, true);
   assert.equal(container.querySelectorAll('.club-board-result').length, a.boards.length);
+  assert.ok(container.querySelector('main > .panel[aria-label="本圈確認"]'));
   assert.equal(button('確認並鎖定')?.disabled, false);
   await click('更改入座');
   await click('東西對調');
@@ -683,7 +684,9 @@ test('team card accepts boards out of order and automatically reviews complete s
   await render();
   await click('東家 未登記，指定為輸入者');
   await click('入座完成');
-  const card = container.querySelector('.club-team-card')!;
+  const card = container.querySelector('.club-team-page > .club-team-card')!;
+  assert.ok(container.querySelector('.club-team-page > .club-page-heading h1'));
+  assert.ok(container.querySelector('.club-team-page > .club-page-heading .club-heading-tools a'));
   assert.equal(card.querySelectorAll('.club-matchup > div').length, 2);
   assert.equal(card.querySelector('.club-seat-label[data-ours=true]')?.textContent, '東西 · 我方');
   assert.equal(scoreTitle(), '東西原始分');
@@ -691,11 +694,11 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.equal(empty().length, 3);
   for (const row of empty()) {
     assert.ok(row.querySelector('svg[aria-hidden=true]'));
-    assert.equal(row.querySelector('.club-board-score')?.textContent, '—');
+    assert.equal(row.querySelector(':scope > .club-board-score:last-child')?.textContent, '—');
   }
   assert.doesNotMatch(card.textContent!, /尚未輸入|未收分|待輸入完成|更正/);
   await click('輸入牌 3');
-  assert.match(container.querySelector('#club-score-editor h2')!.textContent!, /牌 3/);
+  assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
   await click('Pass');
   await click(saveScore);
   assert.deepEqual(empty().map(row => row.getAttribute('aria-label')), ['輸入牌 1', '輸入牌 2']);
@@ -706,7 +709,10 @@ test('team card accepts boards out of order and automatically reviews complete s
     await click(saveScore);
   }
   const assertReview = () => {
-    assert.match(container.textContent!, /請交給對方核對上方全部成績/);
+    const review = container.querySelector('.club-team-card > [aria-label="本圈確認"]')!;
+    assert.ok(!review.classList.contains('panel'));
+    assert.equal(review.querySelector('p')?.textContent, '請交給對方核對上方全部成績。');
+    assert.deepEqual([...review.querySelectorAll('button')].map(b => b.textContent), ['確認並鎖定', '有誤，返回更正']);
     assert.equal(scoreTitle(), '東西原始分');
     assert.equal(button('確認並鎖定')?.disabled, false);
     assert.equal(container.querySelector('button.club-board-row'), null);
@@ -717,6 +723,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   assertReview();
   await click('有誤，返回更正');
   assert.equal(button('確認並鎖定'), undefined);
+  assert.ok(button('返回核對')?.closest('.club-team-card'));
   await click('返回核對');
   assertReview();
   await click('有誤，返回更正');
@@ -729,8 +736,10 @@ test('team card accepts boards out of order and automatically reviews complete s
   assertReview();
   const row = container.querySelector('.club-board-row')!;
   assert.match(row.querySelector('.contract')!.textContent!, /3NT/);
-  assert.match(row.textContent!, /首引 ♠\uFE0ET/);
-  assert.equal(row.querySelector('.club-board-score')!.textContent, '-400');
+  assert.match(row.textContent!, / \/ ♠\uFE0ET/);
+  assert.doesNotMatch(row.textContent!, /首引/);
+  assert.ok(row.querySelector('[aria-label="首引 ♠\uFE0ET"]'));
+  assert.equal(row.querySelector(':scope > .club-board-score:last-child')!.textContent, '-400');
   await click('有誤，返回更正');
   assert.match(container.querySelector('button.club-board-row')!.getAttribute('aria-label')!, /首引 ♠\uFE0ET，東西 -400$/);
   await click('返回核對');
@@ -765,6 +774,7 @@ async function teamReviewWithPendingSeat(t: TestContext) {
   const checkDisplay = () => {
     assert.equal(scoreTitle(), '東西原始分');
     assert.equal(container.querySelector('.club-board-score')?.textContent, '-400');
+    assert.doesNotMatch(container.querySelector('.club-board-row')!.textContent!, /首引|\//);
   };
   checkDisplay();
   return { ...page, checkDisplay };
@@ -842,7 +852,7 @@ test('team card follows the recorder for split awards and defaults to NS without
   const result = s.result(a);
   s.apply({ action: 'results', results: [result] });
   s.apply({ action: 'split-contract', assignmentId: a.id, board: result.board,
-    contracts: { ns: { ...result, tricks: 10 }, ew: { ...result, tricks: 8 } } });
+    contracts: { ns: { ...result, tricks: 10, lead: 'C10' }, ew: { ...result, tricks: 8, lead: 'DK' } } });
   const { container, render, tick, close } = tabletPage(t);
   t.after(close);
   t.mock.method(globalThis, 'fetch', async () => Response.json(clubView(s.e, s.key(a))));
@@ -852,6 +862,11 @@ test('team card follows the recorder for split awards and defaults to NS without
   };
   await render();
   check('南北原始分', '+430');
+  const split = container.querySelector('.club-board-row > .club-board-split')!;
+  assert.match(split.textContent!, /南北 .* \/ ♣\uFE0ET \/ 東西 .* \/ ♦\uFE0EK/);
+  assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 -1']);
+  assert.deepEqual([...split.querySelectorAll('.club-split-tricks')].map(el => el.textContent), ['3NT N · 10 墩', '3NT N · 8 墩']);
+  assert.deepEqual([...split.querySelectorAll('[role="img"]')].map(el => el.getAttribute('aria-label')), ['首引 ♣\uFE0ET', '首引 ♦\uFE0EK']);
   for (const [recorderSeat, title, value] of [['W', '東西原始分', '+50'], ['S', '南北原始分', '+430']]) {
     s.apply({ action: 'club-seat', tokenHash: s.hash(a), round: 1, assignmentId: a.id,
       recorderSeat, seating: { players: { N: null, E: null, S: null, W: null } } });

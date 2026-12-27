@@ -240,7 +240,10 @@
 .club-board-meta { display: flex; justify-content: space-between; font-size: 12px; padding: 0 2px; }
 .club-team-card .club-board-list { gap: 0; margin: 0; }
 .club-team-card .club-board-result { padding: 0; border: 0; border-radius: 0; gap: 0 4px; }
-.club-team-card .club-board-result + .club-board-result { border-top: 1px solid var(--border-default); }
+.club-team-card .club-board-result + .club-board-result,
+.club-team-review { border-top: 1px solid var(--border-default); }
+.club-team-review { padding: 12px 2px 8px; }
+.club-team-review p { margin-bottom: 6px; }
 .club-team-card .club-board-result > small { white-space: normal; padding-bottom: 6px; }
 .club-team-card .club-board-result > .button { margin: 0 0 6px; }
 .club-board-row {
@@ -256,7 +259,7 @@
   font-size: 16px;
   text-align: left;
 }
-.club-board-row, .club-board-meta { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
+.club-board-row, .club-board-meta, .club-team-review p { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
 .club-board-row strong, .club-board-score { font-weight: 600; }
 .club-board-row .contract, .club-board-row small { white-space: nowrap; }
 .club-team-card .club-seat-label,
@@ -267,8 +270,34 @@
   color: var(--theme-muted, color-mix(in srgb, var(--text-muted) 75%, var(--text-primary)));
 }
 .club-board-row .contract small { font-size: 12px; }
+.club-board-split .contract { display: none; }
+.club-board-split small { font-size: inherit; color: inherit; }
+.club-lead-separator { opacity: .65; }
 .club-unscored { color: var(--text-muted); }
 .club-unscored svg, .club-unscored .club-board-score { opacity: .75; }
+@media (min-width: 561px) {
+  .club-team-page > .club-page-heading,
+  .club-team-card {
+    max-width: 560px;
+    margin-inline: auto;
+  }
+  .club-board-row { grid-template-columns: 56px minmax(0, 1fr) auto; }
+  .club-board-split { font-size: 13px; }
+  .club-board-split > span { display: inline-block; }
+  .club-board-split .contract { display: inline; }
+  .club-split-tricks { display: none; }
+  .club-team-card h2, .club-board-row strong, .club-board-score { font-size: 18px; }
+  .club-team-card .club-matchup strong,
+  .club-board-row .contract,
+  .club-team-review p { font-size: 16px; }
+  .club-board-row .contract small,
+  .club-board-row small,
+  .club-team-review .button,
+  .club-team-card .club-change-seating { font-size: 14px; }
+  .club-team-card .club-seat-label,
+  .club-team-card .club-matchup .tournament-name,
+  .club-board-meta { font-size: 13px; }
+}
 @media (hover: hover) {
   button.club-board-row:hover:not(:disabled) { background: var(--surface-control-hover); }
 }
