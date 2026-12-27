@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContractEntry } from '../components/contract-entry';
+import { OpeningLead } from '../components/scoreboard-shared';
 import { emptyContractChoice, type ContractChoice } from '../lib/contract-choice';
 
 const render = (choice: ContractChoice) =>
@@ -25,6 +26,19 @@ test('the lead is optional unless the caller requires it for played contracts', 
   assert.match(entry('required', 1), /首引（必填）/);
   assert.match(entry('required', 0), /首引（免填）/);
   assert.doesNotMatch(entry(false, 1), /首引/);
+});
+
+test('a stored ten selects T in the required lead editor and renders as T in the board detail', () => {
+  for (const lead of ['H10', '10H', '♥１０']) {
+    const html = renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...played(), lead }, jungleCup: true, showLead: 'required', onChange() {},
+    }));
+    const editor = JSDOM.fragment(html);
+    assert.equal(editor.querySelector('[aria-label="首引紅心"]')?.getAttribute('aria-checked'), 'true');
+    assert.equal(editor.querySelector('[aria-label="首引 T"]')?.getAttribute('aria-checked'), 'true');
+    const detail = JSDOM.fragment(renderToStaticMarkup(createElement(OpeningLead, { lead })));
+    assert.equal(detail.querySelector('[data-suit="H"]')?.lastChild?.textContent, 'T');
+  }
 });
 
 test('Jungle Cup labels results and shows the dummy opposite the declarer only for played contracts', () => {

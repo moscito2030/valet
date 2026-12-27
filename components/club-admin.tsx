@@ -99,7 +99,7 @@ export function ClubAdmin({
     () => hasLeadDeals ? live?.leadMismatches ?? compactLeadMismatches({ assignments: schedule, boards, results }) : [],
     [hasLeadDeals, live, schedule, boards, results],
   );
-  const emptyLeadList = canDirect && (
+  const emptyLeadList = !event.chicago && canDirect && (
     <p className="footnote">{hasLeadDeals ? '沒有首引不符的成績' : '尚未上傳牌型，無法比對首引。'}</p>
   );
   useEffect(() => {
@@ -185,7 +185,8 @@ export function ClubAdmin({
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
   const unsettled = unsettledRoundsBefore(event, round);
   const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
-  if (!event.participants.length || !event.assignments.length)
+  if (event.chicago && !event.participants.length) return <p>請先至「參賽名單」設定至少兩對搭檔。</p>;
+  if (!event.chicago && (!event.participants.length || !event.assignments.length))
     return (
       <>
         {stageRefresh}
@@ -489,6 +490,7 @@ export function ClubAdmin({
                   const round = slots[assignment.round - 1]?.label ?? roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
+                  const card = formatCardText(lead);
                   return (
                     <tr key={resultKey(assignment.id, result.board)}>
                       <td title={event.knockout ? round : undefined}>{round}</td>
@@ -506,8 +508,8 @@ export function ClubAdmin({
                       </td>
                       <td><Contract labels={sideNames} result={result} /></td>
                       <td>
-                        {kind === 'unparsed' ? `${formatCardText(lead)}（無法比對）` : (
-                          <><SuitSymbol suit={lead[0]} />{lead[1]}</>
+                        {kind === 'unparsed' ? `${card}（無法比對）` : (
+                          <><SuitSymbol suit={card[0]} />{card[1]}</>
                         )}
                       </td>
                       <td>{seatNames[leader]}</td>
@@ -542,6 +544,7 @@ export function ClubAdmin({
                 {notice}
               </p>
             )}
+            {event.chicago ? <p>每對搭檔共用一個專屬連結，換圈後沿用。南北輸入，東西確認。</p> : <>
             {event.kind === 'teams' ? (
               <p>
                 {!event.teamMovement && '開室、閉室各用一個專屬連結。'}
@@ -590,7 +593,8 @@ export function ClubAdmin({
                   ? '啟用大賽收分模式'
                   : '啟用俱樂部模式'}
             </button>
-            <h4>{event.knockout ? '桌次 QR 碼' : '產生 QRCode/重新簽發'}</h4>
+            </>}
+            <h4>{event.chicago ? '搭檔專屬連結' : event.knockout ? '桌次 QR 碼' : '產生 QRCode/重新簽發'}</h4>
             <label className="field">
               手機可連線的網站網址
               <input

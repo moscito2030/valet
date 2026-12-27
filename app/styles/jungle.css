@@ -21,6 +21,7 @@
 .jungle-players th:first-child { width: 15%; }
 .jungle-players th:last-child { width: 45%; }
 .jungle-players td { font-size: 14px; padding-block: 0; }
+.jungle-players td:first-child { text-align: center; }
 .jungle-players .participant-link { gap: 6px; align-items: baseline; }
 .jungle-players .participant-link small { margin-top: 0; font-size: 11px; }
 .jungle-players tr > :last-child { text-align: right; padding-right: 16px; }
@@ -254,6 +255,7 @@
 .jungle-matches .round-pairs-table { border-top: 1px solid var(--border-default); }
 .jungle-matches .round-pairs-table td {
   padding: 10px 2px;
+  text-align: center;
   white-space: nowrap;
   font-size: clamp(12px, 4cqw, 14px);
   letter-spacing: 0;
@@ -300,7 +302,7 @@
   letter-spacing: 0;
 }
 .jungle-boards .team-player-results th:nth-child(n) { font-size: 12px; }
-.jungle-boards .team-raw-score { font-size: 12px; }
+.jungle-boards .team-raw-score { display: block; text-align: center; font-size: 12px; }
 .jungle-boards .team-player-results tfoot td:first-child { text-align: right; }
 .jungle-detail-trigger {
   border: 0;

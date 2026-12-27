@@ -1,3 +1,5 @@
+import { ChicagoTrend } from '../chicago-charts';
+import { ChicagoStandings } from '../chicago-standings';
 import { isImpKnockout } from '@/lib/knockout-status';
 import { formatScore } from '@/lib/score-format';
 import { displayedTeamScore } from '@/lib/scoring';
@@ -43,6 +45,17 @@ export function StandingsView({
   autoRefresh = false,
   autoRefreshDisabled = false,
 }: Props) {
+  if (event.chicago) return <>
+    <section className="panel">
+      <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0}
+        onPair={id => { setPerson(id); setTab('players'); }} />
+      {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
+        <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
+      </div>}
+    </section>
+    {!!event.currentRound && <ChicagoTrend key={event.id + '-trend'} rows={event.projection.standings}
+      initial={event.chicago.initialBankroll} current={event.currentRound} totalRounds={event.rounds} />}
+  </>;
   if (isImpKnockout(event) && !event.knockout)
     return <EmptyCompetition title="待設定淘汰賽對戰表" />;
   if (event.knockout)
@@ -225,8 +238,10 @@ export function StandingsView({
                       )}
                       {hasPairPenalty && <td className="mono penalty">{penalty}</td>}
                       <td className="big-score">
+                        {s.provisional && <small className="muted">（含暫定）</small>}
                         <button
                           className="contract-link"
+                          data-method={team ? undefined : pairMethod}
                           popoverTarget={`standing-${s.id}`}
                           onClick={(e) => positionDetail(e.currentTarget)}
                           aria-label={`查看 ${s.name} 總分明細`}
@@ -237,7 +252,6 @@ export function StandingsView({
                             unit={event.kind === 'pairs' && pairMethod === 'mp' ? '%' : ''}
                           />
                         </button>
-                        {s.provisional && <small className="muted">（含暫定）</small>}
                         <div
                           id={`standing-${s.id}`}
                           popover="auto"

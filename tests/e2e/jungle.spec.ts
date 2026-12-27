@@ -614,6 +614,8 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(match.locator('tbody')).not.toContainText(/公開|關閉/);
   const pairs = rooms.locator('.jungle-pair');
   await expect(pairs.first()).toHaveCSS('border-left-width', '0px');
+  await expect(pairs.first()).toHaveCSS('text-align', 'center');
+  await expect(pairs.last()).toHaveCSS('text-align', 'center');
   const columnCenters = await match
     .locator('.team-home, .team-away, .jungle-pair')
     .evaluateAll((els) =>
@@ -671,6 +673,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     '5',
   ]);
   const total = publicContent.locator('tfoot td:last-child');
+  await expect(boardRows.first().locator('.team-raw-score').first()).toHaveCSS('text-align', 'center');
   await expect(total).toHaveText('7');
   await expect(total).toHaveCSS('font-family', /IBM Plex Sans/);
   await expect(publicContent.locator('.panel-heading strong')).toHaveText('7 BAM');
@@ -889,6 +892,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   const headings = publicPage.locator('.jungle-players th');
   await expect(headings).toHaveText(['名次', '姓名', '得分']);
   await expect(rows.first().locator('td').first()).toHaveCSS('font-family', /IBM Plex Sans/);
+  await expect(rows.first().locator('td').first()).toHaveCSS('text-align', 'center');
   await expect(publicContent.locator('input, .jungle-heading, table svg')).toHaveCount(0);
   await expect(rows).toHaveCount(6);
   await expect(rows.locator('td:last-child')).toHaveText([

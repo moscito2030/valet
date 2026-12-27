@@ -6,6 +6,7 @@ import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { awardedResult, teamBoardImps } from '@/lib/scoring';
 import { Contract, signed } from './scoreboard-shared';
+import { DecimalScore } from './score-value';
 import { ArrowLeftRight } from 'lucide-react';
 
 export function InterleavedRound({
@@ -115,7 +116,7 @@ export function InterleavedRound({
                                   title="查看牌局" onClick={() => onBoard(board, a.id)}
                                 >
                                   <Contract result={r} />
-                                  <small className="block mono">
+                                  <small className="block mono team-raw-score">
                                     {!isPlayed(r)
                                       ? '—'
                                       : signed(r.nsScore * (index === 0 ? 1 : -1))}
@@ -124,7 +125,9 @@ export function InterleavedRound({
                               </td>
                             );
                           })}
-                          <td>{event.teamMethod === 'bam' ? (sides?.[0] ?? '—') : <TeamImpColumns scores={sides} awarded={awarded} />}</td>
+                          <td>{event.teamMethod === 'bam'
+                            ? sides ? <DecimalScore text={sides[0]} /> : '—'
+                            : <TeamImpColumns scores={sides} awarded={awarded} />}</td>
                         </tr>
                       );
                     })}

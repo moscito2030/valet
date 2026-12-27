@@ -1,8 +1,10 @@
+import { publicCache } from './public-cache';
+import { chicagoSnapshotVersion } from '../public-version';
 import { enterReviewIfComplete } from '../stage-lifecycle';
 import { clubAccepted, clubAssignmentFinalized, clubConfirmationKey, clubReviewVersion } from '../club-confirmation';
 import { matchOf } from '../knockout-status';
 import { checkScoreVersion, unwrapTabletReview, type ResultWrites } from './cell-write';
-import { clubView, type ClubView } from '../club-view';
+import { chicagoClubResults, clubView, type ClubView } from '../club-view';
 import { DomainError } from '../domain-error';
 import {
   resultKey,
@@ -24,10 +26,15 @@ import { loadStage, queueStage } from './rows';
 import { storedWithProjection } from '../scoring';
 import { assertNormalizedMode, missingStorage } from './switch';
 
-async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number) {
+const rankings = publicCache<ReturnType<typeof chicagoClubResults>>(32);
+const rankingVersion = (stage: unknown, table: unknown) => `${chicagoSnapshotVersion}.${stage}.${table}`;
+
+async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false) {
   const [row] =
     await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled,
-      s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version
+      s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version,
+      CASE WHEN ${withRankings}::boolean THEN
+        (SELECT coalesce(max(version), 0) FROM bridge_assignments WHERE event_id = s.id) END AS ranking_version
     FROM bridge_storage_switch sw
     LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id
@@ -48,6 +55,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     revision: Number(row.revision),
     assignmentId: row.assignment_id as string | null,
     version: Number(row.version),
+    rankingVersion: rankingVersion(row.revision, row.ranking_version),
     v: row.assignment_id ? `${row.revision}.${row.version}` : String(row.revision),
   };
 }
@@ -98,14 +106,30 @@ export async function pollTablet(
   v: string | null,
   director: boolean,
 ): Promise<{ unchanged: true } | (ClubView & { v: string })> {
-  const head = await tabletHead(sql, id, hash, director);
-  if (v === head.v) return { unchanged: true };
+  // Only Chicago cards depend on other tables. The version prefix lets an
+  // unchanged poll check scalar columns without reading the stage document.
+  const withRankings = !v || v.startsWith('c');
+  const head = await tabletHead(sql, id, hash, director, undefined, withRankings);
+  if (v === (withRankings ? head.rankingVersion : head.v)) return { unchanged: true };
   const [[stage], people] = await Promise.all([
     sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
     sql`SELECT document - 'identityVersion' AS document FROM bridge_participants WHERE event_id = ${id} ORDER BY ordinal`,
   ]);
   if (!stage) throw new DomainError('找不到賽事', 404);
   const settings = stage.settings as BridgeEvent;
+  let chicagoResults: ReturnType<typeof chicagoClubResults> | undefined;
+  let version = head.v;
+  if (settings.chicago) {
+    // Other tables' contracts are included only after the entire round is final.
+    if (withRankings) chicagoResults = rankings(sql, id + ':' + head.rankingVersion);
+    if (chicagoResults) version = head.rankingVersion;
+    else {
+      const full = await loadStage(sql, id, false);
+      if (!full) throw new DomainError('找不到賽事', 404);
+      version = rankingVersion(full.stageVersion, Math.max(0, ...Object.values(full.assignmentVersions)));
+      chicagoResults = rankings(sql, id + ':' + version, chicagoClubResults(full.stored.event));
+    }
+  }
   const round = settings.currentRound ?? 0;
   const nextRound = nextScheduledRound({ ...settings, assignments: [] }, round);
   const rows =
@@ -147,7 +171,8 @@ export async function pollTablet(
             AND (ns IN (${assignment.ns}, ${assignment.ew}) OR ew IN (${assignment.ns}, ${assignment.ew}))`
       : [],
   ]);
-  if ((await tabletHead(sql, id, hash, director)).v !== head.v)
+  const latest = await tabletHead(sql, id, hash, director, undefined, !!settings.chicago);
+  if (latest.v !== head.v || (settings.chicago && latest.rankingVersion !== version))
     return pollTablet(sql, id, hash, v, director);
   const event = tabletEvent(settings, rows, scores);
   event.assignments.push(...history.map(row => row.document as Assignment));
@@ -157,6 +182,7 @@ export async function pollTablet(
   return {
     ...clubView(event, head.pair, {
       assignment,
+      chicagoResults,
       next,
       nextRound,
       label,
@@ -170,7 +196,7 @@ export async function pollTablet(
       })),
     }, (current?.score_versions as ResultWrites) ?? {},
       assignment ? { [assignment.id]: Number(current?.identity_version ?? 0) } : {}),
-    v: head.v,
+    v: version,
   };
 }
 

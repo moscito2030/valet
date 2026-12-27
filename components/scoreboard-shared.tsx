@@ -1,6 +1,7 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { seatNames, type sideNames } from '@/lib/board-labels';
+import { formatCardText } from '@/lib/card-text';
 import { stageVenue } from '@/lib/competitions';
 import { normalizeLead } from '@/lib/lead-mismatches';
 import { formatScore, pairScoreFormat } from '@/lib/score-format';
@@ -110,7 +111,7 @@ export function download(name: string, text: string, type = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function OpeningLead({ lead }: { lead?: string }) {
-  const card = lead && normalizeLead(lead);
+  const card = lead && normalizeLead(formatCardText(lead));
   if (!card) return null;
   return (
     <span data-suit={card[0]} className={card[0] === 'H' || card[0] === 'D' ? 'red' : undefined}>
@@ -123,7 +124,7 @@ type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' |
 };
 export function Contract({ result, labels }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
   const adjustment = adjustedLabel(result, labels);
-  if (adjustment) return <span>{adjustment}</span>;
+  if (adjustment) return <span className="adjusted-contract">{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;
   return result ? (
     <span data-suit={result.level ? result.strain : undefined} className={`contract ${result.strain === 'H' || result.strain === 'D' ? 'red' : ''}`}>

@@ -391,6 +391,7 @@ export function JungleBoards({ setRound, rounds, ...props }: Controls & { rounds
   return (
     <>
       <RoundPicker
+        borderless
         round={props.round}
         onSelect={setRound}
         live={props.event.currentRound}
@@ -414,6 +415,7 @@ export default function JungleView({ tab, ...props }: Controls & { tab: Tab }) {
       ) : (
         <>
           <RoundPicker
+            borderless
             round={round}
             onSelect={setRound}
             live={event.currentRound}

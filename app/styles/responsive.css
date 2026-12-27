@@ -276,6 +276,11 @@
     border-color: var(--accent);
     color: var(--accent);
   }
+  .mobile-tabs button:only-child {
+    min-height: 44px;
+    text-align: left;
+    color: var(--accent);
+  }
   .panel-heading {
     padding: 18px 15px;
     gap: 14px;

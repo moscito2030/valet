@@ -29,6 +29,13 @@
 .editor-popover .scoring-help-heading > strong { min-width: 0; overflow-wrap: anywhere; }
 .editor-popover .scoring-help-heading > button { flex-shrink: 0; }
 .editor-popover .score-preview strong { font-variant-numeric: tabular-nums; }
+.analysis-corner.board-information .board-number,
+:is(.deal-explorer, .unpublished-board) .analysis-corner :is(.board-average, .contract-score, .corner-score-value),
+.deal-explorer :is(.hcp-compass, .hcp-metadata, .compact-dd, .card-dd-value, .play-context, .your-contract),
+.deal-explorer .your-contract .contract-outcome {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
 .split-contract-editor fieldset { min-width: 0; margin-block: 12px; border: 1px solid var(--theme-border, #dbe2d8); border-radius: 8px; padding: 12px; }
 .hand-perspective-button {
   display: flex;

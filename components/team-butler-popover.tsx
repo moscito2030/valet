@@ -67,9 +67,9 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
                   搭檔 Pair
                 </button>
               </div>
-              <label className="field">
+              <label className="participant-picker">
                 查看隊伍
-                <select value={team} onChange={(e) => setTeam(e.target.value)}>
+                <select className="participant-picker-trigger" value={team} onChange={(e) => setTeam(e.target.value)}>
                   <option value="">全場隊伍</option>
                   {event.participants.map((p) => (
                     <option key={p.id} value={p.id}>

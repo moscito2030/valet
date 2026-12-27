@@ -1,5 +1,6 @@
 import { jungleSettings } from '../jungle';
 import { configureJungle } from './jungle';
+import { chicagoSchema } from '../chicago-schema';
 import { defaultBam } from '../team-method';
 import { z } from 'zod';
 import { DomainError } from '../domain-error';
@@ -7,7 +8,7 @@ import { BridgeEvent, createSchema } from '../model';
 import { buildMovement } from '../movement-plans';
 import { emptyBoard } from './board-slots';
 export function createEvent(
-  input: z.infer<typeof createSchema>,
+  input: z.input<typeof createSchema>,
   id: string = crypto.randomUUID(),
 ): BridgeEvent {
   const parsed = createSchema.parse(input),
@@ -41,10 +42,12 @@ export function createEvent(
     rounds: data.rounds,
     boardsPerRound: data.boardsPerRound,
     status: 'live',
-    pairMethod: data.pairMethod ?? 'mp',
-    neuberg: data.neuberg ?? false,
-    ...(data.adjustedSession !== undefined ? { adjustedSession: data.adjustedSession } : {}),
-    trim: data.kind === 'pairs' && (data.pairMethod ?? 'mp') !== 'mp' ? (data.trim ?? 'none') : 'none',
+    ...(data.gameMode !== 'chicago' && {
+      pairMethod: data.pairMethod ?? 'mp',
+      neuberg: data.neuberg ?? false,
+      ...(data.adjustedSession !== undefined ? { adjustedSession: data.adjustedSession } : {}),
+      trim: data.kind === 'pairs' && (data.pairMethod ?? 'mp') !== 'mp' ? (data.trim ?? 'none') : 'none',
+    }),
     penalties: {},
     demo: false,
     participants,
@@ -56,6 +59,14 @@ export function createEvent(
     updatedAt: now,
   };
   if (data.teamFormat === 'jungle') configureJungle(e, data.jungle ?? jungleSettings.parse({}));
+  if (data.gameMode === 'chicago') {
+    const { totalRounds, boardsPerRound, ...chicago } = data.chicago ?? chicagoSchema.parse({});
+    return {
+      ...e, rounds: totalRounds, boardsPerRound, chicago,
+      club: { enabled: true, mode: 'pair', tokens: {}, confirmations: {}, finalized: [] },
+      audit: [{ at: now, action: '建立賽事', reason: '芝加哥俱樂部收分', revision: 1 }],
+    };
+  }
   // Rotation repeats after each full cycle, with fresh boards and IDs every round.
   // Every active table plays the same board set that round.
   // Pairs events therefore require duplicate board sets, not a physical Mitchell movement.

@@ -147,15 +147,6 @@
   background: var(--theme-surface-muted, #cadfd0);
 }
 @media (max-width: 640px) {
-  .participant-picker {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-  .participant-picker select {
-    flex: 1;
-    min-width: 180px;
-    font-size: 14px;
-  }
   .playing-card {
     min-width: 19px;
     padding: 1px;
@@ -177,6 +168,9 @@ table th[aria-sort='descending'] > button {
 .round-pairs-table th,
 .round-pairs-table td {
   padding: 14px 6px;
+  text-align: right;
+}
+.round-pairs-table tr > :is(:nth-child(2), :nth-child(3)) {
   text-align: center;
 }
 .round-pairs-table th:first-child {

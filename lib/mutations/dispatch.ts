@@ -1,4 +1,5 @@
 import { applyJungle } from './jungle';
+import { checkChicagoCommand, applyChicagoCommand } from './chicago';
 import { applyKnockoutCommand } from './knockout';
 import type { Mutation } from '../model';
 import { applyRosterMutation, isRosterMutation } from '../roster-mutations';
@@ -10,6 +11,7 @@ import { applyScoresCommand } from './scores';
 import { applySettingsCommand } from './settings';
 
 export function dispatchMutation(context: MutationContext, command: Mutation) {
+  checkChicagoCommand(context.event, command);
   if (isRosterMutation(command)) {
     context.detail = applyRosterMutation(context.event, command);
     return;
@@ -18,6 +20,9 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'jungle':
     case 'jungle-player':
       return applyJungle(context, command);
+    case 'chicago-config':
+    case 'chicago-next':
+      return applyChicagoCommand(context, command);
     case 'review-publication':
       return; // Validated and applied after the review status is determined.
     case 'knockout-adjust':

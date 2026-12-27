@@ -101,6 +101,9 @@ test('Jungle Cup validates the full settings and roster at the boundary', () => 
   for (const kind of [
     { kind: 'pairs' },
     { gameMode: 'minibridge' },
+    { gameMode: 'chicago' },
+    { gameMode: 'chicago', kind: 'pairs' },
+    { chicago: {} },
     { teamMethod: 'imp' },
     { names: jungleNames.slice(0, 2) },
     { rounds: 1, boardsPerRound: 2 },
@@ -546,7 +549,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   assert.match(render(partial, 'rounds'), /第 1 桌 · 3\/8/);
   const rounds = render(e, 'rounds');
   assert.match(rounds, /未公開/);
-  assert.match(rounds, /class="round-picker"/);
+  assert.match(rounds, /class="round-picker round-picker-flat"/);
   assert.match(rounds, /第 1 桌/);
   assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
   assert.doesNotMatch(rounds, /\d\/8|jungle-home|jungle-away/);
@@ -561,6 +564,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   for (const p of e.jungle!.players) assert.ok(rounds.includes(p.name));
   assert.doesNotMatch(rounds, /隊伍總排名|BAM|淨差|1NT|[+]90|累計 \d/);
   const hidden = render(e, 'boards');
+  assert.match(hidden, /class="round-picker round-picker-flat"/);
   assert.match(hidden, /class="team-player-results"/);
   assert.match(hidden, /<th>牌號<\/th><th>開室<\/th><th>閉室<\/th><th>淨差<\/th><th>BAM<\/th>/);
   const cells = hidden.replaceAll(' class="jungle-number"', '');

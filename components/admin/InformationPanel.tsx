@@ -1,4 +1,5 @@
 import { matchRecords } from '@/lib/match-records';
+import { ChicagoSettings } from '../chicago-settings';
 import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
@@ -90,8 +91,10 @@ export function InformationPanel({ busy, event, save }: Props) {
       {event.canDirect && event.kind === 'pairs' && event.participants.length > 0 && (
         <PairNames participants={event.participants} busy={busy} save={save} />
       )}
+      {event.chicago ? <ChicagoSettings event={event} busy={busy} save={save} /> : <>
       <TeamScoringSettings event={event} busy={busy} save={save} />
       <PairScoringSettings event={event} busy={busy} save={save} />
+      </>}
       <form
         className="import-export-section event-description-settings"
         onSubmit={(e) => {
@@ -133,7 +136,7 @@ export function InformationPanel({ busy, event, save }: Props) {
           儲存給獎與賽程說明
         </button>
       </form>
-      {event.canDirect && <form className="import-export-section" onSubmit={(e) => {
+      {!event.chicago && event.canDirect && <form className="import-export-section" onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
         void save({ action: 'settings', status: event.status, danmakuDefaultEnabled: form.get('danmakuDefaultEnabled') === 'on', showScoreCandles: form.get('showScoreCandles') === 'on', reason: '設定 K 棒與彈幕' });
@@ -151,7 +154,7 @@ export function InformationPanel({ busy, event, save }: Props) {
         <p className="footnote">牌型公開後播放，觀眾可自行關閉。</p>
         <button className="button subtle" disabled={busy}>儲存 K 棒與彈幕設定</button>
       </form>}
-      {event.participants.length > 0 && (
+      {!event.chicago && event.participants.length > 0 && (
         <table className="match-records" aria-label="勝和負場數">
           <thead>
             <tr><th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th><th>勝</th><th>和</th><th>負</th></tr>

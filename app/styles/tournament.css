@@ -73,8 +73,13 @@
 .ranking-table :is(.penalty-col, .penalty, .score-col, .big-score) {
   text-align: right;
 }
+.ranking-table .rank-col,
+.pair-ranking-table tr > :nth-child(3),
+.ranking-table td:first-child {
+  text-align: right;
+}
 .ranking-table .rank {
-  justify-content: center;
+  justify-content: flex-end;
 }
 .ranking-table .participant-link {
   /* Let the score columns size to their contents, independently of name length. */
@@ -202,14 +207,38 @@
 .match-records th:first-child {
   width: 55%;
 }
-.match-records :is(th, td) {
+.match-records :is(th, td),
+.finish-standings :is(th, td) {
   padding: 10px 6px;
+}
+.finish-standings th[scope="row"] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.finish-standings tr > :not(:nth-child(2)),
+.match-records tr > :not(:first-child),
+.lead-mismatch-table tr > :nth-child(-n + 3),
+.interleaved-round table tr > :is(:first-child, :last-child),
+.interleaved-round .team-imp-columns,
+.movement-preview tr > :is(:nth-child(-n + 2), :last-child),
+.swiss-pairings tr > :nth-child(n + 3) {
+  text-align: right;
+}
+.swiss-pairings :is(th, td) {
+  padding-inline: 6px;
+}
+.swiss-pairings td:nth-child(3) {
+  padding-right: .25em;
+}
+.swiss-pairings td:last-child {
+  width: 1%;
+  padding-left: 0;
 }
 .round-panel .interleaved-round :is(td, th),
 .knockout-match-summary :is(th, td) {
   padding-inline: 6px;
 }
-.knockout-match-summary :is(th, td):not(:first-child) {
+.knockout-match-summary table tr > :not(:first-child) {
   text-align: right;
 }
 .knockout-match-summary th:first-child {
@@ -315,6 +344,11 @@
 }
 .ko-review-card .match-team strong.tree-name {
   flex: 1;
+}
+.ko-review-card .tree-seed,
+.seed-list label > span {
+  min-width: 3ch;
+  text-align: right;
 }
 .ko-review-card .match-meta,
 .ko-review-card .match-bottom {

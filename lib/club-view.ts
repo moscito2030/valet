@@ -1,4 +1,6 @@
-import { seatingOptions } from './table-seating';
+import { chicagoTables } from './chicago-history';
+import { project } from './scoring';
+import { seatSide, seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
@@ -50,10 +52,22 @@ function tableDepartures(
   });
 }
 
+// The SQL poller can cache this across pairs, never their private scorecards.
+export function chicagoClubResults(event: BridgeEvent) {
+  const round = event.currentRound ?? 0;
+  return {
+    standings: project(event).standings,
+    ...(event.club?.finalized.includes(round) && {
+      chicagoTables: chicagoTables(event).filter((table) => table.round === round),
+    }),
+  };
+}
+
 export function clubView(event: BridgeEvent, pair: string, device?: {
   assignment?: Assignment; next?: Assignment; label: string; nextLabel?: string;
   roundLabel: string; nextRoundLabel: string; nextRound: number;
   passingAssignments?: BoardPassingAssignment[];
+  chicagoResults?: ReturnType<typeof chicagoClubResults>;
 }, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
@@ -65,6 +79,9 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
   const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
+  const seating = event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
+    ? seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
+        tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') : undefined;
   const showGuide =
     accepted ||
     event.roundPhase === 'break' ||
@@ -98,7 +115,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     !scheduledPairs.has(id);
   const opponentId = next ? (next.ns === pair ? next.ew : next.ns) : null;
   const guide =
-    tableMode || !showGuide
+    tableMode || event.chicago || !showGuide
       ? null
       : complete
         ? { kind: 'complete' as const }
@@ -147,6 +164,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
+    ...(event.chicago && {
+      chicago: event.chicago,
+      ...(device?.chicagoResults ?? chicagoClubResults(event)),
+    }),
     name: event.stageName,
     pair,
     pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
@@ -173,9 +194,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           ? ('input' as const)
           : ('confirm' as const)
       : null,
-    ...(event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
-      ? { seating: seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
-          tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') } : {}),
+    ...(seating && { seating }),
+    // A read-only team card still needs the scoring side, without the seating options.
+    ...(!seating && tableMode && event.kind === 'teams' && !event.knockout && assignment?.seating?.recorderSeat
+      ? { recorderSide: seatSide(assignment.seating.recorderSeat) } : {}),
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,

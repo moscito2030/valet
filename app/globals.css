@@ -20,11 +20,12 @@
 @import './styles/theme-integration.css';
 @import './styles/tournament.css';
 @import './styles/round-picker.css';
+@import './styles/chicago.css';
 @import './styles/jungle.css';
 
 /* Avoid iOS focus zoom only on standalone, full-width fields. */
 @media (max-width: 560px) {
-  .league-panel .search > input {
+  .league-panel:not(.chicago-standings) .search > input {
     font-size: 16px;
   }
 }

@@ -9,7 +9,7 @@
 :root[data-theme="sepia"] .sidebar [data-suit="H"],
 :root[data-theme="sepia"] .sidebar [data-suit="D"] { color: var(--suit-red); }
 :root[data-theme]:not([data-theme="forest"]) input,
-:root[data-theme]:not([data-theme="forest"]) select,
+:root[data-theme]:not([data-theme="forest"]) select:not(.participant-picker-trigger),
 :root[data-theme]:not([data-theme="forest"]) textarea { color: var(--text-primary); }
 /* Leave space at the document end so the floating control cannot hide the last action. */
 body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }

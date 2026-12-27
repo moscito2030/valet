@@ -189,6 +189,16 @@
   padding: 14px 8px;
   text-align: center;
 }
+.board-results table td.table-round,
+.board-results table tr > :nth-child(n + 4) {
+  text-align: right;
+}
+.board-results table tr > :last-child {
+  padding-right: 12px;
+}
+.board-results table th:nth-child(n + 4) .traveller-sort {
+  margin-right: 0;
+}
 .board-results .traveller-sort {
   justify-content: center;
   margin-inline: auto;
@@ -239,6 +249,8 @@
   font-size: 13px;
 }
 .board-results .table-round small {
+  display: inline-block;
+  min-width: 4.5ch;
   font-size: 9px;
 }
 .board-results .score-neutral {

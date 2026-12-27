@@ -16,7 +16,7 @@ export function GeneratedDealPreview({ boards }: { boards: Board[] }) {
     <>
       <div className="button-row">
         <button type="button" className="button subtle" disabled={index <= 0} onClick={() => setIndex((value) => value - 1)}>上一副</button>
-        <strong>牌號 {board.number}</strong>
+        <strong className="mono">牌號 {board.number}</strong>
         <button type="button" className="button subtle" disabled={index >= boards.length - 1} onClick={() => setIndex((value) => value + 1)}>下一副</button>
       </div>
       <DealExplorer board={board} />
@@ -78,10 +78,10 @@ export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }}>下載 PBN</button>
     </div>
-    {message && <p role="status">{message}</p>}
+    {message && <p className="mono" role="status">{message}</p>}
     <PbnImportReview review={review} disabled={cannotApply} />
     {review.preview && <>
-      <p role="status">已產生 {count} 副牌</p>
+      <p className="mono" role="status">已產生 {count} 副牌</p>
       <button type="button" className="button subtle" popoverTarget={previewId}>預覽牌型</button>
       <div id={previewId} popover="auto" className="scoring-help" role="dialog" aria-label="預覽牌型" style={{ width: 'min(720px, calc(100vw - 40px))', maxHeight: 'calc(100dvh - 40px)', overflowY: 'auto' }}>
         <div className="scoring-help-heading"><strong>預覽牌型</strong><button type="button" className="scoring-info-button" aria-label="關閉牌型預覽" popoverTarget={previewId} popoverTargetAction="hide"><X size={16} /></button></div>
