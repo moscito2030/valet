@@ -132,12 +132,43 @@
   height: 16px;
   color: var(--theme-muted, #a3afa1);
 }
+.section-collapse,
+.event-format,
+.stat-value,
+.table-footer,
+.rank,
+.big-score,
+.butler-total,
+.participant-link small,
+.participant-picker-number,
+select.participant-picker-trigger,
+.match-context-label,
+.player-round-context > div,
+.match-meta,
+.match-team small,
+.match-team b,
+.match-bottom,
+.team-bye-note,
+.round-pairs-table,
+.interleaved-round,
+.knockout-stage > h4,
+.knockout-match-summary,
+.player-results table,
+.team-butler-scope,
+.team-butler-scroll table,
+.vp-scale-popover,
+.pair-score-chart,
+.board-results table,
+.board-stage,
+.deal-center strong {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
 .stat-value {
   font-size: 31px;
   font-weight: 500;
   letter-spacing: -0.8px;
   margin-top: 8px;
-  font-variant-numeric: tabular-nums;
 }
 .stat-value small {
   margin-left: 9px;
@@ -254,7 +285,6 @@ tbody tr.followed {
   gap: 7px;
   font-size: 13px;
   color: var(--theme-muted, #a0a99a);
-  font-variant-numeric: tabular-nums;
   min-width: 39px;
 }
 .rank-1 {
@@ -301,32 +331,26 @@ tbody tr.followed {
   font-size: clamp(16px, 2.2vw, 26px);
   letter-spacing: -0.6px;
   font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 .big-score small {
   font-size: 10px;
-  margin-left: 2px;
+  margin-right: 2px;
   color: var(--theme-muted, #a0a78e);
 }
-.mono {
-  font-variant-numeric: tabular-nums;
-  font-family: 'DM Sans', ui-monospace, monospace;
-}
-.team-raw-score {
+/* Reserve the sign and four digits, independent of the contract above. */
+.block.team-raw-score {
+  display: grid;
+  grid-template-columns: 5ch;
+  justify-content: center;
+  text-align: right;
   white-space: nowrap;
-  overflow-wrap: normal;
 }
-.butler-total {
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-variant-numeric: tabular-nums;
+table:has(.butler-imp) .team-raw-score {
+  grid-template-columns: 5ch 4.5ch;
 }
 .butler-imp {
-  display: inline-block;
-  margin-left: 5px;
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  align-self: baseline;
   font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .muted {
   color: var(--muted);

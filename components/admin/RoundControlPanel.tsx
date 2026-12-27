@@ -258,7 +258,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
   const mp = !teams && (event.pairMethod ?? 'mp') === 'mp';
   return (
     <div className="table-scroll">
-      <table>
+      <table className="finish-standings">
         <caption>裁判版總排名</caption>
         <thead>
           <tr>
@@ -275,8 +275,8 @@ function FinishStandings({ event }: { event: AdminEvent }) {
               <th scope="row">{participantNumber(row.id)} · {row.name}</th>
               <td><ScoreValue value={row.penalty ?? 0} /></td>
               <td>
-                <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />
                 {row.provisional && <small>（含暫定）</small>}
+                <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />
               </td>
             </tr>
           ))}

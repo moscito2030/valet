@@ -24,7 +24,11 @@
 @media (max-width: 600px) { .club-departure-grid { grid-template-columns: minmax(0, 1fr); } }
 .club-board-list { display: grid; gap: 10px; margin: 16px 0; }
 .club-board-list > button { display: flex; justify-content: space-between; flex-wrap: wrap; min-height: 52px; }
-.club-page .field select, .club-page .field input { min-height: 48px; font-size: 16px; }
+.club-page .field :is(select, input) { min-height: 48px; }
+.club-page:not(.club-team-page) .field :is(select, input) { font-size: 16px; }
+@media (max-width: 560px) {
+  .club-team-page .form-grid > .field :is(input, textarea) { font-size: 16px; }
+}
 .club-admin :where(h4) { margin: 24px 0 12px; }
 .club-admin p { line-height: 1.6; }
 
@@ -41,7 +45,7 @@
 .club-force-table { width: 100%; border-collapse: collapse; margin: 20px 0; }
 .club-force-table th, .club-force-table td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; line-height: 1.6; }
 .club-force-table thead th { color: var(--muted); font-size: 13px; }
-.club-force-table tr > :first-child { width: 1%; text-align: center; white-space: nowrap; }
+.club-force-table tr > :first-child { width: 1%; text-align: right; white-space: nowrap; }
 .club-force-table td { overflow-wrap: anywhere; }
 .lead-mismatch-table { margin: 0; }
 .lead-mismatch-table th, .lead-mismatch-table td { padding: 6px 8px; font-size: 13px; }
@@ -79,6 +83,7 @@
 
 /* Keep result rows at one readable size; contract annotations stay smaller. */
 .player-results tbody tr > td:nth-child(n),
+.player-results .knockout-match-summary tfoot td,
 .player-results tbody .text-button,
 .player-results tbody .contract-link,
 .player-results tbody .player-round,
@@ -89,8 +94,8 @@
 }
 
 .club-board-result { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
-.club-board-result small { margin-left: auto; white-space: nowrap; }
-.club-board-result > button { margin-left: 12px; flex-shrink: 0; }
+.club-board-result > small { margin-left: auto; white-space: nowrap; }
+.club-board-result > .button { margin-left: 12px; flex-shrink: 0; }
 .club-admin .field small { overflow-wrap: anywhere; }
 
 
@@ -110,7 +115,9 @@
 .table-score-review-names { display: grid; grid-template-columns: 2em 1em minmax(0, 1fr); row-gap: 4px; margin: 1em 0; }
 .table-score-review-name { overflow-wrap: anywhere; }
 .table-score-review-board { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.table-score-review-board > strong { text-align: right; }
 .table-score-review-scores { margin: 8px 0; font-variant-numeric: tabular-nums; }
+.table-score-review-scores span { display: inline-block; min-width: calc(2.25em + 5ch); text-align: right; }
 .table-score-review-board small { color: var(--muted); }
 
 .mini-score-reference { margin: 20px 0; padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
@@ -193,6 +200,78 @@
 .club-results-link { color: inherit; text-decoration: none; border-radius: 3px; }
 .club-results-link:hover { color: var(--forest); text-decoration: underline; text-underline-offset: 4px; }
 .club-results-link:focus-visible { outline: 2px solid var(--selection-indicator); outline-offset: 4px; }
+
+.club-team-page {
+  padding: 12px 12px 32px;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.club-team-page :is(input, textarea, code, [contenteditable], [data-selectable]) { -webkit-user-select: text; user-select: text; }
+.club-team-page :is(button, a) { touch-action: manipulation; }
+.club-team-page .button { min-height: 44px; }
+.club-team-page .club-page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+}
+.club-team-page h1 { margin: 0; font-size: 20px; }
+.club-team-page .club-heading-tools a { display: inline-flex; min-height: 44px; align-items: center; }
+.club-team-card { padding: 12px 14px 6px; }
+.club-team-card h2 { margin: 6px 0 14px; font-size: 16px; letter-spacing: normal; }
+.club-team-card .club-change-seating { margin-top: -4px; }
+.club-team-card .club-matchup {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: var(--surface-soft);
+}
+.club-team-card .club-matchup > div { gap: 2px; }
+.club-team-card .club-seat-label { font-size: 12px; }
+.club-team-card .club-seat-label[data-ours="true"] { color: var(--action-secondary); }
+.club-team-card .club-matchup strong { font-size: 14px; font-weight: 600; max-width: none; }
+.club-team-card .club-matchup strong + strong { font-size: 12px; font-weight: 400; }
+.club-board-meta { display: flex; justify-content: space-between; font-size: 12px; padding: 0 2px; }
+.club-team-card .club-board-list { gap: 0; margin: 0; }
+.club-team-card .club-board-result { padding: 0; border: 0; border-radius: 0; gap: 0 4px; }
+.club-team-card .club-board-result + .club-board-result { border-top: 1px solid var(--border-default); }
+.club-team-card .club-board-result > small { white-space: normal; padding-bottom: 6px; }
+.club-team-card .club-board-result > .button { margin: 0 0 6px; }
+.club-board-row {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-size: 16px;
+  text-align: left;
+}
+.club-board-row, .club-board-meta { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
+.club-board-row strong, .club-board-score { font-weight: 600; }
+.club-board-row .contract, .club-board-row small { white-space: nowrap; }
+.club-team-card .club-seat-label,
+.club-team-card .club-matchup strong + strong,
+.club-board-meta,
+.club-board-row small,
+.club-unscored strong {
+  color: var(--theme-muted, color-mix(in srgb, var(--text-muted) 75%, var(--text-primary)));
+}
+.club-board-row .contract small { font-size: 12px; }
+.club-unscored { color: var(--text-muted); }
+.club-unscored svg, .club-unscored .club-board-score { opacity: .75; }
+@media (hover: hover) {
+  button.club-board-row:hover:not(:disabled) { background: var(--surface-control-hover); }
+}
 
 .round-console > button,
 .round-console-play {

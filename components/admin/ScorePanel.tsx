@@ -248,7 +248,7 @@ export function ScorePanel({
           <input maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
         {existing && (
-          <p className="footnote">
+          <p className="footnote mono">
             目前紀錄：{displayContract(existing)} {existing.declarer} {resultText(existing)}
             ，南北 {signed(existing.nsScore)}。提交後會保留前後差異。
           </p>
