@@ -14,7 +14,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const sql = normalizedSql();
     if (sql) return await readProgress(sql, id, validator, await isDirector());
     const { event } = await getAccessibleEvent(id);
-    const publication = publicTag(event.revision, event.competition?.revision);
+    const publication = publicTag(event.revision, event.competition?.revision, event.chicago && event.revision);
     const headers = { ETag: `"${event.revision}.${publication}"`, 'Cache-Control': 'private, no-cache' };
     if (headers.ETag === validator) return new Response(null, { status: 304, headers });
     return Response.json({ ...eventProgress(event), snapshotTag: `"${publication}"`, autoRefreshDisabled: event.competition?.disableAutoRefresh === true }, { headers });

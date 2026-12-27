@@ -15,12 +15,19 @@
 :is(.round-panel, .bracket-panel) > .round-picker {
   margin-block: 16px;
 }
-:is(.round-panel:has(> .match-grid), .bracket-panel) > .round-picker {
+:is(.round-panel:has(> .match-grid), .bracket-panel) > .round-picker:where(:not(.round-picker-flat)) {
   width: calc(100% - 30px);
 }
 .round-panel > .round-picker + .match-grid {
   padding-top: 0;
 }
+.round-picker-flat { padding-inline: 12px; }
+@media (max-width: 560px) {
+  .round-picker-flat { max-width: none; }
+}
+.round-picker-flat .icon-button { color: var(--ink); }
+.round-picker-flat .round-picker-grid button { font-size: 1rem; }
+.round-picker-flat .icon-button,
 .round-picker .button,
 .round-picker-trigger {
   min-width: 44px;

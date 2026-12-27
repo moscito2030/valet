@@ -1,0 +1,305 @@
+body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display: flex; }
+:root { --chicago-numbers: "IBM Plex Sans", "Noto Sans TC", sans-serif; }
+[data-game-mode="chicago"] .seating-heading, .chicago-seating b, .chicago-heading, button.chicago-board,
+.chicago-standings :is(.rank, .score-value, td.mono, td:last-child),
+.chicago-matches :is(.match-meta, .match-team b, .match-team-link small),
+.chicago-round :is(.player-round, .text-button, .player-raw-score, .player-points-value),
+.chicago-detail :is(td, b, .chicago-settlement), .chicago-payment, .chicago-hcp input, .chicago-fields input,
+.chicago-plot text, .chicago-ohlc dd, .chicago-tables :is(td:first-child, td:nth-child(n+4)) {
+  font-family: var(--chicago-numbers);
+  font-variant-numeric: tabular-nums;
+}
+.chicago-gain { color: var(--score-positive); }
+.chicago-loss { color: var(--score-negative); }
+:root[data-chicago-colors="red-up"] .chicago-gain { color: var(--score-negative); }
+:root[data-chicago-colors="red-up"] .chicago-loss { color: var(--score-positive); }
+.chicago-flat { color: var(--text-muted); }
+
+.chicago-candles {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.chicago-standings h3 { flex-shrink: 0; }
+.chicago-standings h3 small { font-weight: 400; color: var(--text-muted); }
+.chicago-standings .search { min-width: 0; min-height: 44px; }
+.chicago-standings table { table-layout: fixed; }
+.chicago-standings :is(.score-value, td:last-child), .chicago-round .player-points-value {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chicago-standings .rank-col { width: 9%; }
+.chicago-standings .score-col { width: 24%; }
+.chicago-standings .chicago-share { width: 12%; }
+.chicago-ranking .rank-col { width: 12%; }
+.chicago-ranking .score-col { width: 18%; }
+.chicago-ranking .chicago-share { width: 30%; }
+.chicago-ranking .rank small { font-size: 11px; min-width: 2.5em; text-align: left; }
+.chicago-standings tr > :last-child { text-align: right; padding-right: 24px; }
+.chicago-standings tbody tr { position: relative; }
+.chicago-standings tbody tr:has(.participant-link) { cursor: pointer; }
+.chicago-standings tbody tr:is([aria-current], :focus-within) { background: var(--surface-control-hover); }
+.chicago-standings tr[aria-current] .participant-link { font-weight: 700; }
+.chicago-standings a.participant-link::after { content: ''; position: absolute; inset: 0; }
+.chicago-bankrupt { opacity: .68; }
+.chicago-bankrupt td:nth-child(2) small { color: var(--text-muted); }
+.chicago-ranking .chicago-share-value { display: grid; grid-template-columns: 1fr minmax(0, 5em); align-items: center; }
+.chicago-bar { height: 4px; background: var(--border-default); }
+.chicago-bar i { display: block; height: 100%; background: var(--team-home); }
+@container (max-width: 740px) {
+  .chicago-standings .rank-col { width: 10%; }
+  .chicago-standings .pair-ranking-table th:nth-child(2) { width: auto; }
+  .chicago-standings .score-col { width: 21%; }
+  .chicago-standings .chicago-share { width: 16%; }
+  .chicago-standings tr > :last-child { width: 20%; padding-right: 10px; }
+  .chicago-ranking .rank-col { width: 17%; }
+  .chicago-ranking .rank { min-width: 0; gap: 3px; }
+  .chicago-ranking .rank small { min-width: 0; }
+  .chicago-ranking .chicago-share-value { display: flex; flex-direction: column-reverse; align-items: stretch; gap: 4px; }
+  .chicago-bar { height: 3px; }
+}
+@container (max-width: 490px) {
+  .chicago-standings h3 { display: grid; gap: 2px; }
+}
+
+.chicago-trend { margin-top: 24px; padding: 16px 24px; }
+.chicago-trend .button { min-height: 44px; padding: 8px 12px; }
+.chicago-plot { display: block; overflow: visible; }
+.chicago-plot .pair-chart-label { font-size: 11px; }
+.chicago-plot .pair-chart-label[aria-current] { fill: var(--text-primary); font-weight: 700; }
+.chicago-plot g[role=button] { outline: none; }
+.chicago-series { cursor: pointer; }
+.chicago-series:focus-visible { opacity: 1; }
+.chicago-series:focus-visible .chicago-series-hit {
+  stroke: currentColor;
+  stroke-opacity: .22;
+  stroke-linejoin: round;
+}
+.chicago-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 0 12px;
+}
+.chicago-legend button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+}
+.chicago-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chicago-legend i { flex: 0 0 20px; height: 3px; }
+.chicago-legend button[data-active=true] { background: var(--surface-control-hover); font-weight: 600; }
+.chicago-ohlc { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px; text-align: center; }
+.chicago-ohlc dt { color: var(--text-muted); font-size: 12px; }
+.chicago-ohlc dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.chicago-plot .pair-chart-candle:is(:hover, [aria-pressed=true]) .pair-chart-hit {
+  fill: var(--text-primary);
+  fill-opacity: .06;
+}
+.chicago-plot .pair-chart-candle:focus-visible .pair-chart-hit {
+  rx: 4px;
+  stroke-opacity: .75;
+}
+.chicago-matches .match-grid { padding: 0; align-items: start; }
+.chicago-matches .match-card { background: var(--surface-bg); font-variant-numeric: tabular-nums; }
+.chicago-matches .match-meta { flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.chicago-pending { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.chicago-pending .match-meta { grid-column: 1 / -1; }
+.chicago-pending .match-team { padding-block: 8px; }
+.chicago-pending .match-team-link {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: center;
+  min-height: 44px;
+  gap: 3px;
+}
+.chicago-pending .match-team-link small { margin-top: 0; }
+.chicago-stake { color: var(--text-primary); }
+.chicago-matches .match-team-link small { color: var(--text-muted); font-size: 12px; }
+.chicago-matches .match-team b {
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+  text-align: right;
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.chicago-matches .match-team b small { display: block; font-size: 13px; font-weight: 500; }
+.chicago-round tr:has(.text-button) { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@container (max-width: 480px) {
+  .chicago-ohlc dd { font-size: 14px; }
+}
+@media (max-width: 560px) {
+  .chicago-trend { padding: 10px 15px; }
+  .chicago-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+[data-game-mode="chicago"] .club-page-heading { overflow-wrap: anywhere; border-bottom: 0; }
+[data-game-mode="chicago"] .club-change-seating { float: right; min-height: 44px; margin-left: 8px; }
+.chicago-scoreboard-link {
+  display: flex;
+  width: fit-content;
+  margin: 8px auto 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.chicago-scoreboard-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+
+.chicago-seating {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 16px;
+  text-align: center;
+}
+.chicago-seating > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; padding-inline: 10px; }
+.chicago-seating > div + div { border-left: 1px solid var(--border-default); }
+.chicago-seating span { font-size: 13px; font-weight: 400; }
+.chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.45; font-weight: 600; }
+.chicago-seating b { color: var(--text-primary); font-size: 18px; font-weight: 600; }
+.chicago-scorecard { padding: 16px 16px 8px; container-type: inline-size; }
+.club-page .chicago-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.chicago-heading > span:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.chicago-heading small { font-size: 13px; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
+.chicago-total { text-align: right; }
+.chicago-total strong { white-space: nowrap; }
+.chicago-matchup {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--page-bg);
+  border-radius: 8px;
+}
+.chicago-matchup small { color: var(--text-muted); font-weight: 500; }
+.chicago-matchup [aria-current] small { color: var(--team-home); font-weight: 600; }
+.chicago-matchup strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chicago-scorecard .chicago-boards { grid-template-columns: minmax(0, 1fr); margin: 8px 0 0; border: 0; }
+.chicago-boards .club-board-result { padding: 0; }
+.chicago-boards .club-board-result small { margin-left: auto; white-space: nowrap; }
+.chicago-boards .club-board-result > .chicago-board {
+  display: flex;
+  flex-shrink: 0;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  border: 0;
+  margin: 0;
+  padding: 0 2px;
+  background: transparent;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  button.chicago-board:not(:disabled):hover { background: var(--surface-control-hover); }
+}
+.chicago-board:disabled { opacity: 1; cursor: default; }
+.chicago-board > span:first-child { flex: 0 0 3em; text-align: left; }
+.chicago-board > span:first-child small { display: block; color: var(--text-muted); font-weight: 400; }
+.chicago-board.is-empty { color: var(--text-muted); }
+.chicago-board.is-empty svg, .chicago-board.is-empty > span:last-child { opacity: .68; }
+.chicago-board.is-empty > span:last-child { margin-left: auto; }
+button.chicago-board .contract, .chicago-board > strong { font-size: 16px; font-weight: 600; }
+button.chicago-board .contract small { font-size: 12px; color: var(--text-muted); }
+.chicago-raw-score { font-size: 13px; font-weight: 500; color: var(--text-muted); }
+.chicago-board > strong { min-width: 7.5ch; text-align: right; }
+@container (max-width: 295px) {
+  .chicago-boards .club-board-result > .chicago-board { gap: 4px; font-size: 14px; }
+  button.chicago-board .contract, .chicago-board > strong { font-size: 14px; }
+}
+.chicago-scorecard > p { font-size: 13px; color: var(--text-muted); }
+
+.modal:has(> .chicago-detail) { width: min(390px, calc(100% - 24px)); padding: 16px; }
+.modal:has(> .chicago-editor) { width: min(690px, calc(100% - 16px)); padding: 12px; }
+.modal:has(> .chicago-editor, > .chicago-detail) .modal-heading { margin-bottom: 10px; }
+.modal:has(> .chicago-editor, > .chicago-detail) .modal-heading h2 { margin: 0; font-size: 18px; }
+#club-score-editor.chicago-editor { padding: 0; margin: 0; container: club-editor / inline-size; }
+.chicago-detail { font-size: 14px; font-variant-numeric: tabular-nums; }
+.chicago-deal, .chicago-points, .chicago-settlement {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chicago-deal > span, .chicago-detail .muted { color: var(--text-muted); }
+.chicago-deal > span { font-size: 13px; }
+.chicago-points { margin: 16px 0 10px; }
+.chicago-detail table { border-block: 1px solid var(--border-default); }
+.chicago-detail :is(td, th) {
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 6px 0;
+  font-size: 14px;
+  font-weight: 400;
+  text-align: right;
+}
+.chicago-detail thead th { color: var(--text-muted); font-size: 13px; }
+.chicago-detail tbody th { text-align: left; }
+.chicago-settlement { margin-top: 12px; overflow-wrap: anywhere; }
+.chicago-settlement strong { font-size: 17px; }
+.chicago-detail .button { margin-top: 16px; min-height: 44px; }
+
+.hcp-fields:has(.chicago-hcp) { padding: 0; border: 0; }
+.chicago-hcp {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.chicago-hcp .field, .chicago-hcp input { text-align: center; margin: 0; min-width: 0; }
+.chicago-payment {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.chicago-payment { flex: 1 0 100%; justify-content: space-between; font-size: 14px; font-variant-numeric: tabular-nums; }
+.chicago-tables {
+  margin-block: 14px;
+  table-layout: fixed;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.chicago-tables :is(th, td) {
+  text-align: right;
+  padding: 12px 8px;
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chicago-tables :is(th, td):first-child { text-align: center; width: 3.25rem; }
+.chicago-tables :is(th, td):nth-child(2),
+.chicago-tables :is(th, td):nth-child(3) {
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 560px) {
+  .chicago-tables :is(th, td) { font-size: 14px; padding-inline: 2px; }
+}

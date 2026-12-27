@@ -10,6 +10,7 @@ type Props = {
   unit?: '圈' | '輪' | '節' | '牌組';
   live?: number;
   disabled?: boolean;
+  borderless?: boolean;
   published?: boolean[];
 };
 
@@ -22,12 +23,14 @@ export function RoundPicker({
   unit = '圈',
   live,
   disabled,
+  borderless,
   published,
 }: Props) {
   const id = useId();
   const controls = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const buttonClass = borderless ? 'icon-button' : 'button subtle';
   const named = unit !== '圈';
   const title = (label: string) => (named || !/^\d/.test(label) ? label : `第 ${label} 圈`);
   const last = labels.length;
@@ -89,7 +92,7 @@ export function RoundPicker({
   }
   return (
     <div
-      className="round-picker"
+      className={borderless ? 'round-picker round-picker-flat' : 'round-picker'}
       ref={controls}
       role="group"
       aria-label={unit === '牌組' ? '切換牌組' : '切換' + unit + '次'}
@@ -97,7 +100,7 @@ export function RoundPicker({
     >
       <button
         type="button"
-        className="button subtle"
+        className={buttonClass}
         aria-label={'上一' + unit}
         disabled={disabled || round <= 1}
         onClick={() => onSelect(round - 1)}
@@ -117,7 +120,7 @@ export function RoundPicker({
       </button>
       <button
         type="button"
-        className="button subtle"
+        className={buttonClass}
         aria-label={'下一' + unit}
         disabled={disabled || round >= last}
         onClick={() => onSelect(round + 1)}
@@ -138,7 +141,7 @@ export function RoundPicker({
             type="button"
             key={i}
             disabled={disabled}
-            className={round === i + 1 ? 'button primary' : 'button subtle'}
+            className={round === i + 1 ? 'button primary' : buttonClass}
             title={named ? label : undefined}
             aria-label={`${title(label)}${published?.[i] ? '（已完整公布）' : ''}`}
             aria-current={round === i + 1 ? 'step' : undefined}

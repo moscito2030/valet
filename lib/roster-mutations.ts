@@ -24,7 +24,8 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     const limit = e.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : 32;
     if(e.kind==='teams'&&(count===1||count>limit||command.rankingMode))throw new DomainError(`隊制賽需 2–${limit} 隊，或留空稍後設定`);
     if(e.kind==='pairs' && count > 80) throw new DomainError('雙人賽最多 80 對');
-    if(e.kind==='pairs'&&count>0&&(count<4||(mode==='double'&&(count<6||count%2))))throw new DomainError('雙人賽至少四對；Double Winner 須 NS/EW 各 3–40 對');
+    if(e.chicago && (count===1 || mode==='double')) throw new DomainError('芝加哥至少兩對，採合併排名');
+    if(e.kind==='pairs'&&!e.chicago&&count>0&&(count<4||(mode==='double'&&(count<6||count%2))))throw new DomainError('雙人賽至少四對；Double Winner 須 NS/EW 各 3–40 對');
     if(e.participants.some(p=>!command.names.includes(p.name)&&(p.players||p.captain||e.penalties?.[p.id]?.length)))throw new DomainError('移除的隊伍已有賽員或判罰資料，請先處理原有資料');
     let next=Math.max(0,...e.participants.map(p=>Number(p.id.slice(1))||0))+1;
     e.participants=command.names.map((name,i)=>{

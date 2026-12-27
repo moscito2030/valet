@@ -22,6 +22,8 @@ import { useReviewPublication, useReviewPublicationDialog } from './admin/use-re
 import { coversSnapshot, usePendingSnapshot } from './admin/use-pending-snapshot';
 import { isWriteConflict } from './admin/write-conflict';
 import { useAdminResource, type AdminSnapshot, type UpdateAudience } from './admin/use-admin-resource';
+import { ParticipantsSetup } from './participants-setup';
+import { ChicagoStandings } from './chicago-standings';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
 
@@ -140,6 +142,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const [fetchingCorrection, setFetchingCorrection] = useState('');
   const [correctionTimedOut, setCorrectionTimedOut] = useState(false);
   const correctionId = section === 'score' ? assignment : '';
+  const needsFullScores = section === 'knockout' ||
+    (!!event?.chicago && (section === 'club' || section === 'chicago-standings'));
   useEffect(() => {
     if (!canDirect || revision === undefined || status === 'finished') return;
     let controller = new AbortController();
@@ -177,7 +181,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         // original local tag (A → B → A). A delayed B must not unlock writes.
         setRequired(current => {
           if (current && current.revision >= next.revision) return current;
-          if (section !== 'knockout' && sameContext && (!current || current.revision <= revision!)) return current;
+          if (!needsFullScores && sameContext && (!current || current.revision <= revision!)) return current;
           return { stageRevision: next.stageRevision, revision: next.revision };
         });
         seenRevision = next.revision;
@@ -209,7 +213,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       document.removeEventListener('visibilitychange', visibilityChanged);
       stop();
     };
-  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, stageRevision, status, noteRevision, beginRequest, denyAccess]);
+  }, [canDirect, correctionAttempt, correctionId, eventId, reviewId, revision, section, needsFullScores, stageRevision, status, noteRevision, beginRequest, denyAccess]);
   const selectedKey = resultKey(assignment, board);
   const selected = event?.assignments.find(a => a.id === assignment);
   // A refresh can move the same table to a later slot or replace its board.
@@ -351,12 +355,13 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           ['publish', '比賽資訊'],
           ...(event.canDirect
             ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
-                ['import', '賽程與牌局管理'],
+                ['import', event.chicago ? '參賽名單' : '賽程與牌局管理'],
                 ['club', '圈次與裝置收分'],
+                ...(event.chicago ? [['chicago-standings', '裁判排行榜']] : []),
               ]
             : []),
           ['score', '裁判更正成績'],
-          ['penalty', '判罰調整'],
+          ...(!event.chicago ? [['penalty', '判罰調整']] : []),
           ...(event.canDirect ? [['audit', '操作紀錄']] : []),
         ].map(([k, v]) => (
           <button
@@ -405,6 +410,15 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           </div>
         )}
         {!clubOpen && stageRefresh}
+        {section === 'chicago-standings' && event.canDirect && event.chicago && (
+          <ChicagoStandings
+            rows={event.projection.standings}
+            current={event.currentRound ?? 0}
+            live={event.currentRound && !event.club?.finalized.includes(event.currentRound)
+              ? event.chicago.liveStandings : undefined}
+            refreshing={!!pendingStage}
+          />
+        )}
         {consoleOpen && event.knockout && (
           <div className="button-row ko-tools">
             {(
@@ -467,7 +481,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
               onOpenReviewPublication={reviewDialog.open}
               onPublished={() => onSaved()}
             >
-              {(!event.knockout || tool === 'publication') && (
+              {!event.chicago && (!event.knockout || tool === 'publication') && (
                 <PublicationPanel event={event} busy={disabled} save={save} />
               )}
             </ClubAdmin>
@@ -501,7 +515,12 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             setReason={(reason) => setDraft(current => ({ ...current, reason }))}
           />
         )}
-        {(section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
+        {section === 'import' && event.chicago && event.canDirect && (
+          event.assignments.length || Object.keys(event.club?.tokens ?? {}).length
+            ? <p>已鎖定參賽名單。可至「比賽資訊」修改搭檔名稱。</p>
+            : <ParticipantsSetup key={formKey} event={event} busy={disabled} save={save} />
+        )}
+        {!event.chicago && (section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
           <ImportPanel
             key={formKey + '-' + importType}
             target={target}

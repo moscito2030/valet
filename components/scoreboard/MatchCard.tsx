@@ -14,7 +14,7 @@ export function MatchCard({
   ...attributes
 }: {
   title: ReactNode;
-  progress: string;
+  progress: ReactNode;
   children: ReactNode;
   bottom?: ReactNode;
   className?: string;

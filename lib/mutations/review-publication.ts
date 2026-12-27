@@ -18,6 +18,7 @@ export function applyReviewPublication(
   command: InteractiveMutation,
   clientRevision: number,
 ) {
+  if (event.chicago) return;
   const choice = command.reviewPublication;
   const standalone = command.action === 'review-publication';
   const enteringReview = before.status === 'live' && event.status === 'review';

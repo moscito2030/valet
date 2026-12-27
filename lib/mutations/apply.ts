@@ -159,6 +159,8 @@ export function applyMutation(
       pbn: '匯入牌型',
       movement: '匯入賽程編排',
       'movement-plan': '套用賽程編排',
+      'chicago-config': '芝加哥計分設定',
+      'chicago-next': '芝加哥瑞士配對',
       'swiss-config': '設定 Swiss',
       'swiss-publish': '公布 Swiss 對戰',
       'board-publication': '逐副公開設定',

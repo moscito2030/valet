@@ -93,6 +93,7 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
   event: Pick<BridgeEvent, 'currentRound'> & {
     assignments: A[];
     results: Record<string, Pick<Result, 'status'>>;
+    gameMode?: BridgeEvent['gameMode'];
     knockout?: BridgeEvent['knockout'];
     provisionalVp?: BridgeEvent['provisionalVp'];
   },
@@ -105,6 +106,13 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
   }
   const enteredBoards = enteredBoardCounts(event);
   const receivedByParticipant: Record<string, number> = {};
+  const progress = collectionProgress(event, enteredBoards, exempt);
+  // Chicago seating belongs to the private pair cards, including for slow tables.
+  if (event.gameMode === 'chicago') return {
+    enteredBoards: {}, receivedByParticipant,
+    collectionProgress: { ...progress, slowest: [] },
+    resultCounts: dashboardResultCounts(event),
+  };
   const closedRooms = new Map(event.assignments.filter(a => a.room === 'closed').map(a => [a.matchId, a]));
   for (const a of event.assignments) {
     let played = enteredBoards[a.id] ?? 0;
@@ -120,7 +128,7 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
       receivedByParticipant[id] = (receivedByParticipant[id] ?? 0) + played;
   }
   return {
-    enteredBoards, receivedByParticipant, collectionProgress: collectionProgress(event, enteredBoards, exempt),
+    enteredBoards, receivedByParticipant, collectionProgress: progress,
     // Knockouts use the visible bracket and its exempt assignments instead.
     resultCounts: event.knockout ? undefined : dashboardResultCounts(event),
   };

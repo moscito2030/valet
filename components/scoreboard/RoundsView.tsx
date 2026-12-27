@@ -1,3 +1,4 @@
+import { ChicagoMatches } from '../chicago-matches';
 import { EmptyCompetition } from '../competition-widgets';
 import { tableProgress } from '@/lib/knockout-display';
 import { displayedBoardRange } from '@/lib/board-navigation';
@@ -40,6 +41,32 @@ export function RoundsView({
 }: Props) {
   if (!event.rounds) return <EmptyCompetition title="賽程尚未公布" />;
   const live = event.roundPhase === 'playing' ? event.currentRound : undefined;
+  const picker = (
+    <>
+      <h2 className="sr-only">圈次與對戰</h2>
+      <RoundPicker
+        borderless={!!event.chicago}
+        labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
+        round={round}
+        onSelect={setRound}
+        live={live}
+      />
+    </>
+  );
+  if (event.chicago)
+    return (
+      <section className="round-panel chicago-matches">
+        {picker}
+        <ChicagoMatches
+          event={event}
+          round={round}
+          onPair={(id) => {
+            setPerson(id);
+            setTab('players');
+          }}
+        />
+      </section>
+    );
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
   const pairMethod = event?.pairMethod ?? 'mp';
   const selectedRoundMatches =
@@ -68,13 +95,7 @@ export function RoundsView({
 
   return (
     <section className="panel round-panel">
-      <h2 className="sr-only">圈次與對戰</h2>
-      <RoundPicker
-        labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
-        round={round}
-        onSelect={setRound}
-        live={live}
-      />
+      {picker}
       {event.teamMovement === 'interleaved' && (
         <InterleavedRound
           event={event}

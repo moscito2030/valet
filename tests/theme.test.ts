@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { runInContext, runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { JSDOM } from 'jsdom';
 
 const script = readFileSync('public/theme.js', 'utf8');
-function boot(saved: string | null, dark = false, blocked = false) {
+function boot(saved: string | null, dark = false, blocked = false, colors: string | null = null) {
   const listeners: Record<string, (event: any) => void> = {};
   const root = { dataset: {} as Record<string, string>, style: {} as Record<string, string> };
   const media = { matches: dark, addEventListener: (_: string, callback: () => void) => { listeners.media = callback; } };
@@ -12,7 +13,7 @@ function boot(saved: string | null, dark = false, blocked = false) {
     document: { documentElement: root },
     window: { dispatchEvent() {}, addEventListener: (name: string, callback: (e: any) => void) => { listeners[name] = callback; } },
     matchMedia: () => media,
-    localStorage: { getItem() { if (blocked) throw new Error('blocked'); return saved; } },
+    localStorage: { getItem(key: string) { if (blocked) throw new Error('blocked'); return key === 'valet-theme' ? saved : colors; } },
     customElements: { get: () => undefined, define() {} }, HTMLElement: class {}, Event: class {},
   });
   return { root, media, listeners };
@@ -25,6 +26,32 @@ test('appearance restores only known themes and survives unavailable storage', (
   }
   assert.equal(boot('untrusted-value').root.dataset.theme, 'forest');
   assert.equal(boot(null, true, true).root.dataset.theme, 'forest');
+});
+test('Chicago gains default to green and the picker remembers a swap independently of the theme', () => {
+  const dom = new JSDOM('<valet-theme-picker></valet-theme-picker>', { url: 'http://localhost', runScripts: 'outside-only' });
+  const { window } = dom;
+  Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  window.localStorage.setItem('valet-theme', 'nord');
+  runInContext(script, dom.getInternalVMContext());
+  const picker = window.document.querySelector('valet-theme-picker')!.shadowRoot!;
+  const green = picker.querySelector<HTMLInputElement>('[value=green-up]')!;
+  const red = picker.querySelector<HTMLInputElement>('[value=red-up]')!;
+  const { dataset } = window.document.documentElement;
+  assert.ok(green.checked);
+  assert.equal(dataset.chicagoColors, 'green-up');
+  red.click();
+  assert.equal(dataset.chicagoColors, 'red-up');
+  assert.equal(window.localStorage.getItem('valet-theme'), 'nord');
+  const saved = window.localStorage.getItem('valet-chicago-colors');
+  assert.equal(saved, 'red-up');
+  const { root, listeners } = boot('nord', false, false, saved);
+  assert.equal(root.dataset.chicagoColors, 'red-up');
+  listeners.storage({ key: 'valet-theme', newValue: 'light' });
+  assert.equal(root.dataset.chicagoColors, 'red-up');
+  listeners.storage({ key: 'valet-chicago-colors', newValue: null });
+  assert.equal(root.dataset.chicagoColors, 'green-up');
+  assert.equal(root.dataset.theme, 'light');
+  window.close();
 });
 test('system preference follows live changes but explicit themes stay selected', () => {
   const system = boot('system', true);

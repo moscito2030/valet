@@ -1,5 +1,7 @@
+import { ChicagoSeating } from './chicago';
 import { ArrowLeftRight, Check, RotateCcw } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
+import { amount } from '@/components/chicago-result';
 import { boardRange } from '@/lib/board-groups';
 import { seatNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
@@ -63,7 +65,6 @@ export function Seating({ view, options, pending, cancel, onDone }: {
 }) {
   const [picks, setPicks] = useState<Picks>(() => initialPicks(view, options, pending));
   const [backups, setBackups] = useState<Partial<Record<Side, Backup>>>({});
-  const [moved, setMoved] = useState<Partial<Record<Side, boolean>>>({});
   const current = availablePicks(options, picks);
   const [recorder, setRecorder] = useState<Recorder | undefined>(() => {
     const seat = pending?.recorderSeat ?? options.recorderSeat;
@@ -79,7 +80,6 @@ export function Seating({ view, options, pending, cancel, onDone }: {
 
   function swap(side: Side) {
     const [left, right] = directions[side];
-    setMoved({ ...moved, [side]: true });
     setPicks({ ...current, [left]: current[right], [right]: current[left] });
   }
 
@@ -118,8 +118,11 @@ export function Seating({ view, options, pending, cancel, onDone }: {
   return <section className="seating-panel" aria-labelledby="seating-title">
     <div className="seating-heading">
       <h2 id="seating-title">入座</h2>
-      <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · 牌號 {boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}</span>
+      <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · {view.gameMode === 'chicago'
+        ? `底注 ${amount(view.assignment!.base!)}`
+        : `牌號 ${boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}`}</span>
     </div>
+    {view.gameMode === 'chicago' && options.side && <ChicagoSeating view={view} side={options.side} />}
     <div className="seating-rows">
       {axes.map(side => {
         const label = labels[side];
@@ -130,17 +133,15 @@ export function Seating({ view, options, pending, cancel, onDone }: {
         const showName = view.kind === 'teams' || !roster.some(p => p.name);
         return <section key={side} className="seating-row" aria-label={label}>
           <h3>{label} <b>{view.assignment![side].toUpperCase()} {showName && view.names?.[side]}</b></h3>
-          <div className="seating-places" data-moved={moved[side]}>
+          <div className="seating-places" data-swapped={options.swapped && current[directions[side][0]] === 1}>
             {directions[side].map(seat => {
               const index = current[seat];
               const name = index === undefined ? '未選' : (index !== null && roster[index].name) || '未登記';
               const selected = recorderSeat === seat;
               const content = <>
                 <span className="seating-direction">{seatNames[seat]}</span>
-                <Fragment key={index}>
-                  <span className="seating-marker">{selected && <span><Check size={13} />輸入</span>}</span>
-                  <span className="seating-player" title={name}>{name}</span>
-                </Fragment>
+                <span className="seating-marker">{selected && <span><Check size={13} />輸入</span>}</span>
+                <span className="seating-player" title={name}>{name}</span>
               </>;
               if (options.side) return <div key={seat} className="seating-seat">{content}</div>;
               return <button key={seat} type="button" className="seating-seat" disabled={index === undefined}
@@ -150,7 +151,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
               </button>;
             })}
             {options.swapped
-              ? <button key={current[directions[side][0]]} type="button" className="seating-middle"
+              ? <button type="button" className="seating-middle"
                   aria-label={label + '對調'} onClick={() => swap(side)}><ArrowLeftRight size={20} /><span>對調</span></button>
               : roster.length > 0 && !allOccupied && (!choosing || backup) && <button type="button" className="seating-middle"
                   aria-label={(backup ? '取消' : '') + label + '重選'} onClick={() => replace(side)}>

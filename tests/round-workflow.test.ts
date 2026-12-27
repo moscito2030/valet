@@ -473,6 +473,21 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
   }, before);
 });
 
+test('the correction editor displays a ten as T without rewriting the recorded lead', async t => {
+  const s = setup();
+  s.start(1);
+  const assignmentId = s.state.event.assignments[0].id;
+  s.apply({ action: 'results', results: [{
+    assignmentId, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, tricks: 7, lead: '10S',
+  }] });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('裁判更正成績');
+    assert.equal(container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')?.value, 'ST');
+    assert.equal(s.state.event.results[assignmentId + ':1'].lead, '10S');
+    assert.deepEqual(writes, []);
+  });
+});
+
 test('a late correction cannot expose stale editors or replace the selection after A → B → A', async t => {
   const s = setup();
   s.start(1);
