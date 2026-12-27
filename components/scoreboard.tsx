@@ -28,6 +28,7 @@ import {
   Spade,
   Trophy,
   Users,
+  VenetianMask,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -46,6 +47,8 @@ import { useEventResource } from './scoreboard/use-event-resource';
 import { usePrivatePreview } from './scoreboard/use-private-preview';
 import { SessionControl } from './session-control';
 
+const JungleView = dynamic(() => import('./jungle/Scoreboard'));
+const JungleAdmin = dynamic(() => import('./jungle/Admin'));
 const AdminPanel = dynamic(() => import('./admin-panel').then((module) => module.AdminPanel));
 const BoardsView = dynamic(() => import('./scoreboard/BoardsView').then((module) => module.BoardsView));
 
@@ -115,6 +118,7 @@ export default function Scoreboard() {
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
   const [adminOpened, setAdminOpened] = useState(false);
+  const [jungleEdit, setJungleEdit] = useState<{ assignmentId: string; board: number }>();
   const [refreshCooldown, setRefreshCooldown] = useState(false);
   const manualRefreshUntil = useRef(0);
   useEffect(() => {
@@ -139,7 +143,13 @@ export default function Scoreboard() {
   const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
-  const navItems: [Tab, string, typeof Trophy][] = event?.chicago ? [
+  const jungle = event?.jungleCup;
+  const navItems: [Tab, string, typeof Trophy][] = jungle ? [
+    ['rounds', '對戰', ClipboardList],
+    ['boards', '逐副', Spade],
+    ['players', '探員', Users],
+    ['spies', '間諜', VenetianMask],
+  ] : event?.chicago ? [
     ['standings', '總排名', Trophy],
     ['rounds', '圈次與對戰', ClipboardList],
     ['players', '搭檔成績', Users],
@@ -150,7 +160,7 @@ export default function Scoreboard() {
     ['players', event?.kind === 'pairs' ? '搭檔成績' : '隊伍成績', Users],
   ];
   const tab = requestedTab === 'admin' || navItems.some(([key]) => key === requestedTab)
-    ? requestedTab : 'standings';
+    ? requestedTab : jungle ? 'rounds' : 'standings';
   const roundTab = knockout ? 'standings' : 'rounds';
   const firstSet = event?.knockout?.rounds[0].matches.find(m => m.dealSet)?.dealSet;
   const firstScheduledBoard = firstSet && event?.knockout?.dealSets[firstSet][0];
@@ -198,7 +208,7 @@ export default function Scoreboard() {
         setId(list.find((e) => e.id === requested)?.id ?? '');
         if (!list.some((e) => e.id === requested)) setError('找不到賽事或賽段，請返回賽事入口。');
         const view = params.get('view');
-        if (['standings', 'rounds', 'boards', 'players'].includes(view ?? '')) setTab(view as Tab);
+        if (['standings', 'rounds', 'boards', 'players', 'spies'].includes(view ?? '')) setTab(view as Tab);
         const b = Number(params.get('board'));
         if (Number.isSafeInteger(b) && b > 0) setBoard(b);
       })
@@ -245,9 +255,16 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!event || event.id !== id || !requestedResults.current) return;
     const params = requestedResults.current;
-    if (params.get('view') === roundTab) {
+    if (params.get('view') === roundTab || (event.jungleCup && params.get('view') === 'boards')) {
       const slot = Number(params.get('round'));
       if (Number.isSafeInteger(slot) && slot > 0 && slot <= event.rounds) setSelectedRound(slot);
+    }
+    if (event.jungleCup && params.get('view') === 'boards') {
+      const team = event.participants.find(p => p.id === params.get('person'));
+      // Existing match links identify the open room by its first board.
+      const number = Number(params.get('board'));
+      const open = event.assignments.find(a => a.room === 'open' && a.boards.includes(number));
+      setPerson(team?.id ?? open?.ns ?? '');
     }
     const selection = resultsSelection(params, event);
     requestedResults.current = null;
@@ -259,9 +276,12 @@ export default function Scoreboard() {
   useEffect(() => {
     if (!id || !event || event.id !== id) return;
     const params = new URLSearchParams({ event: id, view: tab === 'admin' ? 'standings' : tab });
-    if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
-    if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
-    if (tab === 'players') {
+    if (event.jungleCup && tab === 'boards') {
+      if (person) params.set('person', person);
+      params.set('round', String(scoreboardRound(event, selectedRound)));
+    } else if (tab === 'boards') params.set('board', String(selectedBoard?.number ?? board));
+    else if (tab === roundTab && selectedRound) params.set('round', String(selectedRound));
+    if (tab === 'players' && !event.jungleCup) {
       if (person) params.set('person', person);
       if (!event.chicago) params.set('round', String(playerRound));
     }
@@ -270,7 +290,7 @@ export default function Scoreboard() {
       currentParams.get('board') === String(board) && location.hash.startsWith('#comment-')
       ? location.hash : '';
     history.replaceState(null, '', `?${params}${commentHash}`);
-  }, [id, tab, board, person, playerRound, event?.id, roundTab, selectedRound, selectedBoard?.number]);
+  }, [id, tab, board, person, playerRound, event?.id, event?.jungleCup, event?.currentRound, roundTab, selectedRound, selectedBoard?.number]);
   const leaveAdmin = useCallback((role?: 'staff') => {
     setAdmin(role === 'staff');
     setAdminOpened(false);
@@ -310,6 +330,7 @@ export default function Scoreboard() {
     } catch {}
   }
   function openAdmin() {
+    setJungleEdit(undefined);
     setShowPassword(false);
     if (!admin) setShowLogin(true);
     else if (!id && director) location.assign('/');
@@ -364,7 +385,7 @@ export default function Scoreboard() {
       !!currentProgress?.expected &&
       currentProgress.received === currentProgress.expected);
   const currentTiming = event?.roundTimes?.[progressRound];
-  const boardCount = event?.chicago ? event.rounds * event.boardsPerRound : event?.boards.length;
+  const boardCount = event?.chicago || event?.jungleCup ? event.rounds * event.boardsPerRound : event?.boards.length;
   const pairMethod = event?.pairMethod ?? 'mp';
   return (
     <div className="app-shell" data-game-mode={event?.gameMode}>
@@ -640,7 +661,7 @@ export default function Scoreboard() {
                     </div>
                     {event.chicago
                       ? <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>
-                      : <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>}
+                      : <div>實際對戰、牌組與輪空請見「{jungle ? '對戰' : knockout ? '對戰表' : '圈次與對戰'}」。</div>}
                   </div>
                   <div
                     id="current-round-information"
@@ -706,7 +727,11 @@ export default function Scoreboard() {
                         <strong>本圈進度最慢桌</strong>
                         {currentProgress.slowest.map(({ assignment, received, expected }) => (
                           <div key={assignment.id}>
-                            桌 {assignment.table}
+                            {jungle
+                              ? [assignment.ns, assignment.ew]
+                                  .map(id => event.participants.find(p => p.id === id)?.name)
+                                  .join(' 對 ')
+                              : <>桌 {assignment.table}</>}
                             {event.teamMovement
                               ? ''
                               : assignment.room === 'open'
@@ -731,6 +756,24 @@ export default function Scoreboard() {
                       </button>
                     ))}
                   </div>
+                  {jungle ? (
+                    tab === 'admin' ? (director && adminOpened
+                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} initialEdit={jungleEdit} />
+                      : <p>叢林盃賽務僅限裁判操作。</p>)
+                    : <JungleView
+                        event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
+                        setRound={setSelectedRound} team={person || event.participants[0]?.id}
+                        onCorrect={director && event.status !== 'finished' ? (assignmentId, board) => {
+                          setJungleEdit({ assignmentId, board });
+                          setAdminOpened(true);
+                          setTab('admin');
+                        } : undefined}
+                        selectTeam={(team) => {
+                          setPerson(team);
+                          setTab('boards');
+                        }}
+                      />
+                  ) : <>
                   {admin && adminOpened && (
                     <AdminPanel
                       key={id}
@@ -822,6 +865,7 @@ export default function Scoreboard() {
                       setTravellerSide={setTravellerSide}
                     />
                   )}
+                  </>}
                   <footer className="page-footer">
                     <span>
                       Valet <span>/</span> 由臺灣大學橋藝社自主研發

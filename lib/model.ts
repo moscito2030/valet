@@ -1,3 +1,4 @@
+import { jungleSettings, type JungleState, type JungleCommand } from './jungle';
 import { knockoutCommands, MAX_KNOCKOUT_TEAMS, type Bracket } from './knockout-schema';
 import { MAX_PLAYER_BOARDS, playerBoardError } from './schedule-limits';
 import { z } from 'zod';
@@ -37,7 +38,7 @@ export type BoardBox = { number: number; dealer: Seat; vulnerability: Vulnerabil
 export type BoardNumberChange = { number: number; before: BoardBox; after: BoardBox };
 export type Board = {
   number: number;
-  /** Stable internal number above. Knockout and Chicago deals have a local display number. */
+  /** Stable internal number above. Knockout, Chicago and Jungle Cup deals have a local display number. */
   displayNumber?: number;
   /** Restore an approved nonstandard deal if its original box is used again. */
   originalBox?: BoardBox;
@@ -161,7 +162,8 @@ export type BridgeEvent = {
   gameMode?: 'bridge' | 'minibridge' | 'chicago';
   chicago?: ChicagoRules;
   teamMethod?: 'imp' | 'bam';
-  teamFormat?: 'league' | 'knockout';
+  teamFormat?: 'league' | 'knockout' | 'jungle';
+  jungle?: JungleState;
   bam?: { win: number; draw: number; loss: number };
   date: string;
   endDate?: string;
@@ -219,7 +221,8 @@ export const createSchema = z
     gameMode: z.enum(['bridge', 'minibridge', 'chicago']).optional(),
     chicago: chicagoSchema.optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
-    teamFormat: z.enum(['league', 'knockout']).optional(),
+    teamFormat: z.enum(['league', 'knockout', 'jungle']).optional(),
+    jungle: jungleSettings.optional(),
     bam: bamSchema.optional(),
     rankingMode: z.enum(['single', 'double']).optional(),
     movementPlan: z
@@ -239,6 +242,10 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.teamFormat === 'jungle') {
+      if (v.names.length || v.rounds || v.boardsPerRound || v.bam || v.teamMethod === 'imp' || v.gameMode === 'minibridge')
+        ctx.addIssue({ code: 'custom', message: '叢林盃使用獨立設定，請於後台分隊' });
+    } else if (v.jungle) ctx.addIssue({ code: 'custom', message: '僅叢林盃適用' });
     if (v.gameMode === 'chicago') {
       if (v.kind !== 'pairs' || v.rankingMode === 'double' || v.movementPlan || v.rounds || v.boardsPerRound ||
           v.pairMethod || v.neuberg !== undefined || v.trim || v.adjustedSession !== undefined)
@@ -750,7 +757,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
     })
     .strict(),
 ]);
-export type Mutation = z.infer<typeof mutationSchema>;
+export type Mutation = z.infer<typeof mutationSchema> | JungleCommand;
 export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {
@@ -808,7 +815,8 @@ export type Projection = {
   received: number;
   expected: number;
 };
-export type PublicEvent = Omit<BridgeEvent, 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRounds' | 'club' | 'boards' | 'publicTiming' | 'penalties'> & {
+  jungleCup?: ReturnType<typeof import('./read-models/jungle').publicJungle>;
   chicagoTables?: import('./chicago-history').ChicagoTable[];
   hasStarted?: boolean;
   penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;

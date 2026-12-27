@@ -2,6 +2,7 @@
 import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
 import { ChicagoFields, readChicagoConfig } from './chicago-settings';
+import { JungleFields, readSettings } from './jungle/Settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -68,7 +69,7 @@ export function CreateStageDialog({
   onRefresh: (signal?: AbortSignal) => Promise<void>;
   competition: import('@/lib/model').CompetitionInfo;
 }) {
-  const [kind, setKind] = useState<Kind>('teams'),
+  const [kind, setKind] = useState<Kind | 'jungle'>('teams'),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   const [method, setMethod] = useState('mp');
@@ -88,7 +89,8 @@ export function CreateStageDialog({
       const stage = {
         gameMode,
         ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
-          kind,
+          kind: kind === 'jungle' ? 'teams' : kind,
+          ...(kind === 'jungle' ? { teamFormat: 'jungle', jungle: readSettings(form) } : {}),
           ...(kind === 'teams' ? teamScoringPayload(form) : {}),
           ...(kind === 'pairs' ? { rankingMode } : {}),
           pairMethod: kind === 'pairs' ? method : 'mp',
@@ -120,7 +122,10 @@ export function CreateStageDialog({
           橋牌模式
           <select
             value={gameMode}
-            onChange={(e) => setGameMode(e.target.value as 'bridge' | 'minibridge' | 'chicago')}
+            onChange={(e) => {
+              setGameMode(e.target.value as typeof gameMode);
+              if (kind === 'jungle') setKind('teams');
+            }}
           >
             <option value="bridge">一般橋牌</option>
             <option value="minibridge">迷你橋牌</option>
@@ -149,7 +154,10 @@ export function CreateStageDialog({
           >
             雙人賽
           </button>
+          {gameMode === 'bridge' && <button type="button" className={kind === 'jungle' ? 'selected' : ''}
+            onClick={() => setKind('jungle')}>叢林盃</button>}
         </div>
+        {kind === 'jungle' && <JungleFields />}
         {kind === 'teams' && <TeamScoringFields allowKnockout />}
         {kind === 'pairs' && (
           <div className="form-grid create-details-grid">
@@ -262,7 +270,9 @@ export function CreateStageDialog({
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
         <p className="footnote">
-          {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。' : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}
+          {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。'
+            : kind === 'jungle' ? '建立後至裁判後台輸入名單、分隊並簽發個人收分連結。'
+            : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}
         </p>
         {error && (
           <p className="error-text" role="alert">

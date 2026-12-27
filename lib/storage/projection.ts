@@ -34,7 +34,9 @@ const chicagoByVersion = publicCache<boolean>(128);
 
 export function adminTag(version: unknown, competition: unknown, director: boolean, chicago = false) {
   const format = chicago ? `v6.${chicagoSnapshotVersion}` : 'v6';
-  return `"${format}.${director ? '' : 'staff.'}${version}.${competition ?? version}"`;
+  // Staff views of Jungle stages use the same redaction as the public snapshot.
+  const staff = chicago ? 'staff.' : `staff.${publicVersion}.`;
+  return `"${format}.${director ? '' : staff}${version}.${competition ?? version}"`;
 }
 
 export function cacheProjection(sql: Sql, id: string, audience: 'full', version: number, projection: Projection) {

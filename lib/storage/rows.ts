@@ -70,8 +70,8 @@ export function queueStage(
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
-  // Seating was checked against the lineup in this snapshot, independently of scores.
-  const clientRevision = command?.action === 'club-seat' ? before?.revision : command?.revision;
+  // Seating and individual Jungle Cup submissions were checked against this snapshot.
+  const clientRevision = command?.action === 'club-seat' || command?.action === 'jungle-player' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {
@@ -90,14 +90,18 @@ export function queueStage(
       // This statement gets a fresh snapshot after the advisory lock. Explicit
       // stage writes must match the screen. Automatic settlement can recompute
       // from a newer snapshot on retry, but must commit exactly the one it used.
-      const expected = command && !tableCommand ? command.revision : prior.stored.event.revision;
+      const expected = command && !tableCommand ? clientRevision : prior.stored.event.revision;
       sql`WITH upd AS (UPDATE bridge_stages SET revision = current_setting('valet.data_version')::int,
         competition_id = ${stageCompetitionId(event)}, updated_at = ${event.updatedAt}
         WHERE id = ${event.id} AND revision = ${prior.stageVersion} AND greatest(revision,
           (SELECT max(version) FROM bridge_assignments WHERE event_id = ${event.id}),
           (SELECT max(version) FROM bridge_penalties WHERE event_id = ${event.id})) = ${expected}
         RETURNING 1) SELECT 1 / count(*)::int, ${expected}::bigint AS previous_version FROM upd`;
-      if (settingsChanged) sql`UPDATE bridge_stages SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${event.id}`;
+      // A phone can change its card after this scoring snapshot without changing the revision.
+      if (settingsChanged && event.jungle) {
+        sql`UPDATE bridge_stages SET settings = jsonb_set(${JSON.stringify(settings)}::jsonb,
+          '{jungle,cards}', coalesce(settings->'jungle'->'cards', '{}'::jsonb)) WHERE id = ${event.id}`;
+      } else if (settingsChanged) sql`UPDATE bridge_stages SET settings = ${JSON.stringify(settings)}::jsonb WHERE id = ${event.id}`;
     }
   }
   if (event.organizerId !== before?.organizerId || (before && stageCompetitionId(before) !== stageCompetitionId(event))) {

@@ -31,6 +31,7 @@ export interface EventRepository {
   deleteCompetition(input: CompetitionDeletion): Promise<void>;
   mutateEvent(id: string, command: InteractiveMutation, director?: boolean): Promise<StoredEvent & { stageRevision?: number }>;
   appendClubConfirmationFailure(id: string, failure: ClubConfirmationFailure): Promise<void>;
+  updateJungleCard(id: string, hash: string, action: 'seen' | 'destroy', seen?: boolean): Promise<void>;
   listCompetitionRecords(): Promise<StoredCompetition[]>;
   getCompetition(id: string): Promise<StoredCompetition>;
   insertCompetition(stored: StoredCompetition): Promise<StoredCompetition>;

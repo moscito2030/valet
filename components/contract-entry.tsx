@@ -61,6 +61,7 @@ function moveRadio(event: KeyboardEvent<HTMLDivElement>) {
 
 function ChipRow({
   label,
+  hint,
   className,
   options,
   selected,
@@ -69,6 +70,7 @@ function ChipRow({
   onSelect,
 }: {
   label: string;
+  hint?: string;
   className: string;
   options: { id: string; label: string; text: ReactNode; suit?: string; disabled?: boolean }[];
   selected: string | null;
@@ -113,14 +115,18 @@ function ChipRow({
   if (inline) return row;
   return (
     <div className={`contract-group${disabled ? ' is-inactive' : ''}`}>
-      <div className="contract-group-label" id={labelId}>{label}</div>
+      <div className="contract-group-label" id={labelId}>
+        {label}
+        {hint && <span className="contract-range">{hint}</span>}
+      </div>
       {row}
     </div>
   );
 }
 
-function LeadEntry({ value, disabled, onChange }: {
+function LeadEntry({ value, label, disabled, onChange }: {
   value: string;
+  label: string;
   disabled: boolean;
   onChange: (lead: string) => void;
 }) {
@@ -128,8 +134,8 @@ function LeadEntry({ value, disabled, onChange }: {
   const suit = leadSuits.find(option => option.id === value[0])?.id ?? '';
   const rank = leadRanks.find(option => option.id === value.slice(suit.length))?.id ?? '';
   return (
-    <div className="contract-lead" role="group" aria-label="首引（選填）">
-      <div className="contract-group-label">首引（選填）</div>
+    <div className="contract-lead" role="group" aria-label={label}>
+      <div className="contract-group-label">{label}</div>
       <ChipRow inline label="首引花色" className="lead-suits" options={leadSuits} selected={suit}
         disabled={disabled} onSelect={id => onChange(id + rank)} />
       <button type="button" className="button subtle" aria-label="清除首引"
@@ -189,6 +195,7 @@ export function ContractEntry({
   showDoubled = true,
   showTricks = true,
   showLead = false,
+  jungleCup = false,
 }: {
   value: ContractChoice;
   onChange: (value: ContractChoice) => void;
@@ -198,7 +205,8 @@ export function ContractEntry({
   showDeclarer?: boolean;
   showDoubled?: boolean;
   showTricks?: boolean;
-  showLead?: boolean;
+  showLead?: boolean | 'required';
+  jungleCup?: boolean;
 }) {
   const trickLabel = useId();
   const rangeId = useId();
@@ -252,6 +260,9 @@ export function ContractEntry({
       {showDeclarer && (
         <ChipRow
           label="莊家"
+          hint={jungleCup && contractLevel && value.declarer
+            ? '夢家 ' + ({ N: '南', E: '西', S: '北', W: '東' })[value.declarer]
+            : undefined}
           className="seats"
           options={seats}
           selected={contractLevel ? value.declarer : null}
@@ -269,7 +280,7 @@ export function ContractEntry({
       {showTricks && (
         <div className={`contract-group${open ? '' : ' is-inactive'}`}>
           <div className="contract-group-label" id={trickLabel}>
-            <span>實得墩數</span>
+            <span>{jungleCup ? '結果' : '實得墩數'}</span>
             {contractLevel != null && (
               <span className="contract-range" id={rangeId} aria-live="polite">
                 {range.window}
@@ -332,7 +343,10 @@ export function ContractEntry({
         </div>
       )}
       {showLead && (
-        <LeadEntry value={formatCardText(value.lead)} disabled={!open} onChange={lead => onChange({ ...value, lead })} />
+        <LeadEntry
+          label={showLead === 'required' ? (value.level === 0 ? '首引（免填）' : '首引（必填）') : '首引（選填）'}
+          value={formatCardText(value.lead)} disabled={!open} onChange={lead => onChange({ ...value, lead })}
+        />
       )}
     </div>
   );

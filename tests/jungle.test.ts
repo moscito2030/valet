@@ -1,0 +1,654 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import Individuals from '../components/jungle/Individuals';
+import JungleView from '../components/jungle/Scoreboard';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { createEvent } from '../lib/domain/event-factory';
+import { junglePairs } from '../lib/domain/jungle';
+import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jungle';
+import { createSchema, resultKey, type BridgeEvent } from '../lib/model';
+import { applyMutation } from '../lib/mutations/apply';
+import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
+import { jungleCard, jungleIdentity, comparison } from '../lib/read-models/jungle';
+import { storedWithProjection } from '../lib/scoring';
+import { standardBoardMetadata } from '../lib/domain/board-factory';
+import { jungleNames } from './helpers/jungle-names';
+
+const base = {
+  kind: 'teams',
+  teamFormat: 'jungle',
+  name: '測試盃',
+  venue: '',
+  date: '2026-12-12',
+  names: [],
+} as const;
+function command(event: BridgeEvent, input: JungleAdminInput) {
+  const hashes =
+    input.type === 'draw'
+      ? Object.fromEntries(input.names.map((_, i) => ['p' + (i + 1), 'private' + (i + 1)]))
+      : {};
+  return applyMutation(storedWithProjection(event, []), {
+    action: 'jungle',
+    requestId: randomUUID(),
+    revision: event.revision,
+    input,
+    hashes,
+    reason: '測試',
+  }).event;
+}
+function draw(n: number, settings = jungleSettings.parse({})) {
+  return command(createEvent({ ...base, names: [] }), {
+    type: 'draw',
+    names: jungleNames.slice(0, n),
+    settings,
+  });
+}
+function complete(event: BridgeEvent) {
+  return command(collect(event), { type: 'finish' });
+}
+function collect(event: BridgeEvent) {
+  const round = event.currentRound!;
+  for (const a of event.assignments.filter((a) => a.round === round)) {
+    const player = event.jungle!.players.find((p) => p.name === a.playerNames!.N)!;
+    for (const board of a.boards) {
+      event = applyMutation(storedWithProjection(event, []), {
+        action: 'jungle-player',
+        tokenHash: event.jungle!.hashes[player.id],
+        requestId: randomUUID(),
+        reason: '測試',
+        revision: event.revision,
+        input: {
+          type: 'score',
+          result: {
+            assignmentId: a.id,
+            board,
+            level: 1,
+            strain: 'NT',
+            declarer: 'N',
+            doubled: 1,
+            lead: a.room === 'open' ? 'HT' : 'C7',
+            tricks: a.room === 'open' ? 7 : 6,
+          },
+        },
+      }).event;
+    }
+  }
+  return event;
+}
+
+test('Jungle Cup validates the full settings and roster at the boundary', () => {
+  assert.deepEqual(createEvent({ ...base, names: [] }).jungle?.settings, {
+    totalRounds: 3,
+    boardsPerRound: 8,
+    winPoints: 5,
+    tiePoints: 2,
+    lossPoints: 0,
+    correctAccusationBonus: 15,
+    spyMultiplier0: 100,
+    spyMultiplier1: 85,
+    spyMultiplier2: 60,
+    spyMultiplier3: 0,
+  });
+  for (const key of Object.keys(jungleSettings.parse({}))) {
+    for (const v of [-1, 1.5, '5', key.startsWith('spy') ? 101 : 10001])
+      assert.equal(createSchema.safeParse({ ...base, jungle: { [key]: v } }).success, false);
+  }
+  for (const jungle of [{ totalRounds: 0 }, { boardsPerRound: 0 }, { winPoints: 1 }, { lossPoints: 3 }])
+    assert.equal(createSchema.safeParse({ ...base, jungle }).success, false);
+  for (const kind of [
+    { kind: 'pairs' },
+    { gameMode: 'minibridge' },
+    { gameMode: 'chicago' },
+    { gameMode: 'chicago', kind: 'pairs' },
+    { chicago: {} },
+    { teamMethod: 'imp' },
+    { names: jungleNames.slice(0, 2) },
+    { rounds: 1, boardsPerRound: 2 },
+  ])
+    assert.equal(createSchema.safeParse({ ...base, ...kind }).success, false);
+  for (const names of [
+    [],
+    jungleNames.slice(0, 3),
+    [jungleNames[0], ...jungleNames.slice(0, 3)],
+    jungleNames.slice(0, 5),
+  ])
+    assert.equal(jungleRoster.safeParse(names).success, false);
+});
+
+test('3 × 8 deals, Swiss avoids rematches, all partnerships and match-local board identities', () => {
+  let e = draw(16);
+  assert.equal(new Set(e.jungle!.players.map((p) => p.name)).size, 16);
+  const partners = new Map<string, Set<string>>();
+  const matches = new Set<string>();
+  for (const team of e.participants) {
+    const cup = e.jungle!;
+    const members = cup.players.filter((p) => p.team === team.id);
+    assert.equal(members.length, 4);
+    assert.equal(members.filter((p) => jungleIdentity(cup, cup.hashes[p.id]).face === 'spy').length, 1);
+  }
+  for (let round = 1; round <= 3; round++) {
+    e = command(e, { type: 'next' });
+    assert.throws(() => command(e, { type: 'next' }));
+    const rooms = e.assignments.filter((a) => a.round === round);
+    assert.equal(rooms.length, 4);
+    for (const open of rooms.filter((a) => a.room === 'open')) {
+      const closed = rooms.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
+      assert.deepEqual(open.boards, closed.boards);
+      assert.equal(open.ns, closed.ew);
+      assert.equal(open.ew, closed.ns);
+      matches.add([open.ns, open.ew].sort().join('-'));
+      open.boards.forEach((n, i) => {
+        const b = e.boards[n - 1];
+        assert.equal(b.displayNumber, i + 1);
+        assert.equal(b.vulnerability, standardBoardMetadata(i + 1).vulnerability);
+        assert.equal(b.dealer, standardBoardMetadata(i + 1).dealer);
+      });
+    }
+    if (round === 2) {
+      const scores = publicSnapshot(e).projection.standings;
+      for (const a of rooms)
+        assert.equal(scores.find((s) => s.id === a.ns)?.score, scores.find((s) => s.id === a.ew)?.score);
+    }
+    for (const p of e.jungle!.players) {
+      const card = jungleCard(e, e.jungle!.hashes[p.id]);
+      const a = rooms.find((a) => a.id === card.table!.id)!;
+      assert.equal(card.table?.ns, p.team === a.ns);
+      const pair = card.table?.ns
+        ? [a.playerNames!.N, a.playerNames!.S]
+        : [a.playerNames!.E, a.playerNames!.W];
+      assert.deepEqual(new Set(pair), new Set([card.partner, p.name]));
+      if (!partners.has(p.id)) partners.set(p.id, new Set());
+      partners.get(p.id)!.add(card.partner!);
+    }
+    e = complete(e);
+    assert.equal(e.roundPhase, 'break');
+  }
+  assert.equal(matches.size, 6);
+  assert.ok([...partners.values()].every((group) => group.size === 3));
+  assert.equal(new Set(e.assignments.flatMap((a) => a.boards)).size, 48);
+  assert.equal(Object.keys(publicSnapshot(e).results).length, 96);
+  assert.equal(e.status, 'review');
+  const result = Object.values(e.results)[0];
+  for (const [diff, home, away] of [
+    [1, 5, 0],
+    [0, 2, 2],
+    [-1, 0, 5],
+  ]) {
+    assert.deepEqual(comparison(e, { ...result, nsScore: diff }, { ...result, nsScore: 0 }), {
+      diff,
+      home,
+      away,
+    });
+  }
+});
+
+test('lowest eligible bye, cycling partnerships and team-only bye points; SQLite document round trip', () => {
+  let e = draw(12, jungleSettings.parse({ totalRounds: 4, boardsPerRound: 3, tiePoints: 3 }));
+  const first = new Map<string, string>();
+  for (let round = 1; round <= 4; round++) {
+    const previous = publicSnapshot(e).projection;
+    e = command(e, { type: 'next' });
+    const bye = publicSnapshot(e).projection.byes!.at(-1)!;
+    assert.equal(bye.vp, null);
+    if (round <= 3) {
+      const eligible = previous.standings.filter(
+        (s) => !previous.byes?.some((b) => b.participantId === s.id),
+      );
+      assert.equal(eligible.at(-1)?.score, eligible.find((s) => s.id === bye.participantId)?.score);
+    }
+    for (const p of e.jungle!.players) {
+      const card = jungleCard(e, e.jungle!.hashes[p.id]);
+      assert.equal(!card.table, bye.participantId === p.team);
+      if (round === 1) first.set(p.id, card.partner!);
+      if (round === 4) assert.equal(card.partner, first.get(p.id));
+    }
+    e = complete(e);
+    assert.equal(publicSnapshot(e).projection.byes!.at(-1)!.vp, 9);
+  }
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE stages (document TEXT NOT NULL CHECK(json_valid(document)))');
+    db.prepare('INSERT INTO stages VALUES (?)').run(JSON.stringify(e));
+    const row = db.prepare('SELECT document FROM stages').get()!;
+    const read = JSON.parse(String(row.document));
+    assert.deepEqual(read.jungle, e.jungle);
+    e = command(read, { type: 'open' });
+  } finally {
+    db.close();
+  }
+  const view = publicSnapshot(command(e, { type: 'reveal', forceReveal: true }));
+  const agents = view.jungleCup!.reveal!.agents;
+  for (const spy of agents) {
+    // The home team wins every board. Only away games give a spy opponent BAM.
+    const awayGames = view.projection.matches.filter((m) => m.b === spy.team).length;
+    assert.equal(spy.opponents, awayGames * 15);
+    assert.equal(spy.score, awayGames * 15);
+  }
+  assert.equal(
+    view.projection.standings.reduce((sum, team) => sum + team.score!, 0),
+    4 * (15 + 9),
+  );
+  assert.equal(new Set(view.projection.byes!.slice(0, 3).map((b) => b.participantId)).size, 3);
+});
+
+test('individual standings, 0–3 votes, abstention, rounded multipliers and lock', () => {
+  let e = draw(
+    16,
+    jungleSettings.parse({
+      totalRounds: 1,
+      boardsPerRound: 1,
+      winPoints: 10,
+      tiePoints: 4,
+      lossPoints: 3,
+    }),
+  );
+  e = complete(command(e, { type: 'next' }));
+  assert.throws(() => command(e, { type: 'reveal' }));
+  assert.throws(() => command(e, { type: 'reveal', forceReveal: true }), /請先開放指認/);
+  e = command(e, { type: 'open' });
+  for (const [count, t] of e.participants.entries()) {
+    const spy = e.jungle!.spies[t.id];
+    const others = e.jungle!.players.filter((p) => p.team === t.id && p.id !== spy);
+    for (const p of others.slice(0, count)) e = command(e, { type: 'proxy', playerId: p.id, target: spy });
+    e = command(e, { type: 'proxy', playerId: spy, target: others[0].id });
+  }
+  assert.equal(publicSnapshot(e).jungleCup?.reveal, undefined);
+  assert.throws(() => command(e, { type: 'reveal' }), /尚有 6 人未投票/);
+  e = command(e, { type: 'reveal', forceReveal: true });
+  const view = publicSnapshot(e);
+  const { regular, agents, votes } = view.jungleCup!.reveal!;
+  assert.equal(votes.filter((vote) => vote.target !== null).length, 10);
+  assert.equal(regular.length, 12);
+  assert.equal(regular.filter((p) => p.bonus === 15).length, 6);
+  assert.equal(agents.at(-1)?.rank, 0);
+  assert.equal(agents.at(-1)?.count, 3);
+  const leaderboard = renderToStaticMarkup(
+    createElement(Individuals, { event: audienceEvent(e), showSpies: true }),
+  );
+  assert.equal(leaderboard.match(/×/g)?.length, 2);
+  assert.match(leaderboard, /class="jungle-out".*<b>0<\/b><\/td>/);
+  for (const p of agents) {
+    assert.equal(p.multiplier, [100, 85, 60, 0][p.count]);
+    assert.equal(p.opponents, 13 - view.projection.standings.find((s) => s.id === p.team)!.score!);
+    assert.equal(p.score, Math.round((p.opponents * p.multiplier) / 100));
+    if (p.count === 1 || p.count === 2)
+      assert.ok(leaderboard.includes(`${p.opponents}×${p.multiplier}% = </span><b>${p.score}</b>`));
+    else assert.ok(leaderboard.includes(`<td class="jungle-number"><b>${p.score}</b></td>`));
+  }
+  for (const rows of [regular, agents]) assert.ok(rows.every((p, i) => !i || rows[i - 1].score >= p.score));
+  assert.throws(() => command(e, { type: 'proxy', playerId: 'p1', target: 'p2' }));
+});
+
+test('cancelling a disputed board affects just that match, both rooms and both leaderboards', () => {
+  const settings = jungleSettings.parse({ totalRounds: 1, boardsPerRound: 2, lossPoints: 1 });
+  let e = collect(command(draw(16, settings), { type: 'next' }));
+  const [open, closed, other] = e.assignments;
+  const [board, kept] = open.boards;
+  const cancel = { type: 'cancel', assignmentId: closed.id, board } as const;
+  const restore = { ...cancel, type: 'restore' } as const;
+  assert.throws(() => command(e, { ...cancel, board: other.boards[0] }), /桌次與牌號/);
+  assert.throws(() => command(e, restore), /尚未取消/);
+  e = command(e, cancel);
+  assert.equal(e.audit.at(-1)!.changes!.length, 2);
+  assert.throws(() => command(e, cancel), /已取消/);
+  for (const room of [open, closed]) {
+    const result = e.results[resultKey(room.id, board)];
+    assert.equal(result.status, 'cancelled');
+    assert.equal(result.lead, '');
+    assert.equal(result.nsScore, 0);
+  }
+  const hidden = audienceEvent(e);
+  assert.equal(hidden.collectionProgress.received, 8);
+  assert.deepEqual(hidden.results, {});
+  assert.ok(hidden.projection.matches.every((m) => m.vpA === null && !m.bamBoards));
+  e = command(e, { type: 'open' });
+  const view = publicSnapshot(e);
+  const match = view.projection.matches.find((m) => m.id === open.matchId)!;
+  assert.deepEqual(match.bamBoards, { [board]: [0, 0], [kept]: [5, 1] });
+  assert.deepEqual([match.completed, match.vpA, match.vpB], [2, 5, 1]);
+  assert.equal(view.projection.matches.find((m) => m.id === other.matchId)!.vpA, 10);
+  for (const p of e.jungle!.players) {
+    const card = jungleCard(e, e.jungle!.hashes[p.id]);
+    if (![open.ns, open.ew].includes(p.team)) continue;
+    const row = card.table!.boards[0];
+    assert.equal(row.result.status, 'cancelled');
+    assert.equal(row.peer!.status, 'cancelled');
+    assert.deepEqual(row.comparison, { diff: 0, home: 0, away: 0 });
+    assert.equal(card.totalBam, p.team === open.ns ? 5 : 1);
+  }
+  const restored = command(e, restore);
+  assert.equal(restored.results[resultKey(open.id, board)].lead, 'HT');
+  assert.equal(restored.results[resultKey(closed.id, board)].lead, 'C7');
+  assert.equal(publicSnapshot(restored).projection.matches[0].vpA, 10);
+  const spy = e.jungle!.spies[open.ew];
+  const voter = e.jungle!.players.find((p) => p.team === open.ew && p.id !== spy)!;
+  e = command(e, { type: 'proxy', playerId: voter.id, target: spy });
+  e = command(e, { type: 'reveal', forceReveal: true });
+  const { regular, agents } = publicSnapshot(e).jungleCup!.reveal!;
+  assert.ok(regular.filter((p) => p.team === open.ns).every((p) => p.score === 5));
+  assert.equal(regular.find((p) => p.name === voter.name)!.score, 16);
+  const awaySpy = agents.find((p) => p.team === open.ew)!;
+  assert.deepEqual([awaySpy.opponents, awaySpy.multiplier, awaySpy.score], [5, 85, 4]);
+  assert.equal(agents.find((p) => p.team === open.ns)!.score, 1);
+  assert.throws(() => command(e, restore), /已揭曉/);
+  assert.throws(() => command(e, { ...cancel, board: kept }), /已揭曉/);
+});
+
+test('an entirely cancelled match settles from empty, publishes 0–0 and can be re-entered', () => {
+  const settings = jungleSettings.parse({ totalRounds: 1, boardsPerRound: 1 });
+  const first = command(draw(8, settings), { type: 'next' });
+  const [open, closed] = first.assignments;
+  const board = open.boards[0];
+  const cancel = { type: 'cancel', assignmentId: open.id, board } as const;
+  const restore = { ...cancel, type: 'restore' } as const;
+  const cancelled = command(first, cancel);
+  assert.doesNotMatch(render(cancelled, 'boards'), /取消|BAM 合計|牌 1 明細/);
+  const empty = command(cancelled, restore);
+  assert.deepEqual(empty.results, {});
+  assert.throws(() => command(empty, { type: 'finish' }), /尚未收齊/);
+  const e = command(cancelled, { type: 'finish' });
+  assert.equal(e.status, 'review');
+  const view = publicSnapshot(e);
+  const match = view.projection.matches[0];
+  assert.deepEqual([match.completed, match.vpA, match.vpB], [1, 0, 0]);
+  assert.deepEqual(match.bamBoards, { [board]: [0, 0] });
+  assert.ok(view.projection.standings.every((s) => s.score === 0 && s.rank === 1));
+  const table = render(e, 'boards');
+  assert.equal(table.match(/>取消</g)?.length, 2);
+  assert.match(table, /牌 1 明細/);
+  assert.match(table, /BAM 合計<\/td><td>0</);
+  assert.doesNotMatch(table, /Pass|team-raw-score|尚未公開/);
+  assert.doesNotMatch(render(e, 'rounds'), /未公開|0\/1/);
+  assert.throws(() => command(e, restore), /重新登記/);
+  const results = [open, closed].map((room) => ({
+    assignmentId: room.id,
+    board,
+    level: 1,
+    strain: 'NT' as const,
+    doubled: 1 as const,
+    declarer: 'N' as const,
+    tricks: 7,
+    lead: 'SK',
+  }));
+  assert.throws(() => command(e, { ...restore, results: [results[0], results[0]] }), /兩室/);
+  assert.throws(() => command(e, { ...restore, results: [results[0], { ...results[1], lead: '' }] }), /首引/);
+  const played = publicSnapshot(command(e, { ...restore, results }));
+  assert.deepEqual(played.projection.matches[0].bamBoards, { [board]: [2, 2] });
+  assert.ok(Object.values(played.results).every((r) => r.lead === 'SK' && r.nsScore === 90));
+  const final = command(command(e, { type: 'open' }), { type: 'reveal', forceReveal: true });
+  const { regular, agents } = publicSnapshot(final).jungleCup!.reveal!;
+  assert.ok([...regular, ...agents].every((p) => p.score === 0));
+});
+
+test('one team receives a bye without fabricating a table', () => {
+  const e = command(draw(4, jungleSettings.parse({ totalRounds: 1 })), { type: 'next' });
+  assert.equal(e.status, 'review');
+  assert.equal(publicSnapshot(e).projection.standings[0].score, 16);
+  const voting = command(e, { type: 'open' });
+  assert.throws(() => command(voting, { type: 'reveal' }), /尚有 4 人未投票/);
+  const final = publicSnapshot(command(voting, { type: 'reveal', forceReveal: true }));
+  const { regular, agents } = final.jungleCup!.reveal!;
+  assert.ok(regular.every((p) => p.score === 16));
+  assert.equal(agents[0].opponents, 0);
+  assert.equal(agents[0].score, 0);
+});
+
+test('a complete ballot remains private until the director reveals it', () => {
+  let e = command(draw(8, jungleSettings.parse({ totalRounds: 1, boardsPerRound: 1 })), { type: 'next' });
+  e = command(collect(e), { type: 'open' });
+  const spy = e.jungle!.spies.t1;
+  for (const player of e.jungle!.players.filter((p) => p.id !== spy)) {
+    const target = e.jungle!.players.find((p) => p.team === player.team && p.id !== player.id)!;
+    e = command(e, { type: 'proxy', playerId: player.id, target: target.id });
+  }
+  assert.throws(() => command(e, { type: 'reveal' }), /尚有 1 人未投票/);
+  const target = e.jungle!.players.find((p) => p.team === 't1' && p.id !== spy)!;
+  e = command(e, { type: 'proxy', playerId: spy, target: target.id });
+  const cup = publicSnapshot(e).jungleCup!;
+  assert.equal(cup.voted, cup.playerCount);
+  assert.equal(cup.reveal, undefined);
+  assert.ok(publicSnapshot(command(e, { type: 'reveal' })).jungleCup?.reveal);
+});
+
+test('published pairs hide seat order and private IDs, even after reveal', () => {
+  let e = draw(20);
+  for (let round = 1; round <= 3; round++) {
+    e = command(e, { type: 'next' });
+    checkPublicView(e);
+    e = complete(e);
+  }
+  e = command(e, { type: 'open' });
+  e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
+  checkPublicView(e);
+  checkPublicView(command(e, { type: 'reveal', forceReveal: true }));
+
+  function checkPublicView(event: BridgeEvent) {
+    const swapped = structuredClone(event);
+    for (const a of swapped.assignments) {
+      const { N, S, E, W } = a.playerNames!;
+      a.playerNames = { N: S, S: N, E: W, W: E };
+    }
+    assert.deepEqual(audienceEvent(swapped), audienceEvent(event));
+    const other = structuredClone(event);
+    const cup = other.jungle!;
+    // Rotate every team one place, keeping identities and votes attached to names.
+    const ids = new Map<string, string>();
+    for (const team of other.participants) {
+      const members = cup.players.filter((p) => p.team === team.id);
+      const names = members.map((p) => p.name);
+      members.forEach((p, i) => {
+        p.name = names[(i + 1) % 4];
+        ids.set(members[(i + 1) % 4].id, p.id);
+      });
+      team.players = members.map((p) => p.name).join('、');
+      cup.spies[team.id] = ids.get(cup.spies[team.id])!;
+    }
+    cup.votes = Object.fromEntries(
+      Object.entries(cup.votes).map(([id, target]) => [ids.get(id)!, ids.get(target)!]),
+    );
+    for (const a of other.assignments) {
+      const room = a.room;
+      assert.ok(room !== 'pairs');
+      const pair = (team: string) =>
+        junglePairs(
+          cup.players.filter((p) => p.team === team),
+          a.round,
+        )[room];
+      const [N, S] = pair(a.ns),
+        [E, W] = pair(a.ew);
+      a.playerNames = { N: N.name, S: S.name, E: E.name, W: W.name };
+      a.table = 3 - Number(a.table);
+    }
+    // Changing partnerships and table numbers changes only the approved table summary.
+    const actual = audienceEvent(other);
+    const expected = audienceEvent(event);
+    assert.notDeepEqual(actual.jungleCup!.tables, expected.jungleCup!.tables);
+    actual.jungleCup!.tables = expected.jungleCup!.tables;
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(audienceScoring(other), audienceScoring(event));
+  }
+});
+
+test('only finalized rounds contribute to totals, including byes and direct round changes', () => {
+  let e = draw(12, jungleSettings.parse({ boardsPerRound: 2 }));
+  for (let round = 1; round <= 3; round++) {
+    if (e.currentRound !== round) e = command(e, { type: 'next' });
+    assert.throws(() => command(e, { type: 'finish' }));
+    assert.throws(() => command(e, { type: 'open' }));
+    const previous = publicSnapshot(e);
+    e = collect(e);
+    assert.equal(e.roundPhase, 'playing');
+    // Older stages used board timing with both flags set, even on the last round.
+    e.publicTiming = { vp: 'board', contract: 'board', hands: 'manual' };
+    const held = publicSnapshot(e);
+    assert.deepEqual(held.results, previous.results);
+    assert.deepEqual(held.projection, previous.projection);
+    const checkTotals = (rounds: number) => {
+      const view = publicSnapshot(e);
+      assert.equal(
+        view.projection.standings.reduce((sum, row) => sum + (row.score ?? 0), 0),
+        rounds * 14,
+      );
+      for (const p of e.jungle!.players) {
+        const card = jungleCard(e, e.jungle!.hashes[p.id]);
+        assert.equal(
+          card.totalBam,
+          view.projection.standings.find((s) => s.id === p.team)!.score ?? undefined,
+        );
+        assert.ok(
+          card.previous.every((t) => t.round <= rounds && t.boards.every((b) => b.peer && b.comparison)),
+        );
+        const published = card.round <= rounds;
+        assert.equal(card.published, published);
+        if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
+        else
+          for (const b of card.table.boards) {
+            assert.deepEqual(b.result, e.results[resultKey(card.table.id, b.number)]);
+            assert.equal('peer' in b, published);
+            assert.equal('comparison' in b, published);
+          }
+      }
+    };
+    checkTotals(round - 1);
+    e = command(e, { type: round === 1 ? 'finish' : round === 2 ? 'next' : 'open' });
+    checkTotals(round);
+    assert.equal(Object.keys(publicSnapshot(e).results).length, round * 4);
+    assert.deepEqual(
+      e.club?.finalized,
+      Array.from({ length: round }, (_, i) => i + 1),
+    );
+  }
+  assert.equal(e.status, 'review');
+  assert.equal(e.jungle?.voting, true);
+});
+
+function render(e: BridgeEvent, tab: 'boards' | 'rounds' | 'players' | 'spies') {
+  return renderToStaticMarkup(
+    createElement(JungleView, {
+      event: audienceEvent(e),
+      tab,
+      round: 1,
+      team: e.assignments[0].ns,
+      setRound: () => {},
+      selectTeam: () => {},
+    }),
+  );
+}
+
+test('public SSR separates matches, boards and voting progress until reveal', () => {
+  let e = collect(command(draw(8), { type: 'next' }));
+  const partial = structuredClone(e);
+  for (const a of partial.assignments) {
+    const skip = a.room === 'open' ? [4, 5, 6, 7] : [3, 5, 6, 7];
+    for (const n of skip) delete partial.results[resultKey(a.id, n)];
+  }
+  // Only boards 1, 2 and 8 have results in both rooms.
+  assert.match(render(partial, 'rounds'), /第 1 桌 · 3\/8/);
+  const rounds = render(e, 'rounds');
+  assert.match(rounds, /未公開/);
+  assert.match(rounds, /class="round-picker round-picker-flat"/);
+  assert.match(rounds, /第 1 桌/);
+  assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
+  assert.doesNotMatch(rounds, /\d\/8|jungle-home|jungle-away/);
+  const pairs = [...rounds.matchAll(/class="jungle-pair">([^<]+)</g)].map((m) => m[1]);
+  const { tables } = publicSnapshot(e).jungleCup!;
+  const open = tables[e.assignments.find((a) => a.room === 'open')!.id];
+  const closed = tables[e.assignments.find((a) => a.room === 'closed')!.id];
+  assert.deepEqual(
+    pairs,
+    [open.ns, open.ew, closed.ew, closed.ns].map((s) => s.replace('/', ' / ')),
+  );
+  for (const p of e.jungle!.players) assert.ok(rounds.includes(p.name));
+  assert.doesNotMatch(rounds, /隊伍總排名|BAM|淨差|1NT|[+]90|累計 \d/);
+  const hidden = render(e, 'boards');
+  assert.match(hidden, /class="round-picker round-picker-flat"/);
+  assert.match(hidden, /class="team-player-results"/);
+  assert.match(hidden, /<th>牌號<\/th><th>開室<\/th><th>閉室<\/th><th>淨差<\/th><th>BAM<\/th>/);
+  const cells = hidden.replaceAll(' class="jungle-number"', '');
+  for (let n = 1; n <= 8; n++)
+    assert.ok(cells.includes(`<tr><td>${n}</td>${'<td></td>'.repeat(4)}</tr>`));
+  assert.doesNotMatch(hidden, /首引|1NT|[+]90|suit-symbol|BAM 合計|aria-haspopup="dialog"/);
+  e = command(e, { type: 'finish' });
+  assert.match(render(e, 'rounds'), /40 · #1/);
+  assert.match(render(e, 'rounds'), /class="winner">40</);
+  const split = structuredClone(e);
+  split.assignments[1].table = 2;
+  split.assignments.reverse();
+  assert.match(render(split, 'rounds'), /開室第 1 桌.*閉室第 2 桌/);
+  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|8\/8/);
+  const shown = render(e, 'boards');
+  assert.match(shown, /1NT/);
+  assert.match(shown, /BAM 合計/);
+  assert.doesNotMatch(shown, /首引|南北|data-suit="H"/);
+  assert.equal(shown.match(/aria-haspopup="dialog"/g)?.length, 8);
+  for (const p of e.jungle!.players) assert.ok(!shown.includes(p.name));
+  for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
+  e = command(e, { type: 'open' });
+  e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
+  for (const tab of ['boards', 'rounds', 'players', 'spies'] as const) {
+    const html = render(e, tab);
+    assert.doesNotMatch(html, /private\d|間諜|指認|→|\b(NS|EW)\b|明手|北南|<details|<summary/);
+  }
+  assert.match(render(e, 'players'), /已投票 1 \/ 8 人/);
+  assert.equal(render(e, 'players'), render(e, 'spies'));
+  assert.doesNotMatch(render(e, 'rounds'), /jungle-spy/);
+  e = command(e, { type: 'reveal', forceReveal: true });
+  const revealed = render(e, 'rounds');
+  for (const p of e.jungle!.players) {
+    assert.equal(
+      revealed.includes(`<span class="jungle-spy">${p.name}</span>`),
+      p.id === e.jungle!.spies[p.team],
+    );
+  }
+  for (const tab of ['players', 'spies'] as const) {
+    const final = render(e, tab);
+    assert.match(final, /<th>名次<\/th><th>姓名<\/th><th>得分<\/th>/);
+    assert.equal(final.match(/aria-haspopup="dialog"/g)?.length, tab === 'players' ? 6 : 2);
+    assert.doesNotMatch(final, /private\d|各隊身分與投票揭曉|→|倍率|對手 BAM|<dialog|搜尋|aria-pressed/);
+  }
+});
+
+test('a previous round credential remains valid but cannot alter a previous table or board', () => {
+  const first = command(draw(8, jungleSettings.parse({ totalRounds: 2, boardsPerRound: 1 })), {
+    type: 'next',
+  });
+  const table = first.assignments[0];
+  const player = first.jungle!.players.find((p) => p.name === table.playerNames!.N)!;
+  const tokenHash = first.jungle!.hashes[player.id];
+  const second = command(complete(first), { type: 'next' });
+  assert.equal(jungleCard(second, tokenHash).round, 2);
+  const secondNorth = second.jungle!.players.find((p) => p.name === second.assignments[2].playerNames!.N)!;
+  for (const [assignmentId, hash] of [
+    [table.id, tokenHash],
+    [second.assignments[2].id, second.jungle!.hashes[secondNorth.id]],
+  ]) {
+    assert.throws(
+      () =>
+        applyMutation(storedWithProjection(second, []), {
+          action: 'jungle-player',
+          tokenHash: hash,
+          requestId: randomUUID(),
+          revision: second.revision,
+          reason: '測試',
+          input: {
+            type: 'score',
+            result: {
+              assignmentId,
+              board: table.boards[0],
+              level: 0,
+              strain: 'NT',
+              declarer: 'N',
+              doubled: 1,
+              tricks: 0,
+              lead: '',
+            },
+          },
+        }),
+      /本圈本桌南北/,
+    );
+  }
+  assert.equal(Object.keys(second.results).length, 2);
+});

@@ -1,3 +1,4 @@
+import { jungleTiming } from './domain/jungle';
 import { knockoutDealOwners } from './knockout';
 import { boardsStillInPlay, completedTeamBoards, type TeamPlayEvent } from './board-in-play';
 import type { Board, BridgeEvent } from './model';
@@ -22,7 +23,8 @@ function lastScheduledRoundBoards(assignments: BridgeEvent['assignments']) {
 }
 
 export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'publicTiming'>) {
-  const timing = effectivePublicTiming(event);
+  // Existing Jungle stages may still have per-board timing and release flags.
+  const timing = event.teamFormat === 'jungle' ? jungleTiming : effectivePublicTiming(event);
   const lastRoundBoards = lastScheduledRoundBoards(event.assignments);
   let completed: ReturnType<typeof completedTeamBoards> | undefined;
   const readiness = () => completed ??= completedTeamBoards(event);

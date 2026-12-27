@@ -1,3 +1,5 @@
+import { jungleSettings } from '../jungle';
+import { configureJungle } from './jungle';
 import { chicagoSchema } from '../chicago-schema';
 import { defaultBam } from '../team-method';
 import { z } from 'zod';
@@ -56,6 +58,7 @@ export function createEvent(
     revision: 1,
     updatedAt: now,
   };
+  if (data.teamFormat === 'jungle') configureJungle(e, data.jungle ?? jungleSettings.parse({}));
   if (data.gameMode === 'chicago') {
     const { totalRounds, boardsPerRound, ...chicago } = data.chicago ?? chicagoSchema.parse({});
     return {

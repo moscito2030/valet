@@ -1,7 +1,9 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { seatNames, type sideNames } from '@/lib/board-labels';
+import { formatCardText } from '@/lib/card-text';
 import { stageVenue } from '@/lib/competitions';
+import { normalizeLead } from '@/lib/lead-mismatches';
 import { formatScore, pairScoreFormat } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
 import type { Audit, Board, BridgeEvent, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
@@ -23,7 +25,7 @@ export type EventSummary = {
   received: number;
   expected: number;
 };
-export type Tab = 'standings' | 'rounds' | 'boards' | 'players' | 'admin';
+export type Tab = 'standings' | 'rounds' | 'boards' | 'players' | 'spies' | 'admin';
 
 // The two revisions are independent in both directions. PATCH may have read
 // the competition before a rename, and public standings can lag private scores.
@@ -107,6 +109,15 @@ export function download(name: string, text: string, type = 'text/plain') {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function OpeningLead({ lead }: { lead?: string }) {
+  const card = lead && normalizeLead(formatCardText(lead));
+  if (!card) return null;
+  return (
+    <span data-suit={card[0]} className={card[0] === 'H' || card[0] === 'D' ? 'red' : undefined}>
+      <SuitSymbol suit={card[0]} />{card[1]}
+    </span>
+  );
 }
 type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'status' | 'adjusted'> & {
   split?: Result['split'] | boolean;

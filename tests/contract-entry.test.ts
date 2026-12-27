@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContractEntry } from '../components/contract-entry';
+import { OpeningLead } from '../components/scoreboard-shared';
 import { emptyContractChoice, type ContractChoice } from '../lib/contract-choice';
 
 const render = (choice: ContractChoice) =>
@@ -15,6 +16,45 @@ function trickSection(html: string) {
   assert.ok(start >= 0);
   return html.slice(start);
 }
+
+test('the lead is optional unless the caller requires it for played contracts', () => {
+  const entry = (showLead: boolean | 'required', level: number) =>
+    renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...emptyContractChoice(), level }, showLead, onChange() {},
+    }));
+  assert.match(entry(true, 1), /首引（選填）/);
+  assert.match(entry('required', 1), /首引（必填）/);
+  assert.match(entry('required', 0), /首引（免填）/);
+  assert.doesNotMatch(entry(false, 1), /首引/);
+});
+
+test('a stored ten selects T in the required lead editor and renders as T in the board detail', () => {
+  for (const lead of ['H10', '10H', '♥１０']) {
+    const html = renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...played(), lead }, jungleCup: true, showLead: 'required', onChange() {},
+    }));
+    const editor = JSDOM.fragment(html);
+    assert.equal(editor.querySelector('[aria-label="首引紅心"]')?.getAttribute('aria-checked'), 'true');
+    assert.equal(editor.querySelector('[aria-label="首引 T"]')?.getAttribute('aria-checked'), 'true');
+    const detail = JSDOM.fragment(renderToStaticMarkup(createElement(OpeningLead, { lead })));
+    assert.equal(detail.querySelector('[data-suit="H"]')?.lastChild?.textContent, 'T');
+  }
+});
+
+test('Jungle Cup labels results and shows the dummy opposite the declarer only for played contracts', () => {
+  for (const [declarer, dummy] of [['N', '南'], ['E', '西'], ['S', '北'], ['W', '東']] as const) {
+    const initial = { ...emptyContractChoice(), level: 2, declarer };
+    const entry = (level: number) => renderToStaticMarkup(createElement(ContractEntry, {
+      value: { ...initial, level }, jungleCup: true, showLead: 'required', onChange() {},
+    }));
+    assert.ok(entry(2).includes('夢家 ' + dummy));
+    assert.match(entry(2), />結果</);
+    assert.doesNotMatch(entry(2), /實得墩數/);
+    assert.doesNotMatch(entry(0), /夢家/);
+    assert.doesNotMatch(render(initial), /夢家|>結果</);
+    assert.match(render(initial), /實得墩數/);
+  }
+});
 
 test('level 7 centre page shows only −2 −1 = and hides the up pager', () => {
   const html = trickSection(render({ ...emptyContractChoice(), level: 7, tricks: 13 }));

@@ -1,3 +1,4 @@
+import { applyJungle } from './jungle';
 import { checkChicagoCommand, applyChicagoCommand } from './chicago';
 import { applyKnockoutCommand } from './knockout';
 import type { Mutation } from '../model';
@@ -16,6 +17,9 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     return;
   }
   switch (command.action) {
+    case 'jungle':
+    case 'jungle-player':
+      return applyJungle(context, command);
     case 'chicago-config':
     case 'chicago-next':
       return applyChicagoCommand(context, command);

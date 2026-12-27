@@ -1,3 +1,4 @@
+import { publicJungle, publicJungleSchedule, publishJungleCancellations } from './jungle';
 import { chicagoTables } from '../chicago-history';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
@@ -32,7 +33,9 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
     ),
   );
   const allResultsVisible = Object.keys(results).length === Object.keys(event.results).length;
-  const publicScoring = { ...event, results };
+  // Audit changes contain the original contracts even when results are withheld.
+  const { jungle, audit, ...stage } = event;
+  const publicScoring = { ...stage, ...(jungle && publicJungleSchedule(event)), results };
   if (!allResultsVisible && event.provisionalVp) {
     const active = new Set((projection ?? teamMatchScores(event)).matches.filter(match => match.provisional).map(match => match.id));
     publicScoring.provisionalVp = Object.fromEntries(Object.entries(event.provisionalVp).map(([id, item]) =>
@@ -93,14 +96,18 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
     provisionalVp = Object.fromEntries(Object.entries(provisionalVp).map(([id, item]) =>
       [id, hiddenMatches.has(id) ? { vp: null } : item]));
   }
-  const projection = publicTeamTotals(event, project({ ...event, results: filterResults(vpBoards), provisionalVp }));
+  const scores = filterResults(vpBoards);
+  const contracts = filterResults(visibleBoards('contract'));
+  const projected = project({ ...event, results: scores, provisionalVp });
+  if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
+  const projection = publicTeamTotals(event, projected);
   if (!event.knockout && publication.timing.vp !== 'round') {
     const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
     const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));
     projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
   }
   return {
-    results: filterResults(visibleBoards('contract')),
+    results: contracts,
     boards: publicBoards(event, publication),
     projection,
   };
@@ -109,6 +116,7 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
 export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
   const original = event;
   const phase = stagePhase(original);
+  if (event.jungle) event = { ...event, ...publicJungleSchedule(event) };
   if (event.knockout) {
     const {knockout,visible} = publicBracket(event.knockout);
     event = {...event,knockout,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
@@ -211,7 +219,8 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
       .filter(row => row.score !== null && row.penalty)
       .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
   );
-  return { ...data, ...snapshot, penalties };
+  return { ...data, ...snapshot, penalties,
+    ...(event.jungle && { jungleCup: publicJungle(original, snapshot.projection) }) };
 }
 
 function pairSnapshot(event: BridgeEvent, projection?: Projection) {

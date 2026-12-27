@@ -45,18 +45,20 @@ export function swissRoundComplete(
     ids.length === event.participants.length && new Set(ids).size === event.participants.length
   );
 }
-const edgeKey = (a: string, b: string) => [a, b].sort().join('\0');
+export const edgeKey = (a: string, b: string) => [a, b].sort().join('\0');
 
 // Maximum-cardinality Blossom first establishes feasibility. Integer weights then
 // minimize total VP distance; stable input ordering makes previews reproducible.
-export function matchSwiss(ids: string[], scores: Map<string, number>, forbidden: Set<string>) {
+export function matchSwiss(ids: string[], scores: Map<string, number>, forbidden: Set<string>, repeatPenalty = 0) {
   if (!ids.length) return { pairs: [] as [string, string][], cost: 0 };
   if (ids.length % 2) return null;
   const costs: [number, number, number][] = [];
   for (let i = 0; i < ids.length; i++)
     for (let j = i + 1; j < ids.length; j++) {
-      if (!forbidden.has(edgeKey(ids[i], ids[j])))
-        costs.push([i, j, Math.round(Math.abs(scores.get(ids[i])! - scores.get(ids[j])!) * 100)]);
+      const repeat = forbidden.has(edgeKey(ids[i], ids[j]));
+      if (repeat && !repeatPenalty) continue;
+      const distance = Math.abs(scores.get(ids[i])! - scores.get(ids[j])!);
+      costs.push([i, j, Math.round((distance + (repeat ? repeatPenalty : 0)) * 100)]);
     }
   if (!costs.length) return null;
   const max = Math.max(...costs.map((e) => e[2])) + 1;
