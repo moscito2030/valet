@@ -525,7 +525,8 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(phone.locator('#club-score-editor')).not.toContainText('實得墩數');
   await phone.getByRole('radio', { name: '剛好完成，7 墩' }).click();
   const leadSuit = phone.getByRole('radio', { name: '首引紅心' });
-  const leadRank = phone.getByRole('radio', { name: '首引 10' });
+  const leadRank = phone.getByRole('radio', { name: '首引 T' });
+  await expect(leadRank).toHaveText('T');
   await expect(phone.locator('.contract-lead')).toContainText('首引（必填）');
   await expect(save).toBeDisabled();
   await leadSuit.click();
@@ -544,7 +545,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await first.click();
   const row = (name: string) => detail.locator('tr').filter({ hasText: name }).locator('td');
   await expect(row('原始分')).toHaveText(['+90']);
-  await expect(row('首引')).toHaveText([/♥.*10/]);
+  await expect(row('首引')).toHaveText([/♥.*T$/]);
   await expect(detail).not.toContainText(/開室|閉室|BAM|淨差/);
   await button(phone, '更正').click();
   await expect(phone.getByRole('radio', { name: '剛好完成，7 墩' })).toBeChecked();
@@ -573,7 +574,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(save).toHaveCount(0);
   await first.click();
   await expect(detail).toBeVisible();
-  await expect(row('首引')).toHaveText([/♥.*10/]);
+  await expect(row('首引')).toHaveText([/♥.*T$/]);
   await expect(button(phone, '更正')).toHaveCount(0);
   await button(phone, '關閉').click();
   await goto(open);
@@ -649,11 +650,11 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(button(page, '結束本圈並公開成績')).toBeEnabled({ timeout: 15000 });
   await button(page, '開室牌 1 更正').click();
   await expect(dialog.getByRole('radio', { name: '超 1 墩，8 墩' })).toBeChecked();
-  await expect(dialog.getByRole('radio', { name: '首引 10' })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: '首引 T' })).toBeChecked();
   await button(page, '清除首引').click();
   await expect(button(page, '儲存這副成績')).toBeDisabled();
   await dialog.getByRole('radio', { name: '首引紅心' }).click();
-  await dialog.getByRole('radio', { name: '首引 10' }).click();
+  await dialog.getByRole('radio', { name: '首引 T' }).click();
   await dialog.getByRole('radio', { name: '剛好完成，7 墩' }).click();
   await fits(page);
   await button(page, '儲存這副成績').click();
@@ -687,7 +688,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   const detailRow = (label: string) => boardDialog.locator('tr').filter({ hasText: label }).locator('td');
   await expect(detailRow('南北').first()).toHaveText(open.table!.nsPair);
   await expect(detailRow('東西')).toHaveText([open.table!.ewPair, closed.table!.ewPair]);
-  await expect(detailRow('首引')).toHaveText([/♥.*10/, '—']);
+  await expect(detailRow('首引')).toHaveText([/♥.*T$/, '—']);
   await expect(detailRow('合約')).toHaveText([/1NT.*北.*=/, /PASS/]);
   await expect(detailRow('原始分')).toHaveText(['+90', '0']);
   await expect(boardDialog).toContainText('淨差 +90');
@@ -722,7 +723,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     timeout: 12000,
   });
   await expect(row('合約')).toHaveText([/1NT.*北.*=/, /PASS/]);
-  await expect(row('首引')).toHaveText([/♥.*10/, '']);
+  await expect(row('首引')).toHaveText([/♥.*T$/, '']);
   await expect(row('原始分')).toHaveText(['+90', '0']);
   await expect(row('淨差')).toHaveText(['+90', '-90']);
   await expect(row('BAM')).toHaveText(['5', '0']);

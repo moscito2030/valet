@@ -20,6 +20,7 @@ import { boardRange } from '@/lib/board-groups';
 import { sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
+import { formatCardText } from '@/lib/card-text';
 import { contractScore } from '@/lib/scoring';
 import { normalizeLead } from '@/lib/lead-mismatches';
 import { ContractEntry } from '@/components/contract-entry';
@@ -29,10 +30,14 @@ import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
 const suitText = { C: '♣\uFE0E', D: '♦\uFE0E', H: '♥\uFE0E', S: '♠\uFE0E', NT: 'NT' };
+function describeLead(r: ResultInput) {
+  if (!r.lead) return '';
+  const card = normalizeLead(r.lead);
+  return card ? suitText[card[0] as keyof typeof suitText] + card[1] : formatCardText(r.lead);
+}
 function describeContract(r: ResultInput) {
   if (r.level === 0) return 'Pass';
-  const card = r.lead && normalizeLead(r.lead);
-  const lead = card ? suitText[card[0] as keyof typeof suitText] + (card[1] === 'T' ? '10' : card[1]) : r.lead;
+  const lead = describeLead(r);
   const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
   return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩${lead ? ` · 首引 ${lead}` : ''}`;
 }

@@ -28,10 +28,7 @@ const suits: { id: Strain; label: string; text: ReactNode; suit: string }[] = [
 ];
 const leadSuits = suits.filter(option => option.id !== 'NT').reverse()
   .map(option => ({ ...option, label: '首引' + option.label }));
-const leadRanks = [...'AKQJT98765432'].map(id => {
-  const text = id === 'T' ? '10' : id;
-  return { id, text, label: '首引 ' + text };
-});
+const leadRanks = [...'AKQJT98765432'].map(id => ({ id, text: id, label: '首引 ' + id }));
 const seats: { id: Seat; label: string; text: string }[] = [
   { id: 'N', label: '北', text: 'N' },
   { id: 'E', label: '東', text: 'E' },

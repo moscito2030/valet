@@ -114,7 +114,7 @@ export function OpeningLead({ lead }: { lead?: string }) {
   if (!card) return null;
   return (
     <span data-suit={card[0]} className={card[0] === 'H' || card[0] === 'D' ? 'red' : undefined}>
-      <SuitSymbol suit={card[0]} />{card[1] === 'T' ? '10' : card[1]}
+      <SuitSymbol suit={card[0]} />{card[1]}
     </span>
   );
 }

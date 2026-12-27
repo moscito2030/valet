@@ -1,6 +1,7 @@
 'use client';
 import { sideNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
+import { formatCardText } from '@/lib/card-text';
 import { compactLeadMismatches, hasLeadComparisonDeal } from '@/lib/lead-mismatches';
 import { boardRange } from '@/lib/board-groups';
 import { Modal } from './event-dialogs';
@@ -505,8 +506,8 @@ export function ClubAdmin({
                       </td>
                       <td><Contract labels={sideNames} result={result} /></td>
                       <td>
-                        {kind === 'unparsed' ? `${lead}（無法比對）` : (
-                          <><SuitSymbol suit={lead[0]} />{lead[1] === 'T' ? '10' : lead[1]}</>
+                        {kind === 'unparsed' ? `${formatCardText(lead)}（無法比對）` : (
+                          <><SuitSymbol suit={lead[0]} />{lead[1]}</>
                         )}
                       </td>
                       <td>{seatNames[leader]}</td>
