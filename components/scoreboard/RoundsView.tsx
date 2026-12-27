@@ -45,6 +45,7 @@ export function RoundsView({
     <>
       <h2 className="sr-only">圈次與對戰</h2>
       <RoundPicker
+        borderless={!!event.chicago}
         labels={Array.from({ length: event.rounds }, (_, i) => roundLabel(event, i + 1))}
         round={round}
         onSelect={setRound}

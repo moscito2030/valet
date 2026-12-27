@@ -11,6 +11,7 @@ import {
   type ContractChoice,
   type Strain,
 } from '@/lib/contract-choice';
+import { formatCardText } from '@/lib/card-text';
 import type { Seat } from '@/lib/model';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SuitSymbol } from './suit-symbol';
@@ -331,7 +332,7 @@ export function ContractEntry({
         </div>
       )}
       {showLead && (
-        <LeadEntry value={value.lead} disabled={!open} onChange={lead => onChange({ ...value, lead })} />
+        <LeadEntry value={formatCardText(value.lead)} disabled={!open} onChange={lead => onChange({ ...value, lead })} />
       )}
     </div>
   );

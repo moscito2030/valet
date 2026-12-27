@@ -490,6 +490,7 @@ export function ClubAdmin({
                   const round = slots[assignment.round - 1]?.label ?? roundLabel(event, assignment.round);
                   const table = tableDeviceLabel(event, assignment);
                   const board = displayedBoardNumber(result.board, event);
+                  const card = formatCardText(lead);
                   return (
                     <tr key={resultKey(assignment.id, result.board)}>
                       <td title={event.knockout ? round : undefined}>{round}</td>
@@ -507,8 +508,8 @@ export function ClubAdmin({
                       </td>
                       <td><Contract labels={sideNames} result={result} /></td>
                       <td>
-                        {kind === 'unparsed' ? `${formatCardText(lead)}（無法比對）` : (
-                          <><SuitSymbol suit={lead[0]} />{lead[1]}</>
+                        {kind === 'unparsed' ? `${card}（無法比對）` : (
+                          <><SuitSymbol suit={card[0]} />{card[1]}</>
                         )}
                       </td>
                       <td>{seatNames[leader]}</td>

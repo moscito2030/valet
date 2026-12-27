@@ -53,7 +53,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
         });
       }}
     >
-      <h4>種子序 · {seeds.length} 隊</h4>
+      <h4 className="mono">種子序 · {seeds.length} 隊</h4>
       <div className="seed-list">
         {seeds.map((id, i) => (
           <label key={i}>
@@ -121,6 +121,7 @@ export function KnockoutSetup({ event, busy, save }: KnockoutProps) {
             <label className="field">
               副數或分節
               <input
+                className="mono"
                 name={'segments-' + i}
                 aria-label={roundTitle({ size }) + '副數或分節'}
                 required

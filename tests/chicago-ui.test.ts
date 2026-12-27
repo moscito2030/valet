@@ -182,10 +182,19 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.equal(button('更正此副'), undefined);
     await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
     assert.equal(document.querySelectorAll('.chicago-candles .chicago-loss').length, 2);
+    const trigger = results.querySelector<HTMLButtonElement>('.participant-picker-trigger')!;
+    const options = results.querySelector<HTMLElement>('.participant-options')!;
+    // Simulate the browser returning focus when the native popover closes.
+    options.hidePopover = () => trigger.focus();
+    await act(async () => options.querySelector('button')!.click());
+    assert.equal(document.activeElement, trigger);
+    assert.match(trigger.textContent!, /陳柏宇/);
+    assert.equal(results.querySelector('.player-raw-score')!.textContent, '+420');
     const roundsTab = document.querySelectorAll<HTMLButtonElement>('.mobile-tabs button')[1];
     await act(async () => roundsTab.click());
     assert.equal(new URLSearchParams(location.search).get('view'), 'rounds');
     assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 1 圈');
+    assert.ok(document.querySelector('.round-picker > .icon-button[aria-label="下一圈"]'));
     assert.equal(document.querySelectorAll('.round-picker-grid button').length, event.rounds);
     const [match, bye] = document.querySelectorAll('.chicago-matches .match-card');
     assert.match(match.textContent!, /第 1 桌 · 底注 500.*南北 \+5 IMP ×500 = \+2,500/);
@@ -709,6 +718,8 @@ test('Chicago filled card and details show the actual transfer at the debt floor
       ['+7,500', '+7,500', '+2,500', '0'],
     );
     assert.equal(button('確認並鎖定')!.disabled, false);
+    assert.ok(document.querySelector('.chicago-scorecard + [aria-label="本圈確認"]'));
+    assert.equal(document.querySelector('.club-team-page, .club-team-review, .club-board-meta'), null);
     await act(async () => rows[2].click());
     assert.equal(document.querySelector('.chicago-settlement strong')!.textContent, '+2,500');
     assert.equal(button('更正此副'), undefined);

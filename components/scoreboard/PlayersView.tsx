@@ -1,7 +1,7 @@
 import { ChicagoPairResults } from '../chicago-pair-results';
 import { isPlayed } from '@/lib/result-status';
 import { useState } from 'react';
-import { PairScoreValue } from '../score-value';
+import { DecimalScore, PairScoreValue } from '../score-value';
 import { TeamImpColumns, teamImpSides } from '../team-imp-columns';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
@@ -12,7 +12,6 @@ import { participantNumber } from '@/lib/participant-number';
 import { KnockoutMatchSummary } from '../knockout-match-summary';
 import { awardedResult, canEstimateVp, displayedTeamScore, imps, provisionalWithoutScores, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
-import { ChevronDown } from 'lucide-react';
 import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
@@ -225,51 +224,56 @@ export function PlayersView({
   );
 
   const participantPicker = (id: string) => (
-<div className="participant-picker">
-            <span className="participant-picker-label">查看{event.kind === 'teams' ? '隊伍' : '搭檔'}</span>
-            <button
-              className="participant-picker-trigger"
-              aria-label="選擇參賽者"
-              popoverTarget={id}
-              onClick={(e) => positionDetail(e.currentTarget)}
-            >
-              <span>
-                <span className="participant-picker-number">
-                  {participantNumber(person || event.participants[0].id)}
-                </span>
-                {event.kind === 'pairs'
-                  ? name(person || event.participants[0].id)
-                      .trim()
-                      .replace(/\s+/g, ' ')
-                  : name(person || event.participants[0].id)}
-              </span>
-              <ChevronDown size={16} />
-            </button>
-            <div
-              id={id}
-              popover="auto"
-              className="player-detail-popover participant-options"
-            >
-              {event.participants.map((p) => (
-                <button
-                  type="button"
-                  key={p.id}
-                  aria-pressed={p.id === (person || event.participants[0].id)}
-                  onClick={(e) => {
-                    setPerson(p.id);
-                    (e.currentTarget.closest('[popover]') as HTMLElement)?.hidePopover();
-                  }}
-                >
-                  <span>
-                    <span className="participant-picker-number">
-                      {participantNumber(p.id)}
-                    </span>
-                    {event.kind === 'pairs' ? p.name.trim().replace(/\s+/g, ' ') : p.name}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
+    <div className="participant-picker">
+      <span className="participant-picker-label">查看{event.kind === 'teams' ? '隊伍' : '搭檔'}</span>
+      <button
+        type="button"
+        className="participant-picker-trigger"
+        aria-label="選擇參賽者"
+        aria-describedby={`${id}-selection`}
+        popoverTarget={id}
+        onClick={(e) => positionDetail(e.currentTarget)}
+      >
+        <span id={`${id}-selection`}>
+          <span className="participant-picker-number">{participantNumber(playerId)}</span>
+          {event.kind === 'pairs' ? name(playerId).trim().replace(/\s+/g, ' ') : name(playerId)}
+        </span>
+      </button>
+      <div
+        id={id}
+        popover="auto"
+        className="player-detail-popover participant-options"
+        onToggle={(e) => {
+          if (e.newState === 'open')
+            e.currentTarget.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
+        }}
+      >
+        {event.participants.map((p) => (
+          <button
+            type="button"
+            key={p.id}
+            aria-pressed={p.id === playerId}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+              e.preventDefault();
+              const option = e.key === 'ArrowUp'
+                ? e.currentTarget.previousElementSibling
+                : e.currentTarget.nextElementSibling;
+              (option as HTMLButtonElement | null)?.focus();
+            }}
+            onClick={(e) => {
+              setPerson(p.id);
+              e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
+            }}
+          >
+            <span>
+              <span className="participant-picker-number">{participantNumber(p.id)}</span>
+              {event.kind === 'pairs' ? p.name.trim().replace(/\s+/g, ' ') : p.name}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 
   const opponent = (id: string, popupId: string) => (
@@ -290,7 +294,7 @@ export function PlayersView({
     </>
   );
 
-  if (event.chicago) return <ChicagoPairResults opponent={opponent} key={playerId} event={event} person={playerId}
+  if (event.chicago) return <ChicagoPairResults opponent={opponent} event={event} person={playerId}
     picker={playerId && participantPicker('chicago-participant-options')} />;
 
   return (
@@ -322,6 +326,7 @@ export function PlayersView({
             <label className="participant-picker">
               {event.knockout ? '查看輪次' : '查看圈次'}
               <select
+                className="participant-picker-trigger"
                 aria-label="選擇成績圈次"
                 value={playerRound}
                 title={slot?.label}
@@ -445,16 +450,18 @@ export function PlayersView({
                       return (
                         <td key={index}>
                           <button
-                            className="contract-link"
+                            className="contract-link full"
                             aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '公開' : '關閉'}室成績`}
                             title="查看牌局" onClick={() => openBoard(assignment)}
                           >
                             <Contract result={result} />
 
                             <small className="block mono team-raw-score">
-                              {result?.status === 'cancelled' || ownScore === null
+                              <span>
+                                {result?.status === 'cancelled' || ownScore === null
                                   ? '—'
                                   : signed(ownScore)}
+                              </span>
                               {showContractButler && butler !== null && (
                                 <span
                                   className="muted butler-imp"
@@ -473,7 +480,7 @@ export function PlayersView({
                       {event.teamMethod === 'bam' ? <button type="button" className="contract-link team-imp-average-trigger"
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}
                         popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
-                        {sides ? signed(sides[0]) : '—'}
+                        {sides ? <DecimalScore text={signed(sides[0])} /> : '—'}
                       </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={(content, side) => (
                         <button type="button" className="contract-link team-imp-average-trigger"
                           title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum（${side === 0 ? '我方' : '對手'} IMP）`}
@@ -739,7 +746,7 @@ export function PlayersView({
                             : undefined
                         }
                       >
-                        <span className="player-points-value">
+                        <span className="player-points-value" data-method={pairMethod}>
                           <PairScoreValue value={value} top={mp?.top ?? 0} method={pairMethod} />
                         </span>
                       </td>

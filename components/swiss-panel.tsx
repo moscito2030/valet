@@ -135,7 +135,7 @@ export function SwissPanel({
           {editing && <button className="button subtle" onClick={() => setEditing(false)}>取消</button>}
           {confirming && (
             <Modal title="修改瑞士制設定？" onClose={() => setConfirming(false)}>
-              <p>{mode === 'current' ? '當圈安排' : '隔圈安排'} · {rounds} 圈，每圈 {boards} 副</p>
+              <p className="mono">{mode === 'current' ? '當圈安排' : '隔圈安排'} · {rounds} 圈，每圈 {boards} 副</p>
               <ul>
                 {removedTimes.map(([n, time]) => (
                   <li key={n}>
@@ -158,7 +158,7 @@ export function SwissPanel({
         </>
       ) : (
         <>
-          <p>
+          <p className="mono">
             {event.swiss.mode === 'current' ? '當圈安排' : '隔圈安排'} · {event.rounds} 圈，每圈 {event.boardsPerRound} 副
           </p>
           {!event.swiss.publications.length && (
@@ -204,7 +204,7 @@ export function SwissPanel({
           {error && <p role="alert">{error}</p>}
           {preview && (
             <>
-              <p>
+              <p className="mono">
                 依據：
                 {preview.sourceRound
                   ? `第 ${preview.sourceRound} 圈及之前成績`
@@ -214,12 +214,12 @@ export function SwissPanel({
                 · 本圈牌號 {displayedBoardRange(plannedBoards, event)}
               </p>
               <div className="table-scroll">
-                <table>
+                <table className="swiss-pairings">
                   <thead>
                     <tr>
                       <th>隊伍</th>
                       <th>對手</th>
-                      <th>配對 VP</th>
+                      <th colSpan={2}>配對 VP</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -227,17 +227,15 @@ export function SwissPanel({
                       <tr key={a}>
                         <td>{name(a)}</td>
                         <td>{name(b)}</td>
-                        <td>
-                          {preview.scores.find((s) => s.id === a)!.score.toFixed(2)} /{' '}
-                          {preview.scores.find((s) => s.id === b)!.score.toFixed(2)}
-                        </td>
+                        <td>{preview.scores.find((s) => s.id === a)!.score.toFixed(2)} / </td>
+                        <td>{preview.scores.find((s) => s.id === b)!.score.toFixed(2)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               {preview.bye && (
-                <p>
+                <p className="mono">
                   輪空：{name(preview.bye)} · {event.byeVp ?? 12} VP
                   {preview.repeatedBye
                     ? '（無法為較少輪空的隊伍找到完整合法配對，這隊將再次輪空）'
@@ -276,7 +274,7 @@ export function SwissPanel({
               {historyOpen && (
                 <Modal title="配對公布紀錄" onClose={() => setHistoryOpen(false)}>
                   {event.swiss.publications.map((p, i) => (
-                    <p key={i}>
+                    <p className="mono" key={i}>
                       第 {p.round} 圈 · 依據第 {p.sourceRound} 圈 ·{' '}
                       {p.pairs.map(([a, b]) => `${name(a)} vs ${name(b)}`).join('；')}
                       {p.bye ? `；${name(p.bye)} 輪空` : ''}

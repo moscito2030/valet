@@ -1,6 +1,6 @@
 import { chicagoTables } from './chicago-history';
 import { project } from './scoring';
-import { seatingOptions } from './table-seating';
+import { seatSide, seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
 import { knockoutExemptAssignments } from './knockout-status';
@@ -79,6 +79,9 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
   const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
+  const seating = event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
+    ? seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
+        tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') : undefined;
   const showGuide =
     accepted ||
     event.roundPhase === 'break' ||
@@ -191,9 +194,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           ? ('input' as const)
           : ('confirm' as const)
       : null,
-    ...(event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
-      ? { seating: seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
-          tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') } : {}),
+    ...(seating && { seating }),
+    // A read-only team card still needs the scoring side, without the seating options.
+    ...(!seating && tableMode && event.kind === 'teams' && !event.knockout && assignment?.seating?.recorderSeat
+      ? { recorderSide: seatSide(assignment.seating.recorderSeat) } : {}),
     reviewVersion: assignment
       ? tabletReviewPrefix(tableIdentities[assignment.id]) + clubReviewVersion(event, assignment) : '',
     finalized: event.club?.finalized.includes(round) ?? false,

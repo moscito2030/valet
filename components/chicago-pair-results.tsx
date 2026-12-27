@@ -88,6 +88,14 @@ export function ChicagoPairResults({
   const [selected, select] = useState(0);
   const [hovered, hover] = useState(0);
   const [detail, setDetail] = useState<{ round: number; index: number }>();
+  // Keep the picker mounted so closing its popover can restore keyboard focus.
+  const [previousPerson, setPreviousPerson] = useState(person);
+  if (previousPerson !== person) {
+    setPreviousPerson(person);
+    select(0);
+    hover(0);
+    setDetail(undefined);
+  }
   const tables = event.chicagoTables ?? [];
   const current = event.currentRound ?? 0;
   const waiting = tables.find((t) => t.round === current && !t.boards);

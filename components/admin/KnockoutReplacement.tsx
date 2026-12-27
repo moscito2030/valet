@@ -90,7 +90,7 @@ export function KnockoutReplacement({
       )}
       {options.map((o) => (
         <div key={o.id}>
-          <label className="field">
+          <label className="field mono">
             {o.label} · 牌號 {displayRange(event, o.boards)}
             <textarea
               aria-label={o.label + '替補 PBN'}
@@ -133,7 +133,7 @@ export function KnockoutReplacement({
         </p>
       )}
       {valid && (
-        <div key={event.revision + ':' + selection + warnings.join('、')}>
+        <div className="mono" key={event.revision + ':' + selection + warnings.join('、')}>
           <p>
             牌號 {selection} · 原成績 {affected.size} 筆移至操作紀錄，改採重打成績。
           </p>

@@ -1,5 +1,5 @@
 import { addStage } from './stage';
-import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import { test, expect, type Locator, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
 import { finalAdjustments, result } from '../helpers/knockout';
@@ -534,9 +534,191 @@ for (const size of [4, 8, 32]) {
   });
 }
 
+async function expectAlignedScores(column: Locator) {
+  const edges = await column.evaluateAll(values => values.flatMap(value => {
+    const digits = document.createTreeWalker(value, NodeFilter.SHOW_TEXT).nextNode()!;
+    const whole = digits.textContent!.split('.')[0];
+    if (!/\d/.test(whole)) return [];
+    const range = document.createRange();
+    range.setStart(digits, whole.length - 1);
+    range.setEnd(digits, whole.length);
+    return [{ units: range.getBoundingClientRect().right, end: value.getBoundingClientRect().right }];
+  }));
+  expect(edges.length).toBeGreaterThan(1);
+  for (const key of ['units', 'end'] as const) {
+    const positions = edges.map(e => e[key]);
+    expect(Math.max(...positions) - Math.min(...positions), key).toBeLessThan(0.5);
+  }
+}
+
+test('IMP segment scores align with carryover and totals in public and director summaries', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', teamFormat: 'knockout', name: '分節明細', date: '2026-10-28', venue: '',
+    names: ['甲隊', '乙隊'],
+  });
+  const update = (data: object) => mutate(page.request, id, data);
+  const { assignments } = await update({
+    action: 'knockout-config', seeds: ['t1', 't2'], rounds: [{ segments: [2, 2] }],
+  });
+  await update({ action: 'knockout-carryover', matchId: 'r1m1', a: 1.5, b: 0 });
+  await update({
+    action: 'results',
+    results: assignments.flatMap(a => a.boards.map(b => result(a.id, b, b === 1 && a.room === 'open'))),
+  });
+  await update({ action: 'board-publication', board: 3, item: 'vp', published: true });
+  for (const director of [false, true]) {
+    if (director) await openKo(page, id);
+    else await page.goto(`/?event=${id}&view=standings`);
+    await page.getByRole('button', { name: /分節明細/ }).click();
+    for (const n of [2, 3]) {
+      const scores = page.locator(`.knockout-match-summary td:nth-child(${n}) .score-value`);
+      await expect(scores).toHaveCount(4);
+      if (n === 2) {
+        const labels = director ? ['+9', '0', '+1.5', '+10.50'] : ['9', '0', '+1.50', '10.50'];
+        await expect(scores).toHaveText(labels);
+        expect(await scores.evaluateAll(els => els.map(el => el.getAttribute('aria-label')))).toEqual(labels);
+      }
+      await expectAlignedScores(scores);
+    }
+    await page.keyboard.press('Escape');
+  }
+  await update({ action: 'knockout-decide', matchId: 'r1m1' });
+  await update({ action: 'knockout-release', matchId: 'r1m1', published: true });
+  await page.goto(`/?event=${id}&view=players&person=t1`);
+  await page.locator('.match-context-trigger').click();
+  const net = page.locator('.knockout-match-summary td:nth-child(2) .score-value');
+  await expect(net).toHaveText(['+9', '0', '+1.5', '+10.50']);
+  await expectAlignedScores(net);
+});
+
+test('BAM board VP aligns integers, tenths and hundredths in both views', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', teamMethod: 'bam', bam: { win: 1, draw: 0.5, loss: 0.25 },
+    name: '單副 VP', date: '2026-10-28', venue: '', rounds: 1, boardsPerRound: 3,
+    names: ['甲隊', '乙隊', '丙隊', '丁隊', '戊隊', '己隊'],
+  });
+  const { assignments } = await get(page.request, id);
+  await mutate(page.request, id, {
+    action: 'results',
+    results: assignments.flatMap(a => a.boards.map(b => {
+      // Both table 1 and board 1 show one win, one draw and one loss.
+      const win = a.room === 'open' ? b === 1 && a.table === 1 : b === 3 || b === 1 && a.table === 3;
+      return result(a.id, b, win);
+    })),
+  });
+  for (const item of ['vp', 'contract']) {
+    await mutate(page.request, id, { action: 'board-publication', board: 1, item, published: true });
+  }
+  for (const [view, selector] of [
+    ['players&person=t1', '.team-imp-average-trigger'],
+    ['boards&board=1', '.board-results td.accent'],
+  ]) {
+    await page.goto(`/?event=${id}&view=${view}`);
+    const scores = page.locator(selector);
+    await expect(scores).toHaveText(['+1', '+0.5', '+0.25']);
+    await expectAlignedScores(scores);
+  }
+});
+
+test('Butler IMP aligns the units digit of integers and adjusted scores in all three views', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'pairs', pairMethod: 'butler', name: '調整分測試', date: '2026-10-28', venue: '',
+    names: Array.from({ length: 8 }, (_, i) => `搭檔 ${i + 1}`), rounds: 3, boardsPerRound: 2,
+  });
+  const { assignments } = await get(page.request, id);
+  await mutate(page.request, id, {
+    action: 'results',
+    results: assignments.filter(a => a.round <= 2).flatMap(a =>
+      a.boards.map(b => result(a.id, b, a.table === 1 && b !== 4))),
+  });
+  await mutate(page.request, id, {
+    action: 'adjusted-score', assignmentId: assignments[0].id, board: 2, award: { ns: 'A+', ew: 'A−' },
+  });
+  for (const board of [1, 3]) {
+    await mutate(page.request, id, { action: 'board-publication', board, published: true });
+  }
+  for (const [view, column, integer, decimal] of [
+    ['standings', '.big-score button', '6', '-13.33'],
+    ['players&person=p8', '.player-points', '-7', '-3.33'],
+    ['boards&board=2', '.board-results td:last-child', '+0', '-3.33'],
+  ]) {
+    await page.goto(`/?event=${id}&view=${view}`);
+    if (view.startsWith('boards')) await page.locator('.side-switch').click();
+    const scores = column + ' .score-value';
+    await expect(page.locator(`${scores}[aria-label="${decimal}"]`)).toBeVisible();
+    await expect(page.locator(`${scores}[aria-label="${integer}"]`).first()).toBeVisible();
+    await expectAlignedScores(page.locator(scores));
+  }
+});
+
+test('director review aligns rank, deduction and total for one- and two-digit values', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', name: '定案排名測試', date: '2026-10-28', venue: '',
+    names: Array.from({ length: 12 }, (_, i) => `隊伍 ${i + 1}`), rounds: 1, boardsPerRound: 2,
+  });
+  const { assignments } = await mutate(page.request, id, {
+    action: 'penalty', participantId: 't3', round: 1, amount: 11.25,
+  });
+  await mutate(page.request, id, {
+    action: 'results',
+    results: assignments.flatMap(a =>
+      a.boards.map(b => result(a.id, b, a.room === 'open' && Number(a.table) <= 2))),
+  });
+  await openAdmin(page, id);
+  await page.getByRole('button', { name: '暫不公開', exact: true }).click();
+  await page.getByRole('button', { name: '圈次與裝置收分' }).click();
+  await page.getByRole('button', { name: '完成覆核並結束賽段' }).click();
+  const table = page.getByRole('table', { name: '裁判版總排名' });
+  for (const selector of ['td:first-child', 'td:nth-child(3) .score-value', 'td:last-child .score-value']) {
+    const column = table.locator(selector);
+    await expect(column).toHaveCount(12);
+    await expect(column.first()).toHaveCSS('font-family', /^"IBM Plex Sans"/);
+    await expect(column.first()).toHaveCSS('font-variant-numeric', /tabular-nums/);
+    const edges = await column.evaluateAll(cells => cells.map(cell => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return range.getBoundingClientRect().right;
+    }));
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(0.5);
+  }
+  await page.keyboard.press('Escape');
+});
+
+test('cumulative VP stays aligned when the team on a bye has no provisional score', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    kind: 'teams', name: '逐副公開', names: ['甲隊', '乙隊', '丙隊', '丁隊', '戊隊'],
+    date: '2026-10-28', venue: '', rounds: 3, boardsPerRound: 2,
+  });
+  const event = await get(page.request, id);
+  await mutate(page.request, id, {
+    action: 'results',
+    results: event.assignments.flatMap((a) =>
+      a.boards.filter((board) => board <= 3).map((board) => result(a.id, board, a.room === 'open')),
+    ),
+  });
+  await page.goto(`/?event=${id}&view=standings`);
+  const totals = page.locator('.team-ranking-table .big-score');
+  await expect(totals).toHaveCount(5);
+  await expect(totals.locator('small:visible')).toHaveText(Array(4).fill('（含暫定）'));
+  const viewport = page.viewportSize()!;
+  for (const width of [320, viewport.width]) {
+    await page.setViewportSize({ ...viewport, width });
+    await expectFits(page);
+    const edges = await totals.locator('button .score-value').evaluateAll((values) =>
+      values.map((value) => {
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        return range.getBoundingClientRect().right;
+      }),
+    );
+    expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(0.5);
+  }
+});
+
 for (const kind of ['teams', 'pairs'] as const) {
   test(`${kind} standings and pairings fit long names and a cumulative deduction`, async ({
     page,
+    hasTouch,
   }) => {
     const names = ['城市橋牌交流聯隊'.repeat(7), '飛魚', '夏日', '春風'];
     const id = await addStage(page.request, origin, {
@@ -644,6 +826,47 @@ for (const kind of ['teams', 'pairs'] as const) {
       await expect(page.locator('.round-pair-summary').first()).toBeVisible();
     }
     await expectFits(page);
+
+    const picker = page.locator('.round-panel .round-picker');
+    for (const width of hasTouch ? [320, viewport.width] : [viewport.width]) {
+      await page.setViewportSize({ ...viewport, width });
+      const panel = (await page.locator('.round-panel').boundingBox())!;
+      const box = (await picker.boundingBox())!;
+      expect(box.x + box.width / 2).toBeCloseTo(panel.x + panel.width / 2);
+      expect(box.width).toBeLessThanOrEqual(width <= 560 ? 280 : 342);
+      expect((await picker.locator('.round-picker-trigger').boundingBox())!.width).toBeGreaterThan(150);
+    }
+
+    await page.getByRole('button', { name: team ? '隊伍成績' : '搭檔成績', exact: true }).click();
+    const trigger = page.getByRole('button', { name: '選擇參賽者' });
+    await expect(trigger.locator('svg')).toHaveCount(0);
+    await expect(trigger).toHaveCSS('border-width', '0px');
+    if (team) await expect(page.getByLabel('選擇成績圈次')).toHaveCSS('appearance', 'none');
+    const options = page.locator('.participant-options:visible button');
+    await trigger.press('Enter');
+    await expect(options.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(trigger).toContainText(names[1]);
+    await expect(trigger).toBeFocused();
+    await trigger.press('Space');
+    await expect(options.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    if (hasTouch) await trigger.tap();
+    else await trigger.click();
+    if (hasTouch) await options.first().tap();
+    else await options.first().click();
+    await expect(trigger).toContainText(names[0]);
+    await expect(options).toHaveCount(0);
+    if (team) {
+      await page.locator('.team-butler-title-link').click();
+      const picker = page.getByRole('combobox', { name: '查看隊伍' });
+      await expect(picker).toHaveCSS('appearance', 'none');
+      await expect(picker).toHaveCSS('border-width', '0px');
+      await picker.selectOption('t2');
+      await expect(page.locator('.team-butler-roster strong')).toHaveText(names[1]);
+    }
   });
 }
 
@@ -657,6 +880,8 @@ test('director adds two penalties for one round and revokes only the chosen entr
   const form = page.locator('.penalty-form');
   const rows = page.locator('.penalty-list li');
   await expect(form.locator('[name=round]')).toHaveValue('1');
+  await expect(form.locator('[name=round]')).toHaveCSS('font-family', /^"IBM Plex Sans"/);
+  await expect(form.locator('[name=round]')).toHaveCSS('font-variant-numeric', /tabular-nums/);
   for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
     await form.locator('[name=round]').selectOption('2');
     await form.locator('[name=amount]').fill(amount);

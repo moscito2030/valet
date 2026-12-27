@@ -33,7 +33,9 @@ export function TableScoreReview({ event, assignment: a }: { event: AdminEvent; 
       return <article className="table-score-review-board" key={board}>
         <strong>第 {displayedBoardNumber(board, event)} 副</strong>
         <div><Contract labels={sideNames} result={r} />{played && <>
-          <p className="table-score-review-scores">{collectionScoreLabel(r, 'NS')} / {collectionScoreLabel(r, 'EW')}</p>
+          <p className="table-score-review-scores">
+            <span>{collectionScoreLabel(r, 'NS')}</span> / <span>{collectionScoreLabel(r, 'EW')}</span>
+          </p>
           {chicago?.scores[index] && <ChicagoPayment score={chicago.scores[index]} base={a.base!} />}
           <small>首引：{r.lead?.trim() ? formatCardText(r.lead) : '未記錄'}{unparsedLeadBoards.has(board) && '（無法比對）'}</small>
           {event.chicago ? <HcpSummary hcp={r.hcp} /> : r.hcp && <p className="footnote">大牌點：{(['N','E','S','W'] as const).map(s => `${s} ${r.hcp?.[s] ?? '—'}`).join(' / ')}</p>}

@@ -24,7 +24,7 @@ import { swissPreview } from '../lib/swiss';
 import { loadRoute } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
 
-function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom, swiss = false }: { howell?: boolean; phantom?: number; swiss?: boolean } = {}) {
+function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom, swiss = false, boardsPerRound = 1 }: { howell?: boolean; phantom?: number; swiss?: boolean; boardsPerRound?: number } = {}) {
   const e = createEvent({
     name: 'Table device QA',
     kind,
@@ -32,7 +32,7 @@ function setup(kind: Kind, count = 4, interleaved = false, { howell = false, pha
       : Array.from({ length: count }, (_, i) => `Participant ${i + 1}`),
     date: '2026-10-17',
     venue: '',
-    ...(!swiss && { rounds: howell ? 7 : 2, boardsPerRound: howell ? 2 : 1 }),
+    ...(!swiss && { rounds: howell ? 7 : 2, boardsPerRound: howell ? 2 : boardsPerRound }),
   });
   if (howell) e.assignments = buildMovement(e, 'howell-4-7', undefined, undefined, { phantom }).assignments;
   if (interleaved) {
@@ -585,6 +585,7 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   await click('入座完成');
   assert.equal(view().seating?.completed, true);
   assert.equal(container.querySelectorAll('.club-board-result').length, a.boards.length);
+  assert.ok(container.querySelector('main > .panel[aria-label="本圈確認"]'));
   assert.equal(button('確認並鎖定')?.disabled, false);
   await click('更改入座');
   await click('東西對調');
@@ -650,7 +651,9 @@ test('shared tablet starts with partial CSV seats, remembers an offline choice a
   assert.ok(page.button('南家 躺平蝦，指定為輸入者'));
   await page.click('北家 未登記，指定為輸入者');
   await page.click('入座完成');
-  assert.ok(page.button('輸入'));
+  assert.ok(page.button('輸入牌 1'));
+  assert.equal(page.container.querySelector('.club-seat-label[data-ours=true]')?.textContent, '南北 · 我方');
+  assert.match(page.container.querySelector('.club-matchup')!.textContent!, /未登記 \/ 躺平蝦/);
   assert.match(page.container.textContent!, /入座待送/);
   await page.click('更改入座');
   await page.click('東西重選');
@@ -671,6 +674,233 @@ type ScorePost = { requestId: string; round: number; baseVersion: number; result
 const saveScore = '儲存這副成績';
 const updatedScore = '第 1 副成績已由裁判或其他裝置更新，已載入最新成績。';
 const discardedScore = '第 1 圈已結算，這副未送出的成績已作廢';
+
+function teamTablet(t: TestContext, boardsPerRound: number) {
+  const s = setup('teams', 2, false, { boardsPerRound });
+  const a = s.e.assignments[0];
+  s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+  const view = () => clubView(s.e, s.key(a));
+  const page = tabletPage(t);
+  t.after(page.close);
+  page.window.history.replaceState(null, '', '/club?event=' + s.e.id + '#local-table');
+  const network: { offline: boolean; seating?: Promise<void>; read?: Promise<void>; seatError?: number } = { offline: false };
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (network.offline) throw new TypeError('Failed to fetch');
+    if (options.method !== 'POST') {
+      const card = view();
+      await network.read;
+      return Response.json(card);
+    }
+    const { baseVersion, ...body } = JSON.parse(String(options.body));
+    if (body.seating) await network.seating;
+    try {
+      s.apply({ ...body, action: body.seating ? 'club-seat' : 'club-play', tokenHash: s.hash(a), revision: s.e.revision });
+    } catch (error) {
+      if (!body.seating || !(error instanceof DomainError)) throw error;
+      network.seatError = error.status;
+      return Response.json({ error: error.message }, { status: error.status });
+    }
+    return Response.json({ ok: true });
+  });
+  const scoreTitle = () => page.container.querySelector('.club-board-meta span:last-child')?.textContent;
+  return { ...page, view, network, scoreTitle, s, a };
+}
+
+test('team card accepts boards out of order and automatically reviews complete scores after save, reload and correction', async t => {
+  const { container, button, click, render, reload, view, scoreTitle } = teamTablet(t, 3);
+  await render();
+  await click('東家 未登記，指定為輸入者');
+  await click('入座完成');
+  const card = container.querySelector('.club-team-page > .club-team-card')!;
+  assert.ok(container.querySelector('.club-team-page > .club-page-heading h1'));
+  assert.ok(container.querySelector('.club-team-page > .club-page-heading .club-heading-tools a'));
+  assert.equal(card.querySelectorAll('.club-matchup > div').length, 2);
+  assert.equal(card.querySelector('.club-seat-label[data-ours=true]')?.textContent, '東西 · 我方');
+  assert.equal(scoreTitle(), '東西原始分');
+  const empty = () => [...card.querySelectorAll('button.club-unscored')];
+  assert.equal(empty().length, 3);
+  for (const row of empty()) {
+    assert.ok(row.querySelector('svg[aria-hidden=true]'));
+    assert.equal(row.querySelector(':scope > .club-board-score:last-child')?.textContent, '—');
+  }
+  assert.doesNotMatch(card.textContent!, /尚未輸入|未收分|待輸入完成|更正/);
+  await click('輸入牌 3');
+  assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
+  await click('Pass');
+  await click(saveScore);
+  assert.deepEqual(empty().map(row => row.getAttribute('aria-label')), ['輸入牌 1', '輸入牌 2']);
+  assert.equal(button('確認並鎖定'), undefined);
+  for (const board of [1, 2]) {
+    await click('輸入牌 ' + board);
+    await click('Pass');
+    await click(saveScore);
+  }
+  const assertReview = () => {
+    const review = container.querySelector('.club-team-card > [aria-label="本圈確認"]')!;
+    assert.ok(!review.classList.contains('panel'));
+    assert.equal(review.querySelector('p')?.textContent, '請交給對方核對上方全部成績。');
+    assert.deepEqual([...review.querySelectorAll('button')].map(b => b.textContent), ['確認並鎖定', '有誤，返回更正']);
+    assert.equal(scoreTitle(), '東西原始分');
+    assert.equal(button('確認並鎖定')?.disabled, false);
+    assert.equal(container.querySelector('button.club-board-row'), null);
+    assert.equal(container.querySelector('.club-seat-label[data-ours=true]'), null);
+  };
+  assertReview();
+  await reload();
+  assertReview();
+  await click('有誤，返回更正');
+  assert.equal(button('確認並鎖定'), undefined);
+  assert.ok(button('返回核對')?.closest('.club-team-card'));
+  await click('返回核對');
+  assertReview();
+  await click('有誤，返回更正');
+  await click('更正牌 1，Pass，東西 0');
+  for (const choice of ['3 階', '無將', '東', '剛好完成，9 墩']) await click(choice);
+  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 +400');
+  for (const choice of ['北', '首引黑桃', '首引 T']) await click(choice);
+  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 -400');
+  await click(saveScore);
+  assertReview();
+  const row = container.querySelector('.club-board-row')!;
+  assert.match(row.querySelector('.contract')!.textContent!, /3NT/);
+  assert.match(row.textContent!, / \/ ♠\uFE0ET/);
+  assert.doesNotMatch(row.textContent!, /首引/);
+  assert.ok(row.querySelector('[aria-label="首引 ♠\uFE0ET"]'));
+  assert.equal(row.querySelector(':scope > .club-board-score:last-child')!.textContent, '-400');
+  await click('有誤，返回更正');
+  assert.match(container.querySelector('button.club-board-row')!.getAttribute('aria-label')!, /首引 ♠\uFE0ET，東西 -400$/);
+  await click('返回核對');
+  await click('確認並鎖定');
+  await click('確認並鎖定', container.querySelector('dialog')!);
+  assert.equal(view().locked, true);
+  assert.equal(view().seating, undefined);
+  assert.equal(scoreTitle(), '東西原始分');
+  await reload();
+  assert.equal(scoreTitle(), '東西原始分');
+  assert.equal(container.querySelector('.club-board-score')?.textContent, '-400');
+  assert.equal(container.querySelector('button.club-board-row'), null);
+});
+
+async function teamReviewWithPendingSeat(t: TestContext) {
+  const page = teamTablet(t, 1);
+  const { container, click, render, view, network, scoreTitle } = page;
+  await render();
+  await click('北家 未登記，指定為輸入者');
+  await click('入座完成');
+  network.offline = true;
+  await click('更改入座');
+  await click('東家 未登記，指定為輸入者');
+  await click('入座完成');
+  for (const choice of ['輸入牌 1', '3 階', '無將', '北', '剛好完成，9 墩', saveScore]) await click(choice);
+  network.offline = false;
+  const scores = [...container.querySelectorAll('.alert')].find(bar => bar.textContent?.includes('1 筆待送'));
+  assert.ok(scores);
+  await click('重送', scores);
+  assert.match(container.textContent!, /入座待送/);
+  assert.equal(view().seating?.recorderSeat, 'N');
+  const checkDisplay = () => {
+    assert.equal(scoreTitle(), '東西原始分');
+    assert.equal(container.querySelector('.club-board-score')?.textContent, '-400');
+    assert.doesNotMatch(container.querySelector('.club-board-row')!.textContent!, /首引|\//);
+  };
+  checkDisplay();
+  return { ...page, checkDisplay };
+}
+
+test('team card keeps the reviewed side after lock and reload when only the score was resent', async t => {
+  const { container, click, reload, view, checkDisplay } = await teamReviewWithPendingSeat(t);
+  const result = view().boards[0].result;
+  assert.equal(result?.nsScore, 400);
+  await click('確認並鎖定');
+  await click('確認並鎖定', container.querySelector('dialog')!);
+  assert.equal(view().locked, true);
+  assert.deepEqual(view().boards[0].result, result);
+  assert.equal(readOutbox(outboxKey(view()))?.seating, undefined);
+  checkDisplay();
+  await reload();
+  checkDisplay();
+  await click('知道了');
+  await reload();
+  checkDisplay();
+  assert.doesNotMatch(container.textContent!, /入座待送|未能補送/);
+});
+
+test('team card keeps the reviewed side when seating gets a 403 after lock but before readback', async t => {
+  const { container, click, tick, reload, view, network, checkDisplay } = await teamReviewWithPendingSeat(t);
+  const seating = Promise.withResolvers<void>();
+  network.seating = seating.promise;
+  await tick();
+  // An earlier poll can still return an unlocked snapshot of the same scores.
+  const poll = Promise.withResolvers<void>();
+  network.read = poll.promise;
+  await tick();
+  const read = Promise.withResolvers<void>();
+  network.read = read.promise;
+  await click('確認並鎖定');
+  await click('確認並鎖定', container.querySelector('dialog')!);
+  assert.equal(view().locked, true);
+  await act(async () => seating.resolve());
+  assert.equal(network.seatError, 403);
+  checkDisplay();
+  await act(async () => poll.resolve());
+  checkDisplay();
+  await act(async () => read.resolve());
+  assert.equal(readOutbox(outboxKey(view()))?.seating, undefined);
+  checkDisplay();
+  await reload();
+  checkDisplay();
+});
+
+test('team card drops the old side when another device re-enters identical scores after a director clear', async t => {
+  const { container, click, reload, view, s, a, scoreTitle, checkDisplay } = await teamReviewWithPendingSeat(t);
+  await click('確認並鎖定');
+  await click('確認並鎖定', container.querySelector('dialog')!);
+  checkDisplay();
+  const previous = view().reviewVersion;
+  // The original tablet never sees the cleared card.
+  s.apply({ action: 'clear-result', assignmentId: a.id, board: 1 });
+  s.apply({ action: 'club-seat', tokenHash: s.hash(a), round: 1, assignmentId: a.id,
+    recorderSeat: 'S', seating: { players: { N: null, E: null, S: null, W: null } } });
+  s.enter(a);
+  s.confirm(a);
+  assert.equal(view().locked, true);
+  assert.notEqual(view().reviewVersion, previous);
+  assert.equal(view().recorderSide, 'ns');
+  await reload();
+  assert.equal(scoreTitle(), '南北原始分');
+  assert.equal(container.querySelector('.club-board-score')?.textContent, '+400');
+  assert.equal(readOutbox(outboxKey(view()))?.lockedRecorder, undefined);
+});
+
+test('team card follows the recorder for split awards and defaults to NS without a recorder', async t => {
+  const s = setup('teams', 2, false, { boardsPerRound: 2 });
+  const a = s.e.assignments[0];
+  s.apply({ action: 'round-control', round: 1, phase: 'playing' });
+  const result = s.result(a);
+  s.apply({ action: 'results', results: [result] });
+  s.apply({ action: 'split-contract', assignmentId: a.id, board: result.board,
+    contracts: { ns: { ...result, tricks: 10, lead: 'C10' }, ew: { ...result, tricks: 8, lead: 'DK' } } });
+  const { container, render, tick, close } = tabletPage(t);
+  t.after(close);
+  t.mock.method(globalThis, 'fetch', async () => Response.json(clubView(s.e, s.key(a))));
+  const check = (title: string, value: string) => {
+    assert.equal(container.querySelector('.club-board-meta span:last-child')?.textContent, title);
+    assert.equal(container.querySelector('.club-board-score')?.textContent, value);
+  };
+  await render();
+  check('南北原始分', '+430');
+  const split = container.querySelector('.club-board-row > .club-board-split')!;
+  assert.match(split.textContent!, /南北 .* \/ ♣\uFE0ET \/ 東西 .* \/ ♦\uFE0EK/);
+  assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 -1']);
+  assert.deepEqual([...split.querySelectorAll('.club-split-tricks')].map(el => el.textContent), ['3NT N · 10 墩', '3NT N · 8 墩']);
+  assert.deepEqual([...split.querySelectorAll('[role="img"]')].map(el => el.getAttribute('aria-label')), ['首引 ♣\uFE0ET', '首引 ♦\uFE0EK']);
+  for (const [recorderSeat, title, value] of [['W', '東西原始分', '+50'], ['S', '南北原始分', '+430']]) {
+    s.apply({ action: 'club-seat', tokenHash: s.hash(a), round: 1, assignmentId: a.id,
+      recorderSeat, seating: { players: { N: null, E: null, S: null, W: null } } });
+    await tick();
+    check(title, value);
+  }
+});
 
 function scoreTablet(t: TestContext) {
   const page = tabletPage(t);
@@ -804,11 +1034,14 @@ test('opening lead is optional, accepts either order, switches independently and
 });
 
 test('the scorecard displays a rank-only ten as T and keeps the trick count numeric', async t => {
-  const { render, first, container } = scoreTablet(t);
+  const { render, first, container, click, button } = scoreTablet(t);
   first.result!.lead = '10';
   first.result!.tricks = 10;
   await render();
   assert.match(container.querySelector('.club-board-result')!.textContent, /10 墩 · 首引 T/);
+  await click('更正');
+  assert.equal(button('首引 T')?.getAttribute('aria-checked'), 'true');
+  assert.equal(button(saveScore)?.disabled, true);
 });
 
 test('lead buttons respect pending saves and prefill the local card after a replay conflict', async t => {

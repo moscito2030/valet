@@ -1,4 +1,5 @@
 import { sideNames } from '@/lib/board-labels';
+import { formatCardText } from '@/lib/card-text';
 import { canCorrectScores } from '@/lib/stage-lifecycle';
 import { recorderName } from '@/lib/table-seating';
 import { MiniScoreReference } from '@/components/mini-score-reference';
@@ -130,6 +131,7 @@ export function ScorePanel({
             圈次
             {!rounds.length ? '尚未安排桌次' : (
               <RoundPicker
+                borderless={!!event.chicago}
                 unit={event.knockout ? '節' : '圈'}
                 labels={rounds.map((r) => slots[r - 1]?.label ?? roundLabel(event, r))}
                 round={rounds.indexOf(round) + 1}
@@ -230,7 +232,7 @@ export function ScorePanel({
           首攻（選填）
           <input
             maxLength={4}
-            value={input.choice.lead}
+            value={formatCardText(input.choice.lead)}
             placeholder="例如 SA"
             onChange={(e) => {
               const lead = e.target.value.toUpperCase();
@@ -250,7 +252,7 @@ export function ScorePanel({
           <input maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />
         </label>
         {event.chicago && existing?.status === 'cancelled' ? <p>本副已取消，可補登完整成績。</p> : existing && (
-          <p className="footnote">
+          <p className="footnote mono">
             目前紀錄：{displayContract(existing)} {existing.declarer} {resultText(existing)}
             ，南北 {signed(existing.nsScore)}。提交後會保留前後差異。
           </p>
