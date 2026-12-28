@@ -1,8 +1,10 @@
 'use client';
+import { displayNumber } from '@/lib/score-format';
 import { useId, useRef } from 'react';
 import { X } from 'lucide-react';
 import type { MatchScore, PublicEvent } from '@/lib/model';
 import { canEstimateVp, provisionalWithoutScores, vp } from '@/lib/scoring';
+import { bamScaleText } from '@/lib/team-method';
 import { number, signed } from './scoreboard-shared';
 
 export function matchVp(event: Pick<PublicEvent, 'teamMethod'>, match: MatchScore): [number | null, number | null] {
@@ -12,24 +14,22 @@ export function matchVp(event: Pick<PublicEvent, 'teamMethod'>, match: MatchScor
     : [vp(match.marginA, match.total), vp(match.marginB, match.total)];
 }
 
-const award = (n: number) => signed(n).replace('-', '−');
-
 function MatchImps({ match, shown }: { match: MatchScore; shown: boolean }) {
   const [a, b] = match.ruling?.imps ?? [match.impsA, match.impsB];
   return (
     <>
       <span className="muted">IMP</span>{' '}
       <b>
-        <span className="team-home">{shown ? a : '—'}</span> :{' '}
-        <span className="team-away">{shown ? b : '—'}</span>
+        <span className="team-home">{shown ? displayNumber(a) : '—'}</span> :{' '}
+        <span className="team-away">{shown ? displayNumber(b) : '—'}</span>
       </b>
       {match.ruling && (
         <>
           {' '}
           <span className="muted">裁定</span>{' '}
           <b>
-            <span className="team-home">{award(match.ruling.awards[0])}</span> /{' '}
-            <span className="team-away">{award(match.ruling.awards[1])}</span>
+            <span className="team-home">{signed(match.ruling.awards[0])}</span> /{' '}
+            <span className="team-away">{signed(match.ruling.awards[1])}</span>
           </b>
         </>
       )}
@@ -114,7 +114,7 @@ export function MatchVpScale({ event, match, started = false }: { event: PublicE
         </p>
         <p>
           {bam
-            ? `每牌勝/和/負 ${event.bam?.win ?? 2} / ${event.bam?.draw ?? 1} / ${event.bam?.loss ?? 0} VP，直接加總`
+            ? `每牌勝/和/負 ${bamScaleText(event)} VP，直接加總`
             : 'WBF 20–0 · 依原訂牌數換算'}
         </p>
         <p>

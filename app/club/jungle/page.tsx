@@ -1,5 +1,6 @@
 'use client';
 
+import { displayNumber } from '@/lib/score-format';
 import { Check, PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
@@ -106,8 +107,8 @@ function BoardDetail({
           {comparison && (
             <tr className="jungle-number">
               <th scope="row">BAM</th>
-              <td>{comparison.home}</td>
-              <td>{comparison.away}</td>
+              <td>{displayNumber(comparison.home)}</td>
+              <td>{displayNumber(comparison.away)}</td>
             </tr>
           )}
         </tbody>
@@ -324,7 +325,9 @@ function PhoneCard({ id, token }: Link) {
               {entered} / {length} 副
             </span>
           ) : (
-            card.totalBam != null && <span className="jungle-number">總 BAM {card.totalBam}</span>
+            card.totalBam != null && (
+              <span className="jungle-number">總 BAM {displayNumber(card.totalBam)}</span>
+            )
           )}
         </div>
         {finished ? (
@@ -335,7 +338,7 @@ function PhoneCard({ id, token }: Link) {
         {round > 0 && !table && (
           <p>
             搭檔 {card.partner}
-            {card.published && ` · 輪空得 ${card.byePoints} 分`}
+            {card.published && ` · 輪空得 ${displayNumber(String(card.byePoints))} 分`}
           </p>
         )}
         {table && (

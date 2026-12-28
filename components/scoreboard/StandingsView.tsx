@@ -1,9 +1,8 @@
 import { ChicagoTrend } from '../chicago-charts';
 import { ChicagoStandings } from '../chicago-standings';
 import { isImpKnockout } from '@/lib/knockout-status';
-import { formatScore } from '@/lib/score-format';
+import { formatScore, pairScoreDecimals } from '@/lib/score-format';
 import { displayedTeamScore } from '@/lib/scoring';
-import { pairScoreDecimals } from '@/lib/score-format';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
@@ -185,12 +184,8 @@ export function StandingsView({
                 {rows.map((s) => {
                   // The public projection already includes the cumulative deduction.
                   const score = displayedTeamScore(event, s.id, s.score);
-                  const penalty =
-                    score !== null && s.penalty ? (
-                      <>
-                        −<ScoreValue value={s.penalty} />
-                      </>
-                    ) : null;
+                  const deduction = score !== null && s.penalty ? -s.penalty : null;
+                  const penalty = deduction !== null ? <ScoreValue value={deduction} /> : null;
                   return (
                     <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
                       <td>
@@ -224,7 +219,7 @@ export function StandingsView({
                             </span>
                             <small>
                               {participantNumber(s.id)}
-                              {team && penalty && `　判罰 −${formatScore(s.penalty)}`}
+                              {team && deduction !== null && `　判罰 ${formatScore(deduction)}`}
                             </small>
                           </span>
                         </button>

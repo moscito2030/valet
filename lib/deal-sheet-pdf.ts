@@ -5,6 +5,7 @@ import type { selectDealSheetBoards } from './deal-sheet-boards';
 import { analyzeDealSheetBoard, type DealSheetAnalysis } from './deal-sheet-dds';
 import { rankLineScale } from './fit-rank-lines';
 import { seats, type Board, type BridgeEvent, type Seat } from './model';
+import { displayNumber, signed } from './score-format';
 
 type EventHeading = Pick<BridgeEvent, 'name' | 'date' | 'gameMode'>;
 type Sheet = ReturnType<typeof selectDealSheetBoards>;
@@ -182,7 +183,7 @@ function drawBoard(
       }));
     if (outcome) {
       const [seat, result = '='] = outcome.split('/');
-      runs.push({ value: `  ${seat} ${result}`, font: fonts.bold, size: 9.5, color: colors.muted });
+      runs.push({ value: `  ${seat} ${displayNumber(result)}`, font: fonts.bold, size: 9.5, color: colors.muted });
     }
     const widths = runs.map(({ font, size, value }) => font.widthOfTextAtSize(value, size));
     let start = x + middle - widths.reduce((sum, width) => sum + width, 0) / 2;
@@ -192,7 +193,7 @@ function drawBoard(
     }
     text('NS Score', middle, 57.2, fonts.sans, 9.1);
     const { score } = analysis.par;
-    text(`${score > 0 ? '+' : ''}${score}`, middle, 71.1, fonts.sans, 10.6);
+    text(signed(score), middle, 71.1, fonts.sans, 10.6);
   }
 
   hand('N', 1, 0);

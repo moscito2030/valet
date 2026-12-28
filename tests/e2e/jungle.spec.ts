@@ -569,7 +569,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(matchup.locator('strong')).toHaveText(['南北', '東西 · 我方']);
   await expect(matchup.locator('b')).toHaveText([open.table!.nsPair, open.table!.ewPair]);
   await expect(scores.getByRole('button')).toHaveCount(1);
-  await expect(first).toContainText('-120');
+  await expect(first).toContainText('−120');
   await scores.getByText('牌 2').click();
   await expect(save).toHaveCount(0);
   await first.click();
@@ -702,10 +702,10 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await team.selectOption(closed.player.team);
   await expect(publicContent.locator('.panel-heading strong')).toHaveText('2 BAM');
   await expect(total).toHaveText('2');
-  await expect(boardRows.first().locator('td')).toHaveText(['1', /[+]90/, /PASS/, '-90', '0']);
+  await expect(boardRows.first().locator('td')).toHaveText(['1', /[+]90/, /PASS/, '−90', '0']);
   await boardRows.first().click();
   await expect(boardDialog.locator('td strong').first()).toContainText(closed.player.name);
-  await expect(boardDialog).toContainText('淨差 -90');
+  await expect(boardDialog).toContainText('淨差 −90');
   await expect(boardDialog.locator('.jungle-board-points > span').last()).toHaveText('BAM 0');
   await publicPage.keyboard.press('Escape');
   await fits(publicPage);
@@ -728,7 +728,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(row('合約')).toHaveText([/1NT.*北.*=/, /PASS/]);
   await expect(row('首引')).toHaveText([/♥.*T$/, '']);
   await expect(row('原始分')).toHaveText(['+90', '0']);
-  await expect(row('淨差')).toHaveText(['+90', '-90']);
+  await expect(row('淨差')).toHaveText(['+90', '−90']);
   await expect(row('BAM')).toHaveText(['5', '0']);
   await fits(phone);
   await phone.keyboard.press('Escape');
@@ -1237,8 +1237,8 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
     await modal.getByRole('radio', { name, exact: true }).click();
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(2);
   await save.click();
-  await expect(directorRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '-90', '0']);
-  await expect(publicRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '-90', '0'], {
+  await expect(directorRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '−90', '0']);
+  await expect(publicRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '−90', '0'], {
     timeout: 12000,
   });
   await expect(phoneRow).toContainText('PASS', { timeout: 12000 });

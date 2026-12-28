@@ -368,7 +368,8 @@
   font-size: 12px;
   padding: 10px 12px;
 }
-.admin-content .import-export-section input[type='number'] {
+.admin-content .import-export-section input[type='number'],
+.admin-content .import-export-section .chicago-fields input[readonly][inputmode='numeric'] {
   max-width: 9rem;
 }
 .admin-content .scoring-settings > .field {

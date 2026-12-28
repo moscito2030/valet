@@ -123,6 +123,8 @@ test('ruling removal restores scoring, normal writes and cancellation cannot era
   );
   const csv = exportResultsCsv(f.stored.event);
   assert.ok(csv.includes('splitNS,splitEW'));
+  assert.ok(csv.includes('""nsScore"":-50'));
+  assert.doesNotMatch(csv, /−/);
   assert.throws(() => parseResultsCsv(csv), /不平衡合約/);
   f.mutate({ ...f.split(), contracts: null });
   const m = f.stored.projection.matches.find((m) => m.id === f.open.matchId)!;

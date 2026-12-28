@@ -15,7 +15,7 @@ import {
   tableProgress,
   teamName,
 } from '@/lib/knockout-display';
-import { formatImp } from '@/lib/score-format';
+import { displayNumber, formatImp } from '@/lib/score-format';
 import { participantNumber } from '@/lib/participant-number';
 import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './scoreboard/MatchCard';
 import { publicBracket } from '@/lib/read-models/public-bracket';
@@ -122,7 +122,7 @@ function BracketCard({
             {id && (
               <>
                 {participantNumber(id)}
-                {!ended && before !== null && ` / 本節之前 ${before} IMP`}
+                {!ended && before !== null && ` / 本節之前 ${displayNumber(before)} IMP`}
                 {!!adjustment && ` / 調整 ${formatImp(adjustment, 2)} IMP`}
               </>
             )}

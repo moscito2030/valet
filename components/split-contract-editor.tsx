@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { Result, Vulnerability } from '@/lib/model';
 import { contractScore } from '@/lib/scoring';
+import { signed } from '@/lib/score-format';
 import { ContractEntry } from './contract-entry';
 import { applyMiniContract, miniFieldsValue, parsedResult, scoreFormFromResult } from '@/lib/contract-choice';
 import { MiniContractFields } from './mini-contract-fields';
@@ -57,7 +58,7 @@ export function SplitContractEditor({
             />
             <div className="score-preview" aria-live="polite" aria-atomic="true">
               <span>{side === 'ns' ? '南北' : '東西'} 獲判原始分</span>
-              <strong>{score === null ? '—' : `${score > 0 ? '+' : ''}${score}`}</strong>
+              <strong>{score === null ? '—' : signed(score)}</strong>
             </div>
           </fieldset>
         );

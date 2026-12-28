@@ -1,3 +1,4 @@
+import { displayNumber } from '@/lib/score-format';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { ParticipantsSetup } from '../participants-setup';
@@ -118,7 +119,7 @@ export function ImportPanel({
           byeVp: byeVp ?? event.byeVp,
         });
         setPreview(
-          `共 ${rows.length} 組桌次安排。${isInterleaved(rows) ? '交錯循環依同一對戰的兩桌實際圈次比較。' : replaceDefault ? '首次匯入會取代預設賽程。' : '僅更新所列圈次，已開始及未列出的圈次保持不變。'}${byes.length ? '\n輪空：' + byes.map((b) => `第 ${b.round} 圈 ${event.participants.find((p) => p.id === b.participantId)?.name}，${b.vp} VP`).join('；') : ''}`,
+          `共 ${rows.length} 組桌次安排。${isInterleaved(rows) ? '交錯循環依同一對戰的兩桌實際圈次比較。' : replaceDefault ? '首次匯入會取代預設賽程。' : '僅更新所列圈次，已開始及未列出的圈次保持不變。'}${byes.length ? '\n輪空：' + byes.map((b) => `第 ${b.round} 圈 ${event.participants.find((p) => p.id === b.participantId)?.name}，${displayNumber(b.vp)} VP`).join('；') : ''}`,
         );
       }
     } catch (e) {

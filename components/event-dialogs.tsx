@@ -2,6 +2,7 @@
 import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
 import { ChicagoFields, readChicagoConfig } from './chicago-settings';
+import { displayScoreError } from '@/lib/score-format';
 import { JungleFields, readSettings } from './jungle/Settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
@@ -85,7 +86,7 @@ export function CreateStageDialog({
     setError('');
     try {
       const chicago = gameMode === 'chicago' ? readChicagoConfig(form) : null;
-      if (chicago && !chicago.success) return setError(chicago.error.issues[0].message);
+      if (chicago && !chicago.success) return setError(displayScoreError(chicago.error.issues[0].message));
       const stage = {
         gameMode,
         ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
