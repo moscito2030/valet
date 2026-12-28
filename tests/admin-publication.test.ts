@@ -309,6 +309,22 @@ test('a Swiss round owns its reserved boards even before pairing', async () => {
   });
 });
 
+test('Jungle shows every hand group together and only enables settled deals', async () => {
+  const stage = stageFor(createEvent({ ...teamSetup, names: [], teamFormat: 'jungle' }));
+  importGroups(stage, 'AAAAAABBBBBB');
+  stage.event.club!.finalized.push(1);
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    assert.equal(document.querySelector('.round-picker'), null);
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.publication-panel button')];
+    assert.deepEqual(buttons.map(b => [b.textContent, b.disabled]), [
+      ['1-6 · 隱藏中', false],
+      ['7-12 · 待結算', true],
+      ['13-18 · 未匯入', true],
+    ]);
+  });
+});
+
 test('Jungle only offers hand publication after every round in the PBN group settles', async () => {
   const stage = stageFor(createEvent({
     ...teamSetup, teamFormat: 'jungle', names: [], jungle: { totalRounds: 2, boardsPerRound: 2 },
@@ -323,7 +339,7 @@ test('Jungle only offers hand publication after every round in the PBN group set
     const selector = '[aria-label="牌型"] button';
     const target = () => document.querySelector<HTMLButtonElement>(selector)!;
     await show();
-    assert.equal(document.querySelector('.round-picker-trigger')!.textContent, '第 1、2 圈');
+    assert.equal(document.querySelector('.round-picker-trigger'), null);
     assert.equal(document.querySelector('.publication-timing'), null);
     assert.equal(document.querySelectorAll('.publication-grid').length, 1);
     assert.equal(target().disabled, true);

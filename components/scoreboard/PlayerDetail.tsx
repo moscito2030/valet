@@ -1,16 +1,17 @@
 import type { PublicEvent } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 
-export function positionDetail(trigger: HTMLButtonElement) {
+export function positionDetail(trigger: HTMLButtonElement, align: 'center' | 'start' = 'center') {
   const target = trigger.getAttribute('popovertarget');
   requestAnimationFrame(() => {
     const popup = target ? document.getElementById(target) : null;
     if (!popup || !popup.matches(':popover-open')) return;
     const anchor = trigger.getBoundingClientRect();
     const box = popup.getBoundingClientRect();
+    const start = align === 'start' ? anchor.left : anchor.left + (anchor.width - box.width) / 2;
     const left = Math.max(
       8,
-      Math.min(anchor.left + anchor.width / 2 - box.width / 2, window.innerWidth - box.width - 8),
+      Math.min(start, window.innerWidth - box.width - 8),
     );
     const top =
       anchor.bottom + box.height + 8 <= window.innerHeight
@@ -50,7 +51,7 @@ export function ParticipantPicker({
         aria-label="選擇參賽者"
         aria-describedby={`${id}-selection`}
         popoverTarget={id}
-        onClick={(e) => positionDetail(e.currentTarget)}
+        onClick={(e) => positionDetail(e.currentTarget, event.jungleCup ? 'start' : 'center')}
       >
         <span id={`${id}-selection`}>
           {!event.jungleCup && <span className="participant-picker-number">{participantNumber(playerId)}</span>}

@@ -1,4 +1,8 @@
-import { createElement } from 'react';
+import { act, createElement } from 'react';
+import Scoreboard from '../components/scoreboard';
+import { withRenderedView } from './helpers/render-view';
+import { publicTag, publicVersion } from '../lib/public-version';
+import { eventProgress } from '../lib/round-progress';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Individuals from '../components/jungle/Individuals';
 import JungleView, { JungleBoards } from '../components/jungle/Scoreboard';
@@ -20,6 +24,7 @@ import { exportPbn } from '../lib/imports';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { discussionPublished } from '../lib/discussion';
 import { jungleNames } from './helpers/jungle-names';
+import { teamScoringLabel } from '../lib/team-method';
 
 const base = {
   kind: 'teams',
@@ -90,12 +95,17 @@ test('Jungle Cup validates the full settings and roster at the boundary', () => 
     winPoints: 5,
     tiePoints: 2,
     lossPoints: 0,
-    correctAccusationBonus: 11,
+    correctAccusationBonus: 15,
     spyMultiplier0: 100,
     spyMultiplier1: 85,
     spyMultiplier2: 60,
     spyMultiplier3: 0,
   });
+  const custom = createEvent({
+    ...base, names: [], jungle: { winPoints: 8, tiePoints: 3, lossPoints: 1, correctAccusationBonus: 11 },
+  });
+  assert.equal(teamScoringLabel(custom), '趣味隊制賽 · BAM 8-3-1');
+  assert.equal(custom.jungle!.settings.correctAccusationBonus, 11);
   for (const key of Object.keys(jungleSettings.parse({}))) {
     for (const v of [-1, 1.5, '5', key.startsWith('spy') ? 101 : 10001])
       assert.equal(createSchema.safeParse({ ...base, jungle: { [key]: v } }).success, false);
@@ -392,7 +402,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
   e = command(e, { type: 'reveal', forceReveal: true });
   const { regular, agents } = publicSnapshot(e).jungleCup!.reveal!;
   assert.ok(regular.filter((p) => p.team === open.ns).every((p) => p.score === 5));
-  assert.equal(regular.find((p) => p.name === voter.name)!.score, 12);
+  assert.equal(regular.find((p) => p.name === voter.name)!.score, 16);
   const awaySpy = agents.find((p) => p.team === open.ew)!;
   assert.deepEqual([awaySpy.opponents, awaySpy.multiplier, awaySpy.score], [5, 85, 4]);
   assert.equal(agents.find((p) => p.team === open.ns)!.score, 1);
@@ -424,6 +434,10 @@ test('an entirely cancelled match settles from empty, publishes 0–0 and can be
   assert.equal(table.match(/>取消</g)?.length, 2);
   assert.match(table, /class="decimal-score">0</);
   assert.doesNotMatch(table, /PASS|1NT|BAM 合計/);
+  const published = { ...e, boards: [{ ...e.boards[0], deal: makeBoard(board).deal, published: true }] };
+  const selected = render(published, 'boards', board, { selectedResult: open.id });
+  assert.match(selected, /TABLE RESULT.*class="your-contract"><span>取消<\/span>/);
+  assert.doesNotMatch(selected, /PAR CONTRACT|PASS/);
   const admin = renderDirector(e);
   assert.match(admin, /開室牌 1 已取消/);
   assert.match(admin, /BAM 合計<\/td><td>0</);
@@ -595,18 +609,22 @@ test('only finalized rounds contribute to totals, including byes and direct roun
 });
 
 const noop = () => {};
-function render(e: BridgeEvent, tab: 'boards' | 'rounds' | 'players' | 'spies', board = 1) {
+function render(
+  e: BridgeEvent,
+  tab: 'boards' | 'rounds' | 'players' | 'spies',
+  board = 1,
+  { director = false, preview = false, selectedResult = '' } = {},
+) {
   if (tab === 'boards') {
     return renderToStaticMarkup(createElement(BoardsView, {
       event: audienceEvent(e),
       board,
-      // Even a signed-in director sees only the public snapshot here.
-      director: true,
-      privateDeal: { eventId: e.id, board: e.boards[board - 1], results: e.results, pairScores: {} },
+      director,
+      privateDeal: preview ? { eventId: e.id, board: e.boards[board - 1], results: e.results, pairScores: {} } : null,
       previewing: false,
       previewDeal: async () => {},
       awayPerspective: false,
-      selectedResult: '',
+      selectedResult,
       resultSelection: 0,
       resultSort: 'table-asc',
       travellerSide: 'ns',
@@ -646,14 +664,29 @@ function renderDirector(e: BridgeEvent) {
 test('native traveller compares all tables while only directors can edit the match list', () => {
   let e = command(draw(16), { type: 'next' });
   e.boards[0] = { ...makeBoard(1), published: true };
+  const selectedResult = e.assignments[0].id;
+  const preview = { director: true, preview: true, selectedResult };
+  const missing = render(e, 'boards', 1, preview);
+  assert.match(missing, /TABLE RESULT.*選擇成績/);
+  assert.doesNotMatch(missing, /PAR CONTRACT/);
   e = collect(e);
-  assert.doesNotMatch(render(e, 'boards'), /deal-explorer|分享本牌|裁判私下檢視|1NT/);
+  assert.doesNotMatch(render(e, 'boards', 1, { preview: true }), /deal-explorer|分享本牌|裁判私下檢視|1NT/);
+  const locked = render(e, 'boards', 1, { director: true });
+  assert.match(locked, /裁判私下檢視此副牌型/);
+  assert.doesNotMatch(locked, /deal-explorer|分享本牌|1NT/);
+  const privateView = render(e, 'boards', 1, preview);
+  assert.match(privateView, /裁判私下檢視 · .*TABLE RESULT.*NS Score/);
+  assert.doesNotMatch(privateView, /分享本牌/);
   e = command(e, { type: 'next' });
   const published = render(e, 'boards');
   assert.match(published, /deal-explorer/);
   assert.match(published, /分享本牌/);
+  assert.match(published, /Datum NS.*NS Datum .*4 桌有效結果/);
+  assert.match(published, /Butler IMP（NS 視角）.*Butler IMP（EW 視角）/);
   assert.equal(published.match(/class="selectable-result"/g)?.length, 2);
-  assert.equal(published.match(/class="decimal-score">\+5</g)?.length, 2);
+  assert.equal(published.match(/class="decimal-score">5</g)?.length, 2);
+  const next = render(e, 'boards', 7, { selectedResult });
+  assert.equal(next.match(/class="selectable-result"/g)?.length, 2);
   const admin = renderDirector(e);
   assert.match(admin, /participant-picker-trigger/);
   assert.match(admin, /開室牌 7 登分/);
@@ -662,6 +695,53 @@ test('native traveller compares all tables while only directors can edit the mat
   e = collect(e);
   assert.match(renderDirector(e), /開室牌 7 更正/);
   assert.doesNotMatch(render(e, 'boards', 7), /deal-explorer|分享本牌|1NT|更正/);
+});
+
+test('Jungle match score opens a read-only table and each room selects its own traveller result', async (t) => {
+  const event = complete(command(draw(8), { type: 'next' }));
+  const tag = publicTag(event.revision);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/api/session') return Response.json({ admin: false, director: false, storage: 'local' });
+    if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: event.status }] });
+    if (url.includes('/progress?'))
+      return Response.json({ ...eventProgress(event), snapshotTag: `"${tag}"` });
+    assert.ok(url.endsWith('/standings/' + tag));
+    return Response.json(audienceEvent(event), { headers: { 'X-Valet-Public-Version': publicVersion } });
+  });
+  await withRenderedView(async ({ render }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    const tabs = document.querySelectorAll<HTMLButtonElement>('.mobile-tabs button');
+    assert.deepEqual(Array.from(tabs, (b) => b.textContent), ['圈次與對戰', '逐副', '探員', '間諜']);
+    assert.match(document.querySelector('#movement-information')!.textContent!, /「圈次與對戰」/);
+    assert.equal(document.querySelector('#award-information')!.textContent, '給獎資訊探員前 10% 與最強間諜給小禮品');
+    const click = (selector: string) => act(async () => document.querySelector<HTMLButtonElement>(selector)!.click());
+    const heading = document.querySelector('.jungle-match-heading');
+    assert.ok(heading);
+    const before = location.search;
+    await click('.jungle-match-heading');
+    const dialog = document.querySelector('dialog[open]')!;
+    assert.match(dialog.querySelector('.team-home')!.textContent!, /30 · #1/);
+    assert.match(dialog.querySelector('.team-away')!.textContent!, /0 · #2/);
+    assert.deepEqual(Array.from(dialog.querySelectorAll('thead th'), (th) => th.textContent),
+      ['牌', '開室', '閉室', '淨差', 'BAM']);
+    assert.equal(dialog.querySelectorAll('tbody tr').length, 6);
+    assert.match(dialog.querySelector('tfoot')!.textContent!, /BAM 合計30/);
+    assert.equal(dialog.querySelector('select, .round-picker, .participant-picker-trigger, .contract-link'), null);
+    await click('dialog [aria-label="關閉"]');
+    assert.equal(document.querySelector('dialog'), null);
+    assert.equal(document.querySelector('.jungle-match-heading'), heading);
+    assert.equal(location.search, before);
+    for (const [room, side] of [['閉室', '東西'], ['開室', '南北']]) {
+      await click(`.jungle-room[aria-label="${room}"]`);
+      const params = new URLSearchParams(location.search);
+      assert.equal(params.get('view'), 'boards');
+      assert.equal(params.get('board'), '1');
+      const selected = document.querySelector('.board-results td[aria-pressed="true"]');
+      assert.ok(selected?.getAttribute('aria-label')?.includes(side + '合約'));
+      await act(async () => tabs[0].click());
+    }
+  });
 });
 
 test('public SSR separates matches, boards and voting progress until reveal', () => {
@@ -679,7 +759,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   assert.match(rounds, /第 1 桌/);
   assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
   assert.doesNotMatch(rounds, /\d\/6|jungle-home|jungle-away/);
-  const pairs = [...rounds.matchAll(/class="jungle-pair">([^<]+)</g)].map((m) => m[1]);
+  const pairs = [...rounds.matchAll(/class="jungle-pair"[^>]*>([^<]+)</g)].map((m) => m[1]);
   const { tables } = publicSnapshot(e).jungleCup!;
   const open = tables[e.assignments.find((a) => a.room === 'open')!.id];
   const closed = tables[e.assignments.find((a) => a.room === 'closed')!.id];
@@ -692,11 +772,12 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   const hidden = render(e, 'boards');
   assert.match(hidden, /開閉兩室逐副比較/);
   assert.match(hidden, /<th>對戰<\/th><th>南北合約<\/th><th>東西合約<\/th><th>BAM<\/th>/);
-  assert.match(hidden, /本圈結算後公開成績/);
+  assert.match(hidden, /逐副合約與成績可在下方的單副成績表查詢。/);
+  assert.doesNotMatch(hidden, /本圈結算後公開成績/);
   assert.equal(hidden.match(/<option /g)?.length, 18);
   assert.doesNotMatch(hidden, /裁判私下檢視|1NT|[+]90|BAM 合計|team-player-results|decimal-score/);
   e = command(e, { type: 'finish' });
-  assert.match(render(e, 'rounds'), /30 · #1/);
+  assert.doesNotMatch(render(e, 'rounds'), / · #/);
   assert.match(render(e, 'rounds'), /class="winner">30</);
   const split = structuredClone(e);
   split.assignments[1].table = 2;
@@ -706,7 +787,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
   assert.match(shown, /選取第 1 桌南北合約/);
-  assert.match(shown, /class="decimal-score">\+5</);
+  assert.match(shown, /class="decimal-score">5</);
   assert.doesNotMatch(shown, /BAM 合計|更正|本圈結算後公開成績/);
   for (const p of e.jungle!.players) assert.ok(!shown.includes(p.name));
   for (let i = 2; i <= 3; i++) e = complete(command(e, { type: 'next' }));
@@ -714,7 +795,8 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   e = command(e, { type: 'proxy', playerId: 'p1', target: 'p2' });
   for (const tab of ['boards', 'rounds', 'players', 'spies'] as const) {
     const html = render(e, tab);
-    assert.doesNotMatch(html, /private\d|間諜|指認|→|\b(NS|EW)\b|明手|北南|<details|<summary/);
+    assert.doesNotMatch(html, /private\d|間諜|指認|→|明手|北南|<details|<summary/);
+    if (tab !== 'boards') assert.doesNotMatch(html, /\b(NS|EW)\b/);
   }
   assert.match(render(e, 'players'), /已投票 1 \/ 8 人/);
   assert.equal(render(e, 'players'), render(e, 'spies'));

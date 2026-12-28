@@ -10,7 +10,7 @@ export const jungleSettings = z
     winPoints: points.default(5),
     tiePoints: points.default(2),
     lossPoints: points.default(0),
-    correctAccusationBonus: points.default(11),
+    correctAccusationBonus: points.default(15),
     spyMultiplier0: percent.default(100),
     spyMultiplier1: percent.default(85),
     spyMultiplier2: percent.default(60),

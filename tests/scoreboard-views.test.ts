@@ -1536,6 +1536,19 @@ function teamBoardViewProps(raw: StoredEvent['event'], interleaved: boolean) {
   return props;
 }
 
+test('a previous table selection keeps its round for regular team travellers', () => {
+  const raw = createEvent({
+    name: '隊制逐副測試', kind: 'teams', names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+    date: '2026-10-18', venue: '', rounds: 2, boardsPerRound: 1,
+  });
+  const props = boardViewProps(raw);
+  const rows = (selectedResult: string) => JSDOM.fragment(renderToStaticMarkup(
+    createElement(BoardsView, { ...props, board: 2, selectedResult }),
+  )).querySelectorAll('.board-results tbody tr');
+  assert.equal(rows('').length, 2);
+  assert.equal(rows(raw.assignments.find(a => a.round === 1)!.id).length, 0);
+});
+
 test('team board comparison orders contracts by the first team’s seating direction', async () => {
   const raw = createEvent({
     name: '隊制逐副測試', kind: 'teams', names: ['甲隊', '乙隊'],
@@ -1646,7 +1659,7 @@ test('team board comparison shows artificial awards in seat order without raw sc
       assert.deepEqual([...row.querySelectorAll('.team-raw-score')].map((cell) => cell.textContent), ['—', '—']);
       assert.ok(rows.some((candidate) => candidate !== row && candidate.querySelector('.butler-imp')));
       assert.equal(row.lastElementChild?.textContent, teamMethod === 'bam'
-        ? (awayPerspective ? '+2' : '0')
+        ? (awayPerspective ? '2' : '0')
         : (awayPerspective ? '+3' : '-3'));
     }
   }
@@ -2320,7 +2333,7 @@ for (const [contract, vp, timing] of [
     assert.deepEqual(project(raw).matches[0].bamBoards?.[1], [3, 0]);
     const render = (el: ReactElement) => JSDOM.fragment(renderToStaticMarkup(el));
     const boards = render(createElement(BoardsView, props));
-    assert.equal(boards.querySelector('.board-results tbody tr td:last-child')?.textContent, shown ? '+3' : '—');
+    assert.equal(boards.querySelector('.board-results tbody tr td.accent')?.textContent, shown ? '3' : '—');
     const common = { event, setBoard: noop, setPerson: noop, setPlayerRound: noop, setRound: noop,
       setSelectedResult: noop, setTab: noop };
     const player = render(createElement(PlayersView, { ...common, person: match.a, playerRound: 1,
@@ -2460,6 +2473,9 @@ test('B5 split contracts show both assigned IMPs in normal and interleaved round
     contracts: { ns: play(open.id, 1, 1), ew: play(open.id, 1) } });
   for (const item of ['contract', 'vp']) change({ action: 'board-publication', item, board: 1, published: true });
   const { event } = teamBoardViewProps(scores.raw, true);
+  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(scores.raw))));
+  assert.equal(board.querySelector('.board-average sup')?.textContent, '*');
+  assert.match(board.querySelector('.board-information .player-detail-popover')!.textContent!, /NS Datum .*EW Datum .*2 桌有效結果/);
   for (const [id, own, opponent] of [[open.ns, '+3', '-9'], [open.ew, '-9', '+3']]) {
     const player = scores.player(id);
     const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {

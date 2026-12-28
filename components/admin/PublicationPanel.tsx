@@ -157,7 +157,7 @@ export function PublicationPanel({ busy, event, save }: Props) {
   const jungle = event.teamFormat === 'jungle';
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const pages = pagesFor(event, publication);
-  const page = pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
+  const page = jungle ? 1 : pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
   const current = pages[page - 1];
   return (
     <section className="publication-panel" aria-label="公開">
@@ -174,23 +174,22 @@ export function PublicationPanel({ busy, event, save }: Props) {
         </p>
       ))}
       {current && <>
-        <RoundPicker
-          borderless={jungle}
+        {!jungle && <RoundPicker
           unit={!publication ? '牌組' : event.knockout ? '節' : '圈'}
           labels={pages.map(p => p.label)}
           round={page}
           onSelect={index => setSelection(pageKey(pages[index - 1]))}
           disabled={busy}
-        />
+        />}
         <PublicationControls
           key={`${event.revision}-${page}`}
           event={event}
           busy={busy}
           publication={publication}
-          entries={current.entries}
+          entries={jungle ? pages.flatMap(p => p.entries) : current.entries}
           segment={event.knockout ? current.label : undefined}
           save={payload => {
-            setSelection(pageKey(current));
+            if (!jungle) setSelection(pageKey(current));
             return save(payload);
           }}
         />

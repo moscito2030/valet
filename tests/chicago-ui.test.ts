@@ -533,7 +533,8 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     await act(async () => boards()[0].click());
     assert.ok(document.querySelector('dialog[open] #club-score-editor'));
     await act(async () => button('Pass')!.click());
-    const save = () => button('儲存這副成績')!;
+    const save = () => document.querySelector<HTMLButtonElement>('#club-score-editor .button.primary')!;
+    assert.equal(save().textContent, '儲存 Pass');
     assert.ok(save().disabled);
     const fields = () =>
       Array.from(document.querySelectorAll<HTMLInputElement>('.chicago-hcp input'));
@@ -610,6 +611,9 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       '東西 · 我方',
     );
     assert.ok(empty.disabled);
+    assert.equal(empty.querySelector('svg'), null);
+    assert.equal(empty.children[1].textContent, '');
+    assert.equal(empty.children[2].textContent, '—');
     assert.equal(saved.querySelector('.chicago-raw-score')!.textContent, '−90');
     assert.equal(saved.querySelector('.chicago-gain')!.textContent, '+1,000');
     assert.doesNotMatch(saved.textContent!, /南北|東西/);

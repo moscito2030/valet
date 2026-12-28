@@ -1058,7 +1058,7 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     assert.match(document.querySelector('#club-score-editor h2')!.textContent!, /牌 1 ·/);
     assert.equal(document.querySelector('.club-substitution'), null);
     await click('Pass');
-    await click('儲存這副成績');
+    await click('儲存 Pass');
     assert.deepEqual(posted, [3]);
   });
 });

@@ -320,6 +320,10 @@ table a:focus-visible {
   white-space: normal;
   box-shadow: 0 6px 24px var(--theme-shadow, #27332f26);
 }
+:is(.deal-explorer, .unpublished-board, .board-information) .player-detail-popover {
+  font: 14px/1.6 'DM Sans', sans-serif;
+  font-variant-numeric: normal;
+}
 .player-results table {
   table-layout: auto;
   display: table;

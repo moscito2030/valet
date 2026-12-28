@@ -20,6 +20,7 @@ import {
 } from '../competition-record';
 import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
+import { checkJungleSettingsAccess } from '../mutation-permissions';
 import { demoRecords } from './demo';
 import { seedEvents } from '../domain/demo-events';
 import { junglePlayer } from '../domain/jungle';
@@ -221,6 +222,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (index < 0) throw new DomainError('找不到賽事', 404);
       const current = data[index] as LocalEvent;
       if (!director && archived(data, current.event)) throw archivedWriteError();
+      checkJungleSettingsAccess(current.event, command, director);
       const before = present(current);
       if (before.requests.includes(command.requestId))
         return Object.assign(before, { stageRevision: localStageRevision(before.event) });

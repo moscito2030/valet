@@ -17,6 +17,7 @@ import {
 } from '../competition-record';
 import type { ClubConfirmationFailure } from '../club-submit';
 import { DomainError } from '../domain-error';
+import { checkJungleSettingsAccess } from '../mutation-permissions';
 import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
@@ -169,6 +170,7 @@ export function createNormalizedRepository(query: Sql) {
       if (!loaded) throw new DomainError('找不到賽事', 404);
       const stored = loaded.stored;
       if (!director && stored.event.stageArchived) throw archivedWriteError();
+      checkJungleSettingsAccess(stored.event, command, director);
       agent?.validate(stored);
       if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();

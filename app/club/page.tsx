@@ -1,5 +1,5 @@
 'use client';
-import { PenLine } from 'lucide-react';
+import { contractWithoutLead, describeContract, saveScoreLabel, ScorePencil, TeamLead } from '@/components/club-contract';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -28,7 +28,6 @@ import { boardRange } from '@/lib/board-groups';
 import { seatNames, sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
-import { formatCardText } from '@/lib/card-text';
 import { contractScore } from '@/lib/scoring';
 import { normalizeLead } from '@/lib/lead-mismatches';
 import { ContractEntry } from '@/components/contract-entry';
@@ -37,26 +36,6 @@ import { applyHcp, applyMiniContract, asResult, emptyScoreForm, miniFieldsValue,
 import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
-const suitText = { C: '♣\uFE0E', D: '♦\uFE0E', H: '♥\uFE0E', S: '♠\uFE0E', NT: 'NT' };
-function describeLead(r: ResultInput) {
-  if (!r.level || !r.lead) return '';
-  const lead = formatCardText(r.lead);
-  const card = normalizeLead(lead);
-  return card ? suitText[card[0] as keyof typeof suitText] + card[1] : lead;
-}
-function contractWithoutLead(r: ResultInput) {
-  if (r.level === 0) return 'Pass';
-  const doubled = r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '';
-  return `${r.level}${suitText[r.strain]}${doubled} ${r.declarer} · ${r.tricks} 墩`;
-}
-function describeContract(r: ResultInput) {
-  const lead = describeLead(r);
-  return contractWithoutLead(r) + (lead ? ` · 首引 ${lead}` : '');
-}
-function TeamLead({ result }: { result: ResultInput }) {
-  const lead = describeLead(result);
-  return lead ? <small role="img" aria-label={`首引 ${lead}`}> <span className="club-lead-separator">/</span> {lead}</small> : null;
-}
 function TeamSplitContract({ split }: { split: NonNullable<Result['split']> }) {
   const award = (result: ResultInput) => <>
     <span className="club-split-tricks">{contractWithoutLead(result)}</span>
@@ -719,12 +698,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
         <div className="score-preview club-score-preview" aria-live="polite">
-          <span>合約與得分</span>
-          <strong>{scored ? describeContract(scored) : '—'}</strong>
           <div className="score-preview-value">{scoreTitle} <b>{previewScore ?? '—'}</b></div>
           {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}
         </div>
-        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>儲存這副成績</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
+        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>{saveScoreLabel(scored)}</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
       </form>
   );
   const changeSeating = canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
@@ -940,6 +917,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const editing = draft?.board === b.number;
             const protectedBoard = data.assignment?.lockedBoards?.includes(b.number);
             const canEdit = editable && !protectedBoard && (!b.result || (isPlayed(b.result) && !b.result.split));
+            const canScore = canEdit && !entry;
             const disabled = !canEdit || busy || refreshBoards.includes(b.number);
             const number = displayBoardNumber(b.number);
             const result = pending ?? b.result;
@@ -951,7 +929,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             const rowClass = result ? 'club-board-row' : 'club-board-row club-unscored';
             const row = teamCard && <>
               <strong>牌 {number}</strong>
-              {!result ? <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
+              {!result ? <ScorePencil canScore={canScore} />
                 : split ? <TeamSplitContract split={split} />
                 : <span><Contract result={result} labels={sideNames} /><TeamLead result={result} /></span>}
               <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) : '—'}</span>
@@ -959,8 +937,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
             return <div key={b.number} className="club-board-result">
               {card ? <ChicagoBoardRow number={number} round={data.round}
                 base={data.assignment!.base!} ns={card.ns} result={card.boards[index]} score={card.scores[index]}
-                pending={!!pending} onEdit={disabled || entry ? undefined : () => edit(b.number)} /> : teamCard ? <>
-                {canEdit && !entry
+                pending={!!pending} canScore={canScore} onEdit={disabled || entry ? undefined : () => edit(b.number)} /> : teamCard ? <>
+                {canScore
                   ? <button type="button" className={rowClass}
                     disabled={disabled} aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
                     aria-label={`${editing ? '關閉' : result ? '更正' : '輸入'}牌 ${number}${result && score ? `，${describeContract(result)}，${collectionScoreLabel(score, teamScoreSide)}` : ''}`}

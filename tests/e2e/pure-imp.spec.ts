@@ -602,7 +602,7 @@ test('BAM board VP aligns integers, tenths and hundredths in both views', async 
   ]) {
     await page.goto(`/?event=${id}&view=${view}`);
     const scores = page.locator(selector);
-    await expect(scores).toHaveText(['+1', '+0.5', '+0.25']);
+    await expect(scores).toHaveText(view.startsWith('boards') ? ['1', '0.5', '0.25'] : ['+1', '+0.5', '+0.25']);
     await expectAlignedScores(scores);
   }
 });

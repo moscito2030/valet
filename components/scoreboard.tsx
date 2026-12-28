@@ -144,7 +144,7 @@ export default function Scoreboard() {
   const knockout = !!event && isImpKnockout(event);
   const jungle = event?.jungleCup;
   const navItems: [Tab, string, typeof Trophy][] = jungle ? [
-    ['rounds', '對戰', ClipboardList],
+    ['rounds', '圈次與對戰', ClipboardList],
     ['boards', '逐副', Spade],
     ['players', '探員', Users],
     ['spies', '間諜', VenetianMask],
@@ -635,12 +635,16 @@ export default function Scoreboard() {
                   </div>
                   <div id="award-information" popover="auto" className="player-detail-popover">
                     <strong>給獎資訊</strong>
-                    <div>
-                      {dashboardText(awardRangeDescription(event))}
-                    </div>
-                    <div className="description-text">
-                      {event.awardDescription || '尚未公布給獎內容'}
-                    </div>
+                    {jungle ? (
+                      <div>探員前 10% 與最強間諜給小禮品</div>
+                    ) : (
+                      <>
+                        <div>{dashboardText(awardRangeDescription(event))}</div>
+                        <div className="description-text">
+                          {event.awardDescription || '尚未公布給獎內容'}
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div id="movement-information" popover="auto" className="player-detail-popover">
                     <strong>賽程編排說明</strong>
@@ -652,7 +656,7 @@ export default function Scoreboard() {
                     </div>
                     {event.chicago
                       ? <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>
-                      : <div>實際對戰、牌組與輪空請見「{jungle ? '對戰' : knockout ? '對戰表' : '圈次與對戰'}」。</div>}
+                      : <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>}
                   </div>
                   <div
                     id="current-round-information"
@@ -758,9 +762,9 @@ export default function Scoreboard() {
                           setBoard(0);
                           setSelectedResult('');
                         }}
-                        onMatch={(open) => {
-                          setBoard(open.boards[0]);
-                          setSelectedResult(open.id);
+                        onMatch={(room) => {
+                          setBoard(room.boards[0]);
+                          setSelectedResult(room.id);
                           setAwayPerspective(false);
                           setTab('boards');
                         }}

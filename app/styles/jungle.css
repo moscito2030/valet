@@ -73,7 +73,7 @@
 .jungle-phone header, .jungle-phone .club-section { margin-bottom: 9px; }
 .jungle-phone .section-kicker { font-size: 12px; margin-bottom: 2px; }
 .jungle-phone h1 { font-size: 20px; }
-.jungle-phone h2 { font-size: 16px; margin-bottom: 8px; }
+.jungle-phone > :where(:not(.jungle-scores)) h2 { font-size: 16px; margin-bottom: 8px; }
 .jungle-card {
   display: block;
   width: 100%;
@@ -93,7 +93,7 @@
   .jungle-card .jungle-face { transition: none; }
 }
 
-.jungle-scores, .jungle-ballot { padding: 12px 14px; }
+.jungle-ballot { padding: 12px 14px; }
 .jungle-seating {
   display: flex;
   flex-wrap: wrap;
@@ -102,27 +102,8 @@
   justify-content: space-between;
 }
 .jungle-seating h2 { margin: 0; }
-.jungle-seating span { color: var(--text-muted); font-size: 13px; }
+.jungle-seating span { margin-left: auto; color: var(--text-muted); font-size: 13px; }
 .jungle-scores > small { display: block; color: var(--text-muted); margin-top: 6px; }
-.jungle-matchup {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-block: 10px;
-  padding: 10px 12px;
-  background: var(--surface-soft);
-  border-radius: 8px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.jungle-matchup .ours { color: var(--action-secondary); }
-.jungle-matchup b {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
 @media (min-width: 360px) {
   .jungle-ballot {
     display: grid;
@@ -139,35 +120,14 @@
   gap: 6px;
 }
 .jungle-ballot .button { padding: 6px 3px; gap: 4px; white-space: normal; }
+.jungle-ballot .button[aria-pressed="true"] {
+  --accent: var(--theme-warning, var(--follow-star));
+  --action-primary-hover: var(--accent);
+}
 .jungle-ballot svg { flex: none; }
 .jungle-phone #club-score-editor { padding: 16px; }
 .jungle-phone .contract-entry { gap: 10px; margin-bottom: 14px; }
-.jungle-preview {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.jungle-preview > span:last-child { margin-left: auto; }
-.jungle-scores:has(.jungle-result) { padding-bottom: 6px; }
-.jungle-result {
-  display: grid;
-  grid-template-columns: 3em 1fr auto;
-  gap: 8px;
-  align-items: center;
-  width: 100%;
-  min-height: 48px;
-  padding: 0 2px;
-  border: 0;
-  background: none;
-  font-size: 16px;
-  text-align: left;
-  white-space: nowrap;
-}
-.jungle-result + .jungle-result { border-top: 1px solid var(--border-default); }
-.jungle-result .jungle-number { font-weight: 600; }
-.jungle-unscored { color: var(--text-muted); }
-.jungle-unscored svg, .jungle-unscored span { opacity: .72; }
+.jungle-preview { text-align: right; margin-bottom: 14px; }
 .jungle-phone .club-results-link {
   display: flex;
   align-items: center;
@@ -179,10 +139,10 @@
 }
 .jungle-phone .button { font-size: 14px; }
 @media (hover: hover) {
-  button.jungle-result:hover, .jungle-players tbody tr:hover { background: var(--surface-control-hover); }
+  .jungle-players tbody tr:hover { background: var(--surface-control-hover); }
 }
 
-.modal:has(> .jungle-comparison, > .jungle-votes) {
+.modal:has(> .jungle-comparison, > .jungle-votes, > .jungle-boards) {
   max-width: 400px;
   .modal-heading { margin-bottom: 12px; }
   .modal-heading h2 { margin: 0; font-size: 18px; }
@@ -223,21 +183,26 @@
   align-items: start;
 }
 .jungle-matches .match-card {
-  position: relative;
   background: var(--surface-bg);
 }
-.jungle-match-heading {
+.jungle-matches .match-card:has(> .jungle-room) {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  padding: 6px;
+  gap: 4px;
+}
+.jungle-match-heading, .jungle-room {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
+  gap: 0;
   width: 100%;
+  text-align: center;
+}
+.jungle-match-heading {
   min-height: 64px;
   font-size: 16px;
   font-weight: 600;
-  text-align: center;
-  background: none;
-  border: 0;
-  padding: 10px 0;
+  padding: 8px 0;
 }
 .jungle-match-heading > span { grid-row: 1; }
 .jungle-match-heading .team-home { grid-column: 1; }
@@ -252,15 +217,14 @@
   font-weight: 400;
   line-height: 1.6;
 }
-.jungle-matches .round-pairs-table { border-top: 1px solid var(--border-default); }
-.jungle-matches .round-pairs-table td {
-  padding: 10px 2px;
-  text-align: center;
-  white-space: nowrap;
+.jungle-room {
+  min-height: 44px;
+  padding: 8px 0;
   font-size: clamp(12px, 4cqw, 14px);
-  letter-spacing: 0;
+  font-weight: 400;
 }
-.jungle-matches .round-pairs-table tr:last-child td { border-bottom: none; }
+.modal:has(> .jungle-boards) { padding: 12px; }
+.modal:has(> .jungle-boards) .modal-heading { margin-bottom: 0; }
 .jungle-pair {
   display: block;
   color: var(--text-primary);
@@ -273,13 +237,11 @@
   padding: 1px 3px;
   border-radius: 4px;
 }
-.jungle-matches .jungle-spy { font-weight: 600; }
 /* Keep the native warning text at 4.5:1 or better on the two lighter palettes. */
 :root:is([data-theme="light"], [data-theme="sepia"]) .jungle-spy {
   background: color-mix(in srgb, var(--theme-warning-bg) 75%, var(--surface-bg));
 }
 
-.jungle-traveller .hidden-deal { min-height: 120px; gap: 8px; }
 .jungle-boards .panel-heading { padding: 6px 16px; gap: 8px; }
 .jungle-boards .panel-heading h3 { gap: 6px; }
 .jungle-boards .participant-picker-trigger { width: auto; font: inherit; }
@@ -298,24 +260,26 @@
 .jungle-boards .team-raw-score { display: block; text-align: center; font-size: 12px; }
 .jungle-boards .team-player-results tfoot td:first-child { text-align: right; }
 .jungle-detail-trigger {
-  border: 0;
   padding: 0;
-  background: none;
-  color: inherit;
   font: inherit;
 }
-.jungle-detail-trigger::after, button.jungle-match-heading::after {
+.jungle-detail-trigger:not(.button) {
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.jungle-detail-trigger.button { width: 100%; min-height: 30px; }
+.jungle-detail-trigger::after {
   content: '';
   position: absolute;
   inset: 0;
 }
-.jungle-detail-trigger:focus-visible::after,
-button.jungle-match-heading:focus-visible::after {
+.jungle-detail-trigger:focus-visible::after {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
 @media (hover: hover) {
-  .jungle-detail-trigger:hover::after, button.jungle-match-heading:hover::after {
+  .jungle-detail-trigger:hover::after {
     background: color-mix(in srgb, var(--forest) 6%, transparent);
   }
 }

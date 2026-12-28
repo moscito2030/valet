@@ -18,7 +18,7 @@ export function bamBoardPoints(
 }
 export function teamScoringLabel(event: TeamScoring) {
   const s = event.bam ?? defaultBam;
-  if (event.teamFormat === 'jungle') return `叢林盃 · BAM 勝/和/負 ${s.win} / ${s.draw} / ${s.loss}`;
+  if (event.teamFormat === 'jungle') return `趣味隊制賽 · BAM ${s.win}-${s.draw}-${s.loss}`;
   return event.teamFormat === 'knockout' ? '純 IMP 淘汰賽' : event.teamMethod === 'bam'
     ? `Board-A-Match · 勝/和/負 ${s.win} / ${s.draw} / ${s.loss} VP`
     : 'IMP · WBF 20–0 VP';

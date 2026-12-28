@@ -9,6 +9,7 @@ import { emptyScoreForm, parsedResult, scoreFormFromResult } from '@/lib/contrac
 import { validJungleLead } from '@/lib/jungle-lead';
 import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
+import { saveScoreLabel } from '../club-contract';
 import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
 import { api, signed } from '../scoreboard-shared';
@@ -152,7 +153,7 @@ function BoardEditor({
         disabled={busy}
         onChange={(choice) => setDraft({ ...draft, choice })}
       />
-      <p>南北原始分 {result ? signed(contractScore(result, slot.vulnerability)) : '—'}</p>
+      <p className="jungle-preview">南北原始分 {result ? signed(contractScore(result, slot.vulnerability)) : '—'}</p>
       <div className="button-row score-actions">
         <button
           className="button primary"
@@ -160,7 +161,7 @@ function BoardEditor({
           onClick={save}
         >
           {mode === 'score'
-            ? '儲存這副成績'
+            ? saveScoreLabel(result)
             : first
               ? '儲存兩室成績'
               : room.room === 'open'

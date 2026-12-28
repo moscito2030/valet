@@ -109,9 +109,8 @@ export function BoardsView({
   }));
   const schedule = boardRounds.flatMap(r => r.boards);
   const selectedBoard = event.boards.find(b => b.number === board) ?? event.boards[0];
-  const canPreview = director && !jungle;
   const displayBoard =
-    canPreview &&
+    director &&
     privateDeal &&
     privateDeal.eventId === event?.id &&
     privateDeal.board.number === selectedBoard?.number &&
@@ -125,11 +124,11 @@ export function BoardsView({
   const neighbor = (id: number, step: 1 | -1) => event.knockout ? schedule[schedule.indexOf(id) + step] : neighboringBoard(event.boards.map(b => b.number), id, step);
   const boardRound =
     boardRounds.find((r) => r.boards.includes(selectedBoard?.number ?? 0)) ?? boardRounds[0];
-  // The live board can advance to a new round while the old table is selected.
-  const activeAssignment = event.assignments.find(
-    (a) => a.id === selectedResult && a.boards.includes(selectedBoard?.number ?? 0),
-  );
-  const resultRound = activeAssignment?.round ?? boardRound?.round;
+  const selectedAssignment = event.assignments.find((a) => a.id === selectedResult);
+  const activeAssignment = selectedAssignment?.boards.includes(selectedBoard?.number ?? 0)
+    ? selectedAssignment : undefined;
+  // Only Jungle follows the live board into a new round despite a stale table selection.
+  const resultRound = (jungle ? activeAssignment : selectedAssignment)?.round ?? boardRound?.round;
   const completedBoardScores =
     event && selectedBoard
       ? event.assignments
@@ -144,17 +143,16 @@ export function BoardsView({
           .filter(isPlayed)
       : [];
   const boardDatums = getBoardDatums(event, completedBoardScores);
-  const datumDetails = jungle ? undefined : {
+  const datumDetails = {
     ns: boardDatums.ns.datum,
     ew: boardDatums.ew.datum,
     split: boardDatums.split,
   };
   const pairMethod = event?.pairMethod ?? 'mp';
   const displayBoardNumber = (n: number) => displayedBoardNumber(n, event ?? undefined);
-  const sideName = (side: 'ns' | 'ew') => jungle ? (side === 'ns' ? '南北' : '東西') : side.toUpperCase();
   const butlerHint = (r: Result | undefined, side: 'ns' | 'ew') =>
     isPlayed(r) && boardDatums[side].datum !== null ? (
-      <span className="muted butler-imp" title={`Butler IMP（${sideName(side)} 視角）`}>
+      <span className="muted butler-imp" title={`Butler IMP（${side.toUpperCase()} 視角）`}>
         (
         {signed(
           imps(
@@ -166,7 +164,7 @@ export function BoardsView({
     ) : null;
   const scoreSide = event?.kind === 'pairs' ? travellerSide : 'ns';
   const sideSign = scoreSide === 'ns' ? 1 : -1;
-  const sideLabel = sideName(scoreSide);
+  const sideLabel = scoreSide.toUpperCase();
   const traveller =
     event && selectedBoard
       ? event.assignments
@@ -214,9 +212,7 @@ export function BoardsView({
           })
       : [];
   const blackout = !!jungle && !traveller.some(a => boardResults[resultKey(a.id, selectedBoard.number)]);
-  const selected = boardResults[resultKey(selectedResult, selectedBoard?.number ?? 0)];
-  // The cancelled placeholder is not a played Pass in the deal viewer.
-  const activeResult = jungle && !isPlayed(selected) ? undefined : selected;
+  const activeResult = boardResults[resultKey(selectedResult, selectedBoard?.number ?? 0)];
   const activeNames = event ? tableNames(event.kind, event.participants, activeAssignment) : {};
   function selectTableLabel(a: Assignment, label = '') {
     const title = `選取第 ${a.table} 桌${label}`;
@@ -289,7 +285,7 @@ export function BoardsView({
   if (!selectedBoard) return null;
   return (
     <DiscussionProvider key={`${event.id}:${selectedBoard?.number}:${selectedBoard?.published}`} eventId={event.id} board={selectedBoard?.number ?? board} defaultEnabled={event.danmakuDefaultEnabled}>
-      <div className={jungle ? 'board-view jungle-traveller' : 'board-view'}>
+      <div className="board-view">
       {event.knockout && <h3 className="board-stage">{boardRound?.label} · 牌號 {displayBoardNumber(selectedBoard.number)}</h3>}
       <div className={`board-layout board-detail-layout${activeResult?.split ? ' has-split-result' : ''}`}>
         {activeResult?.split && (
@@ -341,7 +337,7 @@ export function BoardsView({
               result={activeResult?.status === 'adjusted' ? undefined : activeResult}
               playerNames={activeNames}
               resultSelection={resultSelection}
-              tableSelected={!!activeAssignment && activeResult?.status !== 'adjusted' && (!jungle || !!activeResult)}
+              tableSelected={!!activeAssignment && activeResult?.status !== 'adjusted'}
               onManualTrial={() => setSelectedResult('')}
               navigation={boardNavigation}
               averageScore={boardDatums[scoreSide].datum}
@@ -361,8 +357,7 @@ export function BoardsView({
               />
               <DealDiagram
                 board={selectedBoard}
-                onPreview={canPreview && !hasDeal(selectedBoard) ? previewDeal : undefined}
-                notice={jungle ? (blackout ? '本圈結算後公開成績' : '') : undefined}
+                onPreview={director && !hasDeal(selectedBoard) ? previewDeal : undefined}
                 previewing={previewing}
               />
             </div>
@@ -419,6 +414,7 @@ export function BoardsView({
                       const points = event.teamMethod === 'bam' && !privatePreview
                         ? event.projection.matches.find((m) => m.id === a.matchId)?.bamBoards?.[selectedBoard.number]
                         : x && y ? teamBoardPoints(x, y, event) : undefined;
+                      const score = points?.[awayPerspective ? 1 : 0];
                       const nsTable = awayPerspective ? closed : a;
                       const contracts = [
                         { table: nsTable, label: '南北', result: awayPerspective ? y : x, side: 'ns' },
@@ -492,8 +488,8 @@ export function BoardsView({
                           <td className="accent mono">
                             {!jungle && (x?.status === 'cancelled' || y?.status === 'cancelled')
                               ? '取消'
-                              : points
-                                ? <DecimalScore text={signed(points[awayPerspective ? 1 : 0])} />
+                              : score != null
+                                ? <DecimalScore text={event.teamMethod === 'bam' ? score : signed(score)} />
                                 : '—'}
                           </td>
                         </tr>

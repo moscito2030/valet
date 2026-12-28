@@ -131,15 +131,42 @@ for (const backend of ['local', 'PGlite'])
     }
     assert.equal((await direct({ ...draw, settings: { spyMultiplier1: 101 } })).status, 400);
     assert.equal((await direct({ ...draw, names: draw.names.slice(1) })).status, 400);
-    const dealAction = async (payload: object, role = 'director') =>
+    const stageAction = async (payload: object, role = 'director') =>
       request('events/[id]', id, {
         role, method: 'PATCH',
-        data: { ...payload, revision: await revision(), requestId: randomUUID(), reason: '牌型測試' },
+        data: { ...payload, revision: await revision(), requestId: randomUUID(), reason: '賽段測試' },
       });
+    const info = { action: 'settings', status: 'live', movementDescription: '測試移位' };
+    const fields = {
+      stageName: '測試賽段', date: '2026-12-13', endDate: '2026-12-14',
+      venueOverride: '測試場地', danmakuDefaultEnabled: true,
+    };
+    const timing = { startAt: '2026-12-13T09:00:00+08:00', endAt: '2026-12-13T09:50:00+08:00' };
+    for (const change of [
+      info,
+      { ...info, ...fields },
+      { action: 'round-timing', round: 1, ...timing },
+      { action: 'round-times-import', csv: 'round,startAt,endAt\n2,10:00,10:50' },
+    ]) {
+      assert.equal((await stageAction(change, 'staff')).status, 403);
+      assert.equal((await stageAction(change)).status, 200);
+    }
+    const updated = await read();
+    for (const [key, value] of Object.entries(fields)) assert.equal(updated[key as keyof typeof fields], value);
+    assert.equal(updated.movementDescription, info.movementDescription);
+    assert.deepEqual(updated.roundTimes?.[1], timing);
+    assert.equal(updated.roundTimes?.[2].startAt, '2026-12-13T02:00:00.000Z');
+    for (const blocked of [
+      { status: 'finished' }, { teamMethod: 'imp' }, { bam: { win: 3, draw: 1, loss: 0 } },
+      { maxBoardNumber: 12 }, { audienceRefreshSeconds: 30 }, { awardPlaces: 1 },
+      { showScoreCandles: true }, { reviewPublication: 'prompt' },
+    ]) assert.equal((await stageAction({ ...info, ...blocked })).status, 403);
+    assert.equal((await stageAction({ ...info, correctAccusationBonus: 99 })).status, 400);
+    assert.equal(await revision(), updated.revision);
     const deals = { action: 'pbn', pbn: exportPbn({ boards: [1, 2, 3, 4, 5, 6].map(makeBoard) }) };
     const release = { action: 'board-publication', item: 'hands', board: 1, published: true };
-    assert.equal((await dealAction(deals, 'staff')).status, 403);
-    assert.equal((await dealAction(deals)).status, 200);
+    assert.equal((await stageAction(deals, 'staff')).status, 403);
+    assert.equal((await stageAction(deals)).status, 200);
     const issued = await direct(draw);
     assert.match(issued.headers.get('cache-control')!, /no-store/);
     const links: Record<string, string> = (await issued.json()).links;
@@ -200,8 +227,8 @@ for (const backend of ['local', 'PGlite'])
     assert.deepEqual(rosterData.spies, drawn.jungle!.spies);
     const director = await (await request('admin/events/[id]', id, { role: 'director' })).json();
     assert.equal(exportPbn(director), deals.pbn);
-    assert.equal((await dealAction(release, 'staff')).status, 403);
-    assert.equal((await dealAction({ ...release, confirmEarly: true })).status, 400);
+    assert.equal((await stageAction(release, 'staff')).status, 403);
+    assert.equal((await stageAction({ ...release, confirmEarly: true })).status, 400);
     assert.deepEqual(director.assignments[0].playerNames, e.assignments[0].playerNames);
     const progress = await (await request('events/[id]/progress', id)).json();
     assert.equal(progress.collectionProgress.slowest.length, 2);
@@ -332,7 +359,7 @@ for (const backend of ['local', 'PGlite'])
     // can have the latest poll revision and still be editing the original deal.
     const draft = score(open, 1);
     const replacement = exportPbn({ boards: [{ ...makeBoard(18), number: 2 }] });
-    assert.equal((await dealAction({ action: 'pbn', pbn: replacement, confirmOverwrite: true })).status, 200);
+    assert.equal((await stageAction({ action: 'pbn', pbn: replacement, confirmOverwrite: true })).status, 200);
     const polled = await (await request(admin, id, { role: 'director' })).json();
     for (const c of [open, closed]) {
       const { boards, id } = (await readPhone(c)).table!;
@@ -349,7 +376,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal(missingVersion.status, 409);
     assert.deepEqual((await read()).results, {});
     // Reverting the deal must not revive either draft or invalidate board 1.
-    assert.equal((await dealAction({ ...deals, confirmOverwrite: true })).status, 200);
+    assert.equal((await stageAction({ ...deals, confirmOverwrite: true })).status, 200);
     const reopened = await revision();
     assert.equal((await direct(draft, reopened, e.revision)).status, 409);
     assert.equal((await submit(open.player.id, draft)).status, 409);
@@ -425,7 +452,7 @@ for (const backend of ['local', 'PGlite'])
     const receipts = await (await request('events/[id]/progress', id)).json();
     assert.equal(receipts.collectionProgress.received, 4);
     assert.equal((await request('events/[id]/published.pbn', id)).status, 204);
-    assert.equal((await dealAction({ ...release, confirmEarly: true })).status, 400);
+    assert.equal((await stageAction({ ...release, confirmEarly: true })).status, 400);
     for (const route of ['events', 'competitions', 'events/[id]/progress', 'events/[id]/published.pbn']) {
       const text = await (await request(route, id)).text();
       assert.doesNotMatch(text, /"nsScore"|"tricks"|"declarer"|"lead"|"HT"|"C7"|"diff"|"bamBoards"/);
@@ -491,7 +518,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await readPhone(open)).table!.boards[0].result.status, 'cancelled');
     assert.equal((await direct({ type: 'finish' })).status, 200);
     assert.equal((await request('events/[id]/published.pbn', id)).status, 204);
-    assert.equal((await dealAction(release)).status, 200);
+    assert.equal((await stageAction(release)).status, 200);
     const exported = await (await request('events/[id]/published.pbn', id)).text();
     assert.deepEqual(parsePbn(exported).map(b => b.number), [1, 2]);
     for (const route of ['events/[id]', 'events/[id]/standings/[tag]']) {

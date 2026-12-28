@@ -12,6 +12,19 @@ import { dispatchMutation } from './dispatch';
 import { clubRoundReady } from '../round-workflow';
 import { applyReviewPublication } from './review-publication';
 
+const jungleSettingsFields = new Set([
+  'action', 'revision', 'requestId', 'reason', 'status',
+  'movementDescription', 'stageName', 'date', 'endDate', 'venueOverride', 'danmakuDefaultEnabled',
+]);
+
+function jungleInformationChange(command: InteractiveMutation, status: StoredEvent['event']['status']) {
+  if (command.action === 'round-timing' || command.action === 'round-times-import')
+    return command.reviewPublication === undefined;
+  // The settings API requires a status, but only the Jungle workflow may change it.
+  return command.action === 'settings' && command.status === status &&
+    Object.entries(command).every(([key, value]) => value === undefined || jungleSettingsFields.has(key));
+}
+
 export function applyMutation(
   stored: StoredEvent,
   command: InteractiveMutation,
@@ -21,6 +34,7 @@ export function applyMutation(
   if (stored.requests.includes(command.requestId)) return stored;
   if (stored.event.jungle &&
     !['jungle', 'jungle-player', 'stage-archive', 'pbn'].includes(command.action) &&
+    !jungleInformationChange(command, stored.event.status) &&
     !(command.action === 'board-publication' && (command.item ?? 'hands') === 'hands'))
     throw new DomainError('請使用叢林盃專屬入口', 403);
   // A stale confirmation needs a fresh comparison. The import handler rejects
