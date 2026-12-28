@@ -17,12 +17,12 @@ export function bamBoardPoints(
     difference > 0 ? scale.win : difference < 0 ? scale.loss : scale.draw;
   return [points(raw(open, 'ns') - raw(closed, 'ew')), points(raw(closed, 'ns') - raw(open, 'ew'))];
 }
-export function bamScaleText(event: TeamScoring) {
+export function bamScaleText(event: TeamScoring, separator = ' / ') {
   const { win, draw, loss } = event.bam ?? defaultBam;
-  return [win, draw, loss].map(displayNumber).join(' / ');
+  return [win, draw, loss].map(displayNumber).join(separator);
 }
 export function teamScoringLabel(event: TeamScoring) {
-  if (event.teamFormat === 'jungle') return `叢林盃 · BAM 勝/和/負 ${bamScaleText(event)}`;
+  if (event.teamFormat === 'jungle') return `趣味隊制賽 · BAM ${bamScaleText(event, '-')}`;
   return event.teamFormat === 'knockout' ? '純 IMP 淘汰賽' : event.teamMethod === 'bam'
     ? `Board-A-Match · 勝/和/負 ${bamScaleText(event)} VP`
     : 'IMP · WBF 20–0 VP';

@@ -10,6 +10,7 @@ import { getEvent, mutateEvent } from '@/lib/store';
 
 const body = z.strictObject({
   revision: z.number().int().positive(),
+  draftRevision: z.number().int().positive().optional(),
   input: jungleAdminInput
     .or(z.strictObject({ type: z.literal('score'), result: resultSchema }))
     .or(
@@ -37,7 +38,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     await requireAdmin(request);
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
     const { id } = await params;
-    const { revision, input } = body.parse(await readJson(request));
+    const { revision, draftRevision, input } = body.parse(await readJson(request));
     const ids =
       input.type === 'draw'
         ? input.names.map((_, i) => 'p' + (i + 1))
@@ -59,6 +60,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         hashes,
         requestId: randomUUID(),
         revision,
+        draftRevision,
         reason: input.type === 'reveal' && input.forceReveal ? '例外強制揭曉' : reasons[input.type],
       },
       true,
@@ -77,7 +79,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
-    const { event } = await getEvent((await params).id);
+    const { event, scoreVersions } = await getEvent((await params).id);
     if (!event.jungle) throw new DomainError('找不到叢林盃賽段', 404);
     return Response.json(
       {
@@ -85,6 +87,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         players: event.jungle.players,
         spies: event.jungle.spies,
         results: event.results,
+        scoreVersions,
         submitted: Object.keys(event.jungle.votes),
       },
       { headers: { 'Cache-Control': 'private, no-store' } },

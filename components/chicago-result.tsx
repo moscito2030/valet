@@ -46,7 +46,7 @@ type BoardProps = {
   onEdit?: () => void;
 };
 
-export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: boolean }) {
+export function ChicagoBoardRow({ pending, canScore, ...board }: BoardProps & { pending?: boolean; canScore: boolean }) {
   const { number, ns, result, score, onEdit } = board;
   const [open, setOpen] = useState(false);
   const played = !!result && result !== 'cancelled' && !!score;
@@ -65,7 +65,7 @@ export function ChicagoBoardRow({ pending, ...board }: BoardProps & { pending?: 
         </span>
         {!result && (
           <>
-            <PencilLine size={16} strokeWidth={1.75} aria-hidden />
+            {canScore ? <PencilLine size={16} strokeWidth={1.75} aria-hidden /> : <span aria-hidden />}
             <span aria-hidden>—</span>
           </>
         )}

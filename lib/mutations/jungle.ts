@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
+import { jungleRoundBoards } from '../board-navigation';
 import { DomainError } from '../domain-error';
-import { emptyBoard } from '../domain/board-slots';
 import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
 import { validJungleLead } from '../jungle-lead';
@@ -43,19 +43,10 @@ function nextRound(event: BridgeEvent, cup: JungleState) {
       : matchSwiss(ids, scores, played, penalty)!.pairs;
   // Assign physical tables independently of the pairing order.
   const tables = shuffle(pairs.map((_, i) => i + 1));
+  const boards = jungleRoundBoards(round, event.boardsPerRound);
   for (const [index, [home, away]] of pairs.entries()) {
     const table = tables[index];
     const matchId = `r${round}-${home}-${away}`;
-    const boards = Array.from({ length: event.boardsPerRound }, (_, i) => {
-      const number = event.boards.length + 1;
-      event.boards.push({
-        ...emptyBoard(number, event),
-        displayNumber: i + 1,
-        publishedVp: true,
-        publishedContract: true,
-      });
-      return number;
-    });
     for (const room of ['open', 'closed'] as const) {
       const [ns, ew] = room === 'open' ? [home, away] : [away, home];
       const pair = (team: string) =>
@@ -236,8 +227,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
             throw new DomainError('取消前兩室成績未收齊，請選擇「重新登記」補齊本副成績。');
         }
       }
-      const slot = event.boards.find((b) => b.number === board)!;
-      context.detail = `${selected.matchId} · 牌 ${slot.displayNumber}（兩室）`;
+      context.detail = `${selected.matchId} · 牌 ${board}（兩室）`;
       return;
     }
     case 'open':

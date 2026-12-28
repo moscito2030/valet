@@ -31,6 +31,8 @@ export function applyDealsCommand(
     const publication = e.kind === 'teams' ? teamBoardPublication(e) : undefined;
     const targets = publication ? publication.flagGroups(group, item).find(part => part.includes(b)) : group;
     if (!targets) throw new DomainError('此牌號依設定自動公開，請先切換為手動公開。');
+    if (e.jungle && command.published && targets.some(board => !publication?.eligible(board.number, item)))
+      throw new DomainError('牌組內所有圈次結算後才能公開牌型。');
     const ready = !publication || publication.eligible(b.number, item);
     const manualHands = item === 'hands' && (!publication || publication.timing.hands === 'manual');
     const waiting = command.published && manualHands ? unfinishedHands(e) : undefined;

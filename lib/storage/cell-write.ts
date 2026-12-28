@@ -160,6 +160,20 @@ export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIden
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
 ) {
+  // A director polls the whole stage while editing both rooms. The current
+  // stage revision cannot vouch for a draft opened before a deal was replaced.
+  if (command.action === 'jungle') {
+    const { input, draftRevision } = command;
+    if (input.type === 'score' || input.type === 'cancel' || input.type === 'restore') {
+      const { assignmentId, board } = input.type === 'score' ? input.result : input;
+      const { assignments } = stored.event;
+      const table = assignments.find(a => a.id === assignmentId);
+      if (draftRevision === undefined || draftRevision > command.revision ||
+          assignments.some(a => a.matchId === table?.matchId &&
+            (versions.scores[resultKey(a.id, board)] ?? 0) > draftRevision))
+        throw new DomainError('進度已變更，請重新開啟這副牌。', 409, 'stage-revision');
+    }
+  }
   // Jungle phones may submit concurrently. Check the one score here, or the
   // voter's previous choice in applyJungle, then commit against the loaded stage.
   if (command.action === 'jungle-player') {

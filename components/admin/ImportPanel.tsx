@@ -184,7 +184,7 @@ export function ImportPanel({
   );
 
   if (event.teamFormat === 'knockout' && !event.knockout) return event.canDirect ? <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} /> : null;
-  return (
+  const schedule = (
     <>
       {event.canDirect && <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} />}
       {event.kind === 'teams' && event.teamFormat !== 'knockout' && !event.swiss && !event.assignments.length && event.participants.length > 0 && (
@@ -225,7 +225,11 @@ export function ImportPanel({
           </select>
         </label>
       )}
+    </>
+  );
+  const upload = (
       <section className="import-export-section">
+        {event.teamFormat !== 'jungle' && <>
         <h4>匯入資料</h4>
         <label className="field">
           匯入類型
@@ -243,6 +247,7 @@ export function ImportPanel({
             {event.kind === 'teams' && <option value="lineups">入座名單 CSV</option>}
           </select>
         </label>
+        </>}
         {importType === 'pbn' && (
           <p className="footnote">
             {dealSetId ? 'Board 請填所選牌組的顯示牌號。' : '可逐圈或整場匯入，Board 請填流水牌號。'}
@@ -343,6 +348,13 @@ export function ImportPanel({
                 : `可先匯出賽程再修改，逐圈匯入時每圈須包含完整賽程；已開始的圈次不可更改。${event.kind === 'teams' ? '一般隊制賽填 room：open/closed，同桌兩室方向相反、牌組相同。交錯循環另填 matchId 配對跨圈兩桌，須一次匯入完整賽程。奇數隊輪空可附 byeVp，預設 12。' : ''}`}
         </p>}
       </section>
+  );
+  // Jungle draws its own schedule and uses only the PBN upload in the deal dialog.
+  if (event.teamFormat === 'jungle') return upload;
+  return (
+    <>
+      {schedule}
+      {upload}
       {pbnOpen && event.knockout && (
         <button
           type="button"

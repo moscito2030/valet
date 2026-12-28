@@ -521,11 +521,12 @@ function tabletPage(t: TestContext) {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const container = window.document.getElementById('root')!;
   let root = createRoot(container);
-  const button = (label: string, scope: Element = container) =>
-    [...scope.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
-  const click = async (label: string, scope?: Element) => {
+  const button = (label: string | RegExp, scope: Element = container) =>
+    [...scope.querySelectorAll('button')].find((b) => label instanceof RegExp
+      ? label.test(b.textContent ?? '') : b.textContent === label || b.getAttribute('aria-label') === label);
+  const click = async (label: string | RegExp, scope?: Element) => {
     const control = button(label, scope);
-    assert.ok(control && !control.disabled, label);
+    assert.ok(control && !control.disabled, String(label));
     await act(async () => { control.click(); });
   };
   const render = () => act(async () => { root.render(createElement(ClubPage)); });
@@ -671,7 +672,7 @@ test('shared tablet starts with partial CSV seats, remembers an offline choice a
 });
 
 type ScorePost = { requestId: string; round: number; baseVersion: number; result: ResultInput };
-const saveScore = '儲存這副成績';
+const saveScore = /^儲存/;
 const updatedScore = '第 1 副成績已由裁判或其他裝置更新，已載入最新成績。';
 const discardedScore = '第 1 圈已結算，這副未送出的成績已作廢';
 
@@ -706,6 +707,30 @@ function teamTablet(t: TestContext, boardsPerRound: number) {
   return { ...page, view, network, scoreTitle, s, a };
 }
 
+test('team scorecard keeps pencils during readback but leaves a blank column during a break', async t => {
+  const { s, network, container, click, render, reload } = teamTablet(t, 3);
+  await render();
+  await click('北家 未登記，指定為輸入者');
+  await click('入座完成');
+  assert.equal(container.querySelectorAll('.club-unscored svg').length, 3);
+  const read = Promise.withResolvers<void>();
+  network.read = read.promise;
+  await click('輸入牌 1');
+  await click('Pass');
+  await click('儲存 Pass');
+  assert.ok(container.querySelector('button.club-unscored:disabled svg'));
+  await act(async () => read.resolve());
+  s.apply({ action: 'round-control', round: 1, phase: 'break' });
+  await reload();
+  const rows = container.querySelectorAll('.club-unscored');
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.querySelector('svg'), null);
+    assert.equal(row.children[1].textContent, '');
+    assert.equal(row.children[2].textContent, '—');
+  }
+});
+
 test('team card accepts boards out of order and automatically reviews complete scores after save, reload and correction', async t => {
   const { container, button, click, render, reload, view, scoreTitle } = teamTablet(t, 3);
   await render();
@@ -725,6 +750,9 @@ test('team card accepts boards out of order and automatically reviews complete s
   }
   assert.doesNotMatch(card.textContent!, /尚未輸入|未收分|待輸入完成|更正/);
   await click('輸入牌 3');
+  assert.equal(button('儲存這副成績')?.disabled, true);
+  assert.equal(container.querySelector('.club-score-preview strong'), null);
+  assert.doesNotMatch(container.querySelector('.club-score-preview')!.textContent!, /合約與得分/);
   assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
   await click('Pass');
   await click(saveScore);
@@ -925,7 +953,7 @@ function scoreTablet(t: TestContext) {
     return server.save(post, options);
   });
   const editor = () => page.container.querySelector('#club-score-editor');
-  const preview = () => editor()?.querySelector('.score-preview strong')?.textContent;
+  const preview = () => editor()?.querySelector('.button.primary')?.textContent;
   const pending = () => editor()?.querySelector('.alert[role="status"]')?.textContent;
   const alert = () => page.container.querySelector('[role="alert"]')?.textContent;
   const notice = () => {
@@ -1000,14 +1028,14 @@ test('opening lead is optional, accepts either order, switches independently and
   assert.deepEqual([...lead().querySelectorAll('.lead-ranks button')].map(b => b.textContent),
     ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2']);
   assert.deepEqual(selected(), ['首引黑桃', '首引 T']);
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♠\uFE0ET');
+  assert.equal(preview(), '儲存 3NT 北 =');
   await click('首引方塊');
   await click('首引 K');
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♦\uFE0EK');
+  assert.deepEqual(selected(), ['首引方塊', '首引 K']);
   await click('清除首引');
   assert.deepEqual(selected(), []);
   assert.equal(button(saveScore)?.disabled, false);
-  assert.equal(preview(), '3NT N · 9 墩');
+  assert.equal(preview(), '儲存 3NT 北 =');
   await click('首引 A');
   assert.equal(button(saveScore)?.disabled, true);
   await act(async () => { editor()!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
@@ -1015,7 +1043,7 @@ test('opening lead is optional, accepts either order, switches independently and
   await tick();
   assert.deepEqual(selected(), ['首引 A']);
   await click('首引梅花');
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♣\uFE0EA');
+  assert.deepEqual(selected(), ['首引梅花', '首引 A']);
   await click('清除首引');
   await click('首引紅心');
   assert.equal(button(saveScore)?.disabled, true);
@@ -1071,7 +1099,7 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   await click('重新輸入');
   assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
   assert.equal(button('首引 T')?.getAttribute('aria-checked'), 'true');
-  assert.equal(preview(), '3NT N · 9 墩 · 首引 ♥\uFE0ET');
+  assert.equal(preview(), '儲存 3NT 北 =');
   server.save = accept;
   await click('首引黑桃');
   await click(saveScore);
@@ -1618,7 +1646,7 @@ for (const action of ['放棄', '重新輸入']) {
     assert.equal(button('確認並鎖定'), undefined);
     await click(action);
     if (action === '重新輸入') {
-      assert.equal(preview(), '3NT N · 10 墩');
+      assert.equal(preview(), '儲存 3NT 北 +1');
       assert.equal(box().entries[0].state, 'conflict');
       await tick();
       assert.equal(posts.length, 4);
@@ -1666,7 +1694,7 @@ test('A06/S7 an online conflict still reloads the corrected editor and keeps the
   };
   await save(0);
   assert.equal(requests.mock.callCount(), 3);
-  assert.equal(preview(), '3NT N · 8 墩');
+  assert.equal(preview(), '儲存 3NT 北 −1');
   assert.equal(notice(), updatedScore);
   assert.equal(box().entries[0].submission.result.tricks, 10);
   server.save = accept;
@@ -1692,7 +1720,7 @@ test('A06/S8 a deduplicated 200 cannot hide a later correction or discard an unr
   assert.deepEqual(posts, [posts[0], posts[0]]);
   assert.match(row(0).textContent!, /8 墩/);
   assert.equal(notice(), updatedScore);
-  assert.equal(preview(), 'Pass');
+  assert.equal(preview(), '儲存 Pass');
   assert.equal(box().entries.length, 0);
 });
 
@@ -1755,7 +1783,7 @@ test('S13 fresh readback is required after a 409, and reassignment closes a reop
   server.read = () => Response.json(card);
   await tick();
   await click('重新輸入');
-  assert.equal(preview(), '3NT N · 10 墩');
+  assert.equal(preview(), '儲存 3NT 北 +1');
   card.assignment!.ew = 'replacement';
   await tick();
   assert.equal(editor(), null);
@@ -1887,10 +1915,10 @@ test('B4 a new version on an empty board resets the open draft before submission
   await render();
   await click('輸入');
   await click('Pass');
-  assert.equal(preview(), 'Pass');
+  assert.equal(preview(), '儲存 Pass');
   second.scoreVersion++;
   await tick();
-  assert.notEqual(preview(), 'Pass');
+  assert.notEqual(preview(), '儲存 Pass');
   assert.match(notice()!, /已載入最新成績/);
   assert.equal(button(saveScore)?.disabled, true);
   assert.equal(posts.length, 0);
@@ -1905,13 +1933,13 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   card.localRevision++;
   second.result = { ...first.result!, board: second.number };
   await tick();
-  assert.equal(preview(), 'Pass');
+  assert.equal(preview(), '儲存 Pass');
   assert.equal(notice(), undefined);
 
   card.localRevision++;
   first.result!.updatedAt = '2026-12-18T10:00:00.000Z';
   await tick();
-  assert.equal(preview(), '3NT N · 9 墩');
+  assert.equal(preview(), '儲存 3NT 北 =');
   assert.equal(notice(), updatedScore);
   await click('+2');
   card.localRevision++;
@@ -1919,7 +1947,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   first.result!.tricks = 10;
   first.result!.lead = 'S2';
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♠\uFE0E2');
+  assert.equal(preview(), '儲存 3NT 北 +1');
   assert.equal(editor()?.querySelector('.lead-suits [aria-checked=true]')?.getAttribute('data-suit'), 'S');
   assert.equal(editor()?.querySelector('.lead-ranks [aria-checked=true]')?.textContent, '2');
   assert.equal(notice(), updatedScore);
@@ -1927,7 +1955,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   await click('+2');
   card.localRevision++;
   await tick();
-  assert.equal(preview(), '3NT N · 11 墩 · 首引 ♠\uFE0E2');
+  assert.equal(preview(), '儲存 3NT 北 +2');
   server.save = ({ result }) => {
     first.result = { ...first.result!, ...result, updatedAt: '2026-12-18T10:01:00.000Z' };
     return Response.json({ ok: true });
@@ -1969,7 +1997,7 @@ for (const local of [false, true]) {
     assert.equal(posts[0].baseVersion, original);
     assert.equal(posts[0].result.level, 0);
     assert.equal(first.result, corrected);
-    assert.equal(preview(), '3NT N · 8 墩');
+    assert.equal(preview(), '儲存 3NT 北 −1');
     assert.equal(alert(), undefined);
     assert.equal(pending(), undefined);
     assert.equal(notice(), updatedScore);
@@ -2162,7 +2190,7 @@ test('A06/S1 a deduplicated retry shows the correction made after a lost save re
   await click(saveScore);
   assert.deepEqual(posts, [posts[0], posts[0]]);
   assert.equal(requests.mock.callCount(), 4);
-  assert.equal(preview(), '3NT N · 8 墩');
+  assert.equal(preview(), '儲存 3NT 北 −1');
   assert.equal(notice(), updatedScore);
   assert.equal(alert(), undefined);
   assert.equal(pending(), undefined);
@@ -2189,19 +2217,21 @@ test('A06/S1 a retry can confirm an identical score even when the card is unchan
 });
 
 test('A06/S1 a lost response is acknowledged only when the changed board matches the failed submission', async t => {
-  const { render, first, click, tick, posts, editor, server, preview, notice, pending, alert } = scoreTablet(t);
+  const { render, first, click, tick, posts, editor, server, preview, notice, pending, alert, button } = scoreTablet(t);
   await render();
   await click('更正');
   await click('+1');
   await click(saveScore);
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩');
+  assert.equal(preview(), '儲存 3NT 北 +1');
   assert.equal(pending(), '未確認送達');
   assert.equal(alert(), undefined);
   first.scoreVersion++;
   first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
   await tick();
-  assert.equal(preview(), '3NT N · 10 墩 · 首引 ♥\uFE0E5');
+  assert.equal(preview(), '儲存 3NT 北 +1');
+  assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
+  assert.equal(button('首引 5')?.getAttribute('aria-checked'), 'true');
   assert.equal(notice(), updatedScore);
   assert.equal(pending(), undefined);
   await click('+2');
@@ -2484,7 +2514,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
       await click('Pass');
       localRevision = 11;
       await act(async () => { t.mock.timers.tick(10_000); });
-      await click('儲存這副成績');
+      await click('儲存 Pass');
       assert.deepEqual(localSubmissions, [10]);
       assert.equal(container.querySelector('#club-score-editor'), null);
       assert.match(container.textContent!, /賽事已有新進度，已重新載入最新資料/);
@@ -2504,7 +2534,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
 
       await click('輸入');
       await click('Pass');
-      await click('儲存這副成績');
+      await click('儲存 Pass');
       assert.equal(button(confirmationLabel)?.disabled, false);
       assert.equal(container.querySelector('.club-entry-hint'), null);
       assert.doesNotMatch(container.textContent!, inputHint);
@@ -2519,7 +2549,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
     await click('更正');
     assert.ok(container.querySelector('#club-score-editor'));
     await click('Pass');
-    await click('儲存這副成績');
+    await click('儲存 Pass');
     assert.equal(button(confirmationLabel)?.disabled, false);
     await click('有誤，返回更正');
     await reload();

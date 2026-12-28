@@ -46,7 +46,7 @@ test('pair results align signed scores and percentages across digit counts', asy
   }
 });
 
-test('selected overtricks and undertricks use the numeric font without changing card ranks', async ({ page }) => {
+test('the progress panel and deal viewer keep their native fonts', async ({ page }) => {
   await page.route('https://fonts.googleapis.com/**', route =>
     route.fulfill({ contentType: 'text/css', body: '' }));
   for (const [event, board, row, result] of [
@@ -57,8 +57,16 @@ test('selected overtricks and undertricks use the numeric font without changing 
     await page.locator('.board-results tbody tr').nth(row).locator('td:first-child').click();
     const outcome = page.locator('.your-contract .contract-outcome');
     await expect(outcome).toHaveText(result);
-    await expect(outcome).toHaveCSS('font-family', /^"IBM Plex Sans"/);
-    await expect(outcome).toHaveCSS('font-variant-numeric', /tabular-nums/);
+    await expect(page.locator('.section-collapse')).toHaveCSS('font-family', /^"DM Sans"/);
+    await expect(page.locator('.stat-value').first()).toHaveCSS('font-family', /^"DM Sans"/);
+    await expect(page.locator('.stat-value').first()).toHaveCSS('font-variant-numeric', 'tabular-nums');
+    await expect(page.locator('.board-information .board-number')).toHaveCSS('font-family', /^"Source Serif 4"/);
+    await expect(outcome).toHaveCSS('font-family', /^"DM Sans"/);
+    for (const corner of ['.board-information', '.par-corner']) {
+      const popover = page.locator(corner + ' .player-detail-popover');
+      await expect(popover).toHaveCSS('font-family', /^"DM Sans"/);
+      await expect(popover).toHaveCSS('font-variant-numeric', 'normal');
+    }
     await expect(page.locator('.bridge-ranks .hand-card').first()).not.toHaveCSS('font-family', /^"IBM Plex Sans"/);
   }
 });

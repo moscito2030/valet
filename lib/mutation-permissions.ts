@@ -1,5 +1,6 @@
 import { changesScoring } from './stage-lifecycle';
-import type { InteractiveMutation, Mutation } from './model';
+import type { BridgeEvent, InteractiveMutation, Mutation } from './model';
+import { DomainError } from './domain-error';
 import type { SessionRole } from './session-token';
 // Every mutation must declare its role requirement; new actions fail type checking until classified.
 const access: Record<Mutation['action'], 'staff' | 'director' | 'club'> = {
@@ -70,4 +71,11 @@ export function canMutate(role: SessionRole | null, command: InteractiveMutation
   )
     return role === 'director';
   return true;
+}
+
+// The route checks roles before the stage is loaded. Staff may edit the
+// movement description in ordinary stages, but only directors can in Jungle.
+export function checkJungleSettingsAccess(event: BridgeEvent, command: InteractiveMutation, director: boolean) {
+  if (event.jungle && !director && ['settings', 'round-timing', 'round-times-import'].includes(command.action))
+    throw new DomainError('此操作需要裁判權限', 403);
 }

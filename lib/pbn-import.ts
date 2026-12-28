@@ -8,7 +8,7 @@ import { seats, type Board, type BridgeEvent } from './model';
 
 type Slot = Omit<Board, 'deal'> & { deal?: Board['deal'] };
 export type PbnImportEvent = Pick<BridgeEvent,
-  'kind' | 'maxBoardNumber' | 'gameMode' | 'boardsPerRound' | 'knockout' | 'assignments' | 'results'
+  'kind' | 'teamFormat' | 'maxBoardNumber' | 'gameMode' | 'boardsPerRound' | 'knockout' | 'assignments' | 'results'
 > & { boards: Slot[] };
 
 export function importedNumbers(boards: Slot[]) {
@@ -71,6 +71,8 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
   // Check the merged inventory, including untouched earlier rounds. Pre-existing
   // duplicates outside the change set must not prevent an unrelated import.
   const conflicts: string[] = [];
+  if (event.teamFormat === 'jungle' && preview.mismatches.length)
+    conflicts.push('叢林盃須使用標準發牌者與身價');
   if (unknown.length) conflicts.push(`賽段外牌號：${boardRange(unknown)}`);
   if (locked.length) conflicts.push(`已收分牌號不可更換：${boardRange(locked)}`);
   const merged = event.boards.map(old => changes.get(old.number) ?? old);

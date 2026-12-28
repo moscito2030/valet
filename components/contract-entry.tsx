@@ -61,7 +61,6 @@ function moveRadio(event: KeyboardEvent<HTMLDivElement>) {
 
 function ChipRow({
   label,
-  hint,
   className,
   options,
   selected,
@@ -70,7 +69,6 @@ function ChipRow({
   onSelect,
 }: {
   label: string;
-  hint?: string;
   className: string;
   options: { id: string; label: string; text: ReactNode; suit?: string; disabled?: boolean }[];
   selected: string | null;
@@ -117,7 +115,6 @@ function ChipRow({
     <div className={`contract-group${disabled ? ' is-inactive' : ''}`}>
       <div className="contract-group-label" id={labelId}>
         {label}
-        {hint && <span className="contract-range">{hint}</span>}
       </div>
       {row}
     </div>
@@ -260,9 +257,6 @@ export function ContractEntry({
       {showDeclarer && (
         <ChipRow
           label="莊家"
-          hint={jungleCup && contractLevel && value.declarer
-            ? '夢家 ' + ({ N: '南', E: '西', S: '北', W: '東' })[value.declarer]
-            : undefined}
           className="seats"
           options={seats}
           selected={contractLevel ? value.declarer : null}

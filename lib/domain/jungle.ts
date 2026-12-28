@@ -1,6 +1,7 @@
 import { DomainError } from '../domain-error';
 import type { BridgeEvent } from '../model';
 import type { JungleSettings, JungleState, JunglePlayer } from '../jungle';
+import { scheduleBoards } from './board-slots';
 
 export const jungleTiming = { vp: 'round', contract: 'round', hands: 'manual' } as const;
 
@@ -8,7 +9,13 @@ export function configureJungle(event: BridgeEvent, settings: JungleSettings) {
   event.jungle = { settings, players: [], spies: {}, hashes: {}, votes: {}, voting: false };
   event.club = { enabled: true, tokens: {}, confirmations: {}, finalized: [] };
   event.rounds = settings.totalRounds;
-  event.boardsPerRound = event.maxBoardNumber = settings.boardsPerRound;
+  event.boardsPerRound = settings.boardsPerRound;
+  event.maxBoardNumber = 0;
+  // Reserve the entire stage for PBN before the Swiss pairings exist.
+  // A draw may resize the schedule, but must keep any imported hands.
+  event.boards = scheduleBoards(event, event.rounds * event.boardsPerRound).map(board => ({
+    ...board, publishedVp: true, publishedContract: true,
+  }));
   event.teamMethod = 'bam';
   event.bam = { win: settings.winPoints, draw: settings.tiePoints, loss: settings.lossPoints };
   event.byeVp = settings.boardsPerRound * settings.tiePoints;

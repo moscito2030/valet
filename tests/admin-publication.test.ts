@@ -309,6 +309,56 @@ test('a Swiss round owns its reserved boards even before pairing', async () => {
   });
 });
 
+test('Jungle shows every hand group together and only enables settled deals', async () => {
+  const stage = stageFor(createEvent({ ...teamSetup, names: [], teamFormat: 'jungle' }));
+  importGroups(stage, 'AAAAAABBBBBB');
+  stage.event.club!.finalized.push(1);
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(PublicationPanel, stage.props));
+    assert.equal(document.querySelector('.round-picker'), null);
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.publication-panel button')];
+    assert.deepEqual(buttons.map(b => [b.textContent, b.disabled]), [
+      ['1-6 · 隱藏中', false],
+      ['7-12 · 待結算', true],
+      ['13-18 · 未匯入', true],
+    ]);
+  });
+});
+
+test('Jungle only offers hand publication after every round in the PBN group settles', async () => {
+  const stage = stageFor(createEvent({
+    ...teamSetup, teamFormat: 'jungle', names: [], jungle: { totalRounds: 2, boardsPerRound: 2 },
+  }));
+  importGroups(stage, 'AAAA');
+  const writes: object[] = [];
+  await withRenderedView(async ({ render }) => {
+    const show = () => render(createElement(PublicationPanel, {
+      ...stage.props,
+      save: async (payload) => { writes.push(payload); return true; },
+    }));
+    const selector = '[aria-label="牌型"] button';
+    const target = () => document.querySelector<HTMLButtonElement>(selector)!;
+    await show();
+    assert.equal(document.querySelector('.round-picker-trigger'), null);
+    assert.equal(document.querySelector('.publication-timing'), null);
+    assert.equal(document.querySelectorAll('.publication-grid').length, 1);
+    assert.equal(target().disabled, true);
+    stage.event.club!.finalized.push(1);
+    await show();
+    assert.equal(target().textContent, '1-4 · 待結算');
+    assert.equal(target().disabled, true);
+    await click(selector);
+    assert.deepEqual(writes, []);
+    stage.event.club!.finalized.push(2);
+    await show();
+    assert.equal(target().textContent, '1-4 · 隱藏中');
+    await click(selector);
+    assert.deepEqual(writes, [{
+      action: 'board-publication', item: 'hands', board: 1, published: true, reason: '牌 1-4 公開牌型',
+    }]);
+  });
+});
+
 test('AAAB defaults to the shared group during round one and the individual page in round two', async () => {
   const stage = prepareTeams('AAAB');
   stage.apply({ action: 'public-timing', vp: 'manual', contract: 'manual', hands: 'manual' });

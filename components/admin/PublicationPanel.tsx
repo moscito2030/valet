@@ -94,6 +94,7 @@ function pagesFor(event: AdminEvent, publication?: Publication): Page[] {
   for (const group of groups) {
     const owners = pages.filter(page => group.some(b => page.numbers.has(b.number)));
     for (const [item] of items) {
+      if (event.teamFormat === 'jungle' && item !== 'hands') continue;
       // Status can be scoped to a round. A button, however, changes the
       // entire flag group resolved by the server from its first board.
       for (const page of owners) {
@@ -153,14 +154,15 @@ const pageKey = (page: Page) => `${page.rounds.join(',')}:${page.label}`;
 export function PublicationPanel({ busy, event, save }: Props) {
   const [selection, setSelection] = useState<string>();
   if (!event.canDirect) return null;
+  const jungle = event.teamFormat === 'jungle';
   const publication = event.kind === 'teams' ? teamBoardPublication(event) : undefined;
   const pages = pagesFor(event, publication);
-  const page = pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
+  const page = jungle ? 1 : pages.findIndex(p => pageKey(p) === selection) + 1 || defaultPage(event, pages, publication);
   const current = pages[page - 1];
   return (
     <section className="publication-panel" aria-label="公開">
-      <h4>公開</h4>
-      {publication ? (
+      {!jungle && <h4>公開</h4>}
+      {!jungle && (publication ? (
         <PublicationTimingForm knockout={!!event.knockout}
           key={event.revision}
           timing={publication.timing} busy={busy} save={save}
@@ -170,24 +172,24 @@ export function PublicationPanel({ busy, event, save }: Props) {
           按牌號公開或隱藏整組牌型。這副牌打完並公開牌型後，各桌成績才會顯示並計入排名。牌組由 PBN
           指定，未指定時依每圈牌數自動分組。已下載的牌型無法收回。
         </p>
-      )}
+      ))}
       {current && <>
-        <RoundPicker
+        {!jungle && <RoundPicker
           unit={!publication ? '牌組' : event.knockout ? '節' : '圈'}
           labels={pages.map(p => p.label)}
           round={page}
           onSelect={index => setSelection(pageKey(pages[index - 1]))}
           disabled={busy}
-        />
+        />}
         <PublicationControls
           key={`${event.revision}-${page}`}
           event={event}
           busy={busy}
           publication={publication}
-          entries={current.entries}
+          entries={jungle ? pages.flatMap(p => p.entries) : current.entries}
           segment={event.knockout ? current.label : undefined}
           save={payload => {
-            setSelection(pageKey(current));
+            if (!jungle) setSelection(pageKey(current));
             return save(payload);
           }}
         />
@@ -218,9 +220,16 @@ function PublicationControls({ busy, event, save, publication, entries, segment 
     const b = part[0];
     const selected = part.some(board => board[flag] === true);
     const mixed = selected && part.some(board => board[flag] !== true);
-    const unfinished = item === 'hands' && manual ? part.filter(board => waiting.has(board.number)) : [];
-    const ready = !publication || publication.eligible(b.number, item) || publication.isPublic(b, item);
-    const state = !ready && manual ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
+    // The entire PBN group must have settled in Jungle, even across multiple rounds.
+    const jungle = event.teamFormat === 'jungle';
+    const unfinished = !jungle && item === 'hands' && manual ? part.filter(board => waiting.has(board.number)) : [];
+    const missing = jungle && !part.some(board => board.deal?.N.length);
+    const ready = !publication || (jungle
+      ? !missing && part.every(board => publication.eligible(board.number, item))
+      : publication.eligible(b.number, item) || publication.isPublic(b, item));
+    const state = jungle && event.participants.length === 1 ? '無對戰' :
+      missing ? '未匯入' : jungle && !ready ? '待結算' :
+      !ready && manual ? '共用牌仍在使用' : !selected ? '隱藏中' : !ready ? '待公開' : mixed ? '部分公開' : '已公開';
     const label = range(part);
     return (
       <button
@@ -263,7 +272,7 @@ function PublicationControls({ busy, event, save, publication, entries, segment 
         const itemLabel = event.knockout && item === 'vp' ? 'IMP' : name;
         return (
           <div key={item} role="group" aria-label={itemLabel}>
-            <h4>{itemLabel}</h4>
+            {event.teamFormat !== 'jungle' && <h4>{itemLabel}</h4>}
             <div className="publication-grid">
               {entries.filter(entry => entry.item === item).map(({ boards, automatic }) => {
                 const prefix = schedule.find(g => g.boards.includes(boards[0].number))?.label;

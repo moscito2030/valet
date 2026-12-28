@@ -23,8 +23,8 @@ function lastScheduledRoundBoards(assignments: BridgeEvent['assignments']) {
 }
 
 export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'publicTiming'>) {
-  // Existing Jungle stages may still have per-board timing and release flags.
-  const timing = event.teamFormat === 'jungle' ? jungleTiming : effectivePublicTiming(event);
+  const jungle = event.teamFormat === 'jungle';
+  const timing = jungle ? jungleTiming : effectivePublicTiming(event);
   const lastRoundBoards = lastScheduledRoundBoards(event.assignments);
   let completed: ReturnType<typeof completedTeamBoards> | undefined;
   const readiness = () => completed ??= completedTeamBoards(event);
@@ -49,6 +49,13 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   }
 
   function eligible(number: number, item: PublicationItem) {
+    // Jungle reserves future hands before pairing. Neither a manual release nor
+    // a complete set of receipts can substitute for settling their round.
+    if (jungle) {
+      // A lone team gets a bye without using any of the reserved hands.
+      if (event.participants?.length === 1 || !event.boardsPerRound) return false;
+      if (!event.club?.finalized.includes(Math.ceil(number / event.boardsPerRound))) return false;
+    }
     const mode = timing[item];
     if (mode === 'manual') {
       if (item !== 'hands' || !event.knockout) return true;
@@ -62,7 +69,7 @@ export function teamBoardPublication(event: TeamPlayEvent & Pick<BridgeEvent, 'p
   }
 
   function isPublic(board: PublicationBoard, item: PublicationItem) {
-    if (item === 'hands' && timing.hands === 'manual' && board.publishedEarly) return !!board.published;
+    if (!jungle && item === 'hands' && timing.hands === 'manual' && board.publishedEarly) return !!board.published;
     // A flag left over from manual timing cannot bypass automatic readiness.
     return eligible(board.number, item) &&
       (!requiresFlag(board.number, item) || board[boardPublicationFlag[item]] === true);

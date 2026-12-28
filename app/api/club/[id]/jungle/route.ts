@@ -54,11 +54,12 @@ export async function GET(request: Request, { params }: Context) {
       if (request.headers.get('if-none-match') === `"${head.revision}"`)
         return new Response(null, { status: 304, headers });
     }
-    const stored = sql ? (await loadStage(sql, id, false))?.stored : await getEvent(id);
-    if (!stored || stored.event.stageArchived || stored.event.competition?.archived)
+    const snapshot = sql ? await loadStage(sql, id, false) : await getEvent(id);
+    const event = snapshot && ('stored' in snapshot ? snapshot.stored.event : snapshot.event);
+    if (!event || event.stageArchived || event.competition?.archived)
       throw new DomainError('找不到賽段', 404);
-    if (identity) return Response.json(jungleIdentity(stored.event.jungle!, hash), { headers });
-    const card = jungleCard(stored.event, hash);
+    if (identity) return Response.json(jungleIdentity(event.jungle!, hash), { headers });
+    const card = jungleCard(event, hash, snapshot.scoreVersions);
     if (request.headers.get('if-none-match') === `"${card.revision}"`)
       return new Response(null, { status: 304, headers });
     return Response.json(card, { headers });

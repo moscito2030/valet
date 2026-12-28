@@ -24,7 +24,12 @@ test('opening lead fits a landscape tablet and wraps on a phone', async ({ page 
   const sizes = await ranks.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
   expect(new Set(sizes.map(size => size.y)).size).toBe(mobile ? 2 : 1);
   expect(sizes.every(size => size.width >= 44 && size.height >= 44)).toBe(true);
+  if (mobile) {
+    expect(sizes[0].x).toBeCloseTo(sizes[7].x);
+    expect(sizes[6].right).toBeCloseTo(sizes[12].right);
+    expect(sizes[7].width).toBeGreaterThan(sizes[0].width);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (!mobile) await expect(editor).toBeInViewport({ ratio: 0.99 });
-  await expect(editor.getByRole('button', { name: '儲存這副成績' })).toBeEnabled();
+  await expect(editor.getByRole('button', { name: '儲存 3NT 北 =' })).toBeEnabled();
 });

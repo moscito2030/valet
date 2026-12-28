@@ -48,7 +48,11 @@ export function Stat({
     <div className="stat-card">{content}</div>
   );
 }
-export function DealDiagram({ board, onPreview, previewing }: { board: PublicEvent['boards'][number]; onPreview?: () => void; previewing?: boolean }) {
+export function DealDiagram({ board, onPreview, previewing }: {
+  board: PublicEvent['boards'][number];
+  onPreview?: () => void;
+  previewing?: boolean;
+}) {
   if (!hasDeal(board) || board.deal.N.length !== 13)
     return (
       <div className="hidden-deal">

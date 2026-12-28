@@ -18,10 +18,15 @@ export function neighboringBoard(numbers: number[], current: number, direction: 
   if (index < 0) return undefined;
   return ordered[index + direction];
 }
-export function boardRounds(event: Pick<BridgeEvent, 'rounds' | 'assignments'>) {
+// Jungle reserves its predeals before the Swiss draw has assigned any tables.
+export function jungleRoundBoards(round: number, boardsPerRound: number) {
+  const start = (round - 1) * boardsPerRound;
+  return Array.from({ length: boardsPerRound }, (_, index) => start + index + 1);
+}
+export function boardRounds(event: Pick<BridgeEvent, 'rounds' | 'assignments' | 'teamFormat' | 'boardsPerRound'>) {
   return Array.from({ length: event.rounds }, (_, index) => ({
     round: index + 1,
-    boards: [
+    boards: event.teamFormat === 'jungle' ? jungleRoundBoards(index + 1, event.boardsPerRound) : [
       ...new Set(event.assignments.filter((a) => a.round === index + 1).flatMap((a) => a.boards)),
     ].sort((a, b) => a - b),
   }));

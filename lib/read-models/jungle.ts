@@ -38,7 +38,7 @@ export function jungleIdentity(cup: JungleState, hash: string) {
   return { face: cup.cards?.[id] !== 'destroyed' && cup.spies[team] === id ? 'spy' : 'agent' };
 }
 
-export function jungleCard(event: BridgeEvent, hash: string) {
+export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Record<string, number>) {
   const cup = event.jungle!;
   const player = junglePlayer(cup, hash);
   const round = event.currentRound ?? 0;
@@ -52,6 +52,7 @@ export function jungleCard(event: BridgeEvent, hash: string) {
     const ns = table.ns === player.team;
     const { N, S, E, W } = table.playerNames!;
     const published = finalized.includes(n);
+    const canScore = ns && n === round && event.roundPhase === 'playing';
     const other =
       published && event.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id);
     return {
@@ -63,17 +64,19 @@ export function jungleCard(event: BridgeEvent, hash: string) {
       nsPair: [N, S].sort().join(' / '),
       ewPair: [E, W].sort().join(' / '),
       opponent: teamName(ns ? table.ew : table.ns),
-      canScore: ns && n === round && event.roundPhase === 'playing',
+      canScore,
       boards: table.boards.map((number) => {
-        const { displayNumber, vulnerability, dealer } = boards.get(number)!;
-        const result = event.results[resultKey(table.id, number)];
+        const { vulnerability, dealer } = boards.get(number)!;
+        const key = resultKey(table.id, number);
+        const result = event.results[key];
         const peer = other && event.results[resultKey(other.id, number)];
         return {
           number,
-          displayNumber,
+          displayNumber: number,
           vulnerability,
           dealer,
           result,
+          ...(canScore && scoreVersions && { scoreVersion: scoreVersions[key] ?? 0 }),
           ...(peer &&
             result && {
               peer,

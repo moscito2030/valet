@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { isPlayed } from '@/lib/result-status';
 import { DiscussionProvider } from '../board-discussion-context';
 import { DecimalScore, PairScoreValue } from '../score-value';
@@ -55,7 +56,7 @@ export function BoardsView({
   awayPerspective,
   board,
   director,
-  event,
+  event: snapshot,
   previewDeal,
   previewing,
   privateDeal,
@@ -71,6 +72,13 @@ export function BoardsView({
   setTravellerSide,
   travellerSide,
 }: Props) {
+  const jungle = snapshot.jungleCup;
+  // Jungle publishes table numbers separately from the redacted schedule.
+  // Use only those numbers for table order, controls and the review export.
+  const event = useMemo(() => jungle ? {
+    ...snapshot,
+    assignments: snapshot.assignments.map(a => ({ ...a, table: jungle.tables[a.id].number })),
+  } : snapshot, [snapshot, jungle]);
   function chooseResult(id: string) {
     setSelectedResult((current) => (current === id ? '' : id));
     setResultSelection((value) => value + 1);
@@ -95,7 +103,10 @@ export function BoardsView({
     );
   }
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
-  const boardRounds = event.knockout ? knockoutBoardGroups(event.knockout) : getBoardRounds(event).map(r => ({ ...r, label: '第 ' + roundLabel(event, r.round) + ' 圈' }));
+  const boardRounds = event.knockout ? knockoutBoardGroups(event.knockout) : getBoardRounds(event).map(r => ({
+    ...r,
+    label: '第 ' + roundLabel(event, r.round) + ' 圈',
+  }));
   const schedule = boardRounds.flatMap(r => r.boards);
   const selectedBoard = event.boards.find(b => b.number === board) ?? event.boards[0];
   const displayBoard =
@@ -113,6 +124,11 @@ export function BoardsView({
   const neighbor = (id: number, step: 1 | -1) => event.knockout ? schedule[schedule.indexOf(id) + step] : neighboringBoard(event.boards.map(b => b.number), id, step);
   const boardRound =
     boardRounds.find((r) => r.boards.includes(selectedBoard?.number ?? 0)) ?? boardRounds[0];
+  const selectedAssignment = event.assignments.find((a) => a.id === selectedResult);
+  const activeAssignment = selectedAssignment?.boards.includes(selectedBoard?.number ?? 0)
+    ? selectedAssignment : undefined;
+  // Only Jungle follows the live board into a new round despite a stale table selection.
+  const resultRound = (jungle ? activeAssignment : selectedAssignment)?.round ?? boardRound?.round;
   const completedBoardScores =
     event && selectedBoard
       ? event.assignments
@@ -121,14 +137,17 @@ export function BoardsView({
               a.boards.includes(selectedBoard.number) &&
               (event.kind !== 'teams' ||
                 isInterleaved(event.assignments) ||
-                a.round ===
-                  (event.assignments.find((x) => x.id === selectedResult)?.round ??
-                    boardRound?.round)),
+                a.round === resultRound),
           )
           .map((a) => boardResults[resultKey(a.id, selectedBoard.number)])
           .filter(isPlayed)
       : [];
   const boardDatums = getBoardDatums(event, completedBoardScores);
+  const datumDetails = {
+    ns: boardDatums.ns.datum,
+    ew: boardDatums.ew.datum,
+    split: boardDatums.split,
+  };
   const pairMethod = event?.pairMethod ?? 'mp';
   const displayBoardNumber = (n: number) => displayedBoardNumber(n, event ?? undefined);
   const butlerHint = (r: Result | undefined, side: 'ns' | 'ew') =>
@@ -154,9 +173,7 @@ export function BoardsView({
               a.boards.includes(selectedBoard.number) &&
               (event.kind !== 'teams' ||
                 isInterleaved(event.assignments) ||
-                a.round ===
-                  (event.assignments.find((x) => x.id === selectedResult)?.round ??
-                    boardRound?.round)),
+                a.round === resultRound),
           )
           .sort((a, b) => {
             if (event.kind === 'teams')
@@ -194,11 +211,17 @@ export function BoardsView({
                 : (x - y) * (resultSort.endsWith('desc') ? -1 : 1);
           })
       : [];
+  const blackout = !!jungle && !traveller.some(a => boardResults[resultKey(a.id, selectedBoard.number)]);
   const activeResult = boardResults[resultKey(selectedResult, selectedBoard?.number ?? 0)];
-  const activeAssignment = event?.assignments.find(
-    (a) => a.id === selectedResult && a.boards.includes(selectedBoard?.number ?? 0),
-  );
   const activeNames = event ? tableNames(event.kind, event.participants, activeAssignment) : {};
+  function selectTableLabel(a: Assignment, label = '') {
+    const title = `選取第 ${a.table} 桌${label}`;
+    if (!jungle) return title + '，查看首攻';
+    const result = boardResults[resultKey(a.id, board)];
+    if (!result) return title + '，未公開';
+    if (result.status === 'cancelled') return title + '，已取消';
+    return hasDeal(selectedBoard) && result.lead ? title + '，查看首引' : title;
+  }
   function browseBoard(number: number) {
     setSelectedResult('');
     setBoard(number);
@@ -319,11 +342,7 @@ export function BoardsView({
               navigation={boardNavigation}
               averageScore={boardDatums[scoreSide].datum}
               scoreSide={sideLabel}
-              datumDetails={{
-                ns: boardDatums.ns.datum,
-                ew: boardDatums.ew.datum,
-                split: boardDatums.split,
-              }}
+              datumDetails={datumDetails}
               validResults={completedBoardScores.length}
             />
           ) : (
@@ -332,11 +351,7 @@ export function BoardsView({
                 number={displayBoardNumber(selectedBoard.number)}
                 averageScore={boardDatums[scoreSide].datum}
                 scoreSide={sideLabel}
-                datumDetails={{
-                  ns: boardDatums.ns.datum,
-                  ew: boardDatums.ew.datum,
-                  split: boardDatums.split,
-                }}
+                datumDetails={datumDetails}
                 validResults={completedBoardScores.length}
                 navigation={boardNavigation}
               />
@@ -383,7 +398,7 @@ export function BoardsView({
                     <th>對戰</th>
                     <th>南北合約</th>
                     <th>東西合約</th>
-                    <th>{event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
+                    <th>{jungle ? 'BAM' : event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -399,6 +414,7 @@ export function BoardsView({
                       const points = event.teamMethod === 'bam' && !privatePreview
                         ? event.projection.matches.find((m) => m.id === a.matchId)?.bamBoards?.[selectedBoard.number]
                         : x && y ? teamBoardPoints(x, y, event) : undefined;
+                      const score = points?.[awayPerspective ? 1 : 0];
                       const nsTable = awayPerspective ? closed : a;
                       const contracts = [
                         { table: nsTable, label: '南北', result: awayPerspective ? y : x, side: 'ns' },
@@ -422,7 +438,7 @@ export function BoardsView({
                               chooseResult(nsTable.id);
                             }
                           }}
-                          aria-label={`選取第 ${nsTable.table} 桌，查看首攻`}
+                          aria-label={selectTableLabel(nsTable)}
                         >
                           <td>
                             <strong
@@ -445,7 +461,7 @@ export function BoardsView({
                                 key={table.id}
                                 tabIndex={0}
                                 role="button"
-                                aria-label={`選取第 ${table.table} 桌${label}合約，查看首攻`}
+                                aria-label={selectTableLabel(table, label + '合約')}
                                 aria-pressed={selectedResult === table.id}
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -459,7 +475,7 @@ export function BoardsView({
                                   }
                                 }}
                               >
-                                <Contract result={awarded} />
+                                {blackout ? <span className="muted">未公開</span> : <Contract result={awarded} />}
                                 <small className="block mono team-raw-score">
                                   {isPlayed(awarded)
                                       ? signed(side === 'ns' ? awarded.nsScore : -awarded.nsScore)
@@ -470,10 +486,10 @@ export function BoardsView({
                             );
                           })}
                           <td className="accent mono">
-                            {x?.status === 'cancelled' || y?.status === 'cancelled'
+                            {!jungle && (x?.status === 'cancelled' || y?.status === 'cancelled')
                               ? '取消'
-                              : points
-                                ? <DecimalScore text={signed(points[awayPerspective ? 1 : 0])} />
+                              : score != null
+                                ? <DecimalScore text={event.teamMethod === 'bam' ? score : signed(score)} />
                                 : '—'}
                           </td>
                         </tr>
@@ -514,9 +530,7 @@ export function BoardsView({
                         a.boards.includes(selectedBoard.number) &&
                         (event.kind !== 'teams' ||
                           isInterleaved(event.assignments) ||
-                          a.round ===
-                            (event.assignments.find((x) => x.id === selectedResult)?.round ??
-                              boardRound?.round)),
+                          a.round === resultRound),
                     )
                     .map((a) => {
                       const key = resultKey(a.id, selectedBoard.number),
@@ -578,7 +592,7 @@ export function BoardsView({
               </table>
             )}
           </div>
-          {event.kind === 'teams' && (
+          {event.kind === 'teams' && !jungle && (
             <p className="footnote">
               {event.teamMethod === 'bam'
                 ? 'BAM：以左欄第一支隊伍兩桌實得分數合計比較，依每牌勝／和／負給予 VP。'

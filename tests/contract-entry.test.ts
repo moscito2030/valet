@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContractEntry } from '../components/contract-entry';
+import { saveScoreLabel } from '../components/club-contract';
 import { OpeningLead } from '../components/scoreboard-shared';
 import { emptyContractChoice, type ContractChoice } from '../lib/contract-choice';
 
@@ -41,13 +42,22 @@ test('a stored ten selects T in the required lead editor and renders as T in the
   }
 });
 
-test('Jungle Cup labels results and shows the dummy opposite the declarer only for played contracts', () => {
-  for (const [declarer, dummy] of [['N', '南'], ['E', '西'], ['S', '北'], ['W', '東']] as const) {
+test('score buttons show only the completed contract, declarer and result, even before a required lead', () => {
+  const score = { assignmentId: 'a', board: 1, level: 4, strain: 'S', declarer: 'S', tricks: 9, doubled: 2, lead: '' } as const;
+  assert.equal(saveScoreLabel(null), '儲存這副成績');
+  assert.equal(saveScoreLabel(score), '儲存 4♠\uFE0Ex 南 −1');
+  assert.equal(saveScoreLabel({ ...score, lead: 'H2' }), saveScoreLabel(score));
+  assert.equal(saveScoreLabel({ ...score, level: 7, strain: 'NT', doubled: 4, tricks: 0 }), '儲存 7NTxx 南 −13');
+  assert.equal(saveScoreLabel({ ...score, level: 0 }), '儲存 Pass');
+});
+
+test('Jungle Cup keeps the result label and omits dummy hints', () => {
+  for (const declarer of ['N', 'E', 'S', 'W'] as const) {
     const initial = { ...emptyContractChoice(), level: 2, declarer };
     const entry = (level: number) => renderToStaticMarkup(createElement(ContractEntry, {
       value: { ...initial, level }, jungleCup: true, showLead: 'required', onChange() {},
     }));
-    assert.ok(entry(2).includes('夢家 ' + dummy));
+    assert.doesNotMatch(entry(2), /夢家/);
     assert.match(entry(2), />結果</);
     assert.doesNotMatch(entry(2), /實得墩數/);
     assert.doesNotMatch(entry(0), /夢家/);

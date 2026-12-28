@@ -7,6 +7,9 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { eventStatus, previewMutation } from '../lib/agent/api';
 import { createEvent } from '../lib/domain/event-factory';
+import { makeBoard } from '../lib/domain/board-factory';
+import { exportPbn, parsePbn } from '../lib/imports';
+import { resultKey } from '../lib/model';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
 import { dashboardResultCounts } from '../lib/result-status';
@@ -106,11 +109,13 @@ for (const backend of ['local', 'PGlite'])
       phone = 'club/[id]/jungle';
     const read = async () => (await repo.getEvent(id)).event;
     const revision = async () => (await read()).revision;
-    const direct = async (input: object, version?: number) =>
-      request(admin, id, {
+    const direct = async (input: object, version?: number, draftRevision?: number) => {
+      const current = version ?? (await revision());
+      return request(admin, id, {
         role: 'director',
-        data: { revision: version ?? (await revision()), input },
+        data: { revision: current, draftRevision: draftRevision ?? current, input },
       });
+    };
     const draw = {
       type: 'draw',
       names: jungleNames.slice(0, 8),
@@ -126,6 +131,42 @@ for (const backend of ['local', 'PGlite'])
     }
     assert.equal((await direct({ ...draw, settings: { spyMultiplier1: 101 } })).status, 400);
     assert.equal((await direct({ ...draw, names: draw.names.slice(1) })).status, 400);
+    const stageAction = async (payload: object, role = 'director') =>
+      request('events/[id]', id, {
+        role, method: 'PATCH',
+        data: { ...payload, revision: await revision(), requestId: randomUUID(), reason: '賽段測試' },
+      });
+    const info = { action: 'settings', status: 'live', movementDescription: '測試移位' };
+    const fields = {
+      stageName: '測試賽段', date: '2026-12-13', endDate: '2026-12-14',
+      venueOverride: '測試場地', danmakuDefaultEnabled: true,
+    };
+    const timing = { startAt: '2026-12-13T09:00:00+08:00', endAt: '2026-12-13T09:50:00+08:00' };
+    for (const change of [
+      info,
+      { ...info, ...fields },
+      { action: 'round-timing', round: 1, ...timing },
+      { action: 'round-times-import', csv: 'round,startAt,endAt\n2,10:00,10:50' },
+    ]) {
+      assert.equal((await stageAction(change, 'staff')).status, 403);
+      assert.equal((await stageAction(change)).status, 200);
+    }
+    const updated = await read();
+    for (const [key, value] of Object.entries(fields)) assert.equal(updated[key as keyof typeof fields], value);
+    assert.equal(updated.movementDescription, info.movementDescription);
+    assert.deepEqual(updated.roundTimes?.[1], timing);
+    assert.equal(updated.roundTimes?.[2].startAt, '2026-12-13T02:00:00.000Z');
+    for (const blocked of [
+      { status: 'finished' }, { teamMethod: 'imp' }, { bam: { win: 3, draw: 1, loss: 0 } },
+      { maxBoardNumber: 12 }, { audienceRefreshSeconds: 30 }, { awardPlaces: 1 },
+      { showScoreCandles: true }, { reviewPublication: 'prompt' },
+    ]) assert.equal((await stageAction({ ...info, ...blocked })).status, 403);
+    assert.equal((await stageAction({ ...info, correctAccusationBonus: 99 })).status, 400);
+    assert.equal(await revision(), updated.revision);
+    const deals = { action: 'pbn', pbn: exportPbn({ boards: [1, 2, 3, 4, 5, 6].map(makeBoard) }) };
+    const release = { action: 'board-publication', item: 'hands', board: 1, published: true };
+    assert.equal((await stageAction(deals, 'staff')).status, 403);
+    assert.equal((await stageAction(deals)).status, 200);
     const issued = await direct(draw);
     assert.match(issued.headers.get('cache-control')!, /no-store/);
     const links: Record<string, string> = (await issued.json()).links;
@@ -185,6 +226,9 @@ for (const backend of ['local', 'PGlite'])
     assert.deepEqual(rosterData.players, cup.players);
     assert.deepEqual(rosterData.spies, drawn.jungle!.spies);
     const director = await (await request('admin/events/[id]', id, { role: 'director' })).json();
+    assert.equal(exportPbn(director), deals.pbn);
+    assert.equal((await stageAction(release, 'staff')).status, 403);
+    assert.equal((await stageAction({ ...release, confirmEarly: true })).status, 400);
     assert.deepEqual(director.assignments[0].playerNames, e.assignments[0].playerNames);
     const progress = await (await request('events/[id]/progress', id)).json();
     assert.equal(progress.collectionProgress.slowest.length, 2);
@@ -233,7 +277,8 @@ for (const backend of ['local', 'PGlite'])
       const { N, S, E, W } = assignment.playerNames!;
       assert.equal(card.table.nsPair, [N, S].sort().join(' / '));
       assert.equal(card.table.ewPair, [E, W].sort().join(' / '));
-      assert.doesNotMatch(JSON.stringify(card.table), /"playerNames"|"seating"|"spies"|"isSpy"/);
+      assert.doesNotMatch(JSON.stringify(card.table), /"playerNames"|"seating"|"spies"|"isSpy"|"deal"|"scoreVersions"/);
+      assert.equal('scoreVersion' in card.table.boards[0], card.table.canScore);
       assert.ok(Object.values(assignment.playerNames!).includes(card.player.name));
       assert.ok(Object.values(assignment.playerNames!).includes(card.partner));
       assert.deepEqual(await face(playerId), { face: playerId === otherSpy ? 'spy' : 'agent' });
@@ -308,6 +353,33 @@ for (const backend of ['local', 'PGlite'])
       ).status,
       403,
     );
+    const readPhone = async (c: JungleCard): Promise<JungleCard> =>
+      (await request(phone, id, { token: tokens[c.player.id] })).json();
+    // Replace only board 2, with identical dealer and vulnerability. A director
+    // can have the latest poll revision and still be editing the original deal.
+    const draft = score(open, 1);
+    const replacement = exportPbn({ boards: [{ ...makeBoard(18), number: 2 }] });
+    assert.equal((await stageAction({ action: 'pbn', pbn: replacement, confirmOverwrite: true })).status, 200);
+    const polled = await (await request(admin, id, { role: 'director' })).json();
+    for (const c of [open, closed]) {
+      const { boards, id } = (await readPhone(c)).table!;
+      assert.equal(boards[0].scoreVersion, c.table!.boards[0].scoreVersion);
+      assert.ok(boards[1].scoreVersion! > e.revision);
+      assert.equal(boards[1].scoreVersion, polled.scoreVersions[resultKey(id, 2)]);
+      assert.equal((await submit(c.player.id, score(c, 1))).status, 409);
+      assert.equal((await direct(score(c, 1), polled.revision, e.revision)).status, 409);
+    }
+    const missingVersion = await request(admin, id, {
+      role: 'director',
+      data: { revision: polled.revision, input: draft },
+    });
+    assert.equal(missingVersion.status, 409);
+    assert.deepEqual((await read()).results, {});
+    // Reverting the deal must not revive either draft or invalidate board 1.
+    assert.equal((await stageAction({ ...deals, confirmOverwrite: true })).status, 200);
+    const reopened = await revision();
+    assert.equal((await direct(draft, reopened, e.revision)).status, 409);
+    assert.equal((await submit(open.player.id, draft)).status, 409);
     const agent = cards.find((c) => !c.table?.ns && c.player.id !== cup.spies[c.player.team])!.player.id;
     await patch(agent, 'seen');
     const [first] = await Promise.all([submit(open.player.id, input), patch(agent, 'destroy')]);
@@ -329,9 +401,9 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await submit(open.player.id, input)).status, 409);
     const second = await submit(closed.player.id, score(closed, 0));
     assert.equal(second.status, 200);
+    // A director correction depends on the other room too.
+    assert.equal((await direct(input, undefined, firstCard.revision)).status, 409);
     const east = cards.find((c) => c.table?.room === 'open' && !c.table.ns)!;
-    const readPhone = async (c: JungleCard): Promise<JungleCard> =>
-      (await request(phone, id, { token: tokens[c.player.id] })).json();
     const ownOnly = (card: JungleCard) => {
       const isOpen = card.table!.room === 'open';
       assert.doesNotMatch(JSON.stringify(card.table), /"peer"|"comparison"|"diff"|"bam/i);
@@ -349,7 +421,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal(observed.table!.canScore, false);
     ownOnly(observed);
     assert.equal((await direct({ type: 'finish' })).status, 400);
-    const simultaneous = await Promise.all([open, closed].map((c) => submit(c.player.id, score(c, 1))));
+    const simultaneous = await Promise.all([open, closed].map((c) => submit(c.player.id, score(c, 1), reopened)));
     for (const res of simultaneous) {
       assert.equal(res.status, 200);
       ownOnly(await res.json());
@@ -358,6 +430,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await read()).roundPhase, 'playing');
     const checkHidden = (snapshot: typeof publicView) => {
       assert.deepEqual(snapshot.results, {});
+      assert.doesNotMatch(JSON.stringify(snapshot), /"deal"|"published":true|"scoreVersions?"/);
       for (const row of snapshot.projection.standings) {
         assert.equal(row.score, null);
         assert.equal(row.secondary, null);
@@ -378,6 +451,8 @@ for (const backend of ['local', 'PGlite'])
     }
     const receipts = await (await request('events/[id]/progress', id)).json();
     assert.equal(receipts.collectionProgress.received, 4);
+    assert.equal((await request('events/[id]/published.pbn', id)).status, 204);
+    assert.equal((await stageAction({ ...release, confirmEarly: true })).status, 400);
     for (const route of ['events', 'competitions', 'events/[id]/progress', 'events/[id]/published.pbn']) {
       const text = await (await request(route, id)).text();
       assert.doesNotMatch(text, /"nsScore"|"tricks"|"declarer"|"lead"|"HT"|"C7"|"diff"|"bamBoards"/);
@@ -416,6 +491,7 @@ for (const backend of ['local', 'PGlite'])
     }
     assert.equal((await direct({ ...cancel, board: 0 })).status, 400);
     assert.equal((await direct(cancel, e.revision)).status, 409);
+    assert.equal((await direct(cancel, undefined, reopened)).status, 409);
     assert.equal((await direct(cancel)).status, 200);
     const cancelledView = await (await request('events/[id]', id)).json();
     checkHidden(cancelledView);
@@ -441,8 +517,14 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await direct({ ...restore, results: [input.result, score(closed, 1).result] })).status, 400);
     assert.equal((await readPhone(open)).table!.boards[0].result.status, 'cancelled');
     assert.equal((await direct({ type: 'finish' })).status, 200);
+    assert.equal((await request('events/[id]/published.pbn', id)).status, 204);
+    assert.equal((await stageAction(release)).status, 200);
+    const exported = await (await request('events/[id]/published.pbn', id)).text();
+    assert.deepEqual(parsePbn(exported).map(b => b.number), [1, 2]);
     for (const route of ['events/[id]', 'events/[id]/standings/[tag]']) {
       const snapshot = await (await request(route, id)).json();
+      assert.equal(snapshot.boards[0].deal.N.length, 13);
+      assert.equal(snapshot.boards[2].deal, undefined);
       const match = snapshot.projection.matches[0];
       assert.deepEqual([match.vpA, match.vpB, match.bamBoards[cancel.board]], [5, 0, [0, 0]]);
       const cancelled = Object.values<{ board: number; status: string; lead: string }>(snapshot.results)
@@ -453,10 +535,12 @@ for (const backend of ['local', 'PGlite'])
       noSeats(JSON.stringify(snapshot));
     }
     assert.equal((await readPhone(open)).totalBam, 5);
+    const cancelledRevision = await revision();
     assert.equal((await direct(restore)).status, 200);
     assert.equal((await readPhone(open)).table!.boards[0].result.lead, 'HT');
     assert.equal((await readPhone(closed)).table!.boards[0].result.lead, 'C7');
     assert.equal((await direct(cancel)).status, 200);
+    assert.equal((await direct({ ...restore, results }, undefined, cancelledRevision)).status, 409);
     assert.equal((await direct({ ...restore, results })).status, 200);
     const released = await readPhone(east);
     assert.deepEqual(released.table!.boards[0].comparison, { diff: 140, home: 5, away: 0 });
@@ -479,6 +563,7 @@ for (const backend of ['local', 'PGlite'])
       assert.equal((await direct({ type: 'next' })).status, 200);
       const current = await read();
       for (const table of current.assignments.filter((a) => a.round === round)) {
+        const draftRevision = await revision();
         for (const board of table.boards) {
           const result = { ...input.result, assignmentId: table.id, board, lead: 'SQ' };
           if (board === table.boards[0]) {
@@ -486,7 +571,8 @@ for (const backend of ['local', 'PGlite'])
             const pass = { type: 'score', result: { ...result, level: 0, tricks: 0, lead: undefined } };
             assert.equal((await submit(scorer.player.id, pass, await revision())).status, 200);
           } else {
-            assert.equal((await direct({ type: 'score', result })).status, 200);
+            // The submission on the first board did not invalidate the second.
+            assert.equal((await direct({ type: 'score', result }, undefined, draftRevision)).status, 200);
           }
         }
       }

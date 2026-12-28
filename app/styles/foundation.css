@@ -83,7 +83,7 @@ time,
 .import-preview,
 .penalty-list,
 .penalty-panel .modal p,
-.admin-content :is(table, select, .modal-heading),
+.admin-content :is(table, select, .modal-heading):not(:where(.deal-explorer *, .unpublished-board *, .board-information *)),
 .scoring-settings > h4 + p,
 .audit-item :is(small, .button, .scoring-help-heading),
 .ko-round h4,
@@ -97,7 +97,7 @@ time,
 .seating-heading,
 .round-picker,
 .round-picker-grid,
-.board-number-picker {
+.board-number-picker:not(:where(.deal-explorer *, .unpublished-board *, .board-information *)) {
   font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
 }
