@@ -491,6 +491,36 @@ test('Chicago pairing waits for confirmation and warns about locking scoring on 
   });
 });
 
+function chicagoHcpCross() {
+  const group = document.querySelector('fieldset.hcp-fields')!;
+  assert.equal(group.querySelector('legend')!.textContent, '四家大牌點（必填）');
+  const cross = group.querySelector('.hcp-cross');
+  assert.ok(cross);
+  assert.equal(cross.children.length, 4);
+  const field = (seat: string, name: string) => {
+    const label = cross.querySelector(`:scope > label.field.hcp-${seat}`)!;
+    assert.equal(label.textContent, name);
+    const input = label.querySelector('input')!;
+    assert.equal(input.getAttribute('aria-label'), `${name}家大牌點`);
+    assert.ok(input.matches('[type="number"][inputmode="numeric"][min="0"][max="40"][step="1"][required]'));
+    return input;
+  };
+  return {
+    N: field('N', '北'), W: field('W', '西'), E: field('E', '東'), S: field('S', '南'),
+    total: group.querySelector('[aria-live="polite"]')!,
+  };
+}
+
+async function setHcp(input: HTMLInputElement, value: number | '') {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      String(value),
+    );
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+}
+
 test('Chicago card opens empty rows for entry and saved rows for details and versioned correction', async (t) => {
   let stored = applyMutation(storedWithProjection(fixture(), []), {
     action: 'chicago-next',
@@ -576,23 +606,17 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     const save = () => document.querySelector<HTMLButtonElement>('#club-score-editor .button.primary')!;
     assert.equal(save().textContent, '儲存 Pass');
     assert.ok(save().disabled);
-    const fields = () =>
-      Array.from(document.querySelectorAll<HTMLInputElement>('.chicago-hcp input'));
-    assert.equal(fields().length, 4);
-    const set = async (i: number, n: number) => {
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(
-          fields()[i],
-          String(n),
-        );
-        fields()[i].dispatchEvent(new window.Event('input', { bubbles: true }));
-      });
-    };
-    for (const [i, v] of [12, 8, 11, 7].entries()) await set(i, v);
-    assert.match(document.body.textContent!, /38 點.*還差 2/);
+    const fields = chicagoHcpCross();
+    await setHcp(fields.N, 12);
+    await setHcp(fields.W, 7);
+    await setHcp(fields.E, 8);
+    await setHcp(fields.S, 11);
+    assert.match(fields.total.textContent!, /38 點.*還差 2/);
+    assert.ok(fields.total.classList.contains('error-text'));
     assert.ok(save().disabled);
     assert.equal(scores, 0);
-    await set(3, 9);
+    await setHcp(fields.W, 9);
+    assert.equal(fields.total.textContent, '合計 40 點');
     assert.equal(save().disabled, false);
     await act(async () => save().click());
     assert.equal(scores, 1);
@@ -614,12 +638,10 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       ['0', '0', '+3', '−3', '0', '0', '−3', '+3'],
     );
     await act(async () => button('更正此副')!.click());
-    assert.deepEqual(
-      fields().map((input) => input.value),
-      ['12', '8', '11', '9'],
-    );
-    await set(0, 14);
-    await set(1, 6);
+    const { N, W, E, S } = chicagoHcpCross();
+    assert.deepEqual([N.value, W.value, E.value, S.value], ['12', '9', '8', '11']);
+    await setHcp(N, 14);
+    await setHcp(E, 6);
     for (const label of ['1 階', '無將', '北', '剛好完成，7 墩']) {
       const chip = document.querySelector<HTMLButtonElement>(
         `#club-score-editor [aria-label="${label}"]`,
@@ -666,14 +688,14 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
   });
 });
 
-test('Chicago filled card and details show the actual transfer at the debt floor', async (t) => {
+function chicagoWithPasses() {
   const started = applyMutation(storedWithProjection(fixture(), []), {
     action: 'chicago-next',
     reason: '測試',
     revision: 1,
     requestId: randomUUID(),
   });
-  const { event } = applyMutation(started, {
+  return applyMutation(started, {
     action: 'results',
     results: [4, 3, 2, 1].map((board) => ({
       assignmentId: 'r1t1',
@@ -689,7 +711,37 @@ test('Chicago filled card and details show the actual transfer at the debt floor
     reason: '測試',
     revision: started.event.revision,
     requestId: randomUUID(),
+  }).event;
+}
+
+test('Chicago director corrections show each seat on the HCP cross and require 40 points even on Pass', async (t) => {
+  const event = chicagoWithPasses();
+  mockScoreboard(t, () => ({ event }));
+  await withRenderedView(async ({ render, button }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    await act(async () => button('登入身分：裁判')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.identity-menu')!.click());
+    await act(async () => button('裁判更正成績')!.click());
+    const { N, W, E, S, total } = chicagoHcpCross();
+    assert.deepEqual([N.value, W.value, E.value, S.value], ['19', '1', '2', '18']);
+    const save = button('儲存更正並重算')!;
+    assert.equal(save.disabled, false);
+    await setHcp(W, 2);
+    assert.match(total.textContent!, /41 點.*超出 1/);
+    assert.ok(save.disabled);
+    await setHcp(E, '');
+    await setHcp(W, 3);
+    assert.match(total.textContent!, /請填齊四家大牌點.*目前 40 點/);
+    assert.ok(save.disabled);
+    await setHcp(E, 0);
+    assert.equal(total.textContent, '合計 40 點');
+    assert.equal(save.disabled, false);
   });
+});
+
+test('Chicago filled card and details show the actual transfer at the debt floor', async (t) => {
+  const event = chicagoWithPasses();
   const review = renderToStaticMarkup(
     createElement(TableScoreReview, {
       event: { ...event, canDirect: true, projection: project(event) },

@@ -4,7 +4,8 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
 .chicago-standings :is(.rank, .score-value, td.mono, td:last-child),
 .chicago-matches :is(.match-meta, .match-team b, .match-team-link small),
 .chicago-round :is(.player-round, .text-button, .player-raw-score, .player-points-value),
-.chicago-detail :is(td, b, .chicago-settlement), .chicago-payment, .chicago-hcp input, .chicago-fields input,
+.chicago-detail :is(td, b, .chicago-settlement), .chicago-payment,
+[data-game-mode="chicago"] .hcp-cross input, .chicago-fields input,
 .chicago-plot text, .chicago-ohlc dd, .chicago-tables :is(td:first-child, td:nth-child(n+4)) {
   font-family: var(--chicago-numbers);
   font-variant-numeric: tabular-nums;
@@ -265,13 +266,10 @@ button.chicago-board .contract small { font-size: 12px; color: var(--text-muted)
 .chicago-settlement strong { font-size: 17px; }
 .chicago-detail .button { margin-top: 16px; min-height: 44px; }
 
-.hcp-fields:has(.chicago-hcp) { padding: 0; border: 0; }
-.chicago-hcp {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+@media (max-width: 768px) {
+  [data-game-mode="chicago"] .hcp-cross input { font-size: 16px; }
 }
-.chicago-hcp .field, .chicago-hcp input { text-align: center; margin: 0; min-width: 0; }
+
 .chicago-payment {
   display: flex;
   align-items: center;
