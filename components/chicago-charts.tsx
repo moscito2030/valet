@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { chicagoTrend, type ChicagoRound } from '@/lib/chicago-history';
 import type { Standing } from '@/lib/model';
+import { displayNumber } from '@/lib/score-format';
 import { amount, tone } from './chicago-result';
 
 const top = 14,
@@ -16,7 +17,7 @@ const top = 14,
 const roundLabel = (n: number) => (n ? `第 ${n} 圈` : '起點');
 const axisValue = (n: number) =>
   Math.abs(n) >= 1e6
-    ? n.toLocaleString('zh-TW', { notation: 'compact', maximumSignificantDigits: 3 })
+    ? displayNumber(n.toLocaleString('zh-TW', { notation: 'compact', maximumSignificantDigits: 3 }))
     : amount(n);
 
 type Plot = { x: (round: number) => number; y: (value: number) => number; step: number };

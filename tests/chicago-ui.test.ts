@@ -15,9 +15,15 @@ import ClubPage from '../app/club/page';
 import { ClubAdmin } from '../components/club-admin';
 import { CreateStageDialog } from '../components/event-dialogs';
 import { ChicagoPayment, ChicagoStandings } from '../components/chicago-standings';
-import { ChicagoSettings, readChicagoConfig } from '../components/chicago-settings';
+import {
+  ChicagoFields,
+  ChicagoSettings,
+  readChicagoConfig,
+} from '../components/chicago-settings';
+import { ChicagoChange } from '../components/chicago-result';
 import Scoreboard from '../components/scoreboard';
 import { chicagoSchema } from '../lib/chicago-schema';
+import { displayScoreError } from '../lib/score-format';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { applyMutation, createEvent } from '../lib/events';
 import { publicTag, publicVersion } from '../lib/public-version';
@@ -158,7 +164,7 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.equal(board.cells[2].textContent, '東西');
     assert.match(board.querySelector('.opponent-name')!.textContent!, /陳柏宇/);
     assert.equal(board.querySelector('.contract[data-suit="H"] small')!.textContent, '北 =');
-    assert.equal(board.cells[5].textContent, '-420');
+    assert.equal(board.cells[5].textContent, '−420');
     assert.equal(board.querySelector('.chicago-loss')!.textContent, '−2,500');
     assert.doesNotMatch(board.textContent!, /莊|東西付南北|點力差|IMP/);
     for (const row of empty) {
@@ -303,7 +309,7 @@ test('Only the Chicago director tab follows provisional standings across table u
       /逐副更新/,
     );
     assert.equal(document.querySelector('dialog[open]'), null);
-    assert.deepEqual(values(), ['21,500', '10,000', '10,000', '-1,500']);
+    assert.deepEqual(values(), ['21,500', '10,000', '10,000', '−1,500']);
 
     stored = applyMutation(stored, {
       action: 'chicago-config',
@@ -326,7 +332,7 @@ test('Only the Chicago director tab follows provisional standings across table u
       results: [score(4), score(2)],
     });
     await poll();
-    const complete = ['27,500', '10,000', '10,000', '-7,500'];
+    const complete = ['27,500', '10,000', '10,000', '−7,500'];
     assert.deepEqual(values(), complete);
     await act(async () =>
       document.querySelector<HTMLButtonElement>('.mobile-tabs button')!.click(),
@@ -355,6 +361,40 @@ test('Chicago staff cannot open the director ranking', async (t) => {
     assert.equal(button('裁判排行榜'), undefined);
     assert.equal(document.querySelector('.chicago-standings'), null);
   });
+});
+
+test('Chicago uses a display minus for a locked limit but keeps numeric form values', async () => {
+  await withRenderedView(async ({ render }) => {
+    const config = chicagoSchema.parse({});
+    const form = (locked: boolean) =>
+      render(createElement('form', null, createElement(ChicagoFields, { config, locked })));
+    await form(false);
+    const input = document.querySelector<HTMLInputElement>('input[name=debtFloor]')!;
+    assert.equal(input.type, 'number');
+    const initial = new FormData(input.form!);
+    input.value = '-1234';
+    assert.equal(readChicagoConfig(new FormData(input.form!)).data?.debtFloor, -1234);
+    const invalid = chicagoSchema.safeParse({ debtFloor: 1 });
+    assert.ok(!invalid.success);
+    assert.match(displayScoreError(invalid.error.issues[0].message), /−100000000 到 0/);
+    await form(true);
+    const display = document.querySelector<HTMLInputElement>('input[readonly][inputmode=numeric]')!;
+    assert.equal(display.value, '−7500');
+    const locked = new FormData(display.form!);
+    assert.deepEqual([...locked], [...initial]);
+    assert.deepEqual(locked.getAll('debtFloor'), ['-7500']);
+    assert.deepEqual(readChicagoConfig(locked).data, config);
+    await form(false);
+    const editable = document.querySelector<HTMLInputElement>('input[name=debtFloor]')!;
+    assert.equal(editable.type, 'number');
+    assert.equal(editable.readOnly, false);
+    assert.equal(editable.value, '-7500');
+  });
+});
+
+test('large Chicago losses keep the minus in the compact amount and full title', () => {
+  const html = renderToStaticMarkup(createElement(ChicagoChange, { delta: -1_000_000_000 }));
+  assert.match(html, /title="−1,000,000,000">−/);
 });
 
 test('Chicago stage dialog and director controls use club defaults and exclude duplicate options', async () => {
@@ -702,7 +742,7 @@ test('Chicago filled card and details show the actual transfer at the debt floor
     );
     assert.deepEqual(
       Array.from(document.querySelectorAll('.chicago-ohlc dd'), (el) => el.textContent),
-      ['10,000', '10,000', '-7,500', '-7,500'],
+      ['10,000', '10,000', '−7,500', '−7,500'],
     );
     await act(async () => rows[2].click());
     const detail = document.querySelector('dialog[open] .chicago-detail')!;
@@ -789,7 +829,7 @@ test('Chicago ranks use the last published table and preserve the club delta', a
     assert.equal(document.querySelector('.rank .chicago-loss')!.textContent, '▼1');
     assert.equal(document.querySelectorAll('.chicago-bar').length, 1);
     assert.match(document.querySelector('tbody tr')!.textContent!, /10,000100.0%/);
-    assert.match(document.querySelector('.chicago-bankrupt')!.textContent!, /破產.*-500—/);
+    assert.match(document.querySelector('.chicago-bankrupt')!.textContent!, /破產.*−500—/);
     await render(createElement(ChicagoStandings, { rows, current: 2, eventId: 'club' }));
     assert.equal(document.querySelector('thead th:last-child')!.textContent, '本圈');
     assert.equal(document.querySelector('.rank small'), null);

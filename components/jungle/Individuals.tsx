@@ -1,3 +1,4 @@
+import { displayNumber } from '@/lib/score-format';
 import { useState } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
@@ -50,8 +51,10 @@ export default function Individuals({
             const teamName = team(p.team);
             const formula =
               'multiplier' in p
-                ? p.multiplier > 0 && p.multiplier < 100 && `${p.opponents}×${p.multiplier}%`
-                : p.bonus > 0 && `${p.bam}+${p.bonus}`;
+                ? p.multiplier > 0 &&
+                  p.multiplier < 100 &&
+                  `${displayNumber(p.opponents)}×${p.multiplier}%`
+                : p.bonus > 0 && `${displayNumber(p.bam)}+${p.bonus}`;
             return (
               <tr
                 key={p.id}
@@ -74,7 +77,7 @@ export default function Individuals({
                 </td>
                 <td className="jungle-number">
                   {formula && <span className="muted">{formula} = </span>}
-                  <b>{p.score}</b>
+                  <b>{displayNumber(p.score)}</b>
                 </td>
               </tr>
             );
@@ -96,11 +99,13 @@ export default function Individuals({
                 </div>
               ))}
             <p>
-              對手 BAM {spy.opponents} × {spy.multiplier}% = {spy.score}
+              對手 BAM {displayNumber(spy.opponents)} × {spy.multiplier}% ={' '}
+              {displayNumber(spy.score)}
             </p>
             {agent && (
               <p>
-                <b>{agent.name}</b>　本隊 BAM {agent.bam} + 指認獎金 {agent.bonus} = {agent.score}
+                <b>{agent.name}</b>　本隊 BAM {displayNumber(agent.bam)} + 指認獎金 {agent.bonus} ={' '}
+                {displayNumber(agent.score)}
               </p>
             )}
           </div>

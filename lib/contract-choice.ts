@@ -1,5 +1,6 @@
 import type { ResultInput, Seat } from './model';
 import { resultSchema } from './model';
+import { signed } from './score-format';
 import { miniGameLevel } from './scoring';
 
 export type Strain = ResultInput['strain'];
@@ -216,8 +217,7 @@ export function pageForDelta(delta: number): number {
 }
 
 export function formatDelta(delta: number): string {
-  if (delta === 0) return '=';
-  return delta > 0 ? `+${delta}` : `−${-delta}`;
+  return delta === 0 ? '=' : signed(delta);
 }
 
 export function formatDeltaSpan(deltas: number[]): string {

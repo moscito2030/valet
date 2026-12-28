@@ -786,7 +786,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   for (const choice of ['3 階', '無將', '東', '剛好完成，9 墩']) await click(choice);
   assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 +400');
   for (const choice of ['北', '首引黑桃', '首引 T']) await click(choice);
-  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 -400');
+  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 −400');
   await click(saveScore);
   assertReview();
   const row = container.querySelector('.club-board-row')!;
@@ -794,9 +794,9 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.match(row.textContent!, / \/ ♠\uFE0ET/);
   assert.doesNotMatch(row.textContent!, /首引/);
   assert.ok(row.querySelector('[aria-label="首引 ♠\uFE0ET"]'));
-  assert.equal(row.querySelector(':scope > .club-board-score:last-child')!.textContent, '-400');
+  assert.equal(row.querySelector(':scope > .club-board-score:last-child')!.textContent, '−400');
   await click('有誤，返回更正');
-  assert.match(container.querySelector('button.club-board-row')!.getAttribute('aria-label')!, /首引 ♠\uFE0ET，東西 -400$/);
+  assert.match(container.querySelector('button.club-board-row')!.getAttribute('aria-label')!, /首引 ♠\uFE0ET，東西 −400$/);
   await click('返回核對');
   await click('確認並鎖定');
   await click('確認並鎖定', container.querySelector('dialog')!);
@@ -805,7 +805,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.equal(scoreTitle(), '東西原始分');
   await reload();
   assert.equal(scoreTitle(), '東西原始分');
-  assert.equal(container.querySelector('.club-board-score')?.textContent, '-400');
+  assert.equal(container.querySelector('.club-board-score')?.textContent, '−400');
   assert.equal(container.querySelector('button.club-board-row'), null);
 });
 
@@ -828,7 +828,7 @@ async function teamReviewWithPendingSeat(t: TestContext) {
   assert.equal(view().seating?.recorderSeat, 'N');
   const checkDisplay = () => {
     assert.equal(scoreTitle(), '東西原始分');
-    assert.equal(container.querySelector('.club-board-score')?.textContent, '-400');
+    assert.equal(container.querySelector('.club-board-score')?.textContent, '−400');
     assert.doesNotMatch(container.querySelector('.club-board-row')!.textContent!, /首引|\//);
   };
   checkDisplay();
@@ -919,7 +919,7 @@ test('team card follows the recorder for split awards and defaults to NS without
   check('南北原始分', '+430');
   const split = container.querySelector('.club-board-row > .club-board-split')!;
   assert.match(split.textContent!, /南北 .* \/ ♣\uFE0ET \/ 東西 .* \/ ♦\uFE0EK/);
-  assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 -1']);
+  assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 −1']);
   assert.deepEqual([...split.querySelectorAll('.club-split-tricks')].map(el => el.textContent), ['3NT N · 10 墩', '3NT N · 8 墩']);
   assert.deepEqual([...split.querySelectorAll('[role="img"]')].map(el => el.getAttribute('aria-label')), ['首引 ♣\uFE0ET', '首引 ♦\uFE0EK']);
   for (const [recorderSeat, title, value] of [['W', '東西原始分', '+50'], ['S', '南北原始分', '+430']]) {

@@ -2,11 +2,12 @@ import { PencilLine } from 'lucide-react';
 import { useState } from 'react';
 import { seatNames } from '@/lib/board-labels';
 import { chicagoDealLabel, type ChicagoBoard, type ChicagoRound } from '@/lib/chicago-history';
+import { displayNumber } from '@/lib/score-format';
 import { Modal } from './event-dialogs';
 import { Contract } from './scoreboard-shared';
 
-export const amount = (n: number) => n.toLocaleString('zh-TW');
-export const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + amount(Math.abs(n));
+export const amount = (n: number) => (n === 0 ? '0' : displayNumber(n.toLocaleString('zh-TW')));
+export const signed = (n: number) => (n > 0 ? '+' : '') + amount(n);
 export const tone = (n: number) =>
   n > 0 ? 'chicago-gain' : n < 0 ? 'chicago-loss' : 'chicago-flat';
 
@@ -24,11 +25,13 @@ export function ChicagoChange({ delta }: { delta: number }) {
     <strong className={tone(delta)} title={value}>
       {Math.abs(delta) < 1e9
         ? value
-        : delta.toLocaleString('zh-TW', {
-            notation: 'compact',
-            maximumSignificantDigits: 4,
-            signDisplay: 'exceptZero',
-          })}
+        : displayNumber(
+            delta.toLocaleString('zh-TW', {
+              notation: 'compact',
+              maximumSignificantDigits: 4,
+              signDisplay: 'exceptZero',
+            }),
+          )}
     </strong>
   );
 }

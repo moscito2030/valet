@@ -726,6 +726,8 @@ test('Jungle match score opens a read-only table and each room selects its own t
     assert.deepEqual(Array.from(dialog.querySelectorAll('thead th'), (th) => th.textContent),
       ['牌', '開室', '閉室', '淨差', 'BAM']);
     assert.equal(dialog.querySelectorAll('tbody tr').length, 6);
+    assert.deepEqual(Array.from(dialog.querySelectorAll('tbody tr:first-child .team-raw-score'), (cell) => cell.textContent),
+      ['+90', '−50']);
     assert.match(dialog.querySelector('tfoot')!.textContent!, /BAM 合計30/);
     assert.equal(dialog.querySelector('select, .round-picker, .participant-picker-trigger, .contract-link'), null);
     await click('dialog [aria-label="關閉"]');
@@ -786,6 +788,7 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|6\/6/);
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
+  assert.match(shown, /北 −1/);
   assert.match(shown, /選取第 1 桌南北合約/);
   assert.match(shown, /class="decimal-score">5</);
   assert.doesNotMatch(shown, /BAM 合計|更正|本圈結算後公開成績/);

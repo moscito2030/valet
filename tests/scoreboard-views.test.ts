@@ -33,6 +33,7 @@ import { publicTag, publicVersion } from '../lib/public-version';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { eventProgress } from '../lib/round-progress';
 import { project, vp } from '../lib/scoring';
+import { signed } from '../lib/score-format';
 import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { interleavedAssignments } from '../lib/team-movement';
@@ -1582,10 +1583,10 @@ test('team board comparison orders contracts by the first team’s seating direc
       assert.equal(row.querySelector('strong')!.textContent, awayPerspective ? '乙隊' : '甲隊');
       const cells = [...row.querySelectorAll('td[role="button"]')];
       assert.deepEqual(cells.map((cell) => cell.querySelector('.contract')!.textContent?.trim()),
-        awayPerspective ? ['3NT 西 -1', '1NT 西 +1'] : ['1NT 西 +1', '3NT 西 -1']);
+        awayPerspective ? ['3NT 西 −1', '1NT 西 +1'] : ['1NT 西 +1', '3NT 西 −1']);
       assert.deepEqual(cells.map((cell) => cell.querySelector('.team-raw-score')!.firstChild?.textContent),
-        awayPerspective ? ['+100', '+120'] : ['-120', '-100']);
-      assert.equal(row.lastElementChild!.textContent, awayPerspective ? '+6' : '-6');
+        awayPerspective ? ['+100', '+120'] : ['−120', '−100']);
+      assert.equal(row.lastElementChild!.textContent, awayPerspective ? '+6' : '−6');
       assert.equal(doc.querySelector('.board-results .footnote')!.textContent,
         `目前為${awayPerspective ? '客隊' : '主隊'}視角：南北合約為左欄第一支隊伍坐南北的那一桌，東西合約為該隊坐東西的那一桌。兩桌分數均為該隊實得分數，合計後換算 IMP，正數表示該隊得分。`);
 
@@ -1660,7 +1661,7 @@ test('team board comparison shows artificial awards in seat order without raw sc
       assert.ok(rows.some((candidate) => candidate !== row && candidate.querySelector('.butler-imp')));
       assert.equal(row.lastElementChild?.textContent, teamMethod === 'bam'
         ? (awayPerspective ? '2' : '0')
-        : (awayPerspective ? '+3' : '-3'));
+        : (awayPerspective ? '+3' : '−3'));
     }
   }
 });
@@ -1707,10 +1708,10 @@ test('team board Butler brackets use the datum in each displayed score’s direc
         for (const [column, direction] of (['ns', 'ew'] as const).entries()) {
           const cell = cells[column];
           const hint = cell.querySelector('.butler-imp')!;
-          const score = Number(cell.firstChild!.textContent);
-          const bracket = Number(hint.textContent!.slice(1, -1));
-          assert.equal(score, scores[column]);
-          assert.equal(bracket, brackets[column] || 0);
+          const score = scores[column];
+          const bracket = brackets[column] || 0;
+          assert.equal(cell.firstChild!.textContent, signed(score));
+          assert.equal(hint.textContent, `(${signed(bracket)})`);
           assert.equal(hint.getAttribute('title'), `Butler IMP（${direction.toUpperCase()} 視角）`);
           const difference = score - datums[direction].datum!;
           // The IMP scale awards zero for differences below 20 points.
@@ -1718,7 +1719,7 @@ test('team board Butler brackets use the datum in each displayed score’s direc
         }
       }
       if (awayPerspective) {
-        assert.match(rows[0].querySelectorAll('.team-raw-score')[1].textContent!, /^\+120\(-2\)$/);
+        assert.match(rows[0].querySelectorAll('.team-raw-score')[1].textContent!, /^\+120\(−2\)$/);
       }
     }
   }
@@ -1740,7 +1741,7 @@ test('pairs board traveller keeps its directional headings and raw score', () =>
   assert.equal(doc.querySelector('.board-results h3')!.textContent, '單副成績表');
   assert.deepEqual([...doc.querySelectorAll('.board-results th')].map((cell) => cell.textContent),
     ['桌/圈', 'NS / EW', '合約', 'NS 分', 'NS MP%']);
-  assert.match(doc.querySelector('.board-results tbody')!.textContent!, /1NT 西 \+1-120/);
+  assert.match(doc.querySelector('.board-results tbody')!.textContent!, /1NT 西 \+1−120/);
   assert.equal(doc.querySelector('.board-results .footnote'), null);
 });
 
@@ -2476,7 +2477,7 @@ test('B5 split contracts show both assigned IMPs in normal and interleaved round
   const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(scores.raw))));
   assert.equal(board.querySelector('.board-average sup')?.textContent, '*');
   assert.match(board.querySelector('.board-information .player-detail-popover')!.textContent!, /NS Datum .*EW Datum .*2 桌有效結果/);
-  for (const [id, own, opponent] of [[open.ns, '+3', '-9'], [open.ew, '-9', '+3']]) {
+  for (const [id, own, opponent] of [[open.ns, '+3', '−9'], [open.ew, '−9', '+3']]) {
     const player = scores.player(id);
     const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
       event, round: 1, teamId: id, onBoard: noop,
@@ -2501,8 +2502,8 @@ test('B6 Butler fractional awards agree across ranking, detail, player and board
   const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...boardViewProps(scores.raw), board: 3 })));
   const labels = (root: ParentNode, selector: string) =>
     [...root.querySelectorAll(selector + ' .score-value')].map(node => node.getAttribute('aria-label'));
-  for (const [id, sign, total] of [[a.ns, '+', '16.50'], [a.ew, '-', '-16.50']]) {
-    assert.equal(event.projection.standings.find(row => row.id === id)?.score, Number(total));
+  for (const [id, sign, total, score] of [[a.ns, '+', '16.50', 16.5], [a.ew, '−', '−16.50', -16.5]] as const) {
+    assert.equal(event.projection.standings.find(row => row.id === id)?.score, score);
     assert.deepEqual(labels(standings.querySelector('#standing-' + id)!.parentElement!, ''), [total, total]);
     assert.deepEqual(labels(scores.player(id), '.player-points'), [sign + '4', sign + '7', sign + '5.50']);
   }
@@ -2519,7 +2520,7 @@ test('B8 Butler player datums use board trimming for both seats', () => {
   change({ action: 'board-publication', item: 'hands', board: 1, published: true });
   const event = audienceEvent(scores.raw);
   assert.equal(event.projection.pairScores[resultKey(a.id, 1)].datum, 90);
-  for (const [id, datum] of [[a.ns, '+90'], [a.ew, '-90']]) {
+  for (const [id, datum] of [[a.ns, '+90'], [a.ew, '−90']]) {
     const player = scores.player(id);
     assert.ok(player.querySelector('[id$="-average"]')?.textContent?.includes(datum));
     assert.equal(player.querySelector('.player-points .score-value')?.getAttribute('aria-label'), '+0');
@@ -2635,8 +2636,16 @@ test('audit translates system details and result changes without rewriting direc
     { action: '套用賽程編排', reason: '指定 東西輪休 Mitchell · EW-R0505.ROV', detail: 'EW 輪休' },
     { action: '裁定調整分', detail: 'r1m1o · B2 · NS A+ / EW A−' },
     { action: '不平衡合約', detail: 'r1m1o:2: NS/EW 分別指定合約' },
+    { action: '調整淘汰對局 IMP', reason: 'T-1 扣 -0.25', detail: 'r1-2 -0.25 / 0 IMP' },
+    { action: '確認淘汰賽勝負', detail: 'r1-2 勝方 t1，18 / -18 IMP；全部圈次完成' },
+    { action: '發布設定', detail: '移除 swiss-r1t1 暫定 VP -2.5:12' },
+    { action: '淘汰賽帶分', detail: 'r2m1 -0.1 / -1 IMP；備註 T-1 / -2 IMP' },
+    { action: 'XLSX 匯入', detail: 'R2T1 套用暫定 VP 10:-2' },
+    { action: '調整淘汰對局 IMP', detail: '代號 T-1 / -2 IMP' },
+    { action: '發布設定', detail: '備註 暫定 VP -2.5:12' },
     { action: '裁判取消/恢復', detail: 'r1m1o:2: Cancelled；全部圈次完成', changes: [
       { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: after, after: before },
+      { key: 'r1m1o:4', before: { level: 3, strain: 'NT', declarer: 'N', tricks: 8, nsScore: -50 }, after },
     ] },
   ];
   t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
@@ -2647,10 +2656,15 @@ test('audit translates system details and result changes without rewriting direc
     const details = [...document.querySelectorAll('.audit-item .mono')].map(el => el.textContent);
     assert.deepEqual(details, [
       '東西 輪休', 'r1m1o · B2 · 南北 A+ / 東西 A−', 'r1m1o:2: 南北/東西 分別指定合約',
+      'r1-2 −0.25 / 0 IMP', 'r1-2 勝方 t1，18 / −18 IMP；全部圈次完成', '移除 swiss-r1t1 暫定 VP −2.5:12',
+      'r2m1 −0.1 / −1 IMP；備註 T-1 / -2 IMP', 'R2T1 套用暫定 VP 10:−2',
+      '代號 T-1 / -2 IMP', '備註 暫定 VP -2.5:12',
       'r1m1o:2: 已取消；全部圈次完成', 'r1m1o:2：調整分 南北 A+ / 東西 A− → 已取消',
       'r1m1o:3：已取消 → 調整分 南北 A+ / 東西 A−',
+      'r1m1o:4：3NT N −1 (−50) → 已取消',
     ]);
     assert.match(document.body.textContent!, /NS 隊提出/);
+    assert.match(document.body.textContent!, /T-1 扣 -0\.25/);
     assert.match(document.body.textContent!, /指定 東西輪休 Mitchell · 東西-R0505.ROV/);
   });
 });

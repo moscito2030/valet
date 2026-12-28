@@ -689,7 +689,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(boardRows.locator('td')).toHaveText([
     new RegExp(closed.team + '.*' + open.team),
     /PASS/,
-    /1NT.*北.*=.*-90/,
+    /1NT.*北.*=.*−90/,
     '0',
   ]);
   await button(publicPage, '下一副').click();
@@ -1306,8 +1306,8 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
     await modal.getByRole('radio', { name, exact: true }).click();
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(2);
   await save.click();
-  await expect(directorRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '-90', '0']);
-  await expect(publicRow.locator('td')).toHaveText([/隊/, /PASS/, /-90/, '0'], {
+  await expect(directorRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '−90', '0']);
+  await expect(publicRow.locator('td')).toHaveText([/隊/, /PASS/, /−90/, '0'], {
     timeout: 12000,
   });
   await expect(phoneRow).toContainText('PASS', { timeout: 12000 });

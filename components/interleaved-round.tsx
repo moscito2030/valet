@@ -5,7 +5,7 @@ import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { awardedResult, teamBoardImps } from '@/lib/scoring';
-import { Contract, signed } from './scoreboard-shared';
+import { Contract, number, signed } from './scoreboard-shared';
 import { DecimalScore } from './score-value';
 import { ArrowLeftRight } from 'lucide-react';
 
@@ -27,7 +27,6 @@ export function InterleavedRound({
     (a) => a.round === round && (!teamId || a.ns === teamId || a.ew === teamId),
   );
   const matches = event.projection.matches.filter((m) => tables.some((a) => a.matchId === m.id));
-  const number = (n: number | null) => (n === null ? '—' : n.toFixed(2));
   return (
     <div className="interleaved-round">
       <p className="footnote">

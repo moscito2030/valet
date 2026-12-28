@@ -5,6 +5,7 @@ import { Modal } from './event-dialogs';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { swissBasisChanged, swissPreview, swissRoundComplete } from '@/lib/swiss';
+import { displayNumber, formatScore } from '@/lib/score-format';
 import { boardRange } from '@/lib/board-groups';
 import { displayedBoardRange } from '@/lib/board-navigation';
 import { importedNumbers } from '@/lib/pbn-import';
@@ -227,8 +228,8 @@ export function SwissPanel({
                       <tr key={a}>
                         <td>{name(a)}</td>
                         <td>{name(b)}</td>
-                        <td>{preview.scores.find((s) => s.id === a)!.score.toFixed(2)} / </td>
-                        <td>{preview.scores.find((s) => s.id === b)!.score.toFixed(2)}</td>
+                        <td>{formatScore(preview.scores.find((s) => s.id === a)!.score)} / </td>
+                        <td>{formatScore(preview.scores.find((s) => s.id === b)!.score)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -236,7 +237,7 @@ export function SwissPanel({
               </div>
               {preview.bye && (
                 <p className="mono">
-                  輪空：{name(preview.bye)} · {event.byeVp ?? 12} VP
+                  輪空：{name(preview.bye)} · {displayNumber(event.byeVp ?? 12)} VP
                   {preview.repeatedBye
                     ? '（無法為較少輪空的隊伍找到完整合法配對，這隊將再次輪空）'
                     : ''}

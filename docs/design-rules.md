@@ -131,6 +131,7 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 
 ## 數字與單位
 
+- 介面上顯示的負數使用 −（U+2212），正號維持 `+`。牌譜 PDF 的負分和宕約墩數也遵循此規則。輸入欄位仍接受 `-`，儲存、API 與機器讀取的匯出格式不變。
 - 排名、牌號、桌次、圈次、進度、原始分、VP、IMP、百分比與收分欄位使用 IBM Plex Sans 搭配 `font-variant-numeric: tabular-nums`。「比賽進度」標題與數值用 DM Sans，數值保留等寬數字。同欄分數靠右對齊，正負號、位數與 Butler 附註不影響個位數位置。牌局檢視器（含未公開牌型區與隨機發牌預覽）保留原生字型，牌號用 Source Serif 4，Datum 與 Par 彈窗用 DM Sans 14px、行高 1.6。
 - 隊制賽合約下方的原始分靠右，單副 Butler 靠左，兩者基線對齊、間距 4px。未顯示單副 Butler 時，原始分欄置中，個位數仍靠右對齊。
 - 雙人賽 Butler IMP、純 IMP 淘汰賽與 BAM 單副 VP 同欄混排整數與小數時，依同欄精度預留小數位置，包含分節明細的合計列，維持原來的顯示精度與可及性文字。瑞士制配對預覽的兩側 VP 各自對齊，長賽牌號跨位數仍對齊個位。裁判定案表的排名、扣分與總成績各自靠右對齊。
@@ -155,7 +156,7 @@ Avoid unnecessary secondary labels and descriptions. Let the layout do the expla
 | --- | --- |
 | 未代入桌次結果、莊家方出牌（含夢家） | 顯示莊家最終墩數；最高墩數全部綠底，其他紅底。 |
 | 未代入桌次結果、防家出牌 | 顯示莊家最終墩數；最低墩數全部紅底，其他綠底。 |
-| 代入 Table Result 的有效合約 | 顯示 -N/=/M；N 為宕約墩數，M 為超墩數。只有宕約紅底，完成及超墩綠底，不依出牌方改變。 |
+| 代入 Table Result 的有效合約 | 顯示 −N/=/M；N 為宕約墩數，M 為超墩數。只有宕約紅底，完成及超墩綠底，不依出牌方改變。 |
 
 ## 版面與互動
 

@@ -4,10 +4,11 @@ import { seatNames, type sideNames } from '@/lib/board-labels';
 import { formatCardText } from '@/lib/card-text';
 import { stageVenue } from '@/lib/competitions';
 import { normalizeLead } from '@/lib/lead-mismatches';
-import { formatScore, pairScoreFormat } from '@/lib/score-format';
+import { displayScoreError, formatScore, pairScoreFormat, signed } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
 import type { Audit, Board, BridgeEvent, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
 export { seatNames, vulNames } from '@/lib/board-labels';
+export { signed };
 export type EventSummary = {
   id: string;
   name: string;
@@ -67,9 +68,6 @@ export function hasDeal(b: PublicEvent['boards'][number]): b is Board {
 export function number(n: number | null, places = 2) {
   return formatScore(n, { decimals: places });
 }
-export function signed(n: number) {
-  return n > 0 ? `+${n}` : String(n);
-}
 export function displayContract(r: Pick<ResultInput, 'level' | 'strain' | 'doubled'>) {
   return r.level === 0
     ? 'PASS'
@@ -83,7 +81,7 @@ export async function responseError(response: Response) {
   // An empty or non-JSON gateway response must not hide the HTTP status.
   const body = await response.json().catch(() => null);
   const fallback = response.status === 404 ? '找不到賽事' : '連線失敗，請再試一次。';
-  return Object.assign(new Error(body?.error || fallback), {
+  return Object.assign(new Error(displayScoreError(String(body?.error || fallback))), {
     status: response.status,
     code: body?.code,
     boardNumberChange: body?.boardNumberChange,

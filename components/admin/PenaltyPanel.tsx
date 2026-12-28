@@ -81,7 +81,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
             <li key={row.id}>
               <span>{penaltyRound(row.round)}</span>
               <span title={row.name}>{row.name}</span>
-              <span className="mono">−{formatScore(row.amount)}</span>
+              <span className="mono">{formatScore(-row.amount)}</span>
               <span title={row.reason}>{row.reason}</span>
               <button className="button subtle" disabled={locked} onClick={() => setSelected({ id: row.id, key: draftKey(row.participantId) })}>撤銷</button>
             </li>
@@ -90,7 +90,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
       )}
       {target && (
         <Modal title="撤銷判罰" onClose={() => setSelected(null)}>
-          <p>{target.name} · {penaltyRound(target.round)} · −{formatScore(target.amount)} {unit}<br />{target.reason}</p>
+          <p>{target.name} · {penaltyRound(target.round)} · {formatScore(-target.amount)} {unit}<br />{target.reason}</p>
           <form onSubmit={e => {
             e.preventDefault();
             const reason = new FormData(e.currentTarget).get('reason');

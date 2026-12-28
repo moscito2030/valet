@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { amount } from '../chicago-result';
 import { Modal } from '../event-dialogs';
 import type { AdminEvent } from '../scoreboard-shared';
 
@@ -99,7 +100,7 @@ export function ChicagoRounds({
                 <td>{a.table}</td>
                 <td title={names.get(a.ns)}>{names.get(a.ns)}</td>
                 <td title={names.get(a.ew)}>{names.get(a.ew)}</td>
-                <td>{a.base?.toLocaleString('zh-TW')}</td>
+                <td>{a.base != null && amount(a.base)}</td>
               </tr>
             ))}
           </tbody>

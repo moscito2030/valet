@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { PageSizes, PDFDict, PDFDocument, PDFName } from 'pdf-lib';
+import { decodePDFRawStream, PageSizes, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DirectorDealSheetDownload } from '../components/admin/DirectorDealSheetDownload';
@@ -124,7 +124,9 @@ test('the renderer produces two A4 pages and analyzes each board in order', asyn
         analyzing = false;
         return {
           tricks: Array.from({ length: 5 }, () => [9, 4, 9, 4]),
-          par: { contracts: ['3NT-NS', '4H*-EW-2'], score: 500 },
+          par: board.number === 1
+            ? { contracts: ['4H*-NS-2'], score: -300 }
+            : { contracts: ['3NT-NS', '4H*-EW-2'], score: 500 },
         };
       },
     },
@@ -132,6 +134,15 @@ test('the renderer produces two A4 pages and analyzes each board in order', asyn
   );
   const pdf = await PDFDocument.load(bytes);
   assert.equal(pdf.getTitle(), 'Valet Test');
+  // Subsets include only glyphs actually drawn. Check both NS Score and the par result.
+  const fonts = pdf.getPage(0).node.Resources()!.lookup(PDFName.of('Font'), PDFDict);
+  const withMinus = [...new Set(fonts.values())].filter(ref => {
+    const font = pdf.context.lookup(ref, PDFDict);
+    const map = font.lookup(PDFName.of('ToUnicode'));
+    assert.ok(map instanceof PDFRawStream);
+    return Buffer.from(decodePDFRawStream(map).decode()).includes('<2212>');
+  });
+  assert.equal(withMinus.length, 2);
   assert.equal(pdf.getPageCount(), 2);
   for (const page of pdf.getPages()) {
     const { width, height } = page.getSize();

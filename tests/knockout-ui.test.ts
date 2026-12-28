@@ -157,9 +157,9 @@ test('each published placement match ranks its own teams without revealing the o
   const partial = standings(e);
   assert.deepEqual(texts(partial, final + ' small'), [
     'T2 / 調整 +1.50 IMP',
-    'T1 / 調整 -0.25 IMP',
+    'T1 / 調整 −0.25 IMP',
   ]);
-  assert.deepEqual(texts(partial, final + ' b'), ['1.50', '-0.25']);
+  assert.deepEqual(texts(partial, final + ' b'), ['1.50', '−0.25']);
   assert.equal(partial.querySelector(bronze + ' .lucide-trophy'), null);
   assert.equal(partial.querySelector('.tree-podium, .ranking-table'), null);
 
@@ -252,7 +252,7 @@ test('midway public bracket and details include carryover and penalty before any
   assert.deepEqual(texts(card, '.match-team b .compact-imp-fraction'), ['10', '85']);
   assert.deepEqual(texts(card, '.match-team-link small'), [
     'T1 / 本節之前 6 IMP / 調整 +0.10 IMP',
-    'T2 / 本節之前 30 IMP / 調整 -0.15 IMP',
+    'T2 / 本節之前 30 IMP / 調整 −0.15 IMP',
   ]);
   assert.equal(card.querySelector('.match-bottom')?.textContent?.trim(), '分節明細');
   const totals = bracketTotals(match, event.projection, e.currentRound!);
@@ -269,7 +269,7 @@ test('midway public bracket and details include carryover and penalty before any
     '+0.10',
     '0.00',
     '0.00',
-    '-0.15',
+    '−0.15',
   ]);
   assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
   assert.equal(detail.querySelector('.compact-imp'), null);
@@ -285,7 +285,7 @@ test('midway public bracket and details include carryover and penalty before any
   );
   const popup = team.querySelector('#player-preround-summary')!;
   assert.deepEqual(texts(popup, 'tbody th'), ['第 1 節', '第 2 節']);
-  assert.deepEqual(texts(popup, 'tfoot td'), ['-18', '+18']);
+  assert.deepEqual(texts(popup, 'tfoot td'), ['−18', '+18']);
 });
 
 test('segment breaks, partial publication and a released final use one public score window', () => {
@@ -596,7 +596,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   const card = rounds(e, 1).querySelector('.match-card')!;
   assert.equal(card.querySelector('.match-meta')?.textContent, '第 1 桌 已收齊');
   assert.equal(card.querySelector('.match-team-link strong')?.textContent, longName);
-  assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / -2.50 VP / #20');
+  assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / −2.50 VP / #20');
   assert.deepEqual([...card.querySelectorAll('.match-team b')].map(b => b.textContent), ['10.00', '10.00']);
   assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP 0 : 0.*本場成績/);
   assert.equal(rounds(e, 2).querySelector('.match-meta span')?.textContent, '已比對 0 / 2 副');
@@ -613,11 +613,11 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     assert.equal(caption.textContent, `${id.toUpperCase()}　判罰 ${value}`);
     assert.equal(caption.querySelector('.compact-imp-fraction'), null);
     assert.equal(detail.lastElementChild?.textContent, `判罰 ${value} VP`);
-    assert.ok(detail.lastElementChild?.querySelector('.score-value'));
+    assert.equal(detail.lastElementChild?.querySelector('.score-value')?.getAttribute('aria-label'), value);
   }
   const filtered = dom(createElement(StandingsView, { ...props(e), query: 'T1' }));
   const team = filtered.querySelector('#standing-t1')!.closest('tr')!;
-  assert.equal(team.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '-2.50');
+  assert.equal(team.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '−2.50');
   assert.equal(filtered.querySelector('#standing-t2'), null);
   e.boards.forEach(b => { b.publishedVp = false; });
   assert.equal(audienceEvent(e).penalties?.t1, undefined);
@@ -808,7 +808,7 @@ test('team results retain open then closed order for both teams and a native rou
     'IMP',
   ]);
   assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);
-  assert.deepEqual(scores(open.ew, '.team-raw-score'), ['-420', '0']);
+  assert.deepEqual(scores(open.ew, '.team-raw-score'), ['−420', '0']);
   assert.equal(dom(view(open.ns)).querySelector('.round-picker, .team-round-results'), null);
   await withRenderedView(async ({ render }) => {
     await render(view(open.ew));

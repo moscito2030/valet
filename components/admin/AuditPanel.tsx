@@ -2,6 +2,7 @@ import { directionLabels } from './direction-labels';
 import { sideNames } from '@/lib/board-labels';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { awardedResult } from '@/lib/scoring';
+import { displayNumber } from '@/lib/score-format';
 import { EditorPopover } from '../editor-popover';
 import { useEffect, useState } from 'react';
 import type { Audit } from '@/lib/model';
@@ -9,6 +10,17 @@ import { api, displayContract, resultText, signed } from '../scoreboard-shared';
 
 function auditDetail({ action, detail = '' }: Audit) {
   if (['套用賽程編排', '裁定調整分', '不平衡合約'].includes(action)) return directionLabels(detail);
+  // Only the generated first clause contains scores. Leave IDs and later notes intact.
+  if (['調整淘汰對局 IMP', '淘汰賽帶分', '確認淘汰賽勝負'].includes(action))
+    return detail.replace(
+      /^(r\d+[m-]\d+ (?:勝方 [\w-]+，)?)(-?\d+(?:\.\d+)?) \/ (-?\d+(?:\.\d+)?) IMP(?=；|$)/,
+      (_, prefix, a, b) => `${prefix}${displayNumber(a)} / ${displayNumber(b)} IMP`,
+    );
+  if (action === '發布設定' || action === 'XLSX 匯入')
+    return detail.replace(
+      /^(移除 (?:swiss-r\d+t\d+|r\d+m\d+) |R\d+T\d+ 套用)暫定 VP (-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)(?=；|$)/,
+      (_, prefix, a, b) => `${prefix}暫定 VP ${displayNumber(a)}:${displayNumber(b)}`,
+    );
   return detail.replace(/: Cancelled(?=；|$)/, ': 已取消');
 }
 
@@ -62,13 +74,13 @@ export function AuditPanel({ eventId }: { eventId: string }) {
                     {c.before
                       ? c.before.status === 'cancelled'
                         ? '已取消'
-                        : adjustedLabel(c.before, sideNames) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${c.before.nsScore})`
+                        : adjustedLabel(c.before, sideNames) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${displayNumber(c.before.nsScore)})`
                       : '未收分'}{' '}
                     →{' '}
                     {c.after
                       ? c.after.status === 'cancelled'
                         ? '已取消'
-                        : adjustedLabel(c.after, sideNames) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${c.after.nsScore})`
+                        : adjustedLabel(c.after, sideNames) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${displayNumber(c.after.nsScore)})`
                       : '刪除'}
                   </p>
                 ))}

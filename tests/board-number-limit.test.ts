@@ -26,11 +26,13 @@ test('pairs default to unlimited board numbering; explicit limits and teams stil
 test('director can cancel a server preview, then confirm the same change and clear the limit', async t => {
   const event = createEvent({ name: '確認視窗', kind: 'pairs', names: ['甲', '乙', '丙', '丁'],
     rounds: 3, boardsPerRound: 7, date: '2026-12-25', venue: '' });
-  const row = event.assignments.find(a => a.boards.includes(21))!;
+  const [row, down] = event.assignments.filter(a => a.boards.includes(21));
   event.boards[20] = makeBoard(21);
   let stored = applyMutation(storedWithProjection(event, []), mutationSchema.parse({
     action: 'results', revision: event.revision, requestId: randomUUID(), results: [{
       assignmentId: row.id, board: 21, declarer: 'N', level: 4, strain: 'S', doubled: 1, tricks: 10,
+    }, {
+      assignmentId: down.id, board: 21, declarer: 'N', level: 4, strain: 'S', doubled: 1, tricks: 9,
     }],
   }));
   const before = structuredClone(stored);
@@ -59,6 +61,7 @@ test('director can cancel a server preview, then confirm the same change and cle
     const dialog = () => document.querySelector<HTMLDialogElement>('dialog[open]')!;
     await submit('20');
     assert.match(dialog().textContent!, /流水牌號 21.*南北有身價 → 雙方無身價.*620 → 420/);
+    assert.match(dialog().textContent!, /北 −1.*−100 → −50/);
     await act(async () => dialog().querySelector<HTMLButtonElement>('.button.subtle')!.click());
     assert.equal(dialog(), null);
     assert.equal(writes, 1);
@@ -66,8 +69,10 @@ test('director can cancel a server preview, then confirm the same change and cle
     await submit('20');
     await act(async () => button('確認並重算')!.click());
     assert.equal(stored.event.results[resultKey(row.id, 21)].nsScore, 420);
+    assert.equal(stored.event.results[resultKey(down.id, 21)].nsScore, -50);
     await submit('');
     assert.match(dialog().textContent!, /420 → 620/);
+    assert.match(dialog().textContent!, /−50 → −100/);
     await act(async () => button('確認並重算')!.click());
     assert.equal(stored.event.maxBoardNumber, 0);
     assert.equal(stored.event.results[resultKey(row.id, 21)].nsScore, 620);

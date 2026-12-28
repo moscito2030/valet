@@ -1,6 +1,7 @@
 import { sideNames } from '@/lib/board-labels';
 import { resultKey } from '@/lib/model';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
+import { displayNumber } from '@/lib/score-format';
 import { roundLabel } from '@/lib/team-movement';
 import { Modal } from '../event-dialogs';
 import { Contract, seatNames, vulNames, type AdminEvent } from '../scoreboard-shared';
@@ -45,7 +46,7 @@ export function BoardNumberDialog({ event, preview, onClose, onConfirm }: {
                     {side ? (side === 'ns' ? '南北裁定 ' : '東西裁定 ') : result?.split && '原合約 '}
                     {contract && <Contract labels={sideNames} result={contract} />}
                   </span>
-                  <strong>{before} → <span>{after}</span></strong>
+                  <strong>{displayNumber(before)} → <span>{displayNumber(after)}</span></strong>
                 </div>
               );
             })}

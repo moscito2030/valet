@@ -1,5 +1,6 @@
 'use client';
 
+import { displayNumber } from '@/lib/score-format';
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
@@ -42,10 +43,6 @@ export default function JunglePhone() {
   if (!link.id || !/^[a-f0-9]{64}$/.test(link.token))
     return <p className="empty">請掃描裁判提供的個人 QR 碼。</p>;
   return <PhoneCard key={link.token} {...link} />;
-}
-
-function scoreText(value: number) {
-  return signed(value).replace('-', '−');
 }
 
 function BoardDetail({
@@ -97,22 +94,22 @@ function BoardDetail({
             <tr className="jungle-number">
               <th scope="row">{comparison ? '原始分' : '南北原始分'}</th>
               {rooms.map((r, i) => (
-                <td key={i}>{scoreText(r.nsScore)}</td>
+                <td key={i}>{signed(r.nsScore)}</td>
               ))}
             </tr>
           )}
           {comparison && !cancelled && (
             <tr className="jungle-number">
               <th scope="row">淨差</th>
-              <td>{scoreText(comparison.diff)}</td>
-              <td>{scoreText(-comparison.diff)}</td>
+              <td>{signed(comparison.diff)}</td>
+              <td>{signed(-comparison.diff)}</td>
             </tr>
           )}
           {comparison && (
             <tr className="jungle-number">
               <th scope="row">BAM</th>
-              <td>{comparison.home}</td>
-              <td>{comparison.away}</td>
+              <td>{displayNumber(comparison.home)}</td>
+              <td>{displayNumber(comparison.away)}</td>
             </tr>
           )}
         </tbody>
@@ -319,7 +316,7 @@ function PhoneCard({ id, token }: Link) {
           ) : (
             <p>等待裁判產生第一圈</p>
           )}
-          <span className="jungle-number">目前累積 BAM {card.totalBam ?? 0}</span>
+          <span className="jungle-number">目前累積 BAM {displayNumber(card.totalBam ?? 0)}</span>
         </div>
         {finished ? (
           <small>已揭曉結果</small>
@@ -329,7 +326,7 @@ function PhoneCard({ id, token }: Link) {
         {round > 0 && !table && (
           <p>
             搭檔 {card.partner}
-            {card.published && ` · 輪空得 ${card.byePoints} 分`}
+            {card.published && ` · 輪空得 ${displayNumber(String(card.byePoints))} 分`}
           </p>
         )}
         {table && (
@@ -367,7 +364,7 @@ function PhoneCard({ id, token }: Link) {
               )}
               {!isCancelled(b.result) && (
                 <span className="club-board-score" aria-hidden={!b.result}>
-                  {b.result ? scoreText(table.ns ? b.result.nsScore : -b.result.nsScore) : '—'}
+                  {b.result ? signed(table.ns ? b.result.nsScore : -b.result.nsScore) : '—'}
                 </span>
               )}
             </>

@@ -51,7 +51,7 @@ test('the progress panel and deal viewer keep their native fonts', async ({ page
     route.fulfill({ contentType: 'text/css', body: '' }));
   for (const [event, board, row, result] of [
     ['weekend-pairs', 4, 0, '+1'],
-    ['autumn-teams', 2, 1, '-1'],
+    ['autumn-teams', 2, 1, '−1'],
   ] as const) {
     await page.goto(`/?event=${event}&view=boards&board=${board}`);
     await page.locator('.board-results tbody tr').nth(row).locator('td:first-child').click();

@@ -1,4 +1,5 @@
 import { adjustedBam, matchAward } from './adjusted-score';
+import { displayNumber } from './score-format';
 import type { BridgeEvent, Result } from './model';
 export const defaultBam = { win: 2, draw: 1, loss: 0 };
 export type TeamScoring = Pick<BridgeEvent, 'teamMethod' | 'bam' | 'knockout' | 'teamFormat'>;
@@ -16,10 +17,13 @@ export function bamBoardPoints(
     difference > 0 ? scale.win : difference < 0 ? scale.loss : scale.draw;
   return [points(raw(open, 'ns') - raw(closed, 'ew')), points(raw(closed, 'ns') - raw(open, 'ew'))];
 }
+export function bamScaleText(event: TeamScoring, separator = ' / ') {
+  const { win, draw, loss } = event.bam ?? defaultBam;
+  return [win, draw, loss].map(displayNumber).join(separator);
+}
 export function teamScoringLabel(event: TeamScoring) {
-  const s = event.bam ?? defaultBam;
-  if (event.teamFormat === 'jungle') return `趣味隊制賽 · BAM ${s.win}-${s.draw}-${s.loss}`;
+  if (event.teamFormat === 'jungle') return `趣味隊制賽 · BAM ${bamScaleText(event, '-')}`;
   return event.teamFormat === 'knockout' ? '純 IMP 淘汰賽' : event.teamMethod === 'bam'
-    ? `Board-A-Match · 勝/和/負 ${s.win} / ${s.draw} / ${s.loss} VP`
+    ? `Board-A-Match · 勝/和/負 ${bamScaleText(event)} VP`
     : 'IMP · WBF 20–0 VP';
 }

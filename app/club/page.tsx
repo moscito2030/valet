@@ -29,6 +29,7 @@ import { seatNames, sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
+import { displayNumber } from '@/lib/score-format';
 import { normalizeLead } from '@/lib/lead-mismatches';
 import { ContractEntry } from '@/components/contract-entry';
 import { MiniContractFields } from '@/components/mini-contract-fields';
@@ -659,8 +660,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
   const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
   const previewNsScore = scored && board ? contractScore(scored, board.vulnerability, data?.gameMode === 'minibridge') : null;
-  const previewScore = teamCard && previewNsScore !== null
-    ? collectionScoreText({ nsScore: previewNsScore }, teamScoreSide) : previewNsScore;
+  const previewScore = previewNsScore === null ? '—' : teamCard
+    ? collectionScoreText({ nsScore: previewNsScore }, teamScoreSide) : displayNumber(previewNsScore);
   const savable = draft && completeLead && (!chicago || !hcpProblem(draft.hcp)) ? parsedResult(draft) : null;
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const departures = data?.departures;
@@ -698,7 +699,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           showLead disabled={busy || refreshBoards.includes(draft.board)}
           showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
         <div className="score-preview club-score-preview" aria-live="polite">
-          <div className="score-preview-value">{scoreTitle} <b>{previewScore ?? '—'}</b></div>
+          <div className="score-preview-value">{scoreTitle} <b>{previewScore}</b></div>
           {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}
         </div>
         <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>{saveScoreLabel(scored)}</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
