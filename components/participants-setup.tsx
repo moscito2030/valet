@@ -1,8 +1,17 @@
 'use client';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { useState } from 'react';
+import { boardRange } from '@/lib/board-groups';
 import type { BridgeEvent } from '@/lib/model';
 import { MAX_KNOCKOUT_TEAMS } from '@/lib/knockout-schema';
+import { hasUnregisteredSeat, usePairNameWarning } from './pair-name-warning';
+
+function rosterRows(text: string) {
+  return text.split(/\r?\n/)
+    .map((line, index) => ({ name: line.trim(), number: index + 1 }))
+    .filter(row => row.name);
+}
+
 export function ParticipantsSetup({
   event,
   busy,
@@ -30,15 +39,26 @@ export function ParticipantsSetup({
   );
   const [count, setCount] = useState(''),
     [error, setError] = useState('');
+  const { submit, dialog } = usePairNameWarning(busy, save);
   const maximum = event.teamFormat === 'knockout' ? MAX_KNOCKOUT_TEAMS : event.kind === 'teams' ? 32 : 80;
   if (!stageRules(event).canSetupParticipants) return null;
-  const lines = (s: string) =>
-    s
-      .split(/\r?\n/)
-      .map((n) => n.trim())
-      .filter(Boolean);
   const grouped = event.kind === 'pairs' && mode === 'double';
-  const entries = grouped ? [...lines(ns), ...lines(ew)] : lines(names);
+  const groups = grouped
+    ? [{ label: '南北', rows: rosterRows(ns) }, { label: '東西', rows: rosterRows(ew) }]
+    : [{ label: '', rows: rosterRows(names) }];
+  const entries = groups.flatMap(group => group.rows.map(row => row.name));
+
+  function affectedRows() {
+    if (event.kind !== 'pairs') return '';
+    return groups.flatMap(({ label, rows }) => {
+      // Roster setup preserves existing player data for unchanged names.
+      const missing = rows.filter(({ name }) =>
+        hasUnregisteredSeat(name, event.participants.find(p => p.name === name)),
+      );
+      return missing.length ? [`${label}第 ${boardRange(missing.map(row => row.number))} 列`] : [];
+    }).join('、');
+  }
+
   return (
     <section className="import-export-section">
       <h4>參賽名單</h4>
@@ -48,19 +68,19 @@ export function ParticipantsSetup({
           : '尚未設定名單。請先設定名單，再安排賽程。'}
       </p>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           setError('');
-          if (grouped && lines(ns).length !== lines(ew).length) {
+          if (grouped && groups[0].rows.length !== groups[1].rows.length) {
             setError('南北與東西組需有相同搭檔數');
             return;
           }
-          await save({
+          submit({
             action: 'participants-setup',
             names: entries,
             ...(event.kind === 'pairs' ? { rankingMode: mode } : {}),
             reason: '設定賽段參賽名單',
-          });
+          }, affectedRows());
         }}
       >
         {event.kind === 'pairs' && !event.chicago && (
@@ -71,10 +91,9 @@ export function ParticipantsSetup({
               onChange={(e) => {
                 const next = e.target.value as 'single' | 'double';
                 if (next === 'double') {
-                  const all = lines(names);
-                  setNs(all.slice(0, Math.ceil(all.length / 2)).join('\n'));
-                  setEw(all.slice(Math.ceil(all.length / 2)).join('\n'));
-                } else setNames([...lines(ns), ...lines(ew)].join('\n'));
+                  setNs(entries.slice(0, Math.ceil(entries.length / 2)).join('\n'));
+                  setEw(entries.slice(Math.ceil(entries.length / 2)).join('\n'));
+                } else setNames(entries.join('\n'));
                 setMode(next);
               }}
             >
@@ -151,6 +170,7 @@ export function ParticipantsSetup({
           儲存參賽名單
         </button>
       </form>
+      {dialog}
     </section>
   );
 }

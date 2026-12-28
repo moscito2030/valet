@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import type { Participant } from '@/lib/model';
+import { hasUnregisteredSeat, usePairNameWarning } from './pair-name-warning';
 
 export function PairNames({ participants, busy, save }: {
   participants: Participant[];
@@ -8,6 +9,7 @@ export function PairNames({ participants, busy, save }: {
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
   const [selected, setSelected] = useState(participants[0]?.id ?? '');
+  const { submit, dialog } = usePairNameWarning(busy, save);
   const pair = participants.find(p => p.id === selected);
   return <section className="import-export-section">
     <h4>搭檔姓名/名稱</h4>
@@ -17,10 +19,14 @@ export function PairNames({ participants, busy, save }: {
     </select></label>
     {pair && <form key={`${pair.id}:${pair.name}`} onSubmit={e => {
       e.preventDefault();
-      void save({ action: 'pair-name', participantId: pair.id, name: String(new FormData(e.currentTarget).get('name')), reason: '更正雙人賽搭檔名稱' });
+      const name = String(new FormData(e.currentTarget).get('name'));
+      submit({
+        action: 'pair-name', participantId: pair.id, name, reason: '更正雙人賽搭檔名稱',
+      }, hasUnregisteredSeat(name, pair) ? `「${name.trim()}」` : '');
     }}>
       <label className="field">搭檔姓名/名稱<input name="name" required maxLength={60} defaultValue={pair.name} disabled={busy} /></label>
       <button className="button subtle" disabled={busy}>儲存搭檔名稱</button>
     </form>}
+    {dialog}
   </section>;
 }
