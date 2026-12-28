@@ -581,6 +581,9 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|8\/8/);
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
+  assert.match(shown, /北 −1/);
+  assert.match(shown, /class="block team-raw-score jungle-number">−50</);
+  assert.match(shown, /class="block team-raw-score jungle-number">\+90</);
   assert.match(shown, /BAM 合計/);
   assert.doesNotMatch(shown, /首引|南北|data-suit="H"/);
   assert.equal(shown.match(/aria-haspopup="dialog"/g)?.length, 8);

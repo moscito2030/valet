@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CircleHelp } from 'lucide-react';
 import { ScoreValue } from '../score-value';
-import { formatScore } from '@/lib/score-format';
+import { displayNumber, formatScore } from '@/lib/score-format';
 import type { PublicEvent } from '@/lib/model';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { boardButlerVolume, pairScoreHistory } from '@/lib/pair-score-history';
@@ -81,7 +81,7 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
         <svg viewBox={`0 0 ${width} 235`} width={width} height="235" role="group" aria-label="點選各副 K 棒查看分數">
           {ticks.map(tick => <g key={tick}>
             <line x1={left} x2={right} y1={y(tick)} y2={y(tick)} className="pair-chart-grid" />
-            <text x={right + 12} y={y(tick) + 4} className="pair-chart-label pair-chart-tick">{tick}</text>
+            <text x={right + 12} y={y(tick) + 4} className="pair-chart-label pair-chart-tick">{displayNumber(tick)}</text>
           </g>)}
           <line x1={right} x2={right} y1="14" y2="205" className="pair-chart-axis" />
           <line x1={left} x2={right} y1="205" y2="205" className="pair-chart-axis" />

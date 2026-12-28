@@ -1,5 +1,6 @@
 'use client';
 
+import { displayNumber } from '@/lib/score-format';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BarChart3, X } from 'lucide-react';
@@ -145,7 +146,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
                         <td>{r.averageRank}</td>
                         <td>{r.ratio === Infinity ? '∞' : <ScoreValue value={r.ratio} />}</td>
                         <td>{r.ratioRank ?? '—'}</td>
-                        <td>{r.mp}</td>
+                        <td>{displayNumber(r.mp)}</td>
                         <td><ScoreValue value={r.mpPercent} unit="%" /></td>
                         <td>{r.mpRank}</td>
                       </tr>

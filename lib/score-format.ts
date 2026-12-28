@@ -6,6 +6,24 @@ export type ScoreFormat = {
   unit?: ScoreUnit;
   showUnit?: boolean;
 };
+
+// Apply only to the final number shown in the UI, never to inputs or export data.
+export function displayNumber(value: number | string) {
+  return String(value).replace(/^-(?=\d)/, '−');
+}
+
+export function signed(value: number) {
+  return value > 0 ? `+${value}` : displayNumber(value);
+}
+
+// Chicago and knockout validation can run on the client or return an API error.
+export function displayScoreError(message: string) {
+  return message.replace(
+    /^(負債地板須為 |Too small: expected number to be >=)(-\d+)(?= 到 |$)/,
+    (_, prefix, min) => prefix + displayNumber(min),
+  );
+}
+
 export function scoreParts(
   value: number | null | undefined,
   { decimals = 2, signed = false, unit = '', showUnit = true }: ScoreFormat = {},
@@ -15,7 +33,7 @@ export function scoreParts(
   return {
     number:
       (signed && rounded >= 0 ? '+' : '') +
-      (Object.is(rounded, -0) ? 0 : rounded).toFixed(decimals),
+      displayNumber((Object.is(rounded, -0) ? 0 : rounded).toFixed(decimals)),
     unit: showUnit ? unit : '',
   };
 }

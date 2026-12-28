@@ -1,4 +1,5 @@
 'use client';
+import { displayNumber } from '@/lib/score-format';
 import { MAX_PLAYER_BOARDS, playerBoardError, playerBoardWarning } from '@/lib/schedule-limits';
 import { boardRange } from '@/lib/board-groups';
 import { importedNumbers } from '@/lib/pbn-import';
@@ -501,7 +502,7 @@ export function MovementPanel({
                 <ul className="mono">
                   {plan.byes.map((bye) => (
                     <li key={bye.round}>
-                      第 {bye.round} 圈：{name(bye.participantId)} 輪空，{bye.vp} VP
+                      第 {bye.round} 圈：{name(bye.participantId)} 輪空，{displayNumber(bye.vp)} VP
                     </li>
                   ))}
                 </ul>

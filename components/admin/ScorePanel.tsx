@@ -25,6 +25,7 @@ import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import { RoundPicker } from '../round-picker';
+import { amount } from '../chicago-result';
 import { Check } from 'lucide-react';
 import { ChicagoHcpFields, DeclarerWarning, HcpFields } from '../hcp-fields';
 import { MiniContractFields } from '../mini-contract-fields';
@@ -37,6 +38,9 @@ import {
   vulNames,
 } from '../scoreboard-shared';
 import { SplitContractEditor } from '../split-contract-editor';
+
+const chicagoAmount = (value: number | null | undefined) =>
+  value == null ? undefined : amount(value);
 
 type Props = {
   assignment: string;
@@ -179,7 +183,7 @@ export function ScorePanel({
             const method = event.pairMethod ?? 'mp';
             const score = standing?.score;
             const summary = id
-              ? event.chicago ? `資產 ${score?.toLocaleString('zh-TW')} / 底注 ${selected?.base?.toLocaleString('zh-TW')}`
+              ? event.chicago ? `資產 ${chicagoAmount(score)} / 底注 ${chicagoAmount(selected?.base)}`
                 : event.knockout ? participantNumber(id) : `${participantNumber(id)} / ${score == null ? '—' : `${score >= 0 && method !== 'mp' ? '+' : ''}${number(score, method === 'butler' && Number.isInteger(score) ? 0 : 2)}${event.kind === 'teams' ? ' VP' : method === 'mp' ? '%' : ' IMP'}`}${standing ? ` / #${standing.rank}` : ''}`
               : '—';
             return (

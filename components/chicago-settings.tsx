@@ -5,6 +5,7 @@ import {
   type ChicagoConfig,
   type ChicagoRules,
 } from '@/lib/chicago-schema';
+import { displayNumber, displayScoreError } from '@/lib/score-format';
 import type { AdminEvent } from './scoreboard-shared';
 
 const keys = Object.keys(chicagoFields) as (keyof typeof chicagoFields)[];
@@ -24,11 +25,19 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
       <div className="form-grid create-details-grid chicago-fields">
         {keys.map((key) => {
           const { label, value, ...limits } = chicagoFields[key];
-          if (locked && config?.[key] === undefined)
+          const stored = config?.[key];
+          if (locked && (stored === undefined || stored < 0))
             return (
-              <label key={key} className="field">
+              <label key={key + '-locked'} className="field">
                 {label}
-                <input readOnly value="未設限" />
+                {stored === undefined ? (
+                  <input readOnly value="未設限" />
+                ) : (
+                  <>
+                    <input readOnly inputMode="numeric" value={displayNumber(stored)} />
+                    <input type="hidden" name={key} value={stored} />
+                  </>
+                )}
               </label>
             );
           return (
@@ -39,7 +48,7 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
                 name={key}
                 {...limits}
                 required
-                defaultValue={config?.[key] ?? value}
+                defaultValue={stored ?? value}
                 readOnly={locked}
               />
             </label>
@@ -80,7 +89,7 @@ export function ChicagoSettings({
         const parsed = event.currentRound
           ? chicagoSchema.safeParse({ ...config, liveStandings: form.has('liveStandings') })
           : readChicagoConfig(form);
-        if (!parsed.success) return setError(parsed.error.issues[0].message);
+        if (!parsed.success) return setError(displayScoreError(parsed.error.issues[0].message));
         setError('');
         void save({ action: 'chicago-config', chicago: parsed.data, reason: '儲存芝加哥設定' });
       }}

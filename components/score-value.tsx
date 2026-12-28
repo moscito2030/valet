@@ -1,9 +1,9 @@
-import { scoreParts, pairScoreFormat, type ScoreFormat } from '@/lib/score-format';
+import { displayNumber, scoreParts, pairScoreFormat, type ScoreFormat } from '@/lib/score-format';
 import { CompactImp } from './compact-imp';
 
 // Keep the original precision and sign while aligning ordinary decimals in tables.
 export function DecimalScore({ text }: { text: string | number }) {
-  const [whole, fraction] = String(text).split('.');
+  const [whole, fraction] = displayNumber(text).split('.');
   return (
     <span className="decimal-score" data-decimals={fraction?.length}>
       {whole}{fraction && <span>.{fraction}</span>}

@@ -145,7 +145,7 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
   await page.locator('.match-context-trigger').click();
   await expect(
     page.locator('#player-preround-summary tr').filter({ hasText: '調整' }).locator('td'),
-  ).toHaveText(['-20', '0']);
+  ).toHaveText(['−20', '0']);
   await page.screenshot({ path: info.outputPath('pure-imp-player.png'), fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -373,9 +373,9 @@ test('finals align awards and three-digit totals and keep the original team link
   await expect(page.locator('.public-bracket :is(table, .tree-podium)')).toHaveCount(0);
   await expect(rows.locator('small')).toHaveText([
     'T2 / 調整 +1.50 IMP',
-    'T1 / 調整 -0.25 IMP',
+    'T1 / 調整 −0.25 IMP',
     'T4 / 調整 +0.50 IMP',
-    'T3 / 調整 -1.25 IMP',
+    'T3 / 調整 −1.25 IMP',
   ]);
   await expect(rows.first().locator('b')).toHaveText(/^\d{3}\.50$/);
   await expect(rows.nth(1).locator('b')).toHaveText(/^\d{1,2}\.75$/);
@@ -625,9 +625,9 @@ test('Butler IMP aligns the units digit of integers and adjusted scores in all t
     await mutate(page.request, id, { action: 'board-publication', board, published: true });
   }
   for (const [view, column, integer, decimal] of [
-    ['standings', '.big-score button', '6', '-13.33'],
-    ['players&person=p8', '.player-points', '-7', '-3.33'],
-    ['boards&board=2', '.board-results td:last-child', '+0', '-3.33'],
+    ['standings', '.big-score button', '6', '−13.33'],
+    ['players&person=p8', '.player-points', '−7', '−3.33'],
+    ['boards&board=2', '.board-results td:last-child', '+0', '−3.33'],
   ]) {
     await page.goto(`/?event=${id}&view=${view}`);
     if (view.startsWith('boards')) await page.locator('.side-switch').click();

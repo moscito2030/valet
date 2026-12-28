@@ -1,3 +1,4 @@
+import { displayNumber } from '@/lib/score-format';
 import { useState } from 'react';
 import { resultKey, type Assignment, type PublicEvent, type Standing } from '@/lib/model';
 import { comparison } from '@/lib/read-models/jungle';
@@ -39,7 +40,9 @@ function Matches({
     return (
       <span className={side}>
         {name}
-        <small className="jungle-number">{score == null ? '—' : `${score} · #${rank}`}</small>
+        <small className="jungle-number">
+          {score == null ? '—' : `${displayNumber(score)} · #${rank}`}
+        </small>
       </span>
     );
   }
@@ -64,9 +67,13 @@ function Matches({
                 <span className="jungle-match-center jungle-number">
                   {m.bamBoards && m.vpA != null && m.vpB != null ? (
                     <span className="jungle-match-score">
-                      <span className={m.vpA > m.vpB ? 'winner' : undefined}>{m.vpA}</span>
+                      <span className={m.vpA > m.vpB ? 'winner' : undefined}>
+                        {displayNumber(m.vpA)}
+                      </span>
                       {' – '}
-                      <span className={m.vpB > m.vpA ? 'winner' : undefined}>{m.vpB}</span>
+                      <span className={m.vpB > m.vpA ? 'winner' : undefined}>
+                        {displayNumber(m.vpB)}
+                      </span>
                     </span>
                   ) : (
                     <small>未公開</small>
@@ -107,7 +114,9 @@ function Matches({
       {bye && (
         <article className="match-card jungle-match-heading">
           {team(standings.find((s) => s.id === bye.participantId)!)}
-          <span className="jungle-number">輪空{bye.vp != null && ` · ${bye.vp} 分`}</span>
+          <span className="jungle-number">
+            輪空{bye.vp != null && ` · ${displayNumber(bye.vp)} 分`}
+          </span>
         </article>
       )}
     </section>
@@ -130,7 +139,10 @@ function boardPoints(
   const net = open.ns === team ? diff : -diff;
   const bam = open.ns === team ? home : away;
   const tone = net > 0 ? 'score-high' : net < 0 ? 'score-low' : 'score-neutral';
-  return { net: isCancelled(a) ? '—' : signed(net), bam: <b className={tone}>{bam}</b> };
+  return {
+    net: isCancelled(a) ? '—' : signed(net),
+    bam: <b className={tone}>{displayNumber(bam)}</b>,
+  };
 }
 
 function BoardDetail({
@@ -271,7 +283,9 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
             {teamPicker}
             {bye ? '輪空' : '本圈尚未配對'}
           </h3>
-          {bye?.vp != null && <strong className="jungle-number">{bye.vp} BAM</strong>}
+          {bye?.vp != null && (
+            <strong className="jungle-number">{displayNumber(bye.vp)} BAM</strong>
+          )}
         </div>
       </section>
     );
@@ -279,7 +293,7 @@ function BoardTable({ event, round, team, selectTeam, onEdit, onCorrect }: Board
   const closed = event.assignments.find((a) => a.matchId === open.matchId && a.room === 'closed')!;
   const match = event.projection.matches.find((m) => m.id === open.matchId)!;
   const opponent = event.participants.find((p) => p.id === (open.ns === team ? open.ew : open.ns))!;
-  const score = open.ns === team ? match.vpA : match.vpB;
+  const score = displayNumber((open.ns === team ? match.vpA : match.vpB) ?? '');
   function room(a: Assignment, number: number, i: number) {
     const result = event.results[resultKey(a.id, number)];
     const cell = result && (

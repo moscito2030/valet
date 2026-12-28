@@ -11,6 +11,7 @@ import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import { KnockoutMatchSummary } from '../knockout-match-summary';
 import { awardedResult, canEstimateVp, displayedTeamScore, imps, provisionalWithoutScores, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
+import { bamScaleText } from '@/lib/team-method';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
@@ -573,7 +574,7 @@ export function PlayersView({
                     <strong>
                       第 {roundLabel(event, playerRound)} 圈 · {playerVpBoards} 牌 VP 計分
                     </strong>
-                    <p>{event.teamMethod === 'bam' ? `每牌勝/和/負 ${event.bam?.win ?? 2} / ${event.bam?.draw ?? 1} / ${event.bam?.loss ?? 0} VP，直接加總` : 'WBF 20–0 · 依原訂牌數換算'}</p>
+                    <p>{event.teamMethod === 'bam' ? `每牌勝/和/負 ${bamScaleText(event)} VP，直接加總` : 'WBF 20–0 · 依原訂牌數換算'}</p>
                     {playerMatchScore?.provisional && <p className="muted">暫定 VP 已計入排名，成績收齊後以實際 VP 取代。</p>}
                     {provisionalVp && <p className="muted">暫計 VP：依目前已比對成績估算，尚未計入累積 VP 與排名。</p>}
                     <p>
