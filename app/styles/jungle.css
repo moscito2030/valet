@@ -30,14 +30,8 @@
   .jungle-players tr > :last-child { padding-right: 44px; }
 }
 .jungle-players tbody tr:last-child td { border-bottom: 0; }
-.jungle-players tbody tr { position: relative; height: 44px; }
-.jungle-players button::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-.jungle-players button:focus-visible { outline: none; }
-.jungle-players button:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.jungle-players tbody tr { height: 44px; cursor: pointer; }
+.jungle-players button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .jungle-players b { display: inline-block; width: 3ch; min-width: max-content; }
 .jungle-players .jungle-out { background: color-mix(in srgb, var(--score-negative) 7%, transparent); }
 .jungle-out td:not(:last-child) { opacity: .68; }
@@ -103,14 +97,13 @@
 }
 .jungle-seating h2 { margin: 0; }
 .jungle-seating span { margin-left: auto; color: var(--text-muted); font-size: 13px; }
-.jungle-scores > small { display: block; color: var(--text-muted); margin-top: 6px; }
 @media (min-width: 360px) {
   .jungle-ballot {
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
-    gap: 10px;
-    padding-block: 8px;
+    gap: 8px;
+    padding: 8px 12px;
   }
   .jungle-ballot h2 { margin: 0; }
 }
@@ -123,8 +116,20 @@
 .jungle-ballot .button[aria-pressed="true"] {
   --accent: var(--theme-warning, var(--follow-star));
   --action-primary-hover: var(--accent);
+  padding-inline: 1px;
+  gap: 2px;
+  opacity: 1;
 }
 .jungle-ballot svg { flex: none; }
+.jungle-ballot .modal { max-width: 400px; }
+.jungle-ballot .modal-heading h2 { margin: 0; }
+.jungle-ballot .score-actions { margin-top: 16px; }
+.jungle-ballot .score-actions .button { padding-inline: 16px; }
+.jungle-phone > small.muted { display: block; text-align: center; margin-bottom: 6px; }
+.jungle-boards .jungle-seating { padding: 12px 12px 0; }
+.jungle-phone .jungle-boards .jungle-seating h2 { margin: 0; font-size: 15px; }
+.jungle-boards .jungle-seating:only-child { padding-bottom: 12px; }
+.jungle-phone .round-picker { margin-bottom: 6px; }
 .jungle-phone #club-score-editor { padding: 16px; }
 .jungle-phone .contract-entry { gap: 10px; margin-bottom: 14px; }
 .jungle-preview { text-align: right; margin-bottom: 14px; }
@@ -246,10 +251,22 @@
 .jungle-boards .panel-heading h3 { gap: 6px; }
 .jungle-boards .participant-picker-trigger { width: auto; font: inherit; }
 .jungle-boards .contract-link { width: 100%; min-height: 44px; text-align: center; }
-.jungle-boards tbody tr { position: relative; height: 54px; }
-.jungle-boards .team-player-results thead th:nth-child(n) { width: 18%; }
+.jungle-boards { container-type: inline-size; }
+.jungle-lineups { padding: 8px 10px; }
+.jungle-lineup {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+  align-items: baseline;
+  gap: 8px;
+  font-size: clamp(12px, 3.7cqw, 14px);
+  line-height: 1.8;
+}
+.jungle-lineup > span { display: flex; align-items: baseline; gap: 4px; overflow-wrap: anywhere; }
+.jungle-lineup small { color: var(--text-muted); flex: none; font-size: 11px; }
+.jungle-boards tbody tr { height: 54px; }
 .jungle-boards .team-player-results thead th:first-child { width: 12%; }
-.jungle-boards .team-player-results thead th:is(:nth-child(2), :nth-child(3)) { width: 26%; }
+.jungle-boards .team-player-results thead th:is(:nth-child(2), :nth-child(3)) { width: 36%; }
+.jungle-boards .team-player-results thead th:last-child { width: 16%; }
 .jungle-boards .team-player-results tr > :nth-child(n) {
   padding-inline: 2px;
   text-align: center;
@@ -259,40 +276,11 @@
 .jungle-boards .team-player-results th:nth-child(n) { font-size: 12px; }
 .jungle-boards .team-raw-score { display: block; text-align: center; font-size: 12px; }
 .jungle-boards .team-player-results tfoot td:first-child { text-align: right; }
-.jungle-detail-trigger {
-  padding: 0;
-  font: inherit;
-}
-.jungle-detail-trigger:not(.button) {
-  border: 0;
-  background: none;
-  color: inherit;
-}
-.jungle-detail-trigger.button { width: 100%; min-height: 30px; }
-.jungle-detail-trigger::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-.jungle-detail-trigger:focus-visible::after {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-@media (hover: hover) {
-  .jungle-detail-trigger:hover::after {
-    background: color-mix(in srgb, var(--forest) 6%, transparent);
-  }
-}
-.jungle-board-detail { table-layout: fixed; overflow-wrap: anywhere; }
-.jungle-board-detail th:first-child { width: 24%; }
-@media (max-width: 380px) {
-  .jungle-boards.player-results .team-player-results tr > :first-child { padding-inline: 2px; }
-  .jungle-board-detail :is(th, td) { font-size: 12px; }
-  .jungle-board-detail th:first-child { width: 27%; }
-}
-.jungle-board-points {
-  display: flex;
-  justify-content: space-evenly;
-  padding-top: 14px;
-  font-size: 16px;
+.jungle-boards .contract small, .jungle-lead { font-size: 12px; }
+.jungle-lead .club-lead-separator { color: var(--text-muted); }
+@container (max-width: 360px) {
+  .jungle-lineups { padding-inline: 6px; }
+  .jungle-lineup { gap: 5px; }
+  .jungle-lineup .jungle-spy { padding-inline: 1px; }
+  .jungle-boards .contract small, .jungle-lead { font-size: 11px; }
 }

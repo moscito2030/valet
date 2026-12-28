@@ -123,8 +123,8 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
     const player = junglePlayer(cup, command.tokenHash);
     const input = command.input;
     if (input.type === 'vote') {
-      if ((cup.votes[player.id] ?? null) !== input.previous)
-        throw new DomainError('指認已更新，請重新核對', 409);
+      if (cup.votes[player.id] != null) throw new DomainError('指認已送出，無法更改', 409);
+      if (input.previous !== null) throw new DomainError('指認已更新，請重新核對', 409);
       return vote(cup, player.id, input.target);
     }
     const { result } = input;

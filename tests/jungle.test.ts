@@ -479,6 +479,29 @@ test('one team receives a bye without fabricating a table', () => {
   assert.equal(agents[0].score, 0);
 });
 
+test('only a director can replace a submitted Jungle Cup vote', () => {
+  const first = command(draw(8, jungleSettings.parse({ totalRounds: 1 })), { type: 'next' });
+  let event = command(collect(first), { type: 'open' });
+  const [voter, a, b] = event.jungle!.players.filter((p) => p.team === 't1');
+  const submit = (target: string, previous: string | null) =>
+    applyMutation(storedWithProjection(event, []), {
+      action: 'jungle-player',
+      tokenHash: event.jungle!.hashes[voter.id],
+      requestId: randomUUID(),
+      revision: event.revision,
+      reason: '測試',
+      input: { type: 'vote', target, previous },
+    }).event;
+
+  event = submit(a.id, null);
+  assert.throws(() => submit(b.id, a.id), /指認已送出，無法更改/);
+  assert.equal(event.jungle!.votes[voter.id], a.id);
+  event = command(event, { type: 'proxy', playerId: voter.id, target: b.id });
+  assert.throws(() => submit(a.id, null), /指認已送出，無法更改/);
+  assert.equal(event.jungle!.votes[voter.id], b.id);
+  assert.equal(publicSnapshot(event).jungleCup!.voted, 1);
+});
+
 test('a complete ballot remains private until the director reveals it', () => {
   let e = command(draw(8, jungleSettings.parse({ totalRounds: 1, boardsPerRound: 1 })), { type: 'next' });
   e = command(collect(e), { type: 'open' });
@@ -582,17 +605,32 @@ test('only finalized rounds contribute to totals, including byes and direct roun
           view.projection.standings.find((s) => s.id === p.team)!.score ?? undefined,
         );
         assert.ok(
-          card.previous.every((t) => t.round <= rounds && t.boards.every((b) => b.peer && b.comparison)),
+          card.previous.every(
+            (t) => t.round <= rounds && t.otherPairs && t.boards.every((b) => b.peer && b.comparison),
+          ),
         );
         const published = card.round <= rounds;
         assert.equal(card.published, published);
         if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
-        else
+        else {
+          assert.equal('otherPairs' in card.table, published);
+          assert.equal('roundBam' in card.table, published);
+          if (published) {
+            const table = e.assignments.find((a) => a.id === card.table!.id)!;
+            const peer = e.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id)!;
+            const { N, S, E, W } = peer.playerNames!;
+            assert.deepEqual(card.table.otherPairs, {
+              nsPair: [N, S].sort().join(' / '),
+              ewPair: [E, W].sort().join(' / '),
+            });
+            if (card.previous.length < card.round - 1) assert.equal(card.byePoints, 4);
+          }
           for (const b of card.table.boards) {
             assert.deepEqual(b.result, e.results[resultKey(card.table.id, b.number)]);
             assert.equal('peer' in b, published);
             assert.equal('comparison' in b, published);
           }
+        }
       }
     };
     checkTotals(round - 1);
@@ -724,7 +762,15 @@ test('Jungle match score opens a read-only table and each room selects its own t
     assert.match(dialog.querySelector('.team-home')!.textContent!, /30 · #1/);
     assert.match(dialog.querySelector('.team-away')!.textContent!, /0 · #2/);
     assert.deepEqual(Array.from(dialog.querySelectorAll('thead th'), (th) => th.textContent),
-      ['牌', '開室', '閉室', '淨差', 'BAM']);
+      ['牌', '開室', '閉室', 'BAM']);
+    assert.equal(dialog.querySelectorAll('.jungle-lineup').length, 2);
+    assert.equal(dialog.querySelector('tbody button'), null);
+    assert.doesNotMatch(dialog.textContent!, /淨差|發牌|身價/);
+    const first = dialog.querySelector('tbody tr')!;
+    assert.equal(first.querySelector('td')!.textContent, '1');
+    assert.match(first.textContent!, /1NT 北 = \/ .*♥.*T.*1NT 北 −1 \/ .*♣.*7/);
+    await click('dialog tbody tr td');
+    assert.equal(document.querySelectorAll('dialog').length, 1);
     assert.equal(dialog.querySelectorAll('tbody tr').length, 6);
     assert.deepEqual(Array.from(dialog.querySelectorAll('tbody tr:first-child .team-raw-score'), (cell) => cell.textContent),
       ['+90', '−50']);
