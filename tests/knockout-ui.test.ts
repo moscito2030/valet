@@ -946,7 +946,6 @@ test('knockout carryover and adjustment accept signed IMP for both teams at the 
     ] as const) {
       await click(command);
       const form = document.querySelector<HTMLFormElement>('.ko-command')!;
-      assert.equal(form.querySelector('.signed-number button'), null);
       for (const team of ['a', 'b'] as const) {
         const selector = impInput(team);
         const field = document.querySelector<HTMLInputElement>(selector)!;
@@ -956,6 +955,13 @@ test('knockout carryover and adjustment accept signed IMP for both teams at the 
           assert.equal(field.checkValidity(), false, bad);
         }
         await change(selector, (team === 'a' ? '-' : '−') + amount);
+        assert.equal(field.value, '−' + amount);
+        const toggle = field.closest('.signed-number')!
+          .querySelector<HTMLButtonElement>('button[aria-label="切換正負號"]')!;
+        await act(async () => toggle.click());
+        assert.equal(field.value, amount);
+        assert.deepEqual(new FormData(form).getAll(team), [amount]);
+        await act(async () => toggle.click());
         assert.equal(field.value, '−' + amount);
         assert.ok(field.checkValidity());
         assert.deepEqual(new FormData(form).getAll(team), ['-' + amount]);
