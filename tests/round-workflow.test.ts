@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { DomainError } from '../lib/domain-error';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { exportMovement, exportPbn } from '../lib/imports';
+import { exportMovement, exportPbn, parseResultsCsv, resultsCsvHeader } from '../lib/imports';
 import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type PublicEvent, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
@@ -488,6 +488,25 @@ test('the correction editor displays a ten as T without rewriting the recorded l
     assert.equal(selectedLead(container), 'ST');
     assert.equal(s.state.event.results[assignmentId + ':1'].lead, '10S');
     assert.deepEqual(writes, []);
+  });
+});
+
+test('director corrections can save a legacy Pass with an unparseable lead placeholder', async t => {
+  const s = setup();
+  s.start(1);
+  const assignmentId = s.state.event.assignments[0].id;
+  const results = parseResultsCsv(`${resultsCsvHeader}\n${assignmentId},1,0,NT,1,N,0,-,played`);
+  s.apply({ action: 'results', results });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    assert.equal(form.querySelector('.contract-lead button:enabled'), null);
+    assert.equal(correctionSave(form)!.disabled, false);
+    await click('儲存 Pass', form);
+    assert.equal(writes.length, 1);
+    const saved = s.state.event.results[assignmentId + ':1'];
+    assert.equal(saved.level, 0);
+    assert.equal(saved.lead, '-');
   });
 });
 

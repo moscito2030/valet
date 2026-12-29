@@ -22,7 +22,7 @@ import { MiniContractFields } from './mini-contract-fields';
 export function scoreEntry(form: ScoreFormState | null | undefined, chicago: boolean) {
   if (!form?.assignmentId) return { scored: null, savable: null };
   const fields = storedContract(form.choice, form);
-  const completeLead = !form.choice.lead || !!normalizeLead(form.choice.lead);
+  const completeLead = form.choice.level === 0 || !form.choice.lead || !!normalizeLead(form.choice.lead);
   const scored = fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, form) : null;
   const savable = completeLead && (!chicago || !hcpProblem(form.hcp)) ? parsedResult(form) : null;
   return { scored, savable };

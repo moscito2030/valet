@@ -119,10 +119,11 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
       if (command.playerNames[seat] && !p.players.split('、').includes(command.playerNames[seat]))
         throw new DomainError(`${seat} 姓名不在該隊名單`);
     }
+    const before = JSON.stringify(a.playerNames ?? {});
     updateLineup(a, command.playerNames);
     try { validateInterleavedLineups(e.assignments); }
     catch (error) { throw new DomainError((error as Error).message); }
-    detail = `${a.id}：${JSON.stringify(a.playerNames)}`;
+    detail = `${a.id}：${before} → ${JSON.stringify(a.playerNames)}`;
   }
   return detail;
 }

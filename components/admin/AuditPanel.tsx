@@ -36,11 +36,12 @@ export function AuditPanel({ event }: { event: AuditEvent }) {
       {[...days].map(([date, rows]) => (
         <section key={date}>
           <h4><time dateTime={date}>{formatDateField(date)}</time></h4>
-          {rows.map(({ at, revision, time, headline, note, changes }, index) => (
+          {rows.map(({ at, revision, time, headline, content, note, changes }, index) => (
             <div className="audit-item" key={`${revision}-${at}-${index}`}>
               <span className="audit-dot" />
               <div>
                 <strong className="mono" title={headline}><time dateTime={at}>{time}</time> {headline}</strong>
+                {content && <p className="mono">{content}</p>}
                 {changes.map(({ key, before, after, label }) => (before || after) && (
                   <p className="mono" key={key}>
                     {label}{before && `${auditResult(before)}\n→ `}{after ? auditResult(after) : '未收分'}
