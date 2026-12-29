@@ -141,22 +141,15 @@ export function chicagoTrend(rows: Standing[], initial: number, current: number)
   });
 }
 
-// Allocate tenths of a percent by largest remainder before filtering the table.
 // Assets are safe integers, but their sum and scaled numerators may exceed that range.
 export function chicagoChips(rows: Pick<Standing, 'id' | 'score'>[]) {
   const positive = rows.filter((row) => (row.score ?? 0) > 0);
   const total = positive.reduce((sum, row) => sum + BigInt(row.score!), 0n);
   const max = Math.max(0, ...positive.map((row) => row.score!));
-  const shares = positive.map(({ id, score }) => {
-    const scaled = BigInt(score!) * 1000n;
-    return { id, tenths: Number(scaled / total), remainder: scaled % total, ratio: score! / max };
-  });
-  const extra = 1000 - shares.reduce((sum, share) => sum + share.tenths, 0);
-  shares.sort((a, b) => Number(b.remainder - a.remainder));
   return new Map(
-    shares.map(({ id, tenths, ratio }, index) => [
-      id,
-      { percent: (tenths + (index < extra ? 1 : 0)) / 10, ratio },
-    ]),
+    positive.map(({ id, score }) => {
+      const tenths = (BigInt(score!) * 1000n + total / 2n) / total;
+      return [id, { percent: Number(tenths) / 10, ratio: score! / max }];
+    }),
   );
 }

@@ -15,7 +15,8 @@ import type { Standing } from '../lib/model';
 
 const chips = (...scores: number[]) =>
   chicagoChips(scores.map((score, i) => ({ id: String(i), score })));
-test('Chip shares use only positive balances, bars scale to the leader and displayed tenths sum to 100%', () => {
+
+test('Chip shares use only positive balances and bars scale to the leader', () => {
   const shares = chips(300, 100, -250, 0);
   assert.equal(shares.size, 2);
   assert.deepEqual(shares.get('0'), { percent: 75, ratio: 1 });
@@ -23,18 +24,22 @@ test('Chip shares use only positive balances, bars scale to the leader and displ
   assert.equal(chips(0, 0).size, 0);
   assert.equal(chips(-10, -100).size, 0);
   assert.equal(chips().size, 0);
-  assert.deepEqual(
-    [...chips(1, 1, 1).values()].map((s) => s.percent),
-    [33.4, 33.3, 33.3],
-  );
-  for (const amounts of [
-    [1, 1, 5],
-    [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 1],
-    [1, 0, -2],
+});
+
+test('Chip shares round independently to one decimal place', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  for (const { amounts, expected } of [
+    { amounts: Array(6).fill(10000), expected: Array(6).fill(16.7) },
+    { amounts: [1, 1, 1], expected: [33.3, 33.3, 33.3] },
+    { amounts: [1, 15], expected: [6.3, 93.8] },
+    { amounts: [1, 1, 5], expected: [14.3, 14.3, 71.4] },
+    { amounts: [max, max, 1], expected: [50, 50, 0] },
+    { amounts: [1, 0, -2], expected: [100] },
   ]) {
-    assert.equal(
-      [...chips(...amounts).values()].reduce((sum, s) => sum + Math.round(s.percent * 10), 0),
-      1000,
+    const shares = [...chips(...amounts).values()];
+    assert.deepEqual(
+      shares.map((s) => s.percent),
+      expected,
     );
   }
 });
