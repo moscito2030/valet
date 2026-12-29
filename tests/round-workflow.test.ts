@@ -1268,6 +1268,7 @@ test('director interface shows one next step, hides device setup, and has no pha
   assert.match(render(), /暫停收分/);
   s.complete(1);
   assert.match(render(), /圈間休息/);
+  assert.match(render(), /選手就位後，開始下一圈。/);
   assert.match(render(), /開始第 2 圈/);
   const event = { ...s.state.event, projection: s.state.projection, canDirect: true };
   const tools = renderToStaticMarkup(createElement(ClubAdmin, { event, reload: async () => event }));
@@ -1295,7 +1296,14 @@ test('Chicago pairings keep single-line columns and reserve space for names duri
     }));
     const { window } = new JSDOM(`<style>${css}</style>${html}`);
     const table = window.document.querySelector<HTMLTableElement>('table[aria-label="本圈配對"]')!;
-    assert.match(window.document.querySelector('h4')!.textContent!, state === playing ? /進行中/ : /圈間休息/);
+    assert.equal(window.document.querySelector('h4')!.textContent, state === playing ? '第 1 圈 · 進行中' : '第 1 圈 · 圈間休息');
+    const description = window.document.querySelector('.round-workflow-description');
+    if (state === playing) assert.equal(description?.textContent, '已收 0 / 4 筆');
+    else {
+      assert.equal(description, null);
+      assert.doesNotMatch(html, /本圈已結算/);
+      assert.match(html, /桌次成績/);
+    }
     assert.equal(window.getComputedStyle(table).tableLayout, 'auto');
     assert.deepEqual([...table.rows[0].cells].map(c => c.textContent), ['桌次', '南北', '東西', '底注']);
     assert.deepEqual([...table.rows[1].cells].map(c => c.textContent), ['1', ...names, '500']);
