@@ -1,5 +1,5 @@
 'use client';
-import { contractWithoutLead, describeContract, saveScoreLabel, ScorePencil, TeamLead } from '@/components/club-contract';
+import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -12,8 +12,7 @@ import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { ChicagoBoardRow } from '@/components/chicago-result';
 import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
-import { hcpProblem } from '@/lib/recorded-hcp';
-import { ChicagoHcpFields, DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
+import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import { Seating } from './seating';
@@ -30,9 +29,8 @@ import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
 import { normalizeLead } from '@/lib/lead-mismatches';
-import { ContractEntry } from '@/components/contract-entry';
-import { MiniContractFields } from '@/components/mini-contract-fields';
-import { applyHcp, applyMiniContract, asResult, emptyScoreForm, miniFieldsValue, parsedResult, scoreFormFromResult, storedContract, type ScoreFormState } from '@/lib/contract-choice';
+import { ScoreEntryFields, ScoreSaveButton, scoreEntry } from '@/components/score-entry';
+import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
@@ -645,13 +643,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   // Keep the segment and board range visible even for a long custom round name.
   const partStart = data?.segmentLabel?.lastIndexOf(' · ') ?? -1;
   const board = data?.boards.find(b => b.number === draft?.board);
-  const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
-  const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
-  const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
-  const previewScore = scored?.level && board
-    ? collectionScoreText({ nsScore: contractScore(scored, board.vulnerability, data?.gameMode === 'minibridge') }, teamScoreSide)
-    : null;
-  const savable = draft && completeLead && (!chicago || !hcpProblem(draft.hcp)) ? parsedResult(draft) : null;
+  const { scored, savable } = scoreEntry(draft, chicago);
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const departures = data?.departures;
   const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
@@ -682,16 +674,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           {error && <div className="alert error" role="alert">{error.message}</div>}
           {notice && <div className="alert" role="status">{notice.message}</div>}
         </> : <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>}
-        {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
-        {chicago && <ChicagoHcpFields value={draft.hcp} onChange={hcp => setDraft({ ...draft, hcp })} />}
-        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
-          showLead disabled={busy || refreshBoards.includes(draft.board)}
-          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
+        <ScoreEntryFields key={draft.board} form={draft} onChange={setDraft} chicago={chicago}
+          dealer={board.dealer} expectedHcp={board.hcp} disabled={busy || refreshBoards.includes(draft.board)} />
         {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board.hcp} dealer={board.dealer} />}
         <div className="button-row">
-          <button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable} aria-live="polite">
-            {saveScoreLabel(scored)}{previewScore !== null && ` · ${previewScore}`}
-          </button>
+          <ScoreSaveButton result={scored} vulnerability={board.vulnerability} side={teamScoreSide}
+            disabled={busy || refreshBoards.includes(draft.board) || !savable} />
           <button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button>
         </div>
       </form>

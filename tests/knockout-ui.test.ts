@@ -1256,7 +1256,7 @@ test('B1 correction follows its table when overtime moves the semifinal', async 
     assert.equal(title(), '八強 · 第 3 場 · 加賽 1');
     assert.equal(table(), 'r1m3-o1o');
     await click('Pass');
-    await click('提交成績');
+    await click('儲存 Pass');
     assert.deepEqual(
       Object.values(read().results)
         .slice(-1)

@@ -1,40 +1,27 @@
 import { sideNames } from '@/lib/board-labels';
-import { formatCardText } from '@/lib/card-text';
 import { canCorrectScores } from '@/lib/stage-lifecycle';
 import { recorderName } from '@/lib/table-seating';
 import { MiniScoreReference } from '@/components/mini-score-reference';
-import { ContractEntry } from '@/components/contract-entry';
-import {
-  applyHcp,
-  applyMiniContract,
-  asResult,
-  miniFieldsValue,
-  parsedResult,
-  storedContract,
-  type ScoreFormState,
-} from '@/lib/contract-choice';
+import { ScoreEntryFields, ScoreSaveButton, scoreEntry } from '../score-entry';
+import type { ScoreFormState } from '@/lib/contract-choice';
 import { canonical } from '@/lib/canonical-json';
 import { tableIdentityKey } from '@/lib/scoring-context';
 import { adjustedGrades, resultKey, type Result } from '@/lib/model';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { clubAssignmentFinalized } from '@/lib/club-confirmation';
-import { dealHcp, hcpProblem } from '@/lib/recorded-hcp';
+import { dealHcp } from '@/lib/recorded-hcp';
 import { participantNumber } from '@/lib/participant-number';
-import { contractScore } from '@/lib/scoring';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import { RoundPicker } from '../round-picker';
 import { amount } from '../chicago-result';
-import { Check } from 'lucide-react';
-import { ChicagoHcpFields, DeclarerWarning, HcpFields } from '../hcp-fields';
-import { MiniContractFields } from '../mini-contract-fields';
+import { DeclarerWarning } from '../hcp-fields';
 import {
   AdminEvent,
   contractRecord,
   number,
   signed,
-  vulNames,
 } from '../scoreboard-shared';
 import { SplitContractEditor } from '../split-contract-editor';
 
@@ -106,10 +93,12 @@ export function ScorePanel({
     (!!selected && clubAssignmentFinalized(event, selected));
   const mini = event.gameMode === 'minibridge';
   const form = { ...input, assignmentId: assignment, board, miniBridge: mini };
-  const fields = storedContract(form.choice, { passDefaults: form.passDefaults, miniBridge: mini });
-  const scored = fields && assignment ? asResult(fields, form) : null;
-  const savable = selected?.boards.includes(board) && (!event.chicago || !hcpProblem(form.hcp)) ? parsedResult(form) : null;
-  const vulnerability = event.boards.find((b) => b.number === board)?.vulnerability ?? 'None';
+  const { scored, savable } = scoreEntry(form, !!event.chicago);
+  const boardInfo = event.boards.find(b => b.number === board);
+  const vulnerability = boardInfo?.vulnerability ?? 'None';
+  const dealer = boardInfo?.dealer ?? 'N';
+  const canSave = canCorrect && !busy && !correctionPending && !adjusted && !correctionConflict &&
+    !existing?.split && (event.chicago || existing?.status !== 'cancelled') && selected?.boards.includes(board);
 
   return (
     <>
@@ -123,9 +112,10 @@ export function ScorePanel({
         </button>
       )}
       <form
+        className="score-correction"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!canCorrect || busy || correctionPending || !savable || adjusted || correctionConflict) return;
+          if (!canSave || !savable) return;
           await saveResult({ action: 'results', results: [savable] });
         }}
       >
@@ -212,43 +202,9 @@ export function ScorePanel({
           </div>
         )}
         {(!adjusted || correctionConflict) && <>
-        {mini && (
-          <>
-            <HcpFields
-              value={miniFieldsValue(form)}
-              onChange={(value) => setInput(applyHcp(form, value))}
-              dealer={event.boards.find((b) => b.number === board)?.dealer ?? 'N'}
-            />
-            <MiniContractFields value={miniFieldsValue(form)} onChange={(value) => setInput(applyMiniContract(form, value))} />
-          </>
-        )}
-        {event.chicago && <ChicagoHcpFields value={form.hcp} onChange={hcp => setInput({ ...input, hcp })} />}
-        <ContractEntry
-          key={correctionVersion}
-          value={input.choice}
-          showLevel={!mini}
-          showStrain={!mini}
-          showDoubled={!mini}
-          onChange={(choice) => setInput({ ...input, choice })}
-        />
-        <label className="field">
-          首攻（選填）
-          <input
-            maxLength={4}
-            value={formatCardText(input.choice.lead)}
-            placeholder="例如 SA"
-            onChange={(e) => {
-              const lead = e.target.value.toUpperCase();
-              setInput({ ...input, choice: { ...input.choice, lead } });
-            }}
-          />
-        </label>
-        <div className="score-preview" aria-live="polite">
-          {mini && scored && <DeclarerWarning value={scored} actualHcp={dealHcp(event.boards.find(b => b.number === board)?.deal)} dealer={event.boards.find(b => b.number === board)?.dealer ?? 'N'} />}
-          <span>南北原始分</span>
-          <strong>{scored ? signed(contractScore(scored, vulnerability, mini)) : '—'}</strong>
-          <small>{vulNames[vulnerability]}</small>
-        </div>
+        <ScoreEntryFields key={correctionVersion} form={form} onChange={setInput}
+          chicago={!!event.chicago} dealer={dealer} />
+        {mini && scored && <DeclarerWarning value={scored} actualHcp={dealHcp(boardInfo?.deal)} dealer={dealer} />}
         {mini && <MiniScoreReference value={scored} />}
         <label className="field">
           {existing ? '更正原因（選填）' : '紀錄說明（選填）'}
@@ -261,18 +217,7 @@ export function ScorePanel({
           </p>
         )}
         {!adjusted && <div className="button-row score-actions">
-          <button
-            className="button subtle"
-            disabled={
-              busy || correctionConflict || !savable ||
-              !canCorrect ||
-              !!existing?.split ||
-              (!event.chicago && existing?.status === 'cancelled')
-            }
-          >
-            <Check size={16} />
-            {busy ? '儲存中…' : existing ? '儲存更正並重算' : '提交成績'}
-          </button>
+          <ScoreSaveButton result={scored} vulnerability={vulnerability} saving={busy} disabled={!canSave || !savable} />
           {!event.chicago && <button
             type="button"
             className={existing?.status === 'cancelled' ? 'button subtle' : 'button danger'}
@@ -364,7 +309,7 @@ export function ScorePanel({
             pending={correctionPending}
             result={existing}
             names={{ ns: name(selected.ns), ew: name(selected.ew) }}
-            vulnerability={event.boards.find((b) => b.number === board)?.vulnerability ?? 'None'}
+            vulnerability={vulnerability}
             miniBridge={event.gameMode === 'minibridge'}
             disabled={busy || !canCorrect}
             save={saveResult}

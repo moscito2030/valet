@@ -12,6 +12,7 @@ import {
   type Strain,
 } from '@/lib/contract-choice';
 import { formatCardText } from '@/lib/card-text';
+import { normalizeLead } from '@/lib/lead-mismatches';
 import type { Seat } from '@/lib/model';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { SuitSymbol } from './suit-symbol';
@@ -339,7 +340,8 @@ export function ContractEntry({
       {showLead && (
         <LeadEntry
           label={showLead === 'required' ? (value.level === 0 ? '首引（免填）' : '首引（必填）') : '首引（選填）'}
-          value={formatCardText(value.lead)} disabled={!open} onChange={lead => onChange({ ...value, lead })}
+          value={normalizeLead(value.lead) ?? formatCardText(value.lead)}
+          disabled={!open} onChange={lead => onChange({ ...value, lead })}
         />
       )}
     </div>

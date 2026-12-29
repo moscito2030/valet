@@ -270,23 +270,23 @@ button.chicago-board .contract small { font-size: 12px; color: var(--text-muted)
 .chicago-payment { flex: 1 0 100%; justify-content: space-between; font-size: 14px; font-variant-numeric: tabular-nums; }
 .chicago-tables {
   margin-block: 14px;
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
 .chicago-tables :is(th, td) {
-  text-align: right;
+  text-align: left;
   padding: 12px 8px;
   font-size: 15px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.chicago-tables :is(th, td):first-child { text-align: center; width: 3.25rem; }
-.chicago-tables :is(th, td):nth-child(2),
-.chicago-tables :is(th, td):nth-child(3) {
-  text-align: left;
-  overflow: hidden;
   white-space: nowrap;
+}
+.chicago-tables tr > :is(:first-child, :last-child) { width: 1%; }
+.chicago-tables tr > :first-child { text-align: center; }
+.chicago-tables tr > :last-child { text-align: right; }
+.chicago-tables td:is(:nth-child(2), :nth-child(3)) {
+  /* Let the two name columns share the space left by the numbers. */
+  max-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 560px) {

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { AdminPanel } from '../components/admin-panel';
 import { withRenderedView } from './helpers/render-view';
+import { correctionSave, draftSpadeAce, selectedLead } from './helpers/score-entry';
 import { readClubStatus } from '../lib/storage/club-status';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -356,13 +357,8 @@ for (const kind of ['local', 'normalized'] as const) {
           await act(async () => button('裁判更正成績')!.click());
           const north = () => document.querySelector<HTMLSelectElement>('select[name=seat-N]')!.value;
           const reason = () => document.querySelector<HTMLInputElement>('input[name=reason]')!;
-          const lead = () => document.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
           if (change === 'lineup') assert.equal(north(), 'N1');
-          await act(async () => {
-            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(lead(), 'SA');
-            lead().dispatchEvent(new window.Event('input', { bubbles: true }));
-          });
-          assert.equal(lead().value, 'SA');
+          await draftSpadeAce(document);
           reason().value = '舊的調整分';
           if (pairs) {
             const name = (id: string) => e.participants.find(p => p.id === id)!.name;
@@ -381,7 +377,7 @@ for (const kind of ['local', 'normalized'] as const) {
           await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
           assert.ok(!button('清除此副成績'));
           assert.ok(!button('儲存調整分'));
-          assert.ok(!button('儲存更正並重算'));
+          assert.equal(correctionSave(document), null);
           for (const body of stale) {
             const response = await send('patch', id, body);
             assert.equal(response.status, 409, body.action);
@@ -390,7 +386,7 @@ for (const kind of ['local', 'normalized'] as const) {
           assert.deepEqual((await repo.getEvent(id)).event.results, after.event.results);
           await act(async () => reload.resolve(adminResponse(after, true, null)));
           assert.equal(reason().value, '');
-          assert.equal(lead().value, change === 'other room lineup' ? 'SA' : '');
+          assert.equal(selectedLead(document), change === 'other room lineup' ? 'SA' : '');
           if (pairs) assert.equal(document.querySelector('.seating-name span')!.textContent,
             after.event.participants.find(p => p.id === a.ns)!.name);
           if (change === 'lineup') {

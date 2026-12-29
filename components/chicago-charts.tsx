@@ -114,7 +114,7 @@ function AssetPlot({
               y={205}
               textAnchor="middle"
             >
-              {!start && step >= (totalRounds < 10 ? 36 : 44) ? roundLabel(r) : r}
+              {r}
             </text>
           ),
       )}

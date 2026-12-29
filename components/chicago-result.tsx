@@ -7,6 +7,7 @@ import { Contract } from './scoreboard-shared';
 
 export const amount = (n: number) => (n === 0 ? '0' : displayNumber(n.toLocaleString('zh-TW')));
 export const signed = (n: number) => (n > 0 ? '+' : '') + amount(n);
+export const stakeFormula = (base: number, units: number) => `${amount(base)} × (${signed(units)})`;
 export const tone = (n: number) =>
   n > 0 ? 'chicago-gain' : n < 0 ? 'chicago-loss' : 'chicago-flat';
 
@@ -122,7 +123,7 @@ export function ChicagoDetail({
             <dd>{signed(units)}</dd>
           </div>
           <div className="chicago-settlement">
-            <dt>{amount(base)} × ({signed(units)})</dt>
+            <dt>{stakeFormula(base, units)}</dt>
             <dd><strong className={tone(delta)}>{signed(delta)}</strong></dd>
           </div>
         </dl>

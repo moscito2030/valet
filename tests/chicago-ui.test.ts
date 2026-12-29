@@ -243,7 +243,8 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.ok(document.querySelector('.round-picker > .icon-button[aria-label="下一圈"]'));
     assert.equal(document.querySelectorAll('.round-picker-grid button').length, event.rounds);
     const [match, bye] = document.querySelectorAll('.chicago-matches .match-card');
-    assert.match(match.textContent!, /第 1 桌 · 底注 500.*南北 \+5 IMP ×500 = \+2,500/);
+    assert.match(match.textContent!, /第 1 桌 · 底注 500/);
+    assert.equal(match.querySelector('.chicago-stake')!.textContent, '南北 500 × (+5) = +2,500');
     assert.match(
       match.querySelector('.team-home')!.textContent!,
       /陳柏宇.*南北 · 賽前 10,00012,500\+2,500/,
@@ -774,7 +775,12 @@ test('Chicago director corrections show each seat on the HCP cross and require 4
     await act(async () => button('裁判更正成績')!.click());
     const { N, W, E, S, total } = chicagoHcpCross();
     assert.deepEqual([N.value, W.value, E.value, S.value], ['19', '1', '2', '18']);
-    const save = button('儲存更正並重算')!;
+    const save = button('儲存 Pass')!;
+    const form = save.form!;
+    assert.equal(form.querySelector('.score-preview'), null);
+    assert.equal(form.querySelectorAll('.lead-ranks button').length, 13);
+    assert.equal(form.querySelector('.contract-lead button:enabled'), null);
+    assert.match(form.textContent!, /首引（選填）.*更正原因.*目前紀錄：Pass.*清除此副成績，回到未收分/s);
     assert.equal(save.disabled, false);
     await setHcp(W, 2);
     assert.match(total.textContent!, /41 點.*超出 1/);
@@ -785,6 +791,11 @@ test('Chicago director corrections show each seat on the HCP cross and require 4
     assert.ok(save.disabled);
     await setHcp(E, 0);
     assert.equal(total.textContent, '合計 40 點');
+    assert.equal(save.disabled, false);
+    for (const label of ['4 階', '紅心', '南', '超 1 墩，11 墩', '首引方塊', '首引 T']) {
+      await act(async () => form.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+    }
+    assert.equal(save.textContent, '儲存 4♥︎ 南 +1 · +450');
     assert.equal(save.disabled, false);
   });
 });
@@ -853,7 +864,7 @@ test('Chicago filled card and details show the actual transfer at the debt floor
     }).event,
   );
   assert.match(matches(settled), /南北 實際變動 .*−17,500/);
-  assert.doesNotMatch(matches(settled), /×500/);
+  assert.doesNotMatch(matches(settled), /×/);
   await withRenderedView(async ({ render }) => {
     await render(pair(settled));
     const rows = document.querySelectorAll<HTMLTableRowElement>('.chicago-board');
@@ -998,7 +1009,7 @@ test('Chicago plots keep all scheduled positions when results arrive and leave f
         label: label.textContent,
         x: label.getAttribute('x'),
       }));
-    const labels = Array.from({ length: event.rounds }, (_, i) => `第 ${i + 1} 圈`);
+    const labels = Array.from({ length: event.rounds }, (_, i) => String(i + 1));
     const trend = (current: number) =>
       render(
         createElement(ChicagoTrend, {
@@ -1012,7 +1023,7 @@ test('Chicago plots keep all scheduled positions when results arrive and leave f
     const initial = axis();
     assert.deepEqual(
       initial.map((t) => t.label),
-      labels.map((_, i) => String(i + 1)),
+      labels,
     );
     assert.equal(document.querySelectorAll('.chicago-series circle').length, 2 * rows.length);
     await trend(2);
@@ -1044,6 +1055,28 @@ test('Chicago plots keep all scheduled positions when results arrive and leave f
   });
 });
 
+test('Chicago match headings multiply the stake by summed HCP-adjusted units', async () => {
+  const event = audienceEvent(fixture());
+  const pass = (south: number) => ({
+    level: 0, strain: 'NT', tricks: 0, declarer: 'N', doubled: 1, nsScore: 0,
+    hcp: { N: 10, E: 10, S: south, W: 20 - south },
+  } as const);
+  const table = { table: 1, ns: 'p1', ew: 'p2' };
+  event.currentRound = 2;
+  event.chicagoTables = [
+    { ...table, round: 1, base: 800, boards: [pass(13), pass(14)] },
+    { ...table, round: 2, base: 550, boards: [pass(9), pass(7)] },
+  ];
+  await withRenderedView(async ({ render }) => {
+    const heading = async (round: number) => {
+      await render(createElement(ChicagoMatches, { event, round, onPair: () => {} }));
+      return document.querySelector('.chicago-stake')!.textContent;
+    };
+    assert.equal(await heading(1), '南北 800 × (−7) = −5,600');
+    assert.equal(await heading(2), '南北 550 × (+4) = +2,200');
+  });
+});
+
 test('Chicago distinguishes an empty round, a flat result and a zero stake', async () => {
   const event = audienceEvent(fixture());
   const pass = {
@@ -1066,9 +1099,9 @@ test('Chicago distinguishes an empty round, a flat result and a zero stake', asy
     const matches = (round: number) =>
       render(createElement(ChicagoMatches, { event, round, onPair: () => {} }));
     await matches(1);
-    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 0 IMP ×250 = 0');
+    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 250 × (0) = 0');
     await matches(2);
-    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 −1 IMP ×0 = 0');
+    assert.equal(document.querySelector('.chicago-stake')!.textContent, '南北 0 × (−1) = 0');
     await matches(3);
     assert.equal(document.querySelector('.chicago-stake'), null);
     assert.match(document.querySelector('.match-meta')!.textContent!, /底注 250.*0 \/ 2 副/);
