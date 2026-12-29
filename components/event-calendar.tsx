@@ -2,22 +2,14 @@
 
 import { useId, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { dateRangeMonths, includesDate, type DateRange } from '@/lib/date-range';
-
-function taipeiToday() {
-  const parts = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts();
-  const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${year}-${month}-${day}`;
-}
+import { dateRangeMonths, formatDateField, includesDate, taipeiDateTime, type DateRange } from '@/lib/date-range';
 
 export function StageDateFields({ date, endDate, describedBy }: {
   date?: string;
   endDate?: string | null;
   describedBy: string;
 }) {
-  const [start, setStart] = useState(() => date || taipeiToday());
+  const [start, setStart] = useState(() => date || taipeiDateTime().date);
   const [end, setEnd] = useState(endDate ?? '');
   return <>
     <div className="field">
@@ -67,7 +59,7 @@ export function EventCalendar({ dateRanges, value, onChange, label, min, max, de
     onChange(date);
     popup.current?.hidePopover();
   }
-  const formatted = value.replaceAll('-', '/');
+  const formatted = formatDateField(value);
   const name = label ? `${label} ${formatted}`.trim() : '選擇賽事日期';
   return <>
     <button type="button" className={dateRanges ? 'hub-date-toggle' : 'calendar-date-field'}

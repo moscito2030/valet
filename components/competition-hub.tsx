@@ -10,7 +10,7 @@ import { ArrowLeft, CalendarDays, Eye, EyeOff, MapPin, Plus, Trophy, Users } fro
 import { CreateCompetitionDialog, CreateStageDialog, Modal } from './event-dialogs';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
 import { api } from './scoreboard-shared';
-import { dateRangeLabel, includesDate } from '@/lib/date-range';
+import { dateRangeLabel, formatDateField, includesDate } from '@/lib/date-range';
 import { stageStatusLabel } from '@/lib/stage-lifecycle';
 import { competitionStatusLabel, mergeDirectorCatalog, publicCatalog, type Competition } from '@/lib/competitions';
 
@@ -189,7 +189,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
               <input id="competition-search" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="名稱、地點或日期" />
               <EventCalendar dateRanges={competitions.map(c => c.stages)} value={date} onChange={setDate} />
             </div>
-            {date && <div className="hub-date-filter"><span>日期：{date.replaceAll('-', '/')}</span><button type="button" className="button subtle" onClick={() => setDate('')}>清除日期</button></div>}
+            {date && <div className="hub-date-filter"><span>日期：{formatDateField(date)}</span><button type="button" className="button subtle" onClick={() => setDate('')}>清除日期</button></div>}
           </div>
           <div className="competition-grid competition-list">{matches.map(c => <a key={c.id} className="panel competition-card competition-card-compact" href={`/?competition=${encodeURIComponent(c.id)}`}>
             <span className={`event-icon ${c.stages[0]?.kind ?? ''}`} aria-hidden="true"><Users size={23} /></span>

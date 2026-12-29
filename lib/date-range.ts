@@ -1,5 +1,21 @@
 export type DateRange = { date: string; endDate?: string | null };
 
+const taipei = new Intl.DateTimeFormat('en', {
+  timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+export function taipeiDateTime(at = new Date()) {
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    taipei.formatToParts(at).map(({ type, value }) => [type, value]),
+  );
+  return { date: `${year}-${month}-${day}`, time: `${hour}:${minute}` };
+}
+
+export function formatDateField(date: string) {
+  return date.replaceAll('-', '/');
+}
+
 export function dateRangeLabel(range: DateRange): string {
   return range.endDate && range.endDate !== range.date
     ? `${range.date} ～ ${range.endDate}`

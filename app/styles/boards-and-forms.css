@@ -527,6 +527,11 @@
   margin-top: 8px;
   color: var(--theme-muted, #8c997f);
 }
+.audit-list h4 {
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .audit-item {
   display: flex;
   gap: 16px;
@@ -541,16 +546,24 @@
   margin-top: 5px;
   flex-shrink: 0;
 }
+.audit-item > div {
+  min-width: 0;
+}
 .audit-item strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 500;
 }
 .audit-item p {
-  margin: 8px 0;
-  color: var(--theme-muted, #8b987e);
+  margin: 4px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   line-height: 1.8;
 }
-.audit-item small {
-  color: var(--theme-muted, #a5af9a);
-  font-size: 10px;
+.audit-item .audit-note {
+  white-space: pre-wrap;
+  color: var(--theme-muted, #8b987e);
 }
