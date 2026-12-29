@@ -1,6 +1,5 @@
 import { PencilLine } from 'lucide-react';
 import { useState } from 'react';
-import { seatNames } from '@/lib/board-labels';
 import { chicagoDealLabel, type ChicagoBoard, type ChicagoRound } from '@/lib/chicago-history';
 import { displayNumber } from '@/lib/score-format';
 import { Modal } from './event-dialogs';
@@ -40,13 +39,12 @@ type BoardProps = {
   number: number;
   round: number;
   base: number;
-  ns: boolean;
   result: ChicagoBoard;
   score: ChicagoRound['scores'][number];
   onEdit?: () => void;
 };
 
-export function ChicagoBoardRow({ pending, canScore, ...board }: BoardProps & { pending?: boolean; canScore: boolean }) {
+export function ChicagoBoardRow({ pending, canScore, ...board }: BoardProps & { ns: boolean; pending?: boolean; canScore: boolean }) {
   const { number, ns, result, score, onEdit } = board;
   const [open, setOpen] = useState(false);
   const played = !!result && result !== 'cancelled' && !!score;
@@ -91,65 +89,43 @@ export function ChicagoDetail({
   number,
   round,
   base,
-  ns,
+  ns = true,
   result,
   score,
   onEdit,
   onClose,
-}: BoardProps & { onClose: () => void }) {
+}: BoardProps & { ns?: boolean; onClose: () => void }) {
   if (!result || result === 'cancelled' || !score) return null;
+  const sign = ns ? 1 : -1;
+  const advantage = sign * score.nsHcpAdvantage;
+  const units = sign * score.nsUnits;
   const delta = ns ? score.nsDelta : score.ewDelta;
-  const side = ns ? '南北' : '東西';
-  const units = ns ? score.nsUnits : -score.nsUnits;
-  const capped = score.nsImp - score.nsHcpAdvantage !== score.nsUnits;
   return (
     <Modal title={`牌 ${number} · 第 ${round} 圈`} onClose={onClose}>
       <div className="chicago-detail">
-        <div className="chicago-deal">
-          <strong>
-            <Contract result={result} />
-          </strong>
-          <span>{chicagoDealLabel(number)}</span>
-        </div>
-        <div className="chicago-points">
-          大牌點
-          {(['N', 'E', 'S', 'W'] as const).map((seat) => (
-            <span key={seat}>
-              {seatNames[seat]} <b>{result.hcp![seat]}</b>
-            </span>
-          ))}
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th />
-              <th>原始分</th>
-              <th>IMP</th>
-              <th>點力差</th>
-              <th>{capped ? '封頂後' : '單位差'}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[1, -1].map((sign) => (
-              <tr key={sign} className={(sign === 1) === ns ? undefined : 'muted'}>
-                <th scope="row">{sign === 1 ? '南北' : '東西'}</th>
-                <td>{signed(sign * result.nsScore)}</td>
-                <td>{signed(sign * score.nsImp)}</td>
-                <td>{signed(sign * score.nsHcpAdvantage)}</td>
-                <td>{signed(sign * score.nsUnits)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="chicago-settlement">
-          <span>{side}結算</span>
-          <span>
-            {delta === base * units
-              ? `底注 ${amount(base)} × ${signed(units)} = `
-              : `負債地板 · ${units > 0 ? '實收' : '實付'} `}
-            <strong className={tone(delta)}>{signed(delta)}</strong>
-          </span>
-        </div>
+        <div className="chicago-deal">{chicagoDealLabel(number)}</div>
+        <dl>
+          <div>
+            <dt><Contract result={result} /></dt>
+            <dd>{signed(sign * result.nsScore)}</dd>
+          </div>
+          <div>
+            <dt>IMP</dt>
+            <dd>{signed(sign * score.nsImp)}</dd>
+          </div>
+          <div>
+            <dt>點力差 {20 + advantage}：{20 - advantage}</dt>
+            <dd>{signed(advantage)}</dd>
+          </div>
+          <div>
+            <dt>我方收益</dt>
+            <dd>{signed(units)}</dd>
+          </div>
+          <div className="chicago-settlement">
+            <dt>{amount(base)} × ({signed(units)})</dt>
+            <dd><strong className={tone(delta)}>{signed(delta)}</strong></dd>
+          </div>
+        </dl>
         {onEdit && (
           <button
             type="button"

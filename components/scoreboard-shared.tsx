@@ -70,12 +70,15 @@ export function number(n: number | null, places = 2) {
 }
 export function displayContract(r: Pick<ResultInput, 'level' | 'strain' | 'doubled'>) {
   return r.level === 0
-    ? 'PASS'
+    ? 'Pass'
     : `${r.level}${suitSymbols[r.strain]}${r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : ''}`;
 }
 export function resultText(r: Pick<ResultInput, 'level' | 'tricks'>) {
   const delta = r.tricks - r.level - 6;
-  return r.level === 0 ? '—' : delta === 0 ? '=' : signed(delta);
+  return r.level === 0 ? '' : delta === 0 ? '=' : signed(delta);
+}
+export function contractRecord(r: Pick<ResultInput, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks'>) {
+  return r.level ? `${displayContract(r)} ${r.declarer} ${resultText(r)}` : displayContract(r);
 }
 export async function responseError(response: Response) {
   // An empty or non-JSON gateway response must not hide the HTTP status.
@@ -124,14 +127,17 @@ export function Contract({ result, labels }: { result?: Result | ContractResult;
   const adjustment = adjustedLabel(result, labels);
   if (adjustment) return <span className="adjusted-contract">{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;
+  if (result?.level === 0) return <span className="contract">
+    {displayContract(result)}{result.split && <small> · 判</small>}
+  </span>;
   return result ? (
-    <span data-suit={result.level ? result.strain : undefined} className={`contract ${result.strain === 'H' || result.strain === 'D' ? 'red' : ''}`}>
+    <span data-suit={result.strain} className={`contract ${result.strain === 'H' || result.strain === 'D' ? 'red' : ''}`}>
       {displayContract(result).split(/([♠♥♦♣])/).map((part, index) => {
         const suit = ({ '♠': 'S', '♥': 'H', '♦': 'D', '♣': 'C' } as Record<string, string>)[part];
         return suit ? <SuitSymbol key={index} suit={suit} /> : part;
       })}{' '}
       <small>
-        {result.level ? seatNames[result.declarer] : ''} {resultText(result)}
+        {seatNames[result.declarer]} {resultText(result)}
         {result.split && ' · 判'}
       </small>
     </span>

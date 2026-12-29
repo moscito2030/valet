@@ -74,7 +74,7 @@ function AssetPlot({
   const x = (round: number) => left + step * (start ? round : round - 0.5);
   const y = (n: number) => bottom - ((n / interval - low) / (high - low)) * (bottom - top);
   const stride = Math.max(1, Math.ceil(17 / step));
-  const rounds = Array.from({ length: totalRounds + Number(start) }, (_, i) => (start ? i : i + 1));
+  const rounds = Array.from({ length: totalRounds }, (_, i) => i + 1);
 
   return (
     <svg
@@ -114,7 +114,7 @@ function AssetPlot({
               y={205}
               textAnchor="middle"
             >
-              {step >= (totalRounds < 10 ? 36 : 44) || !r ? roundLabel(r) : r}
+              {!start && step >= (totalRounds < 10 ? 36 : 44) ? roundLabel(r) : r}
             </text>
           ),
       )}

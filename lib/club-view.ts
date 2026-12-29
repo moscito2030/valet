@@ -6,7 +6,7 @@ import { boardPassingGuides, type BoardPassingAssignment } from './board-passing
 import { knockoutExemptAssignments } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
 import { dealHcp } from './recorded-hcp';
-import { clubAccepted, clubAssignmentFinalized, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
+import { clubAccepted, clubAssignmentFinalized, clubCorrectedBoards, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
@@ -79,6 +79,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const slot = event.knockout && assignment ? knockoutSlots(event.knockout).find(s => s.slot === round) : undefined;
   const segment = slot?.items.find(s => s.id === assignment?.matchId);
   const accepted = !!assignment && (knockoutExemptAssignments(event).has(assignment.id) || clubAssignmentFinalized(event, assignment) || clubAccepted(event, assignment));
+  const corrected = assignment && !accepted ? clubCorrectedBoards(event, assignment) : undefined;
   const seating = event.club?.enabled && assignment && !accepted && round > 0 && event.status === 'live' && event.roundPhase !== 'break'
     ? seatingOptions(event, assignment, tableIdentities[assignment.id] ?? 0,
         tableMode ? undefined : assignment.ns === pair ? 'ns' : 'ew') : undefined;
@@ -219,6 +220,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
           .sort((a,b) => event.knockout ? assignment.boards.indexOf(a.number) - assignment.boards.indexOf(b.number) : 0)
           .map((b) => ({
             number: b.number,
+            ...(corrected?.has(b.number) && { corrected: true }),
             scoreVersion: scoreVersions[resultKey(assignment.id, b.number)] ?? 0,
             ...(b.displayNumber && {displayNumber:b.displayNumber}),
             dealer: b.dealer,

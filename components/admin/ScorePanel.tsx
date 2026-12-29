@@ -31,9 +31,8 @@ import { ChicagoHcpFields, DeclarerWarning, HcpFields } from '../hcp-fields';
 import { MiniContractFields } from '../mini-contract-fields';
 import {
   AdminEvent,
-  displayContract,
+  contractRecord,
   number,
-  resultText,
   signed,
   vulNames,
 } from '../scoreboard-shared';
@@ -257,7 +256,7 @@ export function ScorePanel({
         </label>
         {event.chicago && existing?.status === 'cancelled' ? <p>本副已取消，可補登完整成績。</p> : existing && (
           <p className="footnote mono">
-            目前紀錄：{displayContract(existing)} {existing.declarer} {resultText(existing)}
+            目前紀錄：{contractRecord(existing)}
             ，南北 {signed(existing.nsScore)}。提交後會保留前後差異。
           </p>
         )}

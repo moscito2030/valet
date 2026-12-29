@@ -5,6 +5,8 @@ import { createEvent, applyMutation } from '../lib/events';
 import { project } from '../lib/scoring';
 import { mutationSchema, type Mutation, type StoredEvent } from '../lib/model';
 import { clubAccepted, clubConfirmationKey, clubReviewVersion } from '../lib/club-confirmation';
+import { clubView } from '../lib/club-view';
+import { tableDeviceKey } from '../lib/table-device';
 import { canMutate } from '../lib/mutation-permissions';
 
 for (const kind of ['pairs', 'teams'] as const) for (const mode of ['pair', 'table'] as const) {
@@ -14,7 +16,10 @@ for (const kind of ['pairs', 'teams'] as const) for (const mode of ['pair', 'tab
     let state: StoredEvent = {event,projection:project(event),requests:[]};
     const run = (payload: object): StoredEvent => state = applyMutation(state, mutationSchema.parse({...payload, revision:state.event.revision,requestId:randomUUID(),reason:'test clear'}));
     run({action:'club-config',enabled:true,mode});
+    run({action:'round-control',round:1,phase:'playing'});
     const a = event.assignments[0], board = a.boards[0], key = `${a.id}:${board}`;
+    const device = mode === 'table' ? tableDeviceKey(event, a) : a.ew;
+    const corrected = () => clubView(state.event, device).boards.filter(b => b.corrected).map(b => b.number);
     const rows = event.assignments.flatMap(a => a.boards.map(board => ({assignmentId:a.id,board,level:1,strain:'H',declarer:'N',doubled:1,tricks:8,lead:'SA',hcp:{N:12}})));
     run({action:'results',results:rows});
     for (const assignment of event.assignments) state.event.club!.confirmations[clubConfirmationKey(state.event,assignment)] = {forced:false,reviewVersion:clubReviewVersion(state.event,assignment),at:new Date().toISOString()};
@@ -25,6 +30,7 @@ for (const kind of ['pairs', 'teams'] as const) for (const mode of ['pair', 'tab
     state = applyMutation(state,command);
     assert.equal(state.event.results[key],undefined);
     assert.equal(clubAccepted(state.event,a),false);
+    assert.deepEqual(corrected(), [board]);
     for (const [k,v] of Object.entries(before)) if(k!==key) assert.deepEqual(state.event.results[k],v);
     for (const other of event.assignments.filter(x=>x.id!==a.id)) assert.ok(clubAccepted(state.event,other));
     assert.deepEqual(state.event.audit.at(-1)?.changes,[{key,before:before[key],after:null}]);
@@ -34,6 +40,7 @@ for (const kind of ['pairs', 'teams'] as const) for (const mode of ['pair', 'tab
     run({action:'results',results:[rows[0]]});
     assert.equal(clubAccepted(state.event,a),false);
     state.event.club!.finalized=[a.round];
+    assert.deepEqual(corrected(), []);
     assert.throws(()=>run({action:'clear-result',assignmentId:a.id,board}),/本圈已結算/);
     state.event.club!.finalized=[];
     state.event.status='finished';

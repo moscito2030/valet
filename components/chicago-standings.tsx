@@ -183,7 +183,7 @@ export function ChicagoStandings({
                   </td>
                   {club && (
                     <td className={tone(delta ?? 0)}>
-                      {delta === undefined ? '—' : signed(delta)}
+                      {delta === undefined ? '−' : signed(delta)}
                     </td>
                   )}
                 </tr>

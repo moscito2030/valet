@@ -6,7 +6,7 @@ import { displayNumber } from '@/lib/score-format';
 import { EditorPopover } from '../editor-popover';
 import { useEffect, useState } from 'react';
 import type { Audit } from '@/lib/model';
-import { api, displayContract, resultText, signed } from '../scoreboard-shared';
+import { api, contractRecord, signed } from '../scoreboard-shared';
 
 function auditDetail({ action, detail = '' }: Audit) {
   if (['套用賽程編排', '裁定調整分', '不平衡合約'].includes(action)) return directionLabels(detail);
@@ -63,7 +63,7 @@ export function AuditPanel({ eventId }: { eventId: string }) {
                               ? (['ns', 'ew'] as const)
                                   .map((side) => {
                                     const awarded = awardedResult(r, side)!;
-                                    return `${side === 'ns' ? '南北' : '東西'} ${displayContract(awarded)} ${awarded.declarer} ${resultText(awarded)}（南北座標 ${signed(awarded.nsScore)}）`;
+                                    return `${side === 'ns' ? '南北' : '東西'} ${contractRecord(awarded)}（南北座標 ${signed(awarded.nsScore)}）`;
                                   })
                                   .join('；')
                               : '無判罰',
@@ -74,13 +74,13 @@ export function AuditPanel({ eventId }: { eventId: string }) {
                     {c.before
                       ? c.before.status === 'cancelled'
                         ? '已取消'
-                        : adjustedLabel(c.before, sideNames) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${displayNumber(c.before.nsScore)})`
+                        : adjustedLabel(c.before, sideNames) ?? `${contractRecord(c.before)} (${displayNumber(c.before.nsScore)})`
                       : '未收分'}{' '}
                     →{' '}
                     {c.after
                       ? c.after.status === 'cancelled'
                         ? '已取消'
-                        : adjustedLabel(c.after, sideNames) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${displayNumber(c.after.nsScore)})`
+                        : adjustedLabel(c.after, sideNames) ?? `${contractRecord(c.after)} (${displayNumber(c.after.nsScore)})`
                       : '刪除'}
                   </p>
                 ))}

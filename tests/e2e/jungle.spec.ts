@@ -619,7 +619,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(phone.locator('main')).not.toContainText('洗牌');
   await pass(2);
   await expect(first).toHaveText('牌 1—');
-  await expect(scores.locator('.jungle-result').last()).toContainText('PASS');
+  await expect(scores.locator('.jungle-result').last()).toContainText('Pass');
   await expect(button(page, '結束本圈並公開成績')).toBeDisabled();
   const publicPage = await viewer.newPage();
   await publicPage.goto(origin + '/?event=' + id);
@@ -631,7 +631,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(unscored).toHaveCount(0);
   await first.click();
   await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT|120|♥/);
-  await expect(detail).toContainText('PASS');
+  await expect(detail).toContainText('Pass');
   async function checkBlackout(round: number) {
     await expect(ballot).toHaveCount(0);
     await expect(review).toHaveCount(0);
@@ -712,14 +712,14 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(boardRows.locator('td')).toHaveText([
     new RegExp(open.team + '.*' + closed.team),
     /1NT.*北.*=.*[+]90/,
-    /PASS/,
+    /Pass/,
     '5',
   ]);
   for (const c of cards) await expect(boardRows).not.toContainText(c.player.name);
   await button(publicPage, '切換客隊視角').click();
   await expect(boardRows.locator('td')).toHaveText([
     new RegExp(closed.team + '.*' + open.team),
-    /PASS/,
+    /Pass/,
     /1NT.*北.*=.*−90/,
     '0',
   ]);
@@ -759,10 +759,10 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     const rows = table.locator('tbody tr');
     await expect(rows).toHaveCount(2);
     await expect(rows.first().locator('td')).toHaveText([
-      '1', /1NT 北 = \/ .*♥.*T.*\+90/, /PASS/, view === phone ? '0' : '5',
+      '1', /1NT 北 = \/ .*♥.*T.*\+90/, /Pass/, view === phone ? '0' : '5',
     ]);
     await expect(rows.first().locator('.team-raw-score')).toHaveText(['+90', '0']);
-    await expect(rows.last().locator('td')).toHaveText(['2', /PASS/, /PASS/, '2']);
+    await expect(rows.last().locator('td')).toHaveText(['2', /Pass/, /Pass/, '2']);
     await expect(table.locator('tfoot td').last()).toHaveText(view === phone ? '2' : '7');
     await rows.first().locator('td').first().click();
     await expect(view.getByRole('dialog')).toHaveCount(view === phone ? 0 : 1);
@@ -812,7 +812,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     }
     const finish = button(page, round === 2 ? '結束本圈並公開成績' : '結束本圈並開放指認投票');
     await expect(finish).toBeEnabled({ timeout: 15000 });
-    await expect(first).toContainText('PASS', { timeout: 12000 });
+    await expect(first).toContainText('Pass', { timeout: 12000 });
     await first.click();
     await expect(detail).not.toContainText(/BAM|淨差/);
     await checkBlackout(round);
@@ -1260,7 +1260,7 @@ test('a random redeal expires open director and phone drafts for the same board'
   await expect(save).toBeDisabled();
   await page.getByRole('radio', { name: 'Pass', exact: true }).click();
   await save.click();
-  await expect(button(page, '開室牌 1 更正')).toContainText('PASS');
+  await expect(button(page, '開室牌 1 更正')).toContainText('Pass');
 });
 
 test('director voids both rooms, restores and re-enters scores, then reveals a full ballot', async ({
@@ -1353,13 +1353,13 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await phoneRow.click();
   const phoneDetail = phone.getByRole('dialog');
   await expect(phoneDetail).toContainText('取消');
-  await expect(phoneDetail).not.toContainText(/開室|閉室|更正|原始分|首引|PASS|淨差|BAM/);
+  await expect(phoneDetail).not.toContainText(/開室|閉室|更正|原始分|首引|Pass|淨差|BAM/);
   const publicUrl = '/?event=' + id + '&view=boards&board=1';
   await spectator.goto(publicUrl);
   const publicRow = spectator.locator('.board-results tbody tr').first();
   await expect(publicRow.locator('.accent')).toHaveText('—');
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(0);
-  await expect(publicRow).not.toContainText(/PASS|更正|取消|120/);
+  await expect(publicRow).not.toContainText(/Pass|更正|取消|120/);
   // A fresh director session must see the ruling and be able to undo it.
   await page.reload();
   await openAdmin(page);
@@ -1381,7 +1381,7 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await expect(page.getByText('已投票 0 / 8 人')).toBeVisible();
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(2, { timeout: 12000 });
   await expect(publicRow.locator('.accent')).toHaveText('0');
-  await expect(publicRow).not.toContainText(/PASS|更正|復原|重新登記|120/);
+  await expect(publicRow).not.toContainText(/Pass|更正|復原|重新登記|120/);
   await capture(spectator, 'cancelled-boards');
   await expect(phone.locator('.jungle-seating')).toContainText('目前累積 BAM 5', { timeout: 12000 });
   await reviewed.click();
@@ -1408,11 +1408,11 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
     await modal.getByRole('radio', { name, exact: true }).click();
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(2);
   await save.click();
-  await expect(directorRow.locator('td')).toHaveText(['1', /PASS/, /[+]90/, '0']);
-  await expect(publicRow.locator('td')).toHaveText([/隊/, /PASS/, /−90/, '0'], {
+  await expect(directorRow.locator('td')).toHaveText(['1', /Pass/, /[+]90/, '0']);
+  await expect(publicRow.locator('td')).toHaveText([/隊/, /Pass/, /−90/, '0'], {
     timeout: 12000,
   });
-  await expect(reviewed.locator('td')).toHaveText(['1', /PASS/, /♣.*A.*[+]90/, '0'], { timeout: 12000 });
+  await expect(reviewed.locator('td')).toHaveText(['1', /Pass/, /♣.*A.*[+]90/, '0'], { timeout: 12000 });
 
   // Another player's first vote invalidates a pending force confirmation.
   const second = players.find((p) => p.id !== north.id)!;

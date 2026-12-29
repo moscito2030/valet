@@ -31,7 +31,7 @@ function reopenTables(event: BridgeEvent, rows: Assignment[]) {
   club.finalized = club.finalized.filter((slot) => !slots.has(slot));
   for (const a of rows) {
     const key = clubConfirmationKey(event, a);
-    if (settled.has(a.id) || club.confirmations[key])
+    if (settled.has(a.id) || club.confirmations[key]?.reviewVersion)
       a.lockedBoards = a.boards.filter((n) => event.results[resultKey(a.id, n)]);
     delete club.confirmations[key];
   }

@@ -31,5 +31,5 @@ test('opening lead fits a landscape tablet and wraps on a phone', async ({ page 
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   if (!mobile) await expect(editor).toBeInViewport({ ratio: 0.99 });
-  await expect(editor.getByRole('button', { name: '儲存 3NT 北 =' })).toBeEnabled();
+  await expect(editor.getByRole('button', { name: '儲存 3NT 北 = · +400' })).toBeEnabled();
 });
