@@ -14,7 +14,7 @@ import type { OutboxEntry } from '../lib/club-outbox';
 import ClubPage from '../app/club/page';
 import { ClubAdmin } from '../components/club-admin';
 import { CreateStageDialog } from '../components/event-dialogs';
-import { ChicagoPayment, ChicagoStandings } from '../components/chicago-standings';
+import { ChicagoStandings } from '../components/chicago-standings';
 import {
   ChicagoFields,
   ChicagoSettings,
@@ -24,6 +24,7 @@ import { ChicagoChange, ChicagoDetail } from '../components/chicago-result';
 import Scoreboard from '../components/scoreboard';
 import { chicagoSchema } from '../lib/chicago-schema';
 import { displayScoreError } from '../lib/score-format';
+import { clubConfirmationKey, clubReviewVersion } from '../lib/club-confirmation';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { applyMutation, createEvent } from '../lib/events';
 import { publicTag, publicVersion } from '../lib/public-version';
@@ -439,6 +440,11 @@ test('large Chicago losses keep the minus in the compact amount and full title',
 });
 
 test('Chicago stage dialog and director controls use club defaults and exclude duplicate options', async () => {
+  const checkStandingsNote = () => {
+    const label = document.querySelector('[name=liveStandings]')!.closest('label')!;
+    assert.equal(label.textContent, '即時更新排行榜（僅裁判）');
+    assert.equal(label.nextElementSibling?.textContent, '開啟後逐副計入，關閉時等各桌收齊。');
+  };
   await withRenderedView(async ({ render }) => {
     await render(
       createElement(CreateStageDialog, {
@@ -462,6 +468,7 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
     form.set('baseDivisor', '0');
     assert.equal(readChicagoConfig(form).success, false);
     assert.match(document.body.textContent!, /最小賭注.*單方負分底注.*即時更新排行榜/s);
+    checkStandingsNote();
     assert.doesNotMatch(document.body.textContent!, /CrossIMP|Double Winner/);
   });
   const stage = fixture();
@@ -500,6 +507,7 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
       document.querySelectorAll('.chicago-fields input[readonly][value="未設限"]').length,
       2,
     );
+    checkStandingsNote();
     await act(async () =>
       document.querySelector<HTMLInputElement>('[name=liveStandings]')!.click(),
     );
@@ -820,18 +828,83 @@ test('Chicago club ranks include the local table cap and debt floor before confi
   });
 });
 
+test('Chicago director table review uses read-only scorecard rows and opens north-south details', async (t) => {
+  const stage = chicagoWithPasses();
+  const table = stage.assignments[0];
+  const [first, , third, fourth] = table.boards.map(n => resultKey(table.id, n));
+  const results = stage.results;
+  results[third].status = 'cancelled';
+  delete results[fourth];
+  stage.club!.confirmations[clubConfirmationKey(stage, table)] = {
+    at: stage.updatedAt, forced: false, previousReviewVersion: clubReviewVersion(stage, table),
+  };
+  results[first] = {
+    ...results[first], level: 4, strain: 'H', declarer: 'S', tricks: 11, lead: 'DT',
+    hcp: { N: 12, E: 8, S: 14, W: 6 }, nsScore: 450,
+  };
+  const event = { ...stage, canDirect: true, projection: project(stage) };
+  const save = t.mock.fn(async () => true);
+  await withRenderedView(async ({ render, button }) => {
+    await render(createElement(ClubAdmin, { event, save, reload: async () => event }));
+    await act(async () => button('待處理 1 桌')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.club-progress-trigger')!.click());
+    const review = document.querySelector('.table-score-review')!;
+    assert.equal(review.closest('dialog')!.querySelector('h2')!.textContent, '第 1 圈 · 第 1 桌 成績核對');
+    assert.deepEqual(Array.from(review.querySelectorAll('.table-score-review-name'), el => el.textContent),
+      [table.ns, table.ew].map(id => stage.participants.find(p => p.id === id)!.name));
+    assert.match(review.textContent!, /本桌尚未確認/);
+    assert.doesNotMatch(review.textContent!, /第 1 副|首引|大牌點|南北 IMP|付東西|付南北|點力差/);
+    assert.equal(review.querySelector('.table-score-review-board, .table-score-review-scores, .chicago-payment'), null);
+    const rows = review.querySelectorAll<HTMLButtonElement>('.chicago-boards .club-board-result > .chicago-board');
+    assert.equal(rows.length, 4);
+    assert.equal(review.querySelectorAll('[data-corrected]').length, 1);
+    assert.ok(rows[0].parentElement!.hasAttribute('data-corrected'));
+    assert.equal(rows[0].querySelector('.chicago-raw-score')!.textContent, '+450');
+    assert.equal(rows[0].querySelector('.chicago-gain')!.textContent, '+2,000');
+    assert.equal(rows[1].querySelector('.contract')!.textContent, 'Pass');
+    assert.equal(rows[1].querySelector('.chicago-raw-score')!.textContent, '0');
+    assert.equal(rows[1].querySelector('.chicago-loss')!.textContent, '−7,500');
+    assert.equal(rows[2].textContent, '牌 3取消');
+    assert.equal(rows[3].textContent, '牌 4—');
+    assert.ok(rows[2].disabled && rows[3].disabled);
+    assert.equal(rows[3].querySelector('svg'), null);
+    await act(async () => rows[0].click());
+    const detail = review.querySelector('dialog[open]')!;
+    assert.equal(detail.querySelector('h2')!.textContent, '牌 1 · 第 1 圈');
+    assert.deepEqual(chicagoDetailRows(), [
+      [rows[0].querySelector('.contract')!.textContent!, '+450'], ['IMP', '+10'], ['點力差 26：14', '+6'],
+      ['我方收益', '+4'], ['500 × (+4)', '+2,000'],
+    ]);
+    assert.equal(button('更正此副'), undefined);
+    await act(async () => { detail.dispatchEvent(new window.Event('cancel', { cancelable: true })); });
+    assert.ok(review.isConnected);
+    assert.equal(review.querySelector('dialog'), null);
+    await act(async () => rows[1].click());
+    assert.equal(chicagoDetailRows()[0][0], 'Pass');
+    await act(async () => review.querySelector<HTMLButtonElement>('dialog button[aria-label="關閉"]')!.click());
+    assert.ok(review.isConnected);
+    assert.ok(button('取消本桌未登分牌局並確認成績'));
+    assert.equal(save.mock.callCount(), 0);
+  });
+});
+
 test('Chicago filled card and details show the actual transfer at the debt floor', async (t) => {
   const event = chicagoWithPasses();
-  const review = renderToStaticMarkup(
-    createElement(TableScoreReview, {
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(TableScoreReview, {
       event: { ...event, canDirect: true, projection: project(event) },
       assignment: event.assignments[0],
-    }),
-  );
-  assert.match(
-    review,
-    /南北付東西 7,500.*南北付東西 7,500.*負債地板 · 南北付東西 2,500.*負債地板 · 實付 0/,
-  );
+    }));
+    const rows = document.querySelectorAll<HTMLButtonElement>('.table-score-review .chicago-board');
+    assert.deepEqual(Array.from(rows, row => row.querySelector('strong')!.textContent),
+      ['−7,500', '−7,500', '−2,500', '0']);
+    assert.equal(rows[3].querySelector('strong')!.className, 'chicago-flat');
+    await act(async () => rows[2].click());
+    assert.deepEqual(chicagoDetailRows(), [
+      ['Pass', '0'], ['IMP', '0'], ['點力差 37：3', '+17'],
+      ['我方收益', '−15'], ['500 × (−15)', '−2,500'],
+    ]);
+  });
   const hidden = audienceEvent(event);
   const matches = (view: typeof hidden) =>
     renderToStaticMarkup(
@@ -939,18 +1012,6 @@ test('Chicago seating keeps north-south first and all balances neutral, includin
 });
 
 test('Chicago ranks use the last published table and preserve the club delta', async () => {
-  for (const [nsScore, label] of [
-    [620, '東西付南北 320'],
-    [130, '平手 0'],
-  ] as const) {
-    const payment = renderToStaticMarkup(
-      createElement(ChicagoPayment, {
-        base: 40,
-        score: chicagoScore({ nsScore, hcp: { N: 13, S: 11, E: 9, W: 7 } }, 40),
-      }),
-    );
-    assert.ok(payment.includes(label));
-  }
   await withRenderedView(async ({ render }) => {
     const rows = project(fixture()).standings;
     Object.assign(rows[0], { rank: 1, score: 10000, roundDeltas: { 2: 6000 } });

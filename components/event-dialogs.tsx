@@ -28,6 +28,8 @@ export function Modal({
       ref={ref}
       className="modal"
       onCancel={(e) => {
+        // React also delivers a nested dialog's Escape to its parent.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}

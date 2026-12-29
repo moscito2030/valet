@@ -59,7 +59,7 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
         <input name="liveStandings" type="checkbox" defaultChecked={config?.liveStandings} />
         即時更新排行榜（僅裁判）
       </label>
-      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊。選手和觀眾一律整圈結算後更新。</p>
+      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊。</p>
     </>
   );
 }

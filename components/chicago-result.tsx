@@ -11,14 +11,6 @@ export const stakeFormula = (base: number, units: number) => `${amount(base)} ×
 export const tone = (n: number) =>
   n > 0 ? 'chicago-gain' : n < 0 ? 'chicago-loss' : 'chicago-flat';
 
-export function payment(nsDelta: number) {
-  return (
-    (nsDelta === 0 ? '平手' : nsDelta > 0 ? '東西付南北' : '南北付東西') +
-    ' ' +
-    amount(Math.abs(nsDelta))
-  );
-}
-
 export function ChicagoChange({ delta }: { delta: number }) {
   const value = signed(delta);
   return (

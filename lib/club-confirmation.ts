@@ -31,7 +31,7 @@ export function revokeClubApproval(event: BridgeEvent, assignment: Assignment) {
   }
 }
 
-export function clubCorrectedBoards(event: BridgeEvent, assignment: Assignment) {
+export function clubCorrectedBoards(event: Pick<BridgeEvent, 'club' | 'results'>, assignment: Assignment) {
   const confirmation = event.club?.confirmations[clubConfirmationKey(event, assignment)];
   const version = confirmation?.reviewVersion ?? confirmation?.previousReviewVersion;
   if (!version) return;
