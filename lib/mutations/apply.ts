@@ -1,3 +1,4 @@
+import { seatPairingProblem } from '../club-seats';
 import { checkKnockoutWrite } from './knockout';
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
@@ -61,6 +62,10 @@ export function applyMutation(
   )) throw new DomainError(finalScoreError);
   const e = structuredClone(stored.event),
     at = new Date().toISOString();
+  if (['movement', 'movement-plan', 'chicago-next', 'round-control'].includes(command.action)) {
+    const problem = seatPairingProblem(e);
+    if (problem) throw new DomainError(problem);
+  }
   if (e.swiss && ['movement', 'movement-plan'].includes(command.action))
     throw new DomainError('已設定瑞士制，無法改為循環賽。若選錯賽制，請另建賽段。');
   if (command.action === 'swiss-config' && e.kind === 'teams' && !e.knockout && !e.swiss && e.assignments.length)
@@ -90,6 +95,9 @@ export function applyMutation(
     throw new DomainError('淘汰賽請使用對戰表安排，不可覆寫為其他編排');
   if(e.participants.length < (e.kind==='teams'?2:4) && ['movement-plan','movement','swiss-config','knockout-config','round-control'].includes(command.action))throw new DomainError('請先在賽程與牌局管理完成參賽名單');
   dispatchMutation(context, command);
+  // A later withdrawal of round one must not reopen player registration.
+  if (e.club?.seats && !e.club.firstRoundPaired && e.assignments.some(a => a.round === 1))
+    e.club.firstRoundPaired = true;
   checkKnockoutWrite(context,command.action);
   detail = context.detail;
   if (e.status === 'live' && changes.some(c => c.before && !c.after)) {
@@ -167,6 +175,10 @@ export function applyMutation(
       'rosters-import': '匯入隊伍賽員名單',
       'lineups-import': '匯入入座名單',
       'table-lineup': '桌次上場名單',
+      'club-seats-setup': '設定位子數',
+      'club-seat-fill': '代填位子姓名',
+      'club-register': '位子登錄姓名',
+      'issue-seats': '簽發位子連結',
       'club-config': '裝置收分設定',
       'pair-name': '修改搭檔名稱',
       'participants-setup': '設定參賽名單',

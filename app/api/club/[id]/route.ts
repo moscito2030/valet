@@ -10,7 +10,7 @@ import { DomainError } from '@/lib/domain-error';
 import { clubDevice, fixedTables, tableDevices } from '@/lib/table-device';
 import { interleavedSize } from '@/lib/team-movement';
 import { deviceHash, revoked, type Destination } from '@/lib/storage/tablets';
-import { resultSchema, seatingSubmission, type BridgeEvent } from '@/lib/model';
+import { registrationSubmission, resultSchema, seatingSubmission, type BridgeEvent } from '@/lib/model';
 import { clubView } from '@/lib/club-view';
 import { recordClubConfirmationFailure } from '@/lib/club-submit';
 export const dynamic = 'force-dynamic';
@@ -114,8 +114,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     readingBody = readJson(request);
     const body = await readingBody;
     const id = (await params).id;
+    const registering = body && typeof body === 'object' && ('names' in body || 'nameVersion' in body);
+    // A registration failure is never a failed score confirmation.
+    if (registering) readingBody = undefined;
     const director = await isDirector();
     const tablet = await authorize(request, id, tokenHash);
+    if (registering) {
+      const registration = registrationSubmission.parse(body);
+      await mutateEvent(id, {
+        ...registration, action: 'club-register', tokenHash, revision: registration.nameVersion, reason: '位子登錄姓名',
+      });
+      return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+    }
     if (body && typeof body === 'object' && 'seating' in body) {
       await mutateEvent(id, { ...seatingSubmission.parse(body), action: 'club-seat', tokenHash, tablet, reason: '收分卡入座' }, director);
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });

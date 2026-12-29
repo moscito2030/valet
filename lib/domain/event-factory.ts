@@ -1,3 +1,4 @@
+import { setupClubSeats } from '../mutations/club-seats';
 import { jungleSettings } from '../jungle';
 import { configureJungle } from './jungle';
 import { chicagoSchema } from '../chicago-schema';
@@ -65,12 +66,15 @@ export function createEvent(
   }
   if (data.gameMode === 'chicago') {
     const { totalRounds, boardsPerRound, ...chicago } = data.chicago ?? chicagoSchema.parse({});
-    return {
+    const stage: BridgeEvent = {
       ...e, rounds: totalRounds, boardsPerRound, chicago,
       club: { enabled: true, mode: 'pair', tokens: {}, confirmations: {}, finalized: [] },
       audit: [{ at: now, action: '建立賽事', reason: '芝加哥俱樂部收分', revision: 1 }],
     };
+    if (data.seatCount !== undefined) setupClubSeats(stage, data.seatCount);
+    return stage;
   }
+  if (data.seatCount !== undefined) setupClubSeats(e, data.seatCount);
   // Rotation repeats after each full cycle, with fresh boards and IDs every round.
   // Every active table plays the same board set that round.
   // Pairs events therefore require duplicate board sets, not a physical Mitchell movement.

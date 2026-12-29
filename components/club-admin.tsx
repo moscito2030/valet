@@ -75,6 +75,10 @@ export function ClubAdmin({
   const [link, setLink] = useState('');
   const [qr, setQr] = useState('');
   const [pair, setPair] = useState('');
+  const [issueVersion, setIssueVersion] = useState<number>();
+  const linkCurrent = !event.club?.seats || event.club.seats.some(seat =>
+    seat.participantId === pair && seat.issueVersion === issueVersion && event.club?.tokens[pair],
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showTables, setShowTables] = useState(false);
   const [force, setForce] = useState<{ round: number; revision: number; acknowledged: boolean } | null>(null);
@@ -136,7 +140,7 @@ export function ClubAdmin({
         body.action === 'complete-table' && live ? live.revision : sourceRevision,
         (revision, choice) => {
           published = typeof choice === 'object' && choice.publishGroups.length > 0;
-          return api<{ path?: string }>(`/api/admin/club/${event.id}`, {
+          return api<{ path?: string; issueVersion?: number }>(`/api/admin/club/${event.id}`, {
             method: 'POST',
             body: JSON.stringify({ ...body, revision, reviewPublication: choice }),
           });
@@ -149,7 +153,9 @@ export function ClubAdmin({
         if (!['http:', 'https:'].includes(url.protocol))
           throw new Error('請填寫 http 或 https 網址');
         const full = url.origin + result.path;
+        setQr('');
         setLink(full);
+        setIssueVersion(result.issueVersion);
         setPair(
           body.deviceKey
             ? (devices.find((d) => d.key === body.deviceKey)?.label ?? '桌次')
@@ -186,7 +192,7 @@ export function ClubAdmin({
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
   const unsettled = unsettledRoundsBefore(event, round);
   const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
-  if (event.chicago && !event.participants.length) return <p>請先至「參賽名單」設定至少兩對搭檔。</p>;
+  if (event.chicago && !event.club?.seats && !event.participants.length) return <p>請先至「參賽名單」設定至少兩對搭檔。</p>;
   if (!event.chicago && (!event.participants.length || !event.assignments.length))
     return (
       <>
@@ -548,7 +554,7 @@ export function ClubAdmin({
                 {notice}
               </p>
             )}
-            {event.chicago ? <p>每對搭檔共用一個專屬連結，換圈後沿用。南北輸入，東西確認。</p> : <>
+            {event.chicago || event.club?.seats ? <p>每對搭檔共用一個專屬連結，換圈後沿用。南北輸入，東西確認。</p> : <>
             {event.kind === 'teams' ? (
               <p>
                 {!event.teamMovement && '開室、閉室各用一個專屬連結。'}
@@ -676,7 +682,7 @@ export function ClubAdmin({
                 ))}
               </div>
             )}
-            {link && (
+            {link && linkCurrent && (
               <section className="club-link-card">
                 <strong>{pair.toUpperCase()} 專屬收分卡</strong>
                 {qr && <img src={qr} width={280} height={280} alt={`${pair} 收分 QR code`} />}

@@ -62,7 +62,7 @@ export function stageRules(event: Stage) {
     canImportMovement: active && regular,
     canConfigureSwiss: preparing && !knockout && !published && !event.assignments.length,
     canSetupParticipants: preparing && !event.assignments.length && !event.swiss &&
-      !event.knockout && !Object.keys(event.club?.tokens ?? {}).length,
+      !event.knockout && !event.club?.seats && !Object.keys(event.club?.tokens ?? {}).length,
   };
 }
 

@@ -1,3 +1,4 @@
+import { applyClubSeatCommand } from './club-seats';
 import { applyJungle } from './jungle';
 import { checkChicagoCommand, applyChicagoCommand } from './chicago';
 import { applyKnockoutCommand } from './knockout';
@@ -45,6 +46,11 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'adjusted-score':
     case 'ruling':
       return applyScoresCommand(context, command);
+    case 'club-seats-setup':
+    case 'club-seat-fill':
+    case 'club-register':
+    case 'issue-seats':
+      return applyClubSeatCommand(context, command);
     case 'club-config':
     case 'club-seat':
     case 'club-play':

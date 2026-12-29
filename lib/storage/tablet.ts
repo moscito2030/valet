@@ -129,7 +129,8 @@ export async function pollTablet(
   const settings = stage.settings as BridgeEvent;
   let chicagoResults: ReturnType<typeof chicagoClubResults> | undefined;
   let version = head.v;
-  if (settings.chicago) {
+  const includeRankings = !!settings.chicago && (!settings.club?.seats || !!settings.club.firstRoundPaired);
+  if (includeRankings) {
     // Other tables' contracts are included only after the entire round is final.
     if (withRankings) chicagoResults = rankings(sql, id + ':' + head.rankingVersion);
     if (chicagoResults) version = head.rankingVersion;
@@ -181,8 +182,8 @@ export async function pollTablet(
             AND (ns IN (${assignment.ns}, ${assignment.ew}) OR ew IN (${assignment.ns}, ${assignment.ew}))`
       : [],
   ]);
-  const latest = await tabletHead(sql, id, hash, director, undefined, !!settings.chicago, tablet);
-  if (latest.v !== head.v || (settings.chicago && latest.rankingVersion !== version))
+  const latest = await tabletHead(sql, id, hash, director, undefined, includeRankings, tablet);
+  if (latest.v !== head.v || (includeRankings && latest.rankingVersion !== version))
     return pollTablet(sql, id, hash, v, director, tablet);
   const event = tabletEvent(settings, rows, scores);
   event.assignments.push(...history.map(row => row.document as Assignment));

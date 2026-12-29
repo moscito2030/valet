@@ -7,6 +7,7 @@ import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
 import { PairDisplayName } from '@/components/pair-display-name';
+import { ClubSeatNames } from '@/components/club-seat-names';
 import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
 import { Contract } from '@/components/scoreboard-shared';
 import { MiniScoreReference } from '@/components/mini-score-reference';
@@ -160,6 +161,16 @@ function returnToEntry() {
 
 export default function ClubPage() {
   const [denied, setDenied] = useState<Denial>();
+  const [visit, setVisit] = useState(0);
+  // A second card for this stage only changes the fragment in an existing tab.
+  useEffect(() => {
+    function changeCard() {
+      setDenied(undefined);
+      setVisit(n => n + 1);
+    }
+    window.addEventListener('hashchange', changeCard);
+    return () => window.removeEventListener('hashchange', changeCard);
+  }, []);
   useEffect(() => {
     if (denied?.watch) return tabletDevice.watchRetirement(denied.watch.device, denied.watch.lease, returnToEntry);
   }, [denied]);
@@ -176,7 +187,7 @@ export default function ClubPage() {
   </main>;
   return <>
     <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />
-    <ActiveScorecard onDenied={setDenied} />
+    <ActiveScorecard key={visit} onDenied={setDenied} />
   </>;
 }
 
@@ -186,6 +197,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   const outbox = useClubOutbox();
   const { entries, discarded, replays, replacedScores, seating, seatingDiscarded } = outbox.box;
   const [changingSeats, setChangingSeats] = useState<string>();
+  const [editingNames, setEditingNames] = useState<number>();
   const [seatWarning, setSeatWarning] = useState('');
   const choosingTeam = useRef(false);
   const pendingCount = entries.filter(e => e.state === 'pending').length;
@@ -311,7 +323,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     version.current = body.v ?? '';
     // Reject a stale review even before React renders the poll response.
     latestReviewVersion.current = view.reviewVersion;
-    autoFollow.current(view);
+    if (!view.registration || view.registration.names) autoFollow.current(view);
     finished.current = view.status === 'finished';
     latestCard.current = view;
     reconcile(view, request, readbacks);
@@ -492,6 +504,35 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     try {
       await sendOne(submission, queued === 'queued' ? 'initial' : 'direct');
     } finally { submitting.current = false; setBusy(false); }
+  }
+  async function register(names: [string, string]) {
+    const link = context.current;
+    const registration = data?.registration;
+    if (submitting.current || !link.token || !registration ||
+        latestCard.current?.registration?.nameVersion !== registration.nameVersion) return;
+    submitting.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(link.id)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}` },
+        body: JSON.stringify({ requestId: crypto.randomUUID(), nameVersion: registration.nameVersion, names }),
+      });
+      if (link !== context.current) return;
+      if (isAccessDenied(response.status)) return revokeLink(body?.error);
+      if (!response.ok) {
+        setError({ kind: response.status === 409 ? 'conflict' : 'server',
+          message: serverMessage(body?.error) || connectionFailed });
+        if (response.status !== 409) return;
+      }
+      version.current = '';
+      await poll();
+    } catch (e) {
+      if (link === context.current) setError({ kind: 'connection', message: connectionMessage(e) });
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
   }
   // Seating never holds the score submission lock. Keep the request until the
   // card confirms it, including when a POST succeeded but its response was lost.
@@ -770,6 +811,21 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         }}>有誤，返回更正</button>}
       </div>}
     </section>;
+  const registration = data?.registration;
+  if (registration && (!registration.names || editingNames === registration.nameVersion)) {
+    return <main className="club-page club-seating">
+      <header className="club-page-heading">
+        <h1>位子 {registration.number}</h1>
+        <p className="club-event-name">{data.name}</p>
+      </header>
+      {error && <div className="alert error" role="alert">{error.message}</div>}
+      <ClubSeatNames key={registration.nameVersion} names={registration.names} busy={busy}
+        player onSave={register} onCancel={registration.names ? () => {
+          setError(null);
+          setEditingNames(undefined);
+        } : undefined} />
+    </main>;
+  }
   return <main data-game-mode={chicago ? data.gameMode : undefined} className={showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
     <header className="club-page-heading">
       {card && !showSeats && changeSeating}
@@ -892,6 +948,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         : teamCard ? 'panel club-section club-team-card' : data.mode === 'pair' ? 'club-section club-pair-round'
         : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
         {!card && changeSeating}
+        {registration && <button type="button" className="button subtle club-change-seating" disabled={busy}
+          onClick={() => { setError(null); setEditingNames(registration.nameVersion); }}>更改姓名</button>}
         {card ? <ChicagoCardHeader view={data} card={card} pending={pendingCount > 0} /> : (
           <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
             {data.segmentLabel ? <>
@@ -903,7 +961,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
                   {data.boards.length > 0 && <> · 牌號 {boardRange(data.boards.map(b => displayBoardNumber(b.number)))}</>}
                 </span>
               </>
-              : <>{data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
+              : <>{registration ? `位子 ${registration.number}` : data.deviceLabel ?? (data.assignment ? `第 ${data.assignment.table} 桌` : data.pair.toUpperCase())} · {data.round ? `第 ${data.roundLabel} 圈` : '尚未開始'}</>}
           </h2>
         )}
         {data.assignment ? <>

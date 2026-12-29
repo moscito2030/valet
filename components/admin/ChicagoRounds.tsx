@@ -1,3 +1,4 @@
+import { seatPairingProblem } from '@/lib/club-seats';
 import { amount } from '../chicago-result';
 import type { AdminEvent } from '../scoreboard-shared';
 
@@ -16,7 +17,8 @@ export function ChicagoRounds({
   const open = round > 0 && !event.club?.finalized.includes(round);
   const tables = event.assignments.filter((a) => a.round === round);
   const names = new Map(event.participants.map((p) => [p.id, p.name]));
-  const pairingDisabled = busy || open || names.size < 2;
+  const registrationProblem = seatPairingProblem(event);
+  const pairingDisabled = busy || open || names.size < 2 || !!registrationProblem;
   const seated = new Set(tables.flatMap((a) => [a.ns, a.ew]));
   const bye = round ? event.participants.find((p) => !seated.has(p.id)) : null;
   return (
@@ -57,6 +59,7 @@ export function ChicagoRounds({
           </button>
         )}
       </div>
+      {registrationProblem && <p role="status" className="footnote">{registrationProblem}</p>}
       {open && collection.pending > 0 && (
         <p className="footnote" role="status">
           尚有 {collection.pending} 桌未收齊或待東西確認。結算後才能配對，提前結束會取消未收的牌。

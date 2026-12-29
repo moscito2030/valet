@@ -421,6 +421,11 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
     const rounds = roundsWithActivity(stored.event);
     if (rounds.size) event.clearedScoreRounds = [...rounds];
   }
+  if (event.club?.seats) {
+    const { tokens, seats, firstRoundPaired, ...club } = event.club;
+    const issued = Object.fromEntries(Object.keys(tokens).map(id => [id, 'issued']));
+    event.club = director ? { ...club, seats, firstRoundPaired, tokens: issued } : { ...club, tokens: {} };
+  }
   if (!director) event.assignments = event.assignments.map(a => {
     const { seating, ...table } = a;
     return { ...table, playerNames: publicPlayerNames(event, a) };

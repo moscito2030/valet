@@ -1,4 +1,5 @@
 import { matchRecords } from '@/lib/match-records';
+import { canSetupSeats } from '@/lib/club-seats';
 import { ChicagoSettings } from '../chicago-settings';
 import { StageDateFields } from '../event-calendar';
 import { PairNames } from '../pair-names';
@@ -24,6 +25,7 @@ function editedText(value: FormDataEntryValue | null, original = '') {
 }
 
 export function InformationPanel({ busy, event, save }: Props) {
+  const seats = event.club?.seats && canSetupSeats(event) ? event.club.seats : undefined;
   return (
     <>
       {event.canDirect && (
@@ -82,9 +84,17 @@ export function InformationPanel({ busy, event, save }: Props) {
         </a>{' '}
         編輯。
       </p>
-      {event.canDirect && event.kind === 'pairs' && event.participants.length > 0 && (
-        <PairNames participants={event.participants} busy={busy} save={save} />
+      {event.canDirect && event.kind === 'pairs' && (seats || event.participants.length > 0) && (
+        <PairNames participants={event.participants} seats={seats} busy={busy} save={save} />
       )}
+      <StageSettings key={event.revision} busy={busy} event={event} save={save} />
+    </>
+  );
+}
+
+function StageSettings({ busy, event, save }: Props) {
+  return (
+    <>
       {event.chicago ? <ChicagoSettings event={event} busy={busy} save={save} /> : <>
       <TeamScoringSettings event={event} busy={busy} save={save} />
       <PairScoringSettings event={event} busy={busy} save={save} />

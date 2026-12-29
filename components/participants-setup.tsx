@@ -1,10 +1,12 @@
 'use client';
 import { stageRules } from '@/lib/stage-lifecycle';
+import { canSetupSeats } from '@/lib/club-seats';
 import { useState } from 'react';
 import { boardRange } from '@/lib/board-groups';
 import type { BridgeEvent } from '@/lib/model';
 import { MAX_KNOCKOUT_TEAMS } from '@/lib/knockout-schema';
 import { hasUnregisteredSeat, usePairNameWarning } from './pair-name-warning';
+import { StartClubSeats } from './admin/ClubSeats';
 
 function rosterRows(text: string) {
   return text.split(/\r?\n/)
@@ -17,7 +19,7 @@ export function ParticipantsSetup({
   busy,
   save,
 }: {
-  event: Parameters<typeof stageRules>[0] & Pick<BridgeEvent, 'kind' | 'rankingMode' | 'chicago'>;
+  event: Parameters<typeof stageRules>[0] & Pick<BridgeEvent, 'kind' | 'rankingMode' | 'chicago' | 'revision'>;
   busy: boolean;
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
@@ -62,6 +64,7 @@ export function ParticipantsSetup({
   return (
     <section className="import-export-section">
       <h4>參賽名單</h4>
+      {canSetupSeats(event) && <StartClubSeats event={event} busy={busy} save={save} />}
       <p className="mono">
         {event.participants.length
           ? `目前 ${event.participants.length} ${event.kind === 'teams' ? '隊' : '對'}`

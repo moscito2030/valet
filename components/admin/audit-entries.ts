@@ -211,6 +211,11 @@ function describe(entry: Audit, location: Locations): Summary {
       const verb = reason === forced || clause.includes('強制確認') ? '強制結算' : makeup.includes(reason) ? '補結算' : '結算';
       return director(verb + round, note(forced, ...makeup));
     }
+    case '設定位子數': return director('設定參賽名單');
+    case '簽發位子連結': return director(`簽發位子 ${detail} 連結`, undefined, '');
+    case '位子登錄姓名':
+    case '代填位子姓名':
+      return { headline: clause, content: rest };
     case '裝置收分設定': {
       const issue = clause.match(/^重新簽發(?:桌次)? (.+?) (輸入|收分)連結$/);
       return director(issue ? `重新簽發 ${location.device(issue[1])} ${issue[2]}連結` : '設定收分模式',

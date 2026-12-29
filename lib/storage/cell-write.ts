@@ -174,6 +174,10 @@ export function applyVersionedMutation(
         throw new DomainError('進度已變更，請重新開啟這副牌。', 409, 'stage-revision');
     }
   }
+  // Registration checks the individual seat's name version under the same
+  // stage write lock. Another pair's submission need not invalidate this one.
+  if (command.action === 'club-register')
+    return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests);
   // Jungle phones may submit concurrently. Check the one score here, or the
   // voter's previous choice in applyJungle, then commit against the loaded stage.
   if (command.action === 'jungle-player') {

@@ -42,6 +42,8 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     if (e.participants.some(p => p.id !== pair.id && p.name.trim() === command.name)) throw new DomainError('搭檔名稱不可重複');
     detail = `${pair.id}：${JSON.stringify(pair.name)} → ${JSON.stringify(command.name)}`;
     pair.name = command.name;
+    const seat = e.club?.seats?.find(s => s.participantId === pair.id);
+    if (seat) seat.nameVersion = e.revision + 1;
   } else if (command.action === 'lineups-import') {
     try {
       const updates = parseLineups(command.csv, e);

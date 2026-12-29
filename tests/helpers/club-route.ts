@@ -10,7 +10,8 @@ export function testTabletStore(repo: ClubRepository, sql: Sql | null) {
   return async () => sql ? await hasTabletSchema(sql) ? sqlTablets(sql) : null : repo.tablets;
 }
 
-export function loadRoute(t: TestContext, repo: ClubRepository, sql: Sql | null, director = () => false) {
+export function loadClubRoutes(t: TestContext, repo: ClubRepository, sql: Sql | null, director?: () => boolean) {
+  let role: 'director' | 'staff' | null = null;
   // Supply the route's server-only storage and session dependencies in the Node test runner.
   const dependencies = {
     '../../lib/store': {
@@ -21,13 +22,18 @@ export function loadRoute(t: TestContext, repo: ClubRepository, sql: Sql | null,
       appendClubConfirmationFailure: repo.appendClubConfirmationFailure,
     },
     '../../lib/event-access': { getAccessibleEvent: repo.getEvent },
-    '../../lib/auth': { isDirector: async () => director(), isAdmin: async () => true },
+    '../../lib/auth': {
+      isDirector: async () => director ? director() : role === 'director',
+      isAdmin: async () => !!director || !!role,
+    },
   };
-  const route = require.resolve('../../app/api/club/[id]/route');
-  const registration = require.resolve('../../app/api/tablet/route');
-  const management = require.resolve('../../app/api/admin/club/[id]/tablets/route');
-  const http = require.resolve('../../lib/http');
-  const previous = new Map([route, registration, management, http, ...Object.keys(dependencies).map((id) => require.resolve(id))]
+  const club = require.resolve('../../app/api/club/[id]/route');
+  const admin = require.resolve('../../app/api/admin/club/[id]/route');
+  const events = require.resolve('../../app/api/events/[id]/route');
+  const entry = require.resolve('../../app/api/tablet/route');
+  const tablets = require.resolve('../../app/api/admin/club/[id]/tablets/route');
+  const routes = [club, admin, events, entry, tablets, require.resolve('../../lib/http')];
+  const previous = new Map([...routes, ...Object.keys(dependencies).map((id) => require.resolve(id))]
     .map((id) => [id, require.cache[id]] as const));
   t.after(() => {
     for (const [id, entry] of previous) {
@@ -39,10 +45,18 @@ export function loadRoute(t: TestContext, repo: ClubRepository, sql: Sql | null,
     const filename = require.resolve(id);
     require.cache[filename] = Object.assign(new Module(filename), { exports, loaded: true });
   }
-  for (const file of [route, registration, management, http]) delete require.cache[file];
+  for (const file of routes) delete require.cache[file];
   return {
-    ...require(route) as typeof import('../../app/api/club/[id]/route'),
-    entry: require(registration) as typeof import('../../app/api/tablet/route'),
-    admin: require(management) as typeof import('../../app/api/admin/club/[id]/tablets/route'),
+    as(value: typeof role) { role = value; },
+    club: require(club) as typeof import('../../app/api/club/[id]/route'),
+    admin: require(admin) as typeof import('../../app/api/admin/club/[id]/route'),
+    events: require(events) as typeof import('../../app/api/events/[id]/route'),
+    entry: require(entry) as typeof import('../../app/api/tablet/route'),
+    tablets: require(tablets) as typeof import('../../app/api/admin/club/[id]/tablets/route'),
   };
+}
+
+export function loadRoute(t: TestContext, repo: ClubRepository, sql: Sql | null, director = () => false) {
+  const { club, entry, tablets } = loadClubRoutes(t, repo, sql, director);
+  return { ...club, entry, admin: tablets };
 }
