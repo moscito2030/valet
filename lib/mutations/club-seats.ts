@@ -11,7 +11,8 @@ function orderRoster(event: BridgeEvent, seats: ClubSeat[]) {
   event.participants = seats.flatMap(({ participantId, number }) => {
     const pair = pairs.get(participantId);
     if (!pair) return [];
-    if (event.rankingMode === 'double') pair.group = number <= seats.length / 2 ? 'NS' : 'EW';
+    if (event.rankingMode === 'double')
+      pair.group = number <= Math.ceil(seats.length / 2) ? 'NS' : 'EW';
     return [pair];
   });
 }
@@ -70,6 +71,10 @@ export function applyClubSeatCommand(
 ) {
   const { event } = context;
   if (command.action === 'club-seats-setup') {
+    if (command.rankingMode !== undefined) {
+      if (event.club?.seats || event.chicago) throw new DomainError('無法變更位子數');
+      event.rankingMode = command.rankingMode;
+    }
     context.detail = setupClubSeats(event, command.seatCount);
     return;
   }

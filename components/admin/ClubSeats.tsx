@@ -31,7 +31,12 @@ function SeatCountForm({ event, busy, save, onCancel }: Props & { onCancel?: () 
   const disabled = busy || !!problem || seatCount === seats.length;
   function apply() {
     setConfirmation(null);
-    void save({ action: 'club-seats-setup', seatCount, reason: '設定位子數' });
+    void save({
+      action: 'club-seats-setup',
+      seatCount,
+      ...(!seats.length && !event.chicago && { rankingMode: event.rankingMode }),
+      reason: '設定位子數',
+    });
   }
   return (
     <>
@@ -125,11 +130,12 @@ export function ClubSeats({ event, busy, save, error }: Props & { error?: string
       seat.participantId === editing?.participantId && seat.nameVersion === editing.nameVersion,
   );
   const close = () => setEditing(null);
+  const nsCount = Math.ceil(seats.length / 2);
   const groups =
     event.rankingMode === 'double'
       ? [
-          { label: '南北', rows: seats.slice(0, seats.length / 2) },
-          { label: '東西', rows: seats.slice(seats.length / 2) },
+          { label: '南北', rows: seats.slice(0, nsCount) },
+          { label: '東西', rows: seats.slice(nsCount) },
         ]
       : [{ label: '', rows: seats }];
 

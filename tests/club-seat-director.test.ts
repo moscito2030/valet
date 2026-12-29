@@ -82,8 +82,11 @@ test('removing even an unsplittable name requires confirmation for the current r
       );
     await show();
     const count = document.querySelector<HTMLInputElement>('input[type=number]')!;
-    await type(count, '7');
+    await type(count, '5');
     assert.ok(button('儲存參賽名單')!.disabled);
+    assert.equal(document.querySelector('[role=alert]')?.textContent, '請填 6 到 80 對');
+    await type(count, '7');
+    assert.ok(!button('儲存參賽名單')!.disabled);
     await type(count, '6');
     await act(async () => button('儲存參賽名單')!.click());
     const removed = () =>

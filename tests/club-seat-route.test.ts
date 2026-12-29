@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import type { ClubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
 import { publicSnapshot } from '../lib/read-models/public-event';
@@ -40,56 +40,124 @@ const fill = { action: 'club-seat-fill', participantId: 'p2', names: ['測試丙
 const next = { action: 'chicago-next' };
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
-for (const backend of ['local', 'PGlite'])
+async function seatRoutes(t: TestContext, backend: string, event: ReturnType<typeof createEvent>) {
+  const db = backend === 'PGlite' ? await createTestDb() : null;
+  let repo: EventRepository;
+  if (db) {
+    t.after(db.close);
+    repo = createNeonRepository(db.sql);
+  } else {
+    const directory = await mkdtemp(path.join(tmpdir(), 'valet-seats-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    repo = createLocalRepository(directory);
+  }
+  const api = loadClubRoutes(t, repo, db?.sql ?? null);
+  await insertTestStage(repo, event);
+  const { id } = event;
+  const ctx = { params: Promise.resolve({ id }) };
+  const state = async () => (await repo.getEvent(id)).event;
+  const patch = async (payload: object, expected = 200) => {
+    const data = {
+      reason: '測試操作',
+      requestId: randomUUID(),
+      revision: (await state()).revision,
+      ...payload,
+    };
+    return read(await api.events.PATCH(request('PATCH', data), ctx), expected);
+  };
+  const issue = async (payload: object = {}, expected = 200) => {
+    const data = { action: 'issue-seats', revision: (await state()).revision, ...payload };
+    const response = await api.admin.POST(request('POST', data), ctx);
+    if (expected === 200) assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+    return read(response, expected);
+  };
+  const card = async (token: string, status = 200): Promise<Card> =>
+    read(await api.club.GET(request('GET', undefined, token), ctx), status);
+  const submit = (token: string, body: object) =>
+    api.club.POST(request('POST', { requestId: randomUUID(), ...body }, token), ctx);
+  const register = (view: Card, pair = names) => ({
+    nameVersion: view.registration!.nameVersion,
+    names: pair,
+  });
+
+  return { api, repo, ctx, state, patch, issue, card, submit, register };
+}
+
+for (const backend of ['local', 'PGlite']) {
+  for (const gameMode of ['bridge', 'minibridge'] as const)
+    test(`${backend}: ${gameMode} keeps seven double-winner cards after removing the eighth seat`, async (t) => {
+      const event = createEvent({ ...base, gameMode });
+      const { api, state, patch, issue, card, submit, register } = await seatRoutes(
+        t,
+        backend,
+        event,
+      );
+      api.as('director');
+      await patch({ ...resize(8), rankingMode: 'double' });
+      const cards: Issued[] = (await issue()).cards;
+      assert.equal(cards.length, 8);
+      const tokens = cards.map((c) => c.path.split('#')[1]);
+      api.as(null);
+      for (let n = 7; n >= 1; n--) {
+        const token = tokens[n - 1];
+        const body = register(await card(token), ['測試甲' + n, '測試乙' + n]);
+        await read(await submit(token, body));
+      }
+
+      api.as('director');
+      const movement = {
+        action: 'movement-plan',
+        plan: 'double-acbl-WEB4-3',
+        rounds: 3,
+        boardsPerRound: 2,
+      };
+      await patch(movement, 400);
+      await patch(resize(7));
+      const reduced = await state();
+      assert.equal(reduced.rankingMode, 'double');
+      assert.deepEqual(
+        reduced.participants.map((p) => p.group),
+        ['NS', 'NS', 'NS', 'NS', 'EW', 'EW', 'EW'],
+      );
+      assert.equal(reduced.club!.tokens.p8, undefined);
+      await card(tokens[7], 403);
+      for (const [i, token] of tokens.slice(0, 7).entries()) {
+        const registration = (await card(token)).registration!;
+        assert.equal(registration.number, i + 1);
+        assert.equal(registration.names?.[0], '測試甲' + (i + 1));
+      }
+
+      await patch(movement);
+      await patch({ action: 'round-control', round: 1, phase: 'playing' });
+      const started = await state();
+      assert.equal(started.rankingMode, 'double');
+      assert.equal(started.assignments.filter((a) => a.round === 1).length, 3);
+      assert.deepEqual(started.participants, reduced.participants);
+      api.as(null);
+      for (const [i, token] of tokens.slice(0, 7).entries()) {
+        const view = await card(token);
+        assert.equal(view.pair, 'p' + (i + 1));
+        assert.equal(view.round, 1);
+        assert.equal(view.registration, undefined);
+        assert.equal(!!view.assignment, i !== 3);
+      }
+    });
+
   test(`${backend}: seat links, simultaneous registrations, revocation and two rounds of scoring`, async (t) => {
-    const db = backend === 'PGlite' ? await createTestDb() : null;
-    let repo: EventRepository;
-    if (db) {
-      t.after(db.close);
-      repo = createNeonRepository(db.sql);
-    } else {
-      const directory = await mkdtemp(path.join(tmpdir(), 'valet-seats-'));
-      t.after(() => rm(directory, { recursive: true, force: true }));
-      repo = createLocalRepository(directory);
-    }
-    const api = loadClubRoutes(t, repo, db?.sql ?? null);
     const event = createEvent({
       ...base,
       gameMode: 'chicago',
       chicago: { boardsPerRound: 1, totalRounds: 2 },
     });
-    const other = createEvent({ ...base, seatCount: 5 });
-    await insertTestStage(repo, event);
-    await insertTestStage(repo, other);
     const { id } = event;
-    const ctx = { params: Promise.resolve({ id }) };
+    const { api, repo, ctx, state, patch, issue, card, submit, register } = await seatRoutes(
+      t,
+      backend,
+      event,
+    );
+    const other = createEvent({ ...base, seatCount: 5 });
+    await insertTestStage(repo, other);
     const otherCtx = { params: Promise.resolve({ id: other.id }) };
-    const state = async () => (await repo.getEvent(id)).event;
-    const patch = async (payload: object, expected = 200) => {
-      const data = {
-        reason: '測試操作',
-        requestId: randomUUID(),
-        revision: (await state()).revision,
-        ...payload,
-      };
-      return read(await api.events.PATCH(request('PATCH', data), ctx), expected);
-    };
-    const issue = async (payload: object = {}, expected = 200) => {
-      const data = { action: 'issue-seats', revision: (await state()).revision, ...payload };
-      const response = await api.admin.POST(request('POST', data), ctx);
-      if (expected === 200)
-        assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
-      return read(response, expected);
-    };
-    const card = async (token: string, status = 200): Promise<Card> =>
-      read(await api.club.GET(request('GET', undefined, token), ctx), status);
-    const submit = (token: string, body: object) =>
-      api.club.POST(request('POST', { requestId: randomUUID(), ...body }, token), ctx);
-    const register = (view: Card, pair = names) => ({
-      nameVersion: view.registration!.nameVersion,
-      names: pair,
-    });
-
     await issue({}, 401);
     api.as('staff');
     await issue({}, 403);
@@ -139,7 +207,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal(initial.registration?.names, null);
     assert.deepEqual(initial.boards, []);
     assert.equal(initial.standings, undefined);
-    if (db) {
+    if (backend === 'PGlite') {
       const unchanged = await api.club.GET(
         request('GET', undefined, first, '?v=' + initial.v),
         ctx,
@@ -283,3 +351,4 @@ for (const backend of ['local', 'PGlite'])
     const audit = JSON.stringify((await state()).audit);
     assert.ok(tokens.every((token) => !audit.includes(hash(token)) && !audit.includes(token)));
   });
+}

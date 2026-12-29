@@ -64,7 +64,9 @@ export function ParticipantsSetup({
   return (
     <section className="import-export-section">
       <h4>參賽名單</h4>
-      {canSetupSeats(event) && <StartClubSeats event={event} busy={busy} save={save} />}
+      {canSetupSeats(event) && (
+        <StartClubSeats event={{ ...event, rankingMode: mode }} busy={busy} save={save} />
+      )}
       <p className="mono">
         {event.participants.length
           ? `目前 ${event.participants.length} ${event.kind === 'teams' ? '隊' : '對'}`

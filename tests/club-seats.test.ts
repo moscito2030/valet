@@ -35,7 +35,7 @@ function change(event: BridgeEvent, payload: object) {
   return applyMutation(storedWithProjection(event, []), command(payload, event.revision)).event;
 }
 
-test('only empty pairs stages accept a seat count, with the existing roster limits', () => {
+test('only empty pairs stages accept a seat count within the limits for their mode', () => {
   for (const [options, min] of [
     [{}, 4],
     [{ rankingMode: 'double' }, 6],
@@ -43,7 +43,7 @@ test('only empty pairs stages accept a seat count, with the existing roster limi
   ] as const) {
     const event = createEvent({ ...base, ...options });
     assert.equal(canSetupSeats(event), true);
-    for (const seatCount of [min, 80]) {
+    for (const seatCount of [min, 7, 79, 80]) {
       const created = createEvent({ ...base, ...options, seatCount });
       const configured = change(event, setup(seatCount));
       assert.equal(created.club?.seats?.length, seatCount);
@@ -54,7 +54,7 @@ test('only empty pairs stages accept a seat count, with the existing roster limi
       assert.equal(stageRules(created).canSetupParticipants, false);
       assert.throws(() => change(created, { action: 'participants-setup', names: [] }));
     }
-    for (const seatCount of [0, min - 1, 6.5, 81, ...(min === 6 ? [7] : [])]) {
+    for (const seatCount of [0, min - 1, 6.5, 81]) {
       assert.throws(() => createEvent({ ...base, ...options, seatCount }));
       assert.throws(() => change(event, setup(seatCount)));
     }
@@ -74,6 +74,26 @@ test('only empty pairs stages accept a seat count, with the existing roster limi
   assert.equal(manual.club, undefined);
   assert.equal(seatPairingProblem(manual), null);
   assert.ok(change(manual, plan).assignments.length);
+});
+
+test('only the initial seat setup takes the selected ranking mode, without relaxing manual rosters', () => {
+  const blank = createEvent(base);
+  const double = { rankingMode: 'double' as const };
+  const names = Array.from({ length: 7 }, (_, i) => `測試甲${i} / 測試乙${i}`);
+  assert.throws(() => createEvent({ ...base, ...double, names }));
+  assert.throws(() => change(blank, { action: 'participants-setup', ...double, names }));
+  assert.throws(() => change(blank, { ...setup(5), ...double }), /6 到 80/);
+  const seats = change(blank, { ...setup(7), ...double });
+  assert.equal(seats.rankingMode, 'double');
+  assert.throws(() => change(seats, { ...setup(6), rankingMode: 'single' }));
+  assert.throws(() =>
+    change(createEvent({ ...base, gameMode: 'chicago' }), { ...setup(7), ...double }),
+  );
+  const single = change(createEvent({ ...base, ...double }), {
+    ...setup(5),
+    rankingMode: 'single',
+  });
+  assert.equal(single.rankingMode, 'single');
 });
 
 for (const gameMode of ['bridge', 'minibridge'] as const)

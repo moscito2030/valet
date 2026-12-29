@@ -322,6 +322,55 @@ for (const mini of [false, true]) {
   );
 }
 
+test('double winner uses the selected ranking and keeps seat seven when only seat eight is absent', async ({
+  page,
+  browser,
+}) => {
+  const id = await addStage(page.request, origin, { ...sample, name: '測試雙優勝' });
+  await admin(page, id);
+  await button(page, roster).click();
+  const ranking = page.getByRole('combobox', { name: '排名方式' });
+  await expect(ranking).toHaveValue('single');
+  await ranking.selectOption('double');
+  await button(page, '位子 QR 碼').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('位子數').fill('5');
+  await expect(dialog.getByRole('alert')).toHaveText('請填 6 到 80 對');
+  await expect(button(dialog, '儲存參賽名單')).toBeDisabled();
+  await shot(page, '07-double-count');
+  await dialog.getByLabel('位子數').fill('8');
+  await button(dialog, '儲存參賽名單').click();
+  await expect(dialog).toHaveCount(0);
+  const urls = await cards(page, 8);
+  await button(page, roster).click();
+  for (let n = 1; n <= 7; n++) await fillSeat(page, n);
+  await expect(page.getByText('請先填寫位子 8 的姓名')).toBeVisible();
+  await page.getByLabel('位子數').fill('7');
+  await apply(page, '儲存參賽名單');
+  const groups = page.locator('.club-pair-links');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first().getByRole('button')).toHaveCount(4);
+  await expect(groups.last().getByRole('button')).toHaveCount(3);
+  await expect(groups.last()).toContainText('位子 7 · 測試甲7 / 測試乙7');
+  await checkThemes(page);
+  await page.getByRole('heading', { name: '參賽名單' }).evaluate((el) => el.scrollIntoView());
+  await shot(page, '08-double-seven');
+  await page.getByLabel('圈數', { exact: true }).fill('3');
+  await page.getByLabel('每圈牌數', { exact: true }).fill('2');
+  await page.getByLabel('適用的編排方式').selectOption('double-acbl-WEB4-3');
+  await button(page, '預覽完整賽程').click();
+  await apply(page, '確認套用賽程編排');
+  await button(page, rounds).click();
+  await apply(page, '開始第 1 圈');
+  const player = await browser.newPage();
+  await scan(player, urls[6]);
+  await expect(player.locator('.seating-panel')).toContainText('測試甲7');
+  await scan(player, urls[3]);
+  await expect(player.getByText(/本圈輪空/)).toBeVisible();
+  await scan(player, urls[7]);
+  await expect(player.locator('main').getByRole('alert')).toContainText('連結已失效');
+});
+
 test('A manual roster still issues a single existing scorecard without seat registration', async ({
   page,
   browser,

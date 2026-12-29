@@ -226,9 +226,7 @@ export const bamSchema = z
   .strict();
 export function seatCountProblem(count: number, chicago: boolean, double: boolean) {
   const min = chicago ? 2 : double ? 6 : 4;
-  if (Number.isInteger(count) && count >= min && count <= 80 && (!double || count % 2 === 0))
-    return null;
-  return double ? '請填有效人數；Double Winner 須為偶數且至少六對' : `請填 ${min} 到 80 對`;
+  return Number.isInteger(count) && count >= min && count <= 80 ? null : `請填 ${min} 到 80 對`;
 }
 
 export const createSchema = z
@@ -357,7 +355,10 @@ const stageCommand = {
   reason: z.string().trim().min(2).max(200),
 };
 export const mutationSchema = z.discriminatedUnion('action', [
-  z.strictObject({ ...stageCommand, action: z.literal('club-seats-setup'), seatCount: z.number() }),
+  z.strictObject({
+    ...stageCommand, action: z.literal('club-seats-setup'), seatCount: z.number(),
+    rankingMode: z.enum(['single', 'double']).optional(),
+  }),
   z.strictObject({
     ...stageCommand, action: z.literal('club-seat-fill'),
     participantId: z.string().min(1), names: seatNameFields,
