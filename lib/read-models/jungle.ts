@@ -46,56 +46,61 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
   const finalized = event.club!.finalized;
   const boards = new Map(event.boards.map((b) => [b.number, b]));
   const seat = jungleSeat(event, player);
+  function pairs(table: Assignment) {
+    const { N, S, E, W } = table.playerNames!;
+    return { nsPair: [N, S].sort().join(' / '), ewPair: [E, W].sort().join(' / ') };
+  }
   function playerTable(n: number) {
     const table = (n === round ? seat : jungleSeat(event, player, n))?.table;
     if (!table) return;
     const ns = table.ns === player.team;
-    const { N, S, E, W } = table.playerNames!;
     const published = finalized.includes(n);
     const canScore = ns && n === round && event.roundPhase === 'playing';
     const other =
       published && event.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id);
+    const rows = table.boards.map((number) => {
+      const { vulnerability, dealer } = boards.get(number)!;
+      const key = resultKey(table.id, number);
+      const result = event.results[key];
+      const peer = other && event.results[resultKey(other.id, number)];
+      return {
+        number,
+        displayNumber: number,
+        vulnerability,
+        dealer,
+        result,
+        ...(canScore && scoreVersions && { scoreVersion: scoreVersions[key] ?? 0 }),
+        ...(peer &&
+          result && {
+            peer,
+            comparison:
+              table.room === 'open' ? comparison(event, result, peer) : comparison(event, peer, result),
+          }),
+      };
+    });
+    const home = (table.room === 'open') === ns;
     return {
       id: table.id,
       round: n,
       number: table.table,
       room: table.room,
       ns,
-      nsPair: [N, S].sort().join(' / '),
-      ewPair: [E, W].sort().join(' / '),
+      ...pairs(table),
+      ...(other && {
+        otherPairs: pairs(other),
+        roundBam: rows.reduce((sum, b) => sum + (home ? b.comparison!.home : b.comparison!.away), 0),
+      }),
       opponent: teamName(ns ? table.ew : table.ns),
       canScore,
-      boards: table.boards.map((number) => {
-        const { vulnerability, dealer } = boards.get(number)!;
-        const key = resultKey(table.id, number);
-        const result = event.results[key];
-        const peer = other && event.results[resultKey(other.id, number)];
-        return {
-          number,
-          displayNumber: number,
-          vulnerability,
-          dealer,
-          result,
-          ...(canScore && scoreVersions && { scoreVersion: scoreVersions[key] ?? 0 }),
-          ...(peer &&
-            result && {
-              peer,
-              comparison:
-                table.room === 'open' ? comparison(event, result, peer) : comparison(event, peer, result),
-            }),
-        };
-      }),
+      boards: rows,
     };
   }
   const table = playerTable(round);
   const previous = finalized.filter((n) => n < round).flatMap((n) => playerTable(n) ?? []);
   const published = finalized.includes(round);
   const played = published && table ? [...previous, table] : previous;
-  let total = (finalized.length - played.length) * event.byeVp!;
-  for (const t of played) {
-    const home = (t.room === 'open') === t.ns;
-    for (const b of t.boards) total += home ? b.comparison!.home : b.comparison!.away;
-  }
+  const byes = finalized.length - played.length;
+  const total = played.reduce((sum, t) => sum + t.roundBam!, byes * event.byeVp!);
   return {
     revision: event.revision,
     name: event.stageName,
@@ -109,7 +114,7 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
     vote: cup.votes[player.id] ?? null,
     teammates: cup.players.filter((p) => p.team === player.team && p.id !== player.id),
     published,
-    ...(published && !table && { byePoints: event.byeVp }),
+    ...(published && byes > 0 && { byePoints: event.byeVp }),
     ...(finalized.length > 0 && { totalBam: total }),
     previous,
     table,

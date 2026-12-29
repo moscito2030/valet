@@ -640,11 +640,19 @@ for (const backend of ['local', 'PGlite'])
     await patch(otherSpy, 'seen');
     await patch(otherSpy, 'destroy', true);
     assert.deepEqual(await face(otherSpy), { face: 'agent' });
-    assert.equal((await submit('p1', vote('p3', 'p2'), v)).status, 200);
-    assert.equal((await submit('p1', vote('p4', 'p2'), v)).status, 409);
+    const afterVote = await revision();
+    for (const input of [vote('p3', 'p2'), vote('p2'), vote('p4')]) {
+      const rejected = await submit('p1', input, afterVote);
+      assert.equal(rejected.status, 409);
+      assert.match((await rejected.json()).error, /指認已送出，無法更改/);
+    }
+    assert.equal(await revision(), afterVote);
+    assert.equal((await read()).jungle!.votes.p1, 'p2');
+    assert.equal((await direct({ type: 'proxy', playerId: 'p1', target: 'p3' })).status, 200);
     assert.equal((await direct({ ...proxy, target: 'p2' })).status, 400);
     assert.equal((await direct({ type: 'proxy', playerId: 'p2', target: 'p6' })).status, 400);
     assert.equal((await direct(proxy)).status, 200);
+    assert.equal((await submit('p2', vote('p1', 'p4'), v)).status, 409);
     const beforeReveal = await revision();
     const blocked = await direct({ type: 'reveal' });
     assert.equal(blocked.status, 400);

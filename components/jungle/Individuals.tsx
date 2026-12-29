@@ -59,17 +59,18 @@ export default function Individuals({
               <tr
                 key={p.id}
                 className={'multiplier' in p && !p.multiplier ? 'jungle-out' : undefined}
+                onClick={() => setSelected(p.id)}
               >
                 <td className={p.rank === 1 ? 'jungle-number rank-1' : 'jungle-number'}>
                   {p.rank || '—'}
                 </td>
                 <td>
                   <button
+                    type="button"
                     className="participant-link"
                     aria-haspopup="dialog"
                     aria-label={`${p.name} · ${teamName}投票明細`}
                     title={p.name}
-                    onClick={() => setSelected(p.id)}
                   >
                     <span className="jungle-name">{p.name}</span>{' '}
                     <small className="muted">{teamName}</small>
