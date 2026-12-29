@@ -38,6 +38,8 @@ export function applyReviewPublication(
       reviewKnockoutOutcomes(event),
     );
   if (choice?.publishGroups.length) return publishReviewGroups(event, groups, choice.publishGroups);
+  // Only an explicit skip is evidence of a decision. Older entries without a choice stay unchanged.
+  if (choice && groups.length) return '暫不公開';
 }
 
 function publishReviewGroups(

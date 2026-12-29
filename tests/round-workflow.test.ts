@@ -19,6 +19,7 @@ import { roundHasActivity } from '../lib/round-workflow';
 import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { AdminPanel } from '../components/admin-panel';
+import { auditDays } from '../components/admin/audit-entries';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
 import { correctionSave, draftSpadeAce, selectedLead } from './helpers/score-entry';
@@ -261,6 +262,10 @@ function beforeFinalSettlement(mode?: 'pair' | 'table') {
 
 const settleFinal = { action: 'club-finalize', round: 3, force: true };
 
+function lastAuditContent(event: BridgeEvent) {
+  return [...auditDays(event, event.audit).values()].flat().at(-1)!.content;
+}
+
 test('final settlement prompts before writing and publishes every completed group in one revision', () => {
   const s = beforeFinalSettlement();
   const before = structuredClone(s.state);
@@ -280,6 +285,7 @@ test('final settlement prompts before writing and publishes every completed grou
   assert.deepEqual(s.state.event.club!.finalized, [1, 2, 3]);
   assert.ok(s.state.event.boards.every((board) => board.published === true));
   assert.match(s.state.event.audit.at(-1)!.detail!, /進入成績覆核中.*公開成績與牌型 1-6/);
+  assert.match(lastAuditContent(s.state.event)!, /強制確認並取消未收牌.*進入成績覆核中.*公開成績與牌型 1-6/);
   const audience = audienceEvent(s.state.event);
   assert.deepEqual(audience.results, s.state.event.results);
   assert.ok(audience.boards.every((board) => 'deal' in board));
@@ -291,10 +297,12 @@ test('skipping publication enters review with the existing flags; no eligible gr
   const flags = s.state.event.boards.map((board) => board.published);
   s.apply({ ...settleFinal, reviewPublication: { publishGroups: [] } });
   assert.equal(s.state.event.status, 'review');
+  assert.match(lastAuditContent(s.state.event)!, /進入成績覆核中；暫不公開$/);
   assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
   const allPublished = beforeFinalSettlement();
   for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true, confirmEarly: true });
   allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
+  assert.doesNotMatch(lastAuditContent(allPublished.state.event)!, /暫不公開|公開成績與牌型/);
   assert.equal(allPublished.state.event.status, 'review');
   assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
 });

@@ -2672,6 +2672,8 @@ test('audit translates system details and result changes without rewriting direc
       '08:00 裁判調整 代號 T-1 / -2 IMP', '08:00 修改發布設定', '08:00 取消 第1圈 第1桌 · 開室',
     ]);
     assert.deepEqual(auditText('p.mono'), [
+      '東西 輪休', '南北 A+ / 東西 A−', '南北/東西 分別指定合約', '全部圈次完成',
+      '備註 T-1 / -2 IMP', '備註 暫定 VP -2.5:12', '全部圈次完成',
       '牌 2：調整分 南北 A+ / 東西 A−\n→ 已取消',
       '牌 3：已取消\n→ 調整分 南北 A+ / 東西 A−',
       '牌 4：3NT 北 −1（−50）\n→ 已取消',
@@ -2726,7 +2728,8 @@ test('audit shows the player’s Chicago board number, signed scores and upperca
       '23:57 裁判修改 P6 名稱', '23:55 裁判重新簽發 P2 輸入連結',
     ]);
     assert.deepEqual(auditText('p.mono'), [
-      '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）', '4♥ 南 +1（+450）', '牌 2：Pass\n→ 未收分', 'Pass', '"測試 p2" → "測試 p3"',
+      '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）', '4♥ 南 +1（+450）', '牌 2：Pass\n→ 未收分', 'Pass',
+      '1 桌', '"測試 p2" → "測試 p3"', '舊連結失效',
     ]);
     assert.deepEqual(auditText('.audit-note:last-child'), ['核對牌 1，南家 4♥ 剛好完成。', '保留備註 p2']);
     assert.equal(document.querySelectorAll('.audit-dot').length, entries.length);
@@ -2760,15 +2763,21 @@ test('audit locates team rooms by schedule and uses wrapped or replacement board
   }, {
     at: '2026-12-29', revision: 2, action: '不平衡合約', reason: '核對',
     changes: [{ key, before: actual, after: { ...actual, split } }],
+  }, {
+    at: '2026-12-29', revision: 3, action: '不平衡合約', reason: '再次核對',
+    changes: [{ key, before: { ...actual, split }, after: { ...actual, split: { ns: actual, ew: actual } } }],
   }]));
   await withRenderedView(async ({ render }) => {
     await render(createElement(AuditPanel, { event }));
-    assert.deepEqual(auditText('strong'), ['08:00 提交', '08:00 裁判裁定不平衡合約 第3圈 第12桌 · 閉室']);
+    const ruling = '08:00 裁判裁定不平衡合約 第3圈 第12桌 · 閉室';
+    assert.deepEqual(auditText('strong'), ['08:00 提交', ruling, ruling]);
     assert.deepEqual(auditText('p.mono'), [
       '第 3 圈 第 12 桌 · 閉室 牌 1：1NT 西 =（−90）',
       '第 5 圈 第 3 桌 · 開室 牌 7：1NT 東 =（−90）',
       '第 2 圈 第 1 桌 · 閉室 牌 8：1NT 東 =（−90）',
       '牌 1：1NT 西 =（−90）\n→ 南北 1NT 北 =（南北座標 +90）\n東西 1NT 西 =（南北座標 −90）',
+      '牌 1：1NT 西 =（−90）\n南北 1NT 北 =（南北座標 +90）\n東西 1NT 西 =（南北座標 −90）' +
+        '\n→ 1NT 西 =（−90）\n南北 1NT 西 =（南北座標 −90）\n東西 1NT 西 =（南北座標 −90）',
     ]);
   });
 });
@@ -2807,7 +2816,8 @@ test('audit uses the recorded actor, room and action for table devices and Jungl
       '00:02 裁判更正 第1圈 第1桌 · 閉室', '00:02 選手指認', '00:02 裁判代登指認', '00:02 裁判揭曉結果',
     ]);
     assert.deepEqual(auditText('p'), [
-      '牌 1：Pass\n→ 1NT 東 =（−90）', '確認資料格式錯誤', '牌 1：已取消', '1NT 東 =（−90）', '牌 1：1NT 東 =（−90）\n→ Pass',
+      '牌 1：Pass\n→ 1NT 東 =（−90）', '第 1 圈全桌確認完成，自動結算並發布成績', '舊連結失效', '確認資料格式錯誤',
+      '取消 1 副未輸入牌並由裁判確認；保留已有成績', '牌 1：已取消', '1NT 東 =（−90）', '牌 1：1NT 東 =（−90）\n→ Pass',
     ]);
   });
 });
@@ -2820,7 +2830,7 @@ test('audit summarizes creation, pairings, settings, settlements and rulings wit
     ['逐副公開設定', '牌 1, 2 隱藏合約', 'B1、B2: 公開 → 隱藏', '裁判隱藏牌 1, 2 的合約'],
     ['公開淘汰賽勝負設定', '決賽 收回勝負公告', '', '裁判收回勝負公告 決賽'],
     ['設定目前圈數', '開始第 4 圈', '3 → 4；進行中', '裁判開始第 4 圈'],
-    ['公布 Swiss 對戰', '公布瑞士制整圈對戰', '第 4 圈公布 3 場；依據第 2 圈及之前成績，剩餘 0 隊待配對', '裁判依據第 2 圈公布第 4 圈 3 場對戰'],
+    ['公布 Swiss 對戰', '公布瑞士制整圈對戰', '第 4 圈公布 3 場；依據第 2 圈及之前成績，剩餘 0 隊待配對', '裁判公布第 4 圈 3 場對戰'],
     ['芝加哥計分設定', '儲存芝加哥設定', '逐副更新裁判排行榜', '裁判儲存芝加哥設定'],
     ['發布設定', '修改賽段資訊', '', '裁判修改賽段資訊'],
     ['發布設定', '設定給獎與賽程說明', '', '設定給獎與賽程說明'],
@@ -2846,7 +2856,12 @@ test('audit summarizes creation, pairings, settings, settlements and rulings wit
     await render(createElement(AuditPanel, { event }));
     assert.deepEqual(auditText('strong'), entries.map(([, , , text]) => '08:07 ' + text));
     assert.deepEqual(auditText('.audit-note'), ['全桌核對無誤', '延誤', '複核 p2', '複核名單', '測試退賽']);
-    assert.deepEqual(auditText('p.mono'), ['公開 → 隱藏', '3 → 4；進行中', '最大牌號 32 → 16', '輪空 VP：12 → 10', '第 1 圈 第 1 桌：—\n→ —']);
+    assert.deepEqual(auditText('p.mono'), [
+      '固定圈次賽程', '公開 → 隱藏', '3 → 4；進行中', '依據第 2 圈及之前成績，剩餘 0 隊待配對', '逐副更新裁判排行榜',
+      '最大牌號 32 → 16', '輪空 VP：12 → 10', '第 4 圈全桌確認完成，自動結算並發布成績',
+      '第 4 圈結算並發布（強制確認並取消未收牌）', '第 4 圈結算並發布', '第 4 圈結算並發布',
+      '測試甲', '測試甲', '第 1 圈 第 1 桌：—\n→ —',
+    ]);
   });
 });
 
@@ -2875,8 +2890,8 @@ test('audit distinguishes blank score explanations from director notes using rec
     ]);
     assert.deepEqual(auditText('.audit-note'), ['更正 p2 所報分數。']);
     assert.deepEqual(auditText('p.mono'), [
-      '4♥ 南 +1（+450）', '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）',
-      '牌 1：4♥ 南 =（+420）\n→ 已取消', '牌 1：已取消\n→ 4♥ 南 =（+420）', '牌 1：4♥ 南 =（+420）\n→ 未收分',
+      '固定圈次賽程', '4♥ 南 +1（+450）', '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）',
+      '牌 1：4♥ 南 =（+420）\n→ 已取消', '恢復取消前成績', '牌 1：已取消\n→ 4♥ 南 =（+420）', '牌 1：4♥ 南 =（+420）\n→ 未收分',
     ]);
   });
 });
@@ -2927,6 +2942,7 @@ test('audit retains original knockout display numbers across successive replacem
     await render(createElement(AuditPanel, { event }));
     assert.match(auditText('strong')[2]!, /提交 .* · 牌 1$/);
     assert.deepEqual(auditText('p.mono'), [
+      '第 1 輪 整輪，替補 1，作廢 1 筆成績',
       '第 1 圈 第 1 桌 · 開室 牌 1：4♠ 北 =（+420）\n→ 未收分', '牌 1：Pass\n→ 4♠ 北 =（+420）', 'Pass',
     ]);
     assert.doesNotMatch(document.body.textContent!, /牌 [56]/);
