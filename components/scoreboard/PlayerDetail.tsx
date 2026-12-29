@@ -1,3 +1,4 @@
+import { ChevronDown } from 'lucide-react';
 import type { PublicEvent } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 
@@ -57,6 +58,7 @@ export function ParticipantPicker({
           {!event.jungleCup && <span className="participant-picker-number">{participantNumber(playerId)}</span>}
           {event.kind === 'pairs' ? selected.trim().replace(/\s+/g, ' ') : selected}
         </span>
+        <ChevronDown size={16} aria-hidden="true" />
       </button>
       <span
         id={id}

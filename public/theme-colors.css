@@ -36,6 +36,7 @@
   --surface-table-heading: #fafbf7;
   --surface-control-hover: #f1f4ed;
   --border-control: #dfe4dc;
+  --participant-picker-border: var(--theme-border, #84918a);
   --mini-score-selected-bg: #e8efe8;
   --selection-indicator: #7a9c85;
   --follow-star: #8a641c;

@@ -702,6 +702,13 @@ test('cumulative VP stays aligned when the team on a bye has no provisional scor
   }
 });
 
+async function expectFramedPicker(picker: Locator, radius: string) {
+  await expect(picker).toHaveCSS('border-width', '1px');
+  await expect(picker).toHaveCSS('border-radius', radius);
+  await expect(picker).toHaveCSS('padding', '9px 12px');
+  await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+}
+
 for (const kind of ['teams', 'pairs'] as const) {
   test(`${kind} standings and pairings fit long names and a cumulative deduction`, async ({
     page,
@@ -827,9 +834,13 @@ for (const kind of ['teams', 'pairs'] as const) {
 
     await page.getByRole('button', { name: team ? '隊伍成績' : '搭檔成績', exact: true }).click();
     const trigger = page.getByRole('button', { name: '選擇參賽者' });
-    await expect(trigger.locator('svg')).toHaveCount(0);
-    await expect(trigger).toHaveCSS('border-width', '0px');
-    if (team) await expect(page.getByLabel('選擇成績圈次')).toHaveCSS('appearance', 'none');
+    await expectFramedPicker(trigger, team ? '8px' : '6px');
+    await expect(trigger.locator('.lucide-chevron-down')).toBeVisible();
+    if (team) {
+      const round = page.getByLabel('選擇成績圈次');
+      await expectFramedPicker(round, '8px');
+      await expect(round).toHaveCSS('appearance', 'auto');
+    }
     const options = page.locator('.participant-options:visible button');
     await trigger.press('Enter');
     await expect(options.first()).toBeFocused();
@@ -850,8 +861,8 @@ for (const kind of ['teams', 'pairs'] as const) {
     if (team) {
       await page.locator('.team-butler-title-link').click();
       const picker = page.getByRole('combobox', { name: '查看隊伍' });
-      await expect(picker).toHaveCSS('appearance', 'none');
-      await expect(picker).toHaveCSS('border-width', '0px');
+      await expectFramedPicker(picker, '6px');
+      await expect(picker).toHaveCSS('appearance', 'auto');
       await picker.selectOption('t2');
       await expect(page.locator('.team-butler-roster strong')).toHaveText(names[1]);
     }
