@@ -187,9 +187,9 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
             <label className="field" htmlFor="competition-search">搜尋賽事</label>
             <div className="field hub-search-input">
               <input id="competition-search" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="名稱、地點或日期" />
-              <EventCalendar dates={[]} dateRanges={competitions.map(c => c.stages)} value={date} onChange={setDate} />
+              <EventCalendar dateRanges={competitions.map(c => c.stages)} value={date} onChange={setDate} />
             </div>
-            {date && <div className="hub-date-filter"><span>日期：{date}</span><button type="button" className="button subtle" onClick={() => setDate('')}>清除日期</button></div>}
+            {date && <div className="hub-date-filter"><span>日期：{date.replaceAll('-', '/')}</span><button type="button" className="button subtle" onClick={() => setDate('')}>清除日期</button></div>}
           </div>
           <div className="competition-grid competition-list">{matches.map(c => <a key={c.id} className="panel competition-card competition-card-compact" href={`/?competition=${encodeURIComponent(c.id)}`}>
             <span className={`event-icon ${c.stages[0]?.kind ?? ''}`} aria-hidden="true"><Users size={23} /></span>

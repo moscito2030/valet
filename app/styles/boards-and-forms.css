@@ -270,6 +270,28 @@
   color: var(--theme-text, #31432b);
   min-width: 0;
 }
+.signed-number {
+  position: relative;
+  min-width: 0;
+}
+.create-details-grid .signed-number input {
+  height: 44px;
+}
+.signed-number .icon-button {
+  display: none;
+}
+/* Some touch keyboards have digits and a decimal point but no minus key. */
+@media (any-pointer: coarse) {
+  .signed-number:focus-within .icon-button {
+    display: inline-flex;
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 40px;
+  }
+  .signed-number:focus-within input:not([readonly]) {
+    padding-inline: 6px 40px;
+  }
+}
 .field textarea {
   resize: vertical;
   line-height: 1.7;
@@ -369,7 +391,7 @@
   padding: 10px 12px;
 }
 .admin-content .import-export-section input[type='number'],
-.admin-content .import-export-section .chicago-fields input[readonly][inputmode='numeric'] {
+.admin-content .import-export-section .signed-number {
   max-width: 9rem;
 }
 .admin-content .scoring-settings > .field {
@@ -384,7 +406,7 @@
   .event-identity-form .field:nth-child(-n + 2) {
     grid-column: 1 / -1;
   }
-  .event-identity-form input[type='date'] {
+  .event-identity-form .calendar-date-field {
     padding-inline: 6px;
   }
 }

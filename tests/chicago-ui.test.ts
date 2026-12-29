@@ -405,17 +405,47 @@ test('Chicago staff cannot open the director ranking', async (t) => {
   });
 });
 
-test('Chicago uses a display minus for a locked limit but keeps numeric form values', async () => {
+test('Chicago displays a minus while editing and after locking, submitting only the ASCII limit', async () => {
   await withRenderedView(async ({ render }) => {
     const config = chicagoSchema.parse({});
     const form = (locked: boolean) =>
       render(createElement('form', null, createElement(ChicagoFields, { config, locked })));
     await form(false);
-    const input = document.querySelector<HTMLInputElement>('input[name=debtFloor]')!;
-    assert.equal(input.type, 'number');
+    const floor = () => document.querySelector<HTMLInputElement>('.signed-number input:not([type=hidden])')!;
+    const input = floor();
+    assert.equal(input.value, '−7500');
+    assert.equal(input.inputMode, 'numeric');
     const initial = new FormData(input.form!);
-    input.value = '-1234';
+    const edit = async (text: string, start = text.length, end = start) => {
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+        setter.call(input, text);
+        input.setSelectionRange(start, end, 'backward');
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+      });
+    };
+    for (const text of ['', '-', '--1', '1', '−100000001', '-1.5', '−2x']) {
+      await edit(text);
+      assert.equal(input.checkValidity(), false, text);
+    }
+    for (const text of ['0', '-100000000', '−7500']) {
+      await edit(text);
+      assert.ok(input.checkValidity());
+    }
+    await edit('-1234', 1, 3);
+    assert.equal(input.value, '−1234');
+    assert.deepEqual([input.selectionStart, input.selectionEnd, input.selectionDirection], [1, 3, 'backward']);
+    assert.deepEqual(new FormData(input.form!).getAll('debtFloor'), ['-1234']);
     assert.equal(readChicagoConfig(new FormData(input.form!)).data?.debtFloor, -1234);
+    const toggle = document.querySelector<HTMLButtonElement>('.signed-number button')!;
+    await act(async () => toggle.click());
+    assert.equal(input.value, '1234');
+    assert.equal(input.checkValidity(), false);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [0, 2]);
+    await act(async () => toggle.click());
+    assert.equal(input.value, '−1234');
+    assert.equal(input.checkValidity(), true);
+    assert.deepEqual([input.selectionStart, input.selectionEnd], [1, 3]);
     const invalid = chicagoSchema.safeParse({ debtFloor: 1 });
     assert.ok(!invalid.success);
     assert.match(displayScoreError(invalid.error.issues[0].message), /−100000000 到 0/);
@@ -427,10 +457,8 @@ test('Chicago uses a display minus for a locked limit but keeps numeric form val
     assert.deepEqual(locked.getAll('debtFloor'), ['-7500']);
     assert.deepEqual(readChicagoConfig(locked).data, config);
     await form(false);
-    const editable = document.querySelector<HTMLInputElement>('input[name=debtFloor]')!;
-    assert.equal(editable.type, 'number');
-    assert.equal(editable.readOnly, false);
-    assert.equal(editable.value, '-7500');
+    assert.equal(floor().readOnly, false);
+    assert.equal(floor().value, '−7500');
   });
 });
 
