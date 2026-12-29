@@ -946,6 +946,7 @@ test('knockout carryover and adjustment accept signed IMP for both teams at the 
     ] as const) {
       await click(command);
       const form = document.querySelector<HTMLFormElement>('.ko-command')!;
+      assert.equal(form.querySelector('.signed-number button'), null);
       for (const team of ['a', 'b'] as const) {
         const selector = impInput(team);
         const field = document.querySelector<HTMLInputElement>(selector)!;
