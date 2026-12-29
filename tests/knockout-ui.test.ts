@@ -935,10 +935,52 @@ test('director swaps seeds, previews byes and stops after one round', () =>
     assert.equal(ko.rounds[0].matches[1].dealSet, 'r1m2');
   }));
 
+const impInput = (team: 'a' | 'b') =>
+  `.ko-command .signed-number:has([name="${team}"]) input:not([type=hidden])`;
+
+test('knockout carryover and adjustment accept signed IMP for both teams at the original precision', () =>
+  directors(fixture(2), async (event, refresh) => {
+    for (const [command, key, amount, invalid] of [
+      ['帶分', 'carryover', '1.3', '-1.31'],
+      ['調整 IMP', 'adjustment', '2.25', '-2.251'],
+    ] as const) {
+      await click(command);
+      const form = document.querySelector<HTMLFormElement>('.ko-command')!;
+      for (const team of ['a', 'b'] as const) {
+        const selector = impInput(team);
+        const field = document.querySelector<HTMLInputElement>(selector)!;
+        assert.equal(field.inputMode, 'decimal');
+        for (const bad of [invalid, '−10001', '10001']) {
+          await change(selector, bad);
+          assert.equal(field.checkValidity(), false, bad);
+        }
+        await change(selector, (team === 'a' ? '-' : '−') + amount);
+        assert.equal(field.value, '−' + amount);
+        const toggle = field.closest('.signed-number')!
+          .querySelector<HTMLButtonElement>('button[aria-label="切換正負號"]')!;
+        await act(async () => toggle.click());
+        assert.equal(field.value, amount);
+        assert.deepEqual(new FormData(form).getAll(team), [amount]);
+        await act(async () => toggle.click());
+        assert.equal(field.value, '−' + amount);
+        assert.ok(field.checkValidity());
+        assert.deepEqual(new FormData(form).getAll(team), ['-' + amount]);
+      }
+      await change('.ko-command [name="reason"]', '測試更正');
+      await click('確認' + command);
+      await refresh();
+      assert.deepEqual(event().knockout!.rounds[0].matches[0][key], { a: -Number(amount), b: -Number(amount) });
+      await click(command);
+      for (const team of ['a', 'b'] as const)
+        assert.equal(document.querySelector<HTMLInputElement>(impInput(team))!.value, '−' + amount);
+      await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
+    }
+  }));
+
 test('director enters tenth IMP, adjustment, decision, publication and withdrawal through audited commands', () =>
   directors(play(fixture(4), 'r1m1'), async (event, refresh) => {
     await click('帶分');
-    await change('input[name="a"]', '1.3');
+    await change(impInput('a'), '1.3');
     await click('確認帶分');
     await refresh();
     assert.equal(event().knockout!.rounds[0].matches[0].carryover?.a, 1.3);
@@ -949,7 +991,7 @@ test('director enters tenth IMP, adjustment, decision, publication and withdrawa
     assert.match(side.textContent!, /領先 10\.30/);
     assert.doesNotMatch(document.querySelectorAll('.ko-side')[1].textContent!, /領先|帶分/);
     await click('調整 IMP');
-    await change('input[name="b"]', '0.25');
+    await change(impInput('b'), '0.25');
     await change('input[name="reason"]', '裁判更正');
     await click('確認調整 IMP');
     await refresh();
@@ -1256,7 +1298,7 @@ test('B1 correction follows its table when overtime moves the semifinal', async 
     assert.equal(title(), '八強 · 第 3 場 · 加賽 1');
     assert.equal(table(), 'r1m3-o1o');
     await click('Pass');
-    await click('提交成績');
+    await click('儲存 Pass');
     assert.deepEqual(
       Object.values(read().results)
         .slice(-1)

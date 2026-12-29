@@ -616,7 +616,7 @@ export default function Scoreboard() {
                       icon={<Spade />}
                       popoverTarget="movement-information"
                       onClick={(e) => positionDetail(e.currentTarget)}
-                      detail={event.knockout ? undefined : `每圈 ${event.boardsPerRound} 牌`}
+                      detail={event.knockout ? undefined : `每圈 ${event.boardsPerRound} 副`}
                     />
                     <Stat
                       label={competitionComplete ? event.knockout ? '已收 / 應收' : '有效成績 / 全部應打牌數' : event.knockout ? '本節已收成績' : '本圈已收成績'}
@@ -652,7 +652,7 @@ export default function Scoreboard() {
                       {dashboardText(event.movementDescription || '尚未提供詳細說明')}
                     </div>
                     <div>
-                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 牌{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌；共 ${boardCount} 副牌。`}
+                      {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 副{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 副；共 ${boardCount} 副。`}
                     </div>
                     {event.chicago
                       ? <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>

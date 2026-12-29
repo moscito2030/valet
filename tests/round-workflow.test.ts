@@ -1,12 +1,13 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { DomainError } from '../lib/domain-error';
 import { createEvent, applyMutation, makeBoard } from '../lib/events';
-import { exportMovement, exportPbn } from '../lib/imports';
+import { exportMovement, exportPbn, parseResultsCsv, resultsCsvHeader } from '../lib/imports';
 import { mutationSchema, reviewPublicationRequestSchema, type BridgeEvent, type PublicEvent, type StoredEvent } from '../lib/model';
 import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
@@ -18,13 +19,16 @@ import { roundHasActivity } from '../lib/round-workflow';
 import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { AdminPanel } from '../components/admin-panel';
+import { auditDays } from '../components/admin/audit-entries';
 import { RoundControlPanel } from '../components/admin/RoundControlPanel';
 import { ClubAdmin } from '../components/club-admin';
+import { correctionSave, draftSpadeAce, selectedLead } from './helpers/score-entry';
 
-function setup(mode: 'pair' | 'table' = 'pair', kind: BridgeEvent['kind'] = 'pairs') {
+function setup(mode: 'pair' | 'table' = 'pair', kind: BridgeEvent['kind'] = 'pairs', gameMode: 'bridge' | 'minibridge' = 'bridge') {
   const event = createEvent({
     name: 'Round workflow',
     kind,
+    gameMode,
     names: ['甲乙', '丙丁', '戊己', '庚辛'],
     date: '2026-10-21',
     venue: '',
@@ -258,6 +262,10 @@ function beforeFinalSettlement(mode?: 'pair' | 'table') {
 
 const settleFinal = { action: 'club-finalize', round: 3, force: true };
 
+function lastAuditContent(event: BridgeEvent) {
+  return [...auditDays(event, event.audit).values()].flat().at(-1)!.content;
+}
+
 test('final settlement prompts before writing and publishes every completed group in one revision', () => {
   const s = beforeFinalSettlement();
   const before = structuredClone(s.state);
@@ -277,6 +285,7 @@ test('final settlement prompts before writing and publishes every completed grou
   assert.deepEqual(s.state.event.club!.finalized, [1, 2, 3]);
   assert.ok(s.state.event.boards.every((board) => board.published === true));
   assert.match(s.state.event.audit.at(-1)!.detail!, /進入成績覆核中.*公開成績與牌型 1-6/);
+  assert.match(lastAuditContent(s.state.event)!, /強制確認並取消未收牌.*進入成績覆核中.*公開成績與牌型 1-6/);
   const audience = audienceEvent(s.state.event);
   assert.deepEqual(audience.results, s.state.event.results);
   assert.ok(audience.boards.every((board) => 'deal' in board));
@@ -288,10 +297,12 @@ test('skipping publication enters review with the existing flags; no eligible gr
   const flags = s.state.event.boards.map((board) => board.published);
   s.apply({ ...settleFinal, reviewPublication: { publishGroups: [] } });
   assert.equal(s.state.event.status, 'review');
+  assert.match(lastAuditContent(s.state.event)!, /進入成績覆核中；暫不公開$/);
   assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
   const allPublished = beforeFinalSettlement();
   for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true, confirmEarly: true });
   allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
+  assert.doesNotMatch(lastAuditContent(allPublished.state.event)!, /暫不公開|公開成績與牌型/);
   assert.equal(allPublished.state.event.status, 'review');
   assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
 });
@@ -482,9 +493,92 @@ test('the correction editor displays a ten as T without rewriting the recorded l
   }] });
   await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
     await click('裁判更正成績');
-    assert.equal(container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')?.value, 'ST');
+    assert.equal(selectedLead(container), 'ST');
     assert.equal(s.state.event.results[assignmentId + ':1'].lead, '10S');
     assert.deepEqual(writes, []);
+  });
+});
+
+test('director corrections can save a legacy Pass with an unparseable lead placeholder', async t => {
+  const s = setup();
+  s.start(1);
+  const assignmentId = s.state.event.assignments[0].id;
+  const results = parseResultsCsv(`${resultsCsvHeader}\n${assignmentId},1,0,NT,1,N,0,-,played`);
+  s.apply({ action: 'results', results });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    assert.equal(form.querySelector('.contract-lead button:enabled'), null);
+    assert.equal(correctionSave(form)!.disabled, false);
+    await click('儲存 Pass', form);
+    assert.equal(writes.length, 1);
+    const saved = s.state.event.results[assignmentId + ':1'];
+    assert.equal(saved.level, 0);
+    assert.equal(saved.lead, '-');
+  });
+});
+
+test('director corrections use lead buttons, block partial leads and clear the lead on Pass', async t => {
+  const s = setup();
+  s.start(1);
+  const assignmentId = s.state.event.assignments[0].id;
+  s.apply({ action: 'results', results: [{
+    assignmentId, board: 1, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7, lead: '',
+  }] });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    const save = () => correctionSave(form)!;
+    assert.match(form.textContent!, /首引（選填）.*更正原因.*目前紀錄.*清除此副成績，回到未收分/s);
+    assert.doesNotMatch(form.textContent!, /首攻|南北原始分/);
+    assert.equal(form.querySelector('.score-preview, input[placeholder="例如 SA"]'), null);
+    assert.equal(save().textContent, '儲存 1NT 北 = · +90');
+    assert.equal(save().disabled, false);
+    await click('宕 1 墩，6 墩', form);
+    assert.equal(save().textContent, '儲存 1NT 北 −1 · −50');
+    await click('首引 T', form);
+    assert.equal(selectedLead(form), 'T');
+    assert.equal(save().disabled, true);
+    await act(async () => { form.requestSubmit(); });
+    assert.deepEqual(writes, []);
+    await click('首引方塊', form);
+    assert.equal(selectedLead(form), 'DT');
+    assert.equal(save().disabled, false);
+    await click('Pass', form);
+    assert.equal(selectedLead(form), '');
+    assert.equal(form.querySelector('.contract-lead button:enabled'), null);
+    assert.equal(save().textContent, '儲存 Pass');
+    await click('儲存 Pass', form);
+    assert.equal(writes.length, 1);
+    const result = s.state.event.results[assignmentId + ':1'];
+    assert.equal(result.level, 0);
+    assert.equal(result.lead, '');
+  });
+});
+
+test('MiniBridge corrections use the contract menu and retain optional HCP when changing the lead', async t => {
+  const s = setup('pair', 'pairs', 'minibridge');
+  s.start(1);
+  const assignmentId = s.state.event.assignments[0].id;
+  const hcp = { N: 13, W: 8 };
+  s.apply({ action: 'results', results: [{
+    assignmentId, board: 1, level: 3, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9, lead: 'DT', hcp,
+  }] });
+  await withReviewAdmin(t, s, true, async ({ click, container, writes }) => {
+    await click('裁判更正成績');
+    const form = container.querySelector('form')!;
+    assert.equal(form.querySelector<HTMLSelectElement>('.form-grid select:has(option[value="NT-game"])')?.value, 'NT-game');
+    assert.equal(form.querySelector('.contract-level-set, .doubles, .score-preview'), null);
+    assert.deepEqual([...form.querySelectorAll<HTMLInputElement>('.hcp-cross input')].map(f => f.value), ['13', '8', '', '']);
+    assert.equal(selectedLead(form), 'DT');
+    await click('首引梅花', form);
+    await click('儲存 3NT 北 = · +400', form);
+    assert.equal(writes.length, 1);
+    const saved = s.state.event.results[assignmentId + ':1'];
+    assert.equal(saved.lead, 'CT');
+    assert.deepEqual(saved.hcp, hcp);
+    assert.equal(saved.miniBridge, true);
+    assert.equal(saved.nsScore, 400);
   });
 });
 
@@ -509,21 +603,20 @@ test('a late correction cannot expose stale editors or replace the selection aft
       table.value = id;
       table.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
-    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]');
     await change(b.id);
     assert.ok(waiting);
-    assert.equal(lead(), null);
-    assert.equal(button('儲存更正並重算'), undefined);
+    assert.equal(selectedLead(container), null);
+    assert.equal(correctionSave(container), null);
     assert.equal(button('儲存調整分'), undefined);
     assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(snapshot));
     await act(async () => { table.form!.requestSubmit(); });
     assert.deepEqual(writes, []);
     await change(a.id);
-    assert.equal(lead()?.value, 'SA');
+    assert.equal(selectedLead(container), 'SA');
     await act(async () => { gate.resolve(); });
-    assert.equal(lead()?.value, 'SA');
+    assert.equal(selectedLead(container), 'SA');
     await change(b.id);
-    assert.equal(lead()?.value, 'H3');
+    assert.equal(selectedLead(container), 'H3');
   }, snapshot, async (target, response) => {
     if (target.searchParams.get('correction') === b.id) {
       waiting = true;
@@ -573,7 +666,7 @@ test('a stalled correction times out without unlocking stale scores and retries 
     assert.match(container.textContent!, /載入成績中/);
     await act(async () => { t.mock.timers.tick(1); });
     assert.match(container.textContent!, /成績載入逾時/);
-    assert.equal(button('儲存更正並重算'), undefined);
+    assert.equal(correctionSave(container), null);
     assert.equal(button('儲存調整分'), undefined);
     await act(async () => { container.querySelector('form')!.requestSubmit(); });
     assert.deepEqual(writes, []);
@@ -581,8 +674,8 @@ test('a stalled correction times out without unlocking stale scores and retries 
     await click('重試載入成績');
     assert.equal(requests, 2);
     await act(async () => { gate.resolve(); });
-    assert.equal(container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')?.value, 'C2');
-    assert.ok(button('儲存更正並重算'));
+    assert.equal(selectedLead(container), 'C2');
+    assert.equal(correctionSave(container)?.textContent, '儲存 1NT 北 = · +90');
     assert.doesNotMatch(container.textContent!, /載入逾時/);
   }, s.state.event.revision, async (target, response) => {
     if (target.searchParams.get('correction') === a.id && ++requests === 1) await gate.promise;
@@ -661,13 +754,12 @@ test('a stage change blocks correction through timeout and 503 until a full retr
   let oldSnapshot: Response;
   await withReviewAdmin(t, s, true, async ({ click, container, button, poll, writes }) => {
     await click('裁判更正成績');
-    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]');
-    assert.equal(lead()?.value, 'SA');
+    assert.equal(selectedLead(container), 'SA');
     change();
     await poll();
     async function checkBlocked() {
-      assert.equal(lead(), null);
-      assert.equal(button('儲存更正並重算'), undefined);
+      assert.equal(selectedLead(container), null);
+      assert.equal(correctionSave(container), null);
       assert.equal(button('儲存調整分'), undefined);
       await act(async () => { container.querySelector('form')!.requestSubmit(); });
       assert.deepEqual(writes, []);
@@ -685,10 +777,10 @@ test('a stage change blocks correction through timeout and 503 until a full retr
     await checkBlocked();
     await click('重試載入成績');
     assert.equal(reads, 4);
-    assert.equal(lead()?.value, 'H3');
-    assert.ok(button('儲存更正並重算'));
+    assert.equal(selectedLead(container), 'H3');
+    assert.equal(correctionSave(container)?.textContent, '儲存 1NT 北 = · +90');
     await act(async () => { gate.resolve(); });
-    assert.equal(lead()?.value, 'H3');
+    assert.equal(selectedLead(container), 'H3');
   }, undefined, async (target, response, signal) => {
     if (!signal) oldSnapshot = response.clone();
     else if (!target.pathname.endsWith('/status')) {
@@ -907,7 +999,6 @@ test('director correction keeps a draft through tablet updates and resets on rel
     await click('裁判更正成績');
     const form = container.querySelector('form')!;
     const window = container.ownerDocument.defaultView!;
-    const lead = () => form.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
     const reason = () => form.querySelector<HTMLInputElement>('input[maxlength="200"]')!;
     const alert = () => form.querySelector('[role="alert"]');
     const type = async (field: HTMLInputElement, value: string) => {
@@ -918,7 +1009,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
       });
     };
     const assertDraft = (openingLead: string, correctionReason: string) => {
-      assert.equal(lead().value, openingLead);
+      assert.equal(selectedLead(form), openingLead);
       assert.equal(reason().value, correctionReason);
     };
 
@@ -935,7 +1026,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
     assert.equal(container.querySelector('.admin-panel')?.getAttribute('data-revision'), String(s.state.event.revision));
     await switchTable(selected.id);
     assertDraft('SA', '');
-    await type(lead(), 's2');
+    await click('首引 2', form);
     await type(reason(), '核對原始紀錄');
     await click('紅心', form);
     assertDraft('S2', '核對原始紀錄');
@@ -950,7 +1041,7 @@ test('director correction keeps a draft through tablet updates and resets on rel
     submitFromTablet(selected, 'H2');
     await poll();
     assert.match(alert()?.textContent ?? '', /這副成績剛被其他裝置更新/);
-    assert.equal(button('儲存更正並重算', form)?.disabled, true);
+    assert.equal(correctionSave(form)?.disabled, true);
     assertDraft('S2', '核對原始紀錄');
     assert.equal(button('紅心', form)?.getAttribute('aria-checked'), 'true');
 
@@ -979,9 +1070,10 @@ test('director correction keeps a draft through tablet updates and resets on rel
     await selectBoard(selected.boards[0]);
     assertDraft('H4', '');
 
-    await type(lead(), 'C3');
+    await click('首引梅花', form);
+    await click('首引 3', form);
     await type(reason(), '儲存更正草稿');
-    await click('儲存更正並重算', form);
+    await click('儲存 1NT 北 = · +90', form);
     assert.deepEqual(writes.map(({ action, reason }) => ({ action, reason })), [{ action: 'results', reason: '儲存更正草稿' }]);
     assertDraft('C3', '');
     assert.equal(alert(), null);
@@ -1203,11 +1295,57 @@ test('director interface shows one next step, hides device setup, and has no pha
   assert.match(render(), /暫停收分/);
   s.complete(1);
   assert.match(render(), /圈間休息/);
+  assert.match(render(), /選手就位後，開始下一圈。/);
   assert.match(render(), /開始第 2 圈/);
   const event = { ...s.state.event, projection: s.state.projection, canDirect: true };
   const tools = renderToStaticMarkup(createElement(ClubAdmin, { event, reload: async () => event }));
   assert.match(tools, /收分詳細設定/);
   assert.doesNotMatch(tools, /<select|<details|手機可連線的網站網址/);
+});
+
+test('Chicago pairings keep single-line columns and reserve space for names during play and breaks', () => {
+  const names = ['測試子 / 測試丑', '測試寅 / 測試卯'];
+  const event = createEvent({
+    name: '配對表測試', kind: 'pairs', gameMode: 'chicago', names, date: '2026-12-01', venue: '',
+  });
+  const playing = applyMutation({ event, projection: project(event), requests: [] }, {
+    action: 'chicago-next', revision: event.revision, reason: '測試', requestId: randomUUID(),
+  });
+  const settled = applyMutation(playing, {
+    action: 'club-finalize', round: 1, force: true, revision: playing.event.revision, reason: '測試', requestId: randomUUID(),
+  });
+  const css = readFileSync('app/styles/chicago.css', 'utf8');
+  for (const state of [playing, settled]) {
+    const html = renderToStaticMarkup(createElement(RoundControlPanel, {
+      event: { ...state.event, projection: state.projection, canDirect: true },
+      busy: false, save: async () => true,
+      collection: { pending: state === playing ? 1 : 0, total: 1, toggle() {}, finish() {} },
+    }));
+    const { window } = new JSDOM(`<style>${css}</style>${html}`);
+    const table = window.document.querySelector<HTMLTableElement>('table[aria-label="本圈配對"]')!;
+    assert.equal(window.document.querySelector('h4')!.textContent, state === playing ? '第 1 圈 · 進行中' : '第 1 圈 · 圈間休息');
+    const description = window.document.querySelector('.round-workflow-description');
+    if (state === playing) assert.equal(description?.textContent, '已收 0 / 4 筆');
+    else {
+      assert.equal(description, null);
+      assert.doesNotMatch(html, /本圈已結算/);
+      assert.match(html, /桌次成績/);
+    }
+    assert.equal(window.getComputedStyle(table).tableLayout, 'auto');
+    assert.deepEqual([...table.rows[0].cells].map(c => c.textContent), ['桌次', '南北', '東西', '底注']);
+    assert.deepEqual([...table.rows[1].cells].map(c => c.textContent), ['1', ...names, '500']);
+    for (const cell of table.querySelectorAll('th, td')) {
+      const style = window.getComputedStyle(cell);
+      assert.equal(style.whiteSpace, 'nowrap');
+      if (cell.matches(':first-child, :last-child')) assert.equal(style.width, '1%');
+      else if (cell.matches('td')) {
+        assert.equal(style.overflow, 'hidden');
+        assert.equal(style.textOverflow, 'ellipsis');
+        assert.equal(cell.getAttribute('title'), cell.textContent);
+      }
+    }
+    window.close();
+  }
 });
 
 test('collection console keeps four controls and locks mutations after settlement', () => {
@@ -1590,15 +1728,14 @@ test('reassigning the same table ID clears correction and adjustment drafts for 
   await withReviewAdmin(t, s, true, async ({ click, container, poll, writes }) => {
     await click('裁判更正成績');
     const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
-    const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
-    await editField(lead(), 'SA');
+    await draftSpadeAce(container);
     reason().value = '原對戰調整分';
     const { event } = s.state;
     const csv = exportMovement({ ...event, assignments: event.assignments.filter(a => a.round === 1)
       .map(a => ({ ...a, table: a.table === 1 ? 2 : 1 })) });
     s.apply({ action: 'movement', csv });
     await poll();
-    assert.equal(lead().value, '');
+    assert.equal(selectedLead(container), '');
     assert.equal(reason().value, '');
     assert.deepEqual(writes, []);
   });
@@ -1626,15 +1763,14 @@ for (const change of ['pair name', 'scoring method', 'team roster', 'other room 
       await click('裁判更正成績');
       const reason = () => container.querySelector<HTMLInputElement>('input[name=reason]')!;
       const grade = () => container.querySelector<HTMLSelectElement>('select[name=ns]')!;
-      const lead = () => container.querySelector<HTMLInputElement>('input[placeholder="例如 SA"]')!;
-      await editField(lead(), 'SA');
+      await draftSpadeAce(container);
       reason().value = '調整分原草稿';
       grade().value = 'A+';
       await act(async () => gate.resolve());
       const unrelated = change === 'unrelated pair';
       assert.equal(reason().value, unrelated ? '調整分原草稿' : '');
       assert.equal(grade().value, unrelated ? 'A+' : 'A');
-      assert.equal(lead().value, unrelated || change === 'other room lineup' ? 'SA' : '');
+      assert.equal(selectedLead(container), unrelated || change === 'other room lineup' ? 'SA' : '');
       assert.deepEqual(writes, []);
     }, undefined, async (target, response) => {
       if (target.pathname.endsWith('/status') || ++reads === 2) await gate.promise;
@@ -1909,7 +2045,7 @@ test('director tabs separate publication from imports and keep lineup after scor
     assert.match(dialog()!.textContent!, /3, 4.*洩題/);
     await click('取消', dialog()!);
     await click('裁判更正成績');
-    assert.match(content().textContent!, /圈次.*桌次.*牌號.*南北原始分.*調整分.*本桌上場賽員/s);
+    assert.match(content().textContent!, /圈次.*桌次.*牌號.*首引（選填）.*儲存這副成績.*調整分.*本桌上場賽員/s);
     assert.doesNotMatch(content().textContent!, /\b(NS|EW)\b/);
   });
 });

@@ -1,5 +1,6 @@
 import { matchRecords } from '@/lib/match-records';
 import { ChicagoSettings } from '../chicago-settings';
+import { StageDateFields } from '../event-calendar';
 import { PairNames } from '../pair-names';
 import { PairScoringSettings } from '../pair-scoring-settings';
 import { TeamScoringSettings } from '../team-scoring-settings';
@@ -64,16 +65,9 @@ export function InformationPanel({ busy, event, save }: Props) {
                 placeholder="例如：704"
               />
             </label>
-            <label className="field">
-              開始日期
-              <input name="date" type="date" required defaultValue={event.date} />
-            </label>
-            <label className="field">
-              結束日期（選填）
-              <input name="endDate" type="date" defaultValue={event.endDate ?? ''} />
-            </label>
+            <StageDateFields date={event.date} endDate={event.endDate} describedBy="stage-date-help" />
           </div>
-          <p className="footnote">單日賽段可將結束日期留空。</p>
+          <p className="footnote" id="stage-date-help">單日賽段可將結束日期留空。</p>
           <button className="button subtle" disabled={busy}>
             儲存賽段資訊
           </button>

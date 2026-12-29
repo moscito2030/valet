@@ -9,7 +9,7 @@ import {
 } from '../lib/score-format';
 import { CompactImp } from '../components/compact-imp';
 import { DecimalScore, ScoreValue } from '../components/score-value';
-import { responseError, resultText } from '../components/scoreboard-shared';
+import { Contract, contractRecord, responseError, resultText } from '../components/scoreboard-shared';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -27,6 +27,13 @@ test('display numbers use a mathematical minus without changing precision or oth
   assert.equal(resultText({ level: 3, tricks: 8 }), '−1');
   assert.equal(resultText({ level: 3, tricks: 9 }), '=');
   assert.equal(resultText({ level: 3, tricks: 10 }), '+1');
+});
+
+test('Pass omits the stored declarer and trick placeholder on cards and in score records', () => {
+  const result = { level: 0, strain: 'H', doubled: 1, declarer: 'W', tricks: 0 } as const;
+  assert.equal(renderToStaticMarkup(createElement(Contract, { result })), '<span class="contract">Pass</span>');
+  assert.equal(contractRecord(result), 'Pass');
+  assert.equal(resultText(result), '');
 });
 
 test('compact and plain decimal scores use the same minus in text and accessible labels', () => {

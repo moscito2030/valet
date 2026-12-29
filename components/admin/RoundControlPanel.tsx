@@ -43,6 +43,8 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const paused = event.roundPhase === 'break' && !settled;
   const phaseLabel = settled ? '圈間休息' : paused ? '收分暫停' : '進行中';
   const collectingKnockout = event.knockout && round > 0 && !paused && !settled && !finished && !reviewing;
+  const showChicagoRounds = event.chicago && !finished && !reviewing;
+  const showDescription = !collectingKnockout && !(showChicagoRounds && settled);
   const receipts = `已收 ${progress.received} / ${progress.expected} 筆`;
   const next = nextScheduledRound(event, round);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
@@ -82,9 +84,9 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
           <span className="badge">{settled ? '成績已發布' : `已收 ${progress.received} / ${progress.expected} 副`}</span>
         ) : null}
       </div>
-      {!collectingKnockout && <p className="round-workflow-description">
-        {event.chicago && !finished && !reviewing
-          ? !round ? '第一圈依報名順序配對，開始後鎖定計分設定。' : settled ? '本圈已結算。' : receipts
+      {showDescription && <p className="round-workflow-description">
+        {showChicagoRounds
+          ? !round ? '第一圈依報名順序配對，開始後鎖定計分設定。' : receipts
           : event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
           ? '成績已定案，不再接受更正。'
           : reviewing
@@ -99,7 +101,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                     ? '全桌確認後自動結算。'
                     : '收齊後自動結算，由裁判開始下一圈。'}
       </p>}
-      {event.chicago && collection && !reviewing && !finished &&
+      {showChicagoRounds && collection &&
         <ChicagoRounds event={event} busy={locked} collection={collection} save={save} />}
       {!event.chicago && collection && !reviewing && !finished && (
         <>

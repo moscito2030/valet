@@ -2,6 +2,11 @@ import { createCompetition } from '../lib/competition-record';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { act, createElement } from 'react';
+import { InformationPanel } from '../components/admin/InformationPanel';
+import { EventCalendar } from '../components/event-calendar';
+import { CreateStageDialog } from '../components/event-dialogs';
+import { withRenderedView } from './helpers/render-view';
 import { createEvent, applyMutation } from '../lib/events';
 import { mutationSchema, type StoredEvent } from '../lib/model';
 import { competitionCatalog, inheritCompetition } from '../lib/competitions';
@@ -62,4 +67,71 @@ test('legacy single-day stages and leap/year boundaries work without expanding e
   assert.equal(includesDate(leap, '2028-02-29'), true);
   assert.deepEqual(dateRangeMonths([{ date: '2026-12-31', endDate: '2027-02-01' }]), ['2026-12', '2027-01', '2027-02']);
   assert.equal(dateRangeLabel({ date: legacy.date, endDate: legacy.date }), legacy.date);
+});
+
+test('new stage and information forms use the same calendar fields and submit ISO dates', async () => {
+  await withRenderedView(async ({ render, button }) => {
+    const fields = () => {
+      assert.equal(document.querySelector('input[type="date"]'), null);
+      const triggers = document.querySelectorAll<HTMLButtonElement>('.calendar-date-field');
+      assert.equal(triggers.length, 2);
+      const form = new FormData(triggers[0].form!);
+      for (const [i, name] of ['date', 'endDate'].entries()) {
+        const value = form.get(name);
+        assert.equal(typeof value, 'string');
+        if (value) assert.match(String(value), /^\d{4}-\d{2}-\d{2}$/);
+        assert.equal(triggers[i].textContent, String(value).replaceAll('-', '/'));
+      }
+      assert.ok(form.get('date'));
+      return triggers;
+    };
+    await render(createElement(CreateStageDialog, {
+      competition: { name: '日期測試', id: 'demo', venue: '', hasStages: false, revision: 1 },
+      onCreated: async () => {}, onClose: () => {}, onRefresh: async () => {},
+    }));
+    assert.equal(fields()[1].textContent, '');
+
+    const event = createEvent({ ...input, date: '2028-02-28', endDate: '2028-03-01' });
+    const writes: Record<string, unknown>[] = [];
+    await render(createElement(InformationPanel, {
+      event: { ...event, projection: project(event), canDirect: true },
+      busy: false, save: async payload => { writes.push(payload); return true; },
+    }));
+    assert.deepEqual(Array.from(fields(), field => field.textContent), ['2028/02/28', '2028/03/01']);
+    const [start, end] = document.querySelectorAll<HTMLElement>('.event-calendar');
+    start.hidePopover = end.hidePopover = () => {}; // JSDOM lacks the popover API.
+    const action = (root: HTMLElement, label: string) =>
+      root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    assert.equal(start.querySelector('.calendar-clear'), null);
+    await act(async () => action(start, '下一個月').click());
+    assert.ok(action(start, '2028 年 3 月 2 日').disabled);
+    await act(async () => action(start, '上一個月').click());
+    await act(async () => action(start, '2028 年 2 月 29 日').click());
+    await act(async () => action(end, '上一個月').click());
+    assert.ok(action(end, '2028 年 2 月 28 日').disabled);
+    assert.ok(action(end, '上一個月').disabled);
+    await act(async () => action(end, '2028 年 2 月 29 日').click());
+    assert.deepEqual(Array.from(fields(), field => field.textContent), ['2028/02/29', '2028/02/29']);
+    await act(async () => button('儲存賽段資訊')!.click());
+    await act(async () => button('清除日期')!.click());
+    assert.equal(fields()[1].textContent, '');
+    await act(async () => button('儲存賽段資訊')!.click());
+    assert.deepEqual(writes.map(write => [write.date, write.endDate]), [
+      ['2028-02-29', '2028-02-29'], ['2028-02-29', null],
+    ]);
+  });
+});
+
+test('competition calendar filter only enables scheduled dates and returns the ISO selection', async () => {
+  await withRenderedView(async ({ render }) => {
+    let selected = '';
+    await render(createElement(EventCalendar, {
+      dateRanges: [[input]], value: '', onChange: date => { selected = date; },
+    }));
+    document.querySelector<HTMLElement>('.event-calendar')!.hidePopover = () => {};
+    const days = document.querySelectorAll<HTMLButtonElement>('.calendar-days button');
+    assert.equal(days[2].disabled, true);
+    await act(async () => days[1].click());
+    assert.equal(selected, '2026-11-02');
+  });
 });

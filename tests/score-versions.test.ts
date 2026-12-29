@@ -143,6 +143,28 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     });
   }
 
+  await t.test('tablet recheck marks only corrected boards through reloads, withdrawal and re-entry', async () => {
+    const { a, event, read, post, mutate, prepare } = await fixture();
+    const confirm = (view: Awaited<ReturnType<typeof read>>) => post({
+      confirm: true, requestId: randomUUID(), round: view.round,
+      localRevision: view.localRevision, reviewVersion: view.reviewVersion,
+    });
+    const marked = async () => (await read()).boards.filter(b => b.corrected).map(b => b.number);
+    await mutate({ action: 'results', results: a.boards.map(b => score(a, b)) });
+    assert.equal(await confirm(await read()), 200);
+    const locked = (await repo.getEvent(event.id)).event;
+    await mutate({ action: 'results', results: [{ ...score(a, 3), tricks: 11 }] }, locked.revision);
+    const previous = await read();
+    assert.deepEqual(await marked(), [3]);
+    await mutate({ action: 'clear-result', assignmentId: a.id, board: 1 });
+    assert.deepEqual(await marked(), [1, 3]);
+    assert.equal(await post(prepare(await read(), 1)), 200);
+    assert.deepEqual(await marked(), [1, 3]);
+    assert.equal(await confirm(previous), 409);
+    assert.equal(await confirm(await read()), 200);
+    assert.deepEqual(await marked(), []);
+  });
+
   await t.test('F4 rename blocks stale clear', async () => {
     const { a, mutate, results } = await fixture('pairs');
     const entered = await mutate({ action: 'results', results: [score(a)] });

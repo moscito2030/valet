@@ -7,12 +7,11 @@ import { resultKey, type PublicEvent, type ResultInput } from '@/lib/model';
 import { isCancelled } from '@/lib/result-status';
 import { emptyScoreForm, parsedResult, scoreFormFromResult } from '@/lib/contract-choice';
 import { validJungleLead } from '@/lib/jungle-lead';
-import { contractScore } from '@/lib/scoring';
 import { ContractEntry } from '../contract-entry';
-import { saveScoreLabel } from '../club-contract';
+import { ScoreSaveButton } from '../score-entry';
 import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
-import { api, signed } from '../scoreboard-shared';
+import { api } from '../scoreboard-shared';
 import { JungleFields, readSettings } from './Settings';
 
 const Deals = dynamic(() => import('./Deals'));
@@ -153,21 +152,20 @@ function BoardEditor({
         disabled={busy}
         onChange={(choice) => setDraft({ ...draft, choice })}
       />
-      <p className="jungle-preview">南北原始分 {result ? signed(contractScore(result, slot.vulnerability)) : '—'}</p>
       <div className="button-row score-actions">
-        <button
-          className="button primary"
+        <ScoreSaveButton
+          result={result}
+          vulnerability={slot.vulnerability}
           disabled={busy || !result || !validJungleLead(result)}
           onClick={save}
-        >
-          {mode === 'score'
-            ? saveScoreLabel(result)
+          actionLabel={mode === 'score'
+            ? undefined
             : first
               ? '儲存兩室成績'
               : room.room === 'open'
                 ? '下一步：閉室'
                 : '下一步：開室'}
-        </button>
+        />
         {mode === 'score' && (
           <button className="button danger" disabled={busy} onClick={() => setMode('cancel')}>
             取消爭議牌

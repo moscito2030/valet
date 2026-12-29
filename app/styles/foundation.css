@@ -31,7 +31,7 @@ pre,
 .footnote,
 [role="note"],
 .ko-notes,
-.audit-item p {
+.audit-item {
   &,
   & * {
     -webkit-user-select: text;
@@ -85,7 +85,6 @@ time,
 .penalty-panel .modal p,
 .admin-content :is(table, select, .modal-heading):not(:where(.deal-explorer *, .unpublished-board *, .board-information *)),
 .scoring-settings > h4 + p,
-.audit-item :is(small, .button, .scoring-help-heading),
 .ko-round h4,
 .ko-match-data,
 .ko-tables,

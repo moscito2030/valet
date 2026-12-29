@@ -433,11 +433,11 @@ test('an entirely cancelled match settles from empty, publishes 0–0 and can be
   const table = render(e, 'boards');
   assert.equal(table.match(/>取消</g)?.length, 2);
   assert.match(table, /class="decimal-score">0</);
-  assert.doesNotMatch(table, /PASS|1NT|BAM 合計/);
+  assert.doesNotMatch(table, /Pass|1NT|BAM 合計/);
   const published = { ...e, boards: [{ ...e.boards[0], deal: makeBoard(board).deal, published: true }] };
   const selected = render(published, 'boards', board, { selectedResult: open.id });
   assert.match(selected, /TABLE RESULT.*class="your-contract"><span>取消<\/span>/);
-  assert.doesNotMatch(selected, /PAR CONTRACT|PASS/);
+  assert.doesNotMatch(selected, /PAR CONTRACT|Pass/);
   const admin = renderDirector(e);
   assert.match(admin, /開室牌 1 已取消/);
   assert.match(admin, /BAM 合計<\/td><td>0</);

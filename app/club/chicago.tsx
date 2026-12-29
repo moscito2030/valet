@@ -2,7 +2,7 @@ import { amount, ChicagoChange } from '@/components/chicago-result';
 import { chicagoBoard, chicagoOpening, chicagoRound } from '@/lib/chicago-history';
 import type { ClubView } from '@/lib/club-view';
 import type { OutboxEntry } from '@/lib/club-outbox';
-import { contractScore } from '@/lib/scoring';
+import { contractScore, rankStandings } from '@/lib/scoring';
 import { sides } from '@/lib/table-names';
 
 export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
@@ -15,10 +15,31 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
       : chicagoBoard(board.result);
   });
   const rules = view.chicago!;
-  const opening = chicagoOpening(view.standings!, view.assignment!, rules.initialBankroll);
+  const table = view.assignment!;
+  const rows = view.standings!;
+  const opening = chicagoOpening(rows, table, rules.initialBankroll);
+  const round = chicagoRound(boards, table.base!, rules, opening);
+  // Only this card knows its table's unpublished scores. rankStandings writes
+  // ranks in place, so even rows from other tables need a private copy.
+  const standings =
+    view.finalized || !boards.some(Boolean)
+      ? rows
+      : rankStandings(
+          rows.map((row) => {
+            const side = row.id === table.ns ? 'ns' : row.id === table.ew ? 'ew' : null;
+            if (!side) return { ...row };
+            const delta = side === 'ns' ? round.nsDelta : -round.nsDelta;
+            return {
+              ...row,
+              score: opening[side] + delta,
+              roundDeltas: { ...row.roundDeltas, [view.round]: delta || 0 },
+            };
+          }),
+        );
   return {
     boards,
-    ...chicagoRound(boards, view.assignment!.base!, rules, opening),
+    ...round,
+    standings,
     ns: view.role === 'input',
   };
 }
@@ -26,17 +47,13 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
 type Card = ReturnType<typeof chicagoCard>;
 
 export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'ew' }) {
-  const { nsDelta } = chicagoCard(view);
+  const { standings } = chicagoCard(view);
   return (
     <div className="chicago-seating" role="group" aria-label="本桌配對">
       {sides.map((seat) => {
         const id = view.assignment![seat];
         const name = view.names?.[seat] || id.toUpperCase();
-        const row = view.standings?.find((r) => r.id === id);
-        // Reopening seating can happen after play, even with table-end rankings.
-        const pending = row?.roundDeltas?.[view.round] === undefined ? nsDelta : 0;
-        const balance =
-          row?.score == null ? null : row.score + (seat === 'ns' ? pending : -pending);
+        const balance = standings.find((r) => r.id === id)?.score;
         return (
           <div
             key={seat}
@@ -45,7 +62,7 @@ export function ChicagoSeating({ view, side }: { view: ClubView; side: 'ns' | 'e
           >
             <span>{seat === 'ns' ? '南北' : '東西'}</span>
             <strong title={name}>{name}</strong>
-            <b>{balance === null ? '—' : amount(balance)}</b>
+            <b>{balance == null ? '—' : amount(balance)}</b>
           </div>
         );
       })}

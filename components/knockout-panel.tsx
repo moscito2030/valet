@@ -19,6 +19,7 @@ import type { AdminSnapshot } from './admin/use-admin-resource';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { Modal } from './event-dialogs';
 import { MatchStatus } from './competition-widgets';
+import { SignedNumberField } from './signed-number-field';
 import { ScoreValue } from './score-value';
 import { KnockoutMatchSummary } from './knockout-match-summary';
 import { KnockoutSetup } from './admin/KnockoutSetup';
@@ -364,18 +365,15 @@ function MatchCommand({
       </strong>
       {(carry || action === 'adjust') &&
         (['a', 'b'] as const).map((side, i) => (
-          <label key={side} className="field">
-            {teamName(event, ids[i])}（IMP）
-            <input
-              type="number"
-              name={side}
-              required
-              step={carry ? '0.1' : '0.01'}
-              min="-10000"
-              max="10000"
-              defaultValue={value?.[side] ?? 0}
-            />
-          </label>
+          <SignedNumberField
+            key={side}
+            name={side}
+            label={teamName(event, ids[i]) + '（IMP）'}
+            step={carry ? 0.1 : 0.01}
+            min={-10000}
+            max={10000}
+            defaultValue={value?.[side] ?? 0}
+          />
         ))}
       {action === 'overtime' && (
         <>

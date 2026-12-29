@@ -1,30 +1,34 @@
-import { directionLabels } from './direction-labels';
-import { sideNames } from '@/lib/board-labels';
+import { useEffect, useMemo, useState } from 'react';
 import { adjustedLabel } from '@/lib/adjusted-score';
+import { seatNames, sideNames } from '@/lib/board-labels';
+import { formatDateField } from '@/lib/date-range';
+import type { Audit, Result } from '@/lib/model';
 import { awardedResult } from '@/lib/scoring';
-import { displayNumber } from '@/lib/score-format';
-import { EditorPopover } from '../editor-popover';
-import { useEffect, useState } from 'react';
-import type { Audit } from '@/lib/model';
 import { api, displayContract, resultText, signed } from '../scoreboard-shared';
+import { auditDays, type AuditEvent } from './audit-entries';
 
-function auditDetail({ action, detail = '' }: Audit) {
-  if (['套用賽程編排', '裁定調整分', '不平衡合約'].includes(action)) return directionLabels(detail);
-  // Only the generated first clause contains scores. Leave IDs and later notes intact.
-  if (['調整淘汰對局 IMP', '淘汰賽帶分', '確認淘汰賽勝負'].includes(action))
-    return detail.replace(
-      /^(r\d+[m-]\d+ (?:勝方 [\w-]+，)?)(-?\d+(?:\.\d+)?) \/ (-?\d+(?:\.\d+)?) IMP(?=；|$)/,
-      (_, prefix, a, b) => `${prefix}${displayNumber(a)} / ${displayNumber(b)} IMP`,
-    );
-  if (action === '發布設定' || action === 'XLSX 匯入')
-    return detail.replace(
-      /^(移除 (?:swiss-r\d+t\d+|r\d+m\d+) |R\d+T\d+ 套用)暫定 VP (-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)(?=；|$)/,
-      (_, prefix, a, b) => `${prefix}暫定 VP ${displayNumber(a)}:${displayNumber(b)}`,
-    );
-  return detail.replace(/: Cancelled(?=；|$)/, ': 已取消');
+function contractText(result: Result, split = false) {
+  if (!result.level) return 'Pass';
+  return `${displayContract(result)} ${seatNames[result.declarer]} ${resultText(result)}（${split ? '南北座標 ' : ''}${signed(result.nsScore)}）`;
 }
 
-export function AuditPanel({ eventId }: { eventId: string }) {
+function auditResult(result: Result, other: Result | null): string {
+  if (result.status === 'cancelled') return '已取消';
+  const adjusted = adjustedLabel(result, sideNames);
+  if (adjusted) return adjusted;
+  const original = contractText(result);
+  if (!result.split) return original;
+  const awards = (['ns', 'ew'] as const).map(side =>
+    `${side === 'ns' ? '南北' : '東西'} ${contractText(awardedResult(result, side)!, true)}`,
+  );
+  // When applying or removing an award, the other side already shows the played contract.
+  if (!other || other.split || other.status === 'cancelled' || other.status === 'adjusted' || contractText(other) !== original)
+    awards.unshift(original);
+  return awards.join('\n');
+}
+
+export function AuditPanel({ event }: { event: AuditEvent }) {
+  const eventId = event.id;
   const [audit, setAudit] = useState<Audit[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -33,61 +37,30 @@ export function AuditPanel({ eventId }: { eventId: string }) {
       .then(setAudit).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [eventId]);
+  const days = useMemo(() => auditDays(event, audit), [event, audit]);
   return (
     <div className="audit-list">
       {error && <p role="alert">{error}</p>}
-      {audit.map((a, index) => (
-        <div className="audit-item" key={`${a.revision}-${a.at}-${index}`}>
-          <span className="audit-dot" />
-          <div>
-            <strong>{a.action}</strong>
-            <p>{a.action === '套用賽程編排' && a.reason.startsWith('指定 ') ? directionLabels(a.reason) : a.reason}</p>
-            {a.detail && <p className="mono">{auditDetail(a)}</p>}
-            <small>
-              {new Date(a.at).toLocaleString('zh-TW', {
-                timeZone: 'Asia/Taipei',
-                hour12: false,
-              })}
-            </small>
-            {a.changes && (
-              <EditorPopover title={`${a.changes.length} 筆結果變更`}>
-                {a.changes.map((c) => (
-                  <p className="mono" key={c.key}>
-                    {c.key}：
-                    {(c.before?.split || c.after?.split) && (
-                      <span className="block">
-                        不平衡合約：
-                        {[c.before, c.after]
-                          .map((r) =>
-                            r?.split
-                              ? (['ns', 'ew'] as const)
-                                  .map((side) => {
-                                    const awarded = awardedResult(r, side)!;
-                                    return `${side === 'ns' ? '南北' : '東西'} ${displayContract(awarded)} ${awarded.declarer} ${resultText(awarded)}（南北座標 ${signed(awarded.nsScore)}）`;
-                                  })
-                                  .join('；')
-                              : '無判罰',
-                          )
-                          .join(' → ')}
-                      </span>
-                    )}
-                    {c.before
-                      ? c.before.status === 'cancelled'
-                        ? '已取消'
-                        : adjustedLabel(c.before, sideNames) ?? `${displayContract(c.before)} ${c.before.declarer} ${resultText(c.before)} (${displayNumber(c.before.nsScore)})`
-                      : '未收分'}{' '}
-                    →{' '}
-                    {c.after
-                      ? c.after.status === 'cancelled'
-                        ? '已取消'
-                        : adjustedLabel(c.after, sideNames) ?? `${displayContract(c.after)} ${c.after.declarer} ${resultText(c.after)} (${displayNumber(c.after.nsScore)})`
-                      : '刪除'}
+      {[...days].map(([date, rows]) => (
+        <section key={date}>
+          <h4><time dateTime={date}>{formatDateField(date)}</time></h4>
+          {rows.map(({ at, revision, time, headline, content, note, changes }, index) => (
+            <div className="audit-item" key={`${revision}-${at}-${index}`}>
+              <span className="audit-dot" />
+              <div>
+                <strong className="mono" title={headline}><time dateTime={at}>{time}</time> {headline}</strong>
+                {content && <p className="mono">{content}</p>}
+                {changes.map(({ key, before, after, label, afterLabel }) => (before || after) && (
+                  <p className="mono" key={key}>
+                    {label}{before && `${auditResult(before, after)}\n→ `}
+                    {afterLabel}{after ? auditResult(after, before) : '未收分'}
                   </p>
                 ))}
-              </EditorPopover>
-            )}
-          </div>
-        </div>
+                {note && <p className="audit-note">{note}</p>}
+              </div>
+            </div>
+          ))}
+        </section>
       ))}
     </div>
   );

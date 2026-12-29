@@ -148,7 +148,7 @@ export type BridgeEvent = {
     enabled: boolean;
     mode?: 'pair' | 'table';
     tokens: Record<string, string>;
-    confirmations: Record<string, { at: string; forced: boolean; reviewVersion?: string }>;
+    confirmations: Record<string, { at: string; forced: boolean; reviewVersion?: string; previousReviewVersion?: string }>;
     finalized: number[];
     /** Tables that remain public when another table reopens a previously settled KO round. */
     publishedAssignments?: string[];

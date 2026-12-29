@@ -508,10 +508,7 @@ test('failed tablet confirmations reach the admin audit without changing polling
 function tabletPage(t: TestContext) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
   const { window } = dom;
-  // JSDOM exposes <dialog> without implementing showModal().
-  Object.defineProperty(window.HTMLDialogElement.prototype, 'showModal', {
-    value(this: HTMLDialogElement) { this.open = true; },
-  });
+  window.confirm = () => true;
   const globals = { window, document: window.document, location: window.location,
     localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -586,7 +583,8 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   await click('入座完成');
   assert.equal(view().seating?.completed, true);
   assert.equal(container.querySelectorAll('.club-board-result').length, a.boards.length);
-  assert.ok(container.querySelector('main > .panel[aria-label="本圈確認"]'));
+  assert.ok(button('確認並鎖定')?.matches('.club-pair-round > .club-review:last-child .button.primary'));
+  assert.doesNotMatch(container.textContent!, /本圈確認|請核對上方全部成績|待對方確認/);
   assert.equal(button('確認並鎖定')?.disabled, false);
   await click('更改入座');
   await click('東西對調');
@@ -594,10 +592,17 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   assert.equal(view().seating?.swapped?.ew, true);
   assert.deepEqual(view().boards, scores);
   await click('確認並鎖定');
-  await click('確認並鎖定', container.querySelector('dialog')!);
   assert.equal(view().locked, true);
   await reload();
-  assert.match(container.textContent!, /已認可/);
+  assert.equal(container.querySelector('.club-pair-round > :last-child')?.textContent, '已鎖定，更正請找裁判');
+  assert.equal(button('確認並鎖定'), undefined);
+  s.apply({ action: 'results', results: [{ ...s.result(a), tricks: 10 }] });
+  await reload();
+  const changed = container.querySelectorAll('.club-board-result[data-corrected]');
+  assert.equal(changed.length, 1);
+  assert.match(changed[0].textContent!, /10 墩/);
+  await click('確認並鎖定');
+  assert.equal(container.querySelector('.club-board-result[data-corrected]'), null);
   assert.equal(button('入座完成'), undefined);
   assert.equal(button('更改入座'), undefined);
 });
@@ -738,7 +743,8 @@ test('team card accepts boards out of order and automatically reviews complete s
   await click('入座完成');
   const card = container.querySelector('.club-team-page > .club-team-card')!;
   assert.ok(container.querySelector('.club-team-page > .club-page-heading h1'));
-  assert.ok(container.querySelector('.club-team-page > .club-page-heading .club-heading-tools a'));
+  assert.equal(container.querySelector('.club-page-heading a[href="/manual/players.html"]'), null);
+  assert.ok(container.querySelector('.club-team-page > .club-footer-links:last-child a[href="/manual/players.html"][target="_blank"]'));
   assert.equal(card.querySelectorAll('.club-matchup > div').length, 2);
   assert.equal(card.querySelector('.club-seat-label[data-ours=true]')?.textContent, '東西 · 我方');
   assert.equal(scoreTitle(), '東西原始分');
@@ -751,8 +757,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.doesNotMatch(card.textContent!, /尚未輸入|未收分|待輸入完成|更正/);
   await click('輸入牌 3');
   assert.equal(button('儲存這副成績')?.disabled, true);
-  assert.equal(container.querySelector('.club-score-preview strong'), null);
-  assert.doesNotMatch(container.querySelector('.club-score-preview')!.textContent!, /合約與得分/);
+  assert.equal(container.querySelector('.club-score-preview'), null);
   assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
   await click('Pass');
   await click(saveScore);
@@ -784,9 +789,9 @@ test('team card accepts boards out of order and automatically reviews complete s
   await click('有誤，返回更正');
   await click('更正牌 1，Pass，東西 0');
   for (const choice of ['3 階', '無將', '東', '剛好完成，9 墩']) await click(choice);
-  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 +400');
+  assert.equal(button(saveScore)?.textContent, '儲存 3NT 東 = · +400');
   for (const choice of ['北', '首引黑桃', '首引 T']) await click(choice);
-  assert.equal(container.querySelector('.score-preview-value')?.textContent, '東西原始分 −400');
+  assert.equal(button(saveScore)?.textContent, '儲存 3NT 北 = · −400');
   await click(saveScore);
   assertReview();
   const row = container.querySelector('.club-board-row')!;
@@ -799,7 +804,6 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.match(container.querySelector('button.club-board-row')!.getAttribute('aria-label')!, /首引 ♠\uFE0ET，東西 −400$/);
   await click('返回核對');
   await click('確認並鎖定');
-  await click('確認並鎖定', container.querySelector('dialog')!);
   assert.equal(view().locked, true);
   assert.equal(view().seating, undefined);
   assert.equal(scoreTitle(), '東西原始分');
@@ -840,7 +844,6 @@ test('team card keeps the reviewed side after lock and reload when only the scor
   const result = view().boards[0].result;
   assert.equal(result?.nsScore, 400);
   await click('確認並鎖定');
-  await click('確認並鎖定', container.querySelector('dialog')!);
   assert.equal(view().locked, true);
   assert.deepEqual(view().boards[0].result, result);
   assert.equal(readOutbox(outboxKey(view()))?.seating, undefined);
@@ -865,7 +868,6 @@ test('team card keeps the reviewed side when seating gets a 403 after lock but b
   const read = Promise.withResolvers<void>();
   network.read = read.promise;
   await click('確認並鎖定');
-  await click('確認並鎖定', container.querySelector('dialog')!);
   assert.equal(view().locked, true);
   await act(async () => seating.resolve());
   assert.equal(network.seatError, 403);
@@ -882,7 +884,6 @@ test('team card keeps the reviewed side when seating gets a 403 after lock but b
 test('team card drops the old side when another device re-enters identical scores after a director clear', async t => {
   const { container, click, reload, view, s, a, scoreTitle, checkDisplay } = await teamReviewWithPendingSeat(t);
   await click('確認並鎖定');
-  await click('確認並鎖定', container.querySelector('dialog')!);
   checkDisplay();
   const previous = view().reviewVersion;
   // The original tablet never sees the cleared card.
@@ -1004,7 +1005,7 @@ test('scorecard uses Chinese directions for vulnerability, raw scores and direct
   await render();
   await click('輸入');
   assert.match(editor()!.querySelector('h2')!.textContent, /東西有身價/);
-  assert.match(editor()!.querySelector('.score-preview-value')!.textContent, /南北原始分/);
+  assert.equal(editor()!.querySelector('.score-preview-value'), null);
   await click('關閉');
 
   const result = card.boards[0].result!;
@@ -1014,6 +1015,18 @@ test('scorecard uses Chinese directions for vulnerability, raw scores and direct
   const rows = container.querySelectorAll('.club-board-result');
   assert.match(rows[0].textContent, /裁判不平衡合約：南北 .* \/ 東西 /);
   assert.match(rows[1].textContent, /調整分 南北 A\+ \/ 東西 A−/);
+});
+
+test('MiniBridge retains the declarer warning above the signed save button', async t => {
+  const { card, render, click, editor, preview } = scoreTablet(t);
+  card.gameMode = 'minibridge';
+  card.boards[0].hcp = { N: 8, E: 15, S: 6, W: 11 };
+  await render();
+  await click('更正');
+  assert.match(editor()!.querySelector('.declarer-warning')!.textContent!, /莊家方位不正確/);
+  assert.ok(editor()!.querySelector('.declarer-warning + .button-row'));
+  assert.equal(editor()!.querySelector('.club-score-preview'), null);
+  assert.equal(preview(), '儲存 3NT 北 = · +400');
 });
 
 test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {
@@ -1028,14 +1041,14 @@ test('opening lead is optional, accepts either order, switches independently and
   assert.deepEqual([...lead().querySelectorAll('.lead-ranks button')].map(b => b.textContent),
     ['A', 'K', 'Q', 'J', 'T', '9', '8', '7', '6', '5', '4', '3', '2']);
   assert.deepEqual(selected(), ['首引黑桃', '首引 T']);
-  assert.equal(preview(), '儲存 3NT 北 =');
+  assert.equal(preview(), '儲存 3NT 北 = · +600');
   await click('首引方塊');
   await click('首引 K');
   assert.deepEqual(selected(), ['首引方塊', '首引 K']);
   await click('清除首引');
   assert.deepEqual(selected(), []);
   assert.equal(button(saveScore)?.disabled, false);
-  assert.equal(preview(), '儲存 3NT 北 =');
+  assert.equal(preview(), '儲存 3NT 北 = · +600');
   await click('首引 A');
   assert.equal(button(saveScore)?.disabled, true);
   await act(async () => { editor()!.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); });
@@ -1099,7 +1112,7 @@ test('lead buttons respect pending saves and prefill the local card after a repl
   await click('重新輸入');
   assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
   assert.equal(button('首引 T')?.getAttribute('aria-checked'), 'true');
-  assert.equal(preview(), '儲存 3NT 北 =');
+  assert.equal(preview(), '儲存 3NT 北 = · +600');
   server.save = accept;
   await click('首引黑桃');
   await click(saveScore);
@@ -1206,7 +1219,6 @@ for (const mode of ['table', 'pair'] as const) {
     if (mode === 'table') {
       drop = 'request';
       await click('確認並鎖定');
-      await click('確認並鎖定', container.querySelector('dialog')!);
       await tick();
       assert.ok(button('重試確認'));
       assert.equal(window.localStorage.getItem(key), null);
@@ -1249,8 +1261,6 @@ test('S7 stores before POST, then clears on 200 with the usual one readback and 
     return Response.json({ ok: true });
   };
   await click('確認並鎖定');
-  assert.equal(requests.mock.callCount(), 4);
-  await click('確認並鎖定', container.querySelector('dialog')!);
   assert.equal(requests.mock.callCount(), 6);
   assert.deepEqual(intervals.mock.calls.map(call => call.arguments[1]), [10_000]);
   // JSDOM schedules its own storage events with the key as the first argument.
@@ -1334,7 +1344,6 @@ for (const trigger of ['confirmation', 'poll']) {
       assert.deepEqual(posts, [pending, pending]);
     } else {
       await click('確認並鎖定');
-      await click('確認並鎖定', container.querySelector('dialog')!);
       assert.deepEqual(posts, [pending]);
     }
     assert.match(row(0).textContent!, /10 墩.*待送/);
@@ -1366,9 +1375,8 @@ for (const trigger of ['storage', 'confirm', 'retry confirmation']) {
     const notify = (key: string | null) => act(async () => {
       window.dispatchEvent(new window.StorageEvent('storage', { key, storageArea: window.localStorage }));
     });
-    await click('確認並鎖定', tab);
     if (trigger === 'retry confirmation') {
-      await click('確認並鎖定', dialog()!);
+      await click('確認並鎖定', tab);
       assert.ok(button('重試確認', tab));
       server.save = () => Response.json({ error: '本桌成績已更新' }, { status: 409 });
     }
@@ -1381,10 +1389,10 @@ for (const trigger of ['storage', 'confirm', 'retry confirmation']) {
     // or click before the browser has dispatched it.
     if (trigger === 'storage') {
       await notify(key + '-other');
-      assert.ok(dialog()?.open);
+      assert.ok(button('確認並鎖定', tab));
       await notify(key);
     } else if (conflict) await click('重試確認', tab);
-    else await click('確認並鎖定', dialog()!);
+    else await click('確認並鎖定', tab);
     assert.ok(!dialog());
     assert.ok(!button('確認並鎖定', tab));
     assert.ok(!button('重試確認', tab));
@@ -1646,7 +1654,7 @@ for (const action of ['放棄', '重新輸入']) {
     assert.equal(button('確認並鎖定'), undefined);
     await click(action);
     if (action === '重新輸入') {
-      assert.equal(preview(), '儲存 3NT 北 +1');
+      assert.equal(preview(), '儲存 3NT 北 +1 · +630');
       assert.equal(box().entries[0].state, 'conflict');
       await tick();
       assert.equal(posts.length, 4);
@@ -1694,7 +1702,7 @@ test('A06/S7 an online conflict still reloads the corrected editor and keeps the
   };
   await save(0);
   assert.equal(requests.mock.callCount(), 3);
-  assert.equal(preview(), '儲存 3NT 北 −1');
+  assert.equal(preview(), '儲存 3NT 北 −1 · −100');
   assert.equal(notice(), updatedScore);
   assert.equal(box().entries[0].submission.result.tricks, 10);
   server.save = accept;
@@ -1783,7 +1791,7 @@ test('S13 fresh readback is required after a 409, and reassignment closes a reop
   server.read = () => Response.json(card);
   await tick();
   await click('重新輸入');
-  assert.equal(preview(), '儲存 3NT 北 +1');
+  assert.equal(preview(), '儲存 3NT 北 +1 · +630');
   card.assignment!.ew = 'replacement';
   await tick();
   assert.equal(editor(), null);
@@ -1939,7 +1947,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   card.localRevision++;
   first.result!.updatedAt = '2026-12-18T10:00:00.000Z';
   await tick();
-  assert.equal(preview(), '儲存 3NT 北 =');
+  assert.equal(preview(), '儲存 3NT 北 = · +600');
   assert.equal(notice(), updatedScore);
   await click('+2');
   card.localRevision++;
@@ -1947,7 +1955,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   first.result!.tricks = 10;
   first.result!.lead = 'S2';
   await tick();
-  assert.equal(preview(), '儲存 3NT 北 +1');
+  assert.equal(preview(), '儲存 3NT 北 +1 · +630');
   assert.equal(editor()?.querySelector('.lead-suits [aria-checked=true]')?.getAttribute('data-suit'), 'S');
   assert.equal(editor()?.querySelector('.lead-ranks [aria-checked=true]')?.textContent, '2');
   assert.equal(notice(), updatedScore);
@@ -1955,7 +1963,7 @@ test('A06 reloads only the edited board on timestamp or content changes and free
   await click('+2');
   card.localRevision++;
   await tick();
-  assert.equal(preview(), '儲存 3NT 北 +2');
+  assert.equal(preview(), '儲存 3NT 北 +2 · +660');
   server.save = ({ result }) => {
     first.result = { ...first.result!, ...result, updatedAt: '2026-12-18T10:01:00.000Z' };
     return Response.json({ ok: true });
@@ -1997,7 +2005,7 @@ for (const local of [false, true]) {
     assert.equal(posts[0].baseVersion, original);
     assert.equal(posts[0].result.level, 0);
     assert.equal(first.result, corrected);
-    assert.equal(preview(), '儲存 3NT 北 −1');
+    assert.equal(preview(), '儲存 3NT 北 −1 · −100');
     assert.equal(alert(), undefined);
     assert.equal(pending(), undefined);
     assert.equal(notice(), updatedScore);
@@ -2190,7 +2198,7 @@ test('A06/S1 a deduplicated retry shows the correction made after a lost save re
   await click(saveScore);
   assert.deepEqual(posts, [posts[0], posts[0]]);
   assert.equal(requests.mock.callCount(), 4);
-  assert.equal(preview(), '儲存 3NT 北 −1');
+  assert.equal(preview(), '儲存 3NT 北 −1 · −100');
   assert.equal(notice(), updatedScore);
   assert.equal(alert(), undefined);
   assert.equal(pending(), undefined);
@@ -2223,13 +2231,13 @@ test('A06/S1 a lost response is acknowledged only when the changed board matches
   await click('+1');
   await click(saveScore);
   await tick();
-  assert.equal(preview(), '儲存 3NT 北 +1');
+  assert.equal(preview(), '儲存 3NT 北 +1 · +630');
   assert.equal(pending(), '未確認送達');
   assert.equal(alert(), undefined);
   first.scoreVersion++;
   first.result = { ...first.result!, ...posts[0].result, lead: 'H5', updatedAt: 'corrected' };
   await tick();
-  assert.equal(preview(), '儲存 3NT 北 +1');
+  assert.equal(preview(), '儲存 3NT 北 +1 · +630');
   assert.equal(button('首引紅心')?.getAttribute('aria-checked'), 'true');
   assert.equal(button('首引 5')?.getAttribute('aria-checked'), 'true');
   assert.equal(notice(), updatedScore);
@@ -2367,7 +2375,6 @@ for (const action of ['save', 'confirm', 'retry confirmation']) {
     const { render, first, second, server, tick, click, button, container, posts, alert, pending } = scoreTablet(t);
     const confirm = async () => {
       await click('確認並鎖定');
-      await click('確認並鎖定', container.querySelector('dialog')!);
     };
     if (action !== 'save') second.result = { ...first.result!, board: second.number };
     await render();
@@ -2408,7 +2415,6 @@ for (const recovery of ['unchanged', 'accepted', 'finalized']) {
     await render();
     await tick(500);
     await click('確認並鎖定');
-    await click('確認並鎖定', container.querySelector('dialog')!);
     server.read = () => { throw new TypeError('Failed to fetch'); };
     await tick(9_500);
     assert.equal(alert(), '連線中斷，請重試');
@@ -2436,7 +2442,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
   });
   save(a.boards[0], 9);
   const { window, container, button, click, render, reload, tick, close } = tabletPage(t);
-  const nativeConfirm = t.mock.method(window, 'confirm', () => false);
+  const nativeConfirm = t.mock.method(window, 'confirm', () => true);
   const versions: string[] = [];
   const requestIds: string[] = [];
   let failure: 'conflict' | 'unavailable' | 'blank' | 'network' | 'timeout' | 'settlement' | undefined;
@@ -2487,21 +2493,9 @@ test('the shared scorecard opens review after the last save and keeps it after a
   const confirmationSection = () => container.querySelector('[aria-label="本圈確認"]');
   const alert = () => confirmationSection()?.querySelector('[role="alert"]');
   const dialog = () => container.querySelector('dialog');
-  const openConfirmation = async () => {
-    const before = clubFetch.mock.callCount();
-    const section = confirmationSection();
-    assert.ok(section);
-    await click(confirmationLabel, section);
-    assert.equal(clubFetch.mock.callCount(), before);
-    const opened = dialog();
-    assert.ok(opened?.open);
-    assert.equal(opened.querySelector('h2')?.textContent, '鎖定本桌本圈成績？');
-    assert.equal(opened.querySelector('p')?.textContent, '鎖定後，只有裁判能修改本桌本圈成績。');
-    return opened;
-  };
   const confirm = async () => {
     const before = versions.length;
-    await click(confirmationLabel, await openConfirmation());
+    await click(confirmationLabel, confirmationSection()!);
     assert.equal(versions.length, before + 1);
     assert.equal(dialog(), null);
   };
@@ -2555,20 +2549,23 @@ test('the shared scorecard opens review after the last save and keeps it after a
     await reload();
     assert.equal(button(confirmationLabel)?.disabled, false);
 
-    for (const dismiss of ['取消', '關閉']) {
+    await t.test('cancelling native confirmation sends nothing', async () => {
       const before = clubFetch.mock.callCount();
-      await click(dismiss, await openConfirmation());
+      nativeConfirm.mock.mockImplementationOnce(() => false);
+      await click(confirmationLabel);
+      assert.deepEqual(nativeConfirm.mock.calls.at(-1)?.arguments, ['鎖定後，只有裁判能修改本桌本圈成績。']);
       assert.equal(dialog(), null);
       assert.equal(clubFetch.mock.callCount(), before);
-    }
+    });
 
     await t.test('local confirmations keep the revision the player reviewed, even if the score text is unchanged', async () => {
       localRevision = 12;
       await reload();
-      const opened = await openConfirmation();
-      localRevision = 13;
-      await act(async () => { t.mock.timers.tick(10_000); });
-      await click(confirmationLabel, opened);
+      nativeConfirm.mock.mockImplementationOnce(() => {
+        localRevision = 13;
+        return true;
+      });
+      await click(confirmationLabel);
       assert.deepEqual(localSubmissions, [10, 12]);
       assert.match(alert()?.textContent ?? '', /賽事已有新進度，已重新載入最新資料/);
       assert.equal(button(confirmationLabel)?.disabled, false);
@@ -2583,7 +2580,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
         const recovery = Promise.withResolvers<Response>();
         const poll = Promise.withResolvers<Response>();
         delayedReads.push(recovery.promise, poll.promise);
-        await click(confirmationLabel, await openConfirmation());
+        await click(confirmationLabel, confirmationSection()!);
         assert.match(alert()?.textContent ?? '', /正在重新載入/);
         await act(async () => { t.mock.timers.tick(10_000); });
         const older = () => act(async () => { poll.resolve(Response.json({ ...view(), localRevision: 14, name: '舊賽名' })); });
@@ -2594,7 +2591,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
         assert.match(alert()?.textContent ?? '', /已重新載入最新資料/);
         assert.equal(container.querySelector('.club-event-name')?.textContent, '新賽名');
         localRevision = 15;
-        await click(confirmationLabel, await openConfirmation());
+        await click(confirmationLabel, confirmationSection()!);
         assert.equal(localSubmissions.at(-1), 15);
       });
     }
@@ -2609,14 +2606,15 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.equal(container.querySelector('.club-event-name')?.textContent, view().name);
     });
 
-    await openConfirmation();
     const versionBeforePoll = view().reviewVersion;
-    s.apply({ action: 'results', results: [s.result(a)] });
-    await act(async () => { t.mock.timers.tick(10_000); });
+    nativeConfirm.mock.mockImplementationOnce(() => {
+      s.apply({ action: 'results', results: [s.result(a)] });
+      return true;
+    });
+    await confirm();
     const versionBeforeConflict = view().reviewVersion;
     assert.notEqual(versionBeforeConflict, versionBeforePoll);
-    assert.equal(dialog(), null);
-    assert.deepEqual(versions, []);
+    assert.deepEqual(versions, [versionBeforePoll]);
     assert.equal(alert()?.textContent, '成績剛有變動，請再核對一次後確認。');
     assert.equal(button(confirmationLabel)?.disabled, false);
 
@@ -2656,7 +2654,8 @@ test('the shared scorecard opens review after the last save and keeps it after a
         assert.equal(versions.at(-1), view().reviewVersion);
         pendingView = { ...view(), accepted: !finalized, locked: true, finalized };
         await tick();
-        assert.match(container.textContent!, finalized ? /本圈已結算/ : /本桌成績已認可/);
+        assert.equal(container.querySelector('.club-board-list + .club-entry-hint:last-child')?.textContent,
+          finalized ? '本圈已結算' : '已鎖定，更正請找裁判');
         assert.doesNotMatch(container.textContent!, /確認失敗|連線中斷|重試確認/);
         assert.equal(container.querySelector('[role="alert"]'), null);
         pendingView = undefined;
@@ -2669,7 +2668,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
       await confirm();
       pendingView = { ...view(), accepted: true, locked: true };
       await tick();
-      assert.match(container.textContent!, /本桌成績已認可/);
+      assert.match(container.textContent!, /已鎖定，更正請找裁判/);
       await tick();
       assert.equal(button('重試確認'), undefined);
       assert.equal(container.querySelector('[role="alert"]'), null);
@@ -2688,7 +2687,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.equal(view().accepted, true);
       assert.equal(button('重試確認'), undefined);
       assert.equal(container.querySelector('[role="alert"]'), null);
-      assert.match(container.textContent!, /本桌本圈成績已認可/);
+      assert.match(container.textContent!, /已鎖定，更正請找裁判/);
 
       s.apply({ action: 'results', results: [{ ...s.result(a), tricks: 11 }] });
       await tick();
@@ -2701,7 +2700,7 @@ test('the shared scorecard opens review after the last save and keeps it after a
       }
       failure = 'timeout';
       const attempts = versions.length;
-      await click(confirmationLabel, await openConfirmation());
+      await click(confirmationLabel, confirmationSection()!);
       assert.equal(versions.length, attempts + 1);
       await act(async () => { t.mock.timers.tick(19_999); });
       assert.equal(button('重試確認'), undefined);
@@ -2727,9 +2726,9 @@ test('the shared scorecard opens review after the last save and keeps it after a
       assert.equal(button(confirmationLabel), undefined);
       assert.equal(button('重試結算'), undefined);
       assert.equal(retryAlert(), null);
-      assert.match(container.textContent ?? '', /本圈已結算/);
+      assert.equal(container.querySelector('.club-board-list + .club-entry-hint:last-child')?.textContent, '本圈已結算');
     });
-    assert.equal(nativeConfirm.mock.callCount(), 0);
+    assert.ok(nativeConfirm.mock.callCount() > 0);
   } finally {
     await close();
   }

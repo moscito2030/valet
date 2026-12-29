@@ -5,7 +5,8 @@ import {
   type ChicagoConfig,
   type ChicagoRules,
 } from '@/lib/chicago-schema';
-import { displayNumber, displayScoreError } from '@/lib/score-format';
+import { SignedNumberField } from './signed-number-field';
+import { displayScoreError } from '@/lib/score-format';
 import type { AdminEvent } from './scoreboard-shared';
 
 const keys = Object.keys(chicagoFields) as (keyof typeof chicagoFields)[];
@@ -26,19 +27,22 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
         {keys.map((key) => {
           const { label, value, ...limits } = chicagoFields[key];
           const stored = config?.[key];
-          if (locked && (stored === undefined || stored < 0))
+          if (locked && stored === undefined)
             return (
               <label key={key + '-locked'} className="field">
                 {label}
-                {stored === undefined ? (
-                  <input readOnly value="未設限" />
-                ) : (
-                  <>
-                    <input readOnly inputMode="numeric" value={displayNumber(stored)} />
-                    <input type="hidden" name={key} value={stored} />
-                  </>
-                )}
+                <input readOnly value="未設限" />
               </label>
+            );
+          if (key === 'debtFloor')
+            return (
+              <SignedNumberField
+                key={key + (locked ? '-locked' : '')}
+                name={key}
+                {...chicagoFields.debtFloor}
+                defaultValue={stored ?? value}
+                readOnly={locked}
+              />
             );
           return (
             <label key={key} className="field">
@@ -59,7 +63,7 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
         <input name="liveStandings" type="checkbox" defaultChecked={config?.liveStandings} />
         即時更新排行榜（僅裁判）
       </label>
-      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊。選手和觀眾一律整圈結算後更新。</p>
+      <p className="footnote">開啟後逐副計入，關閉時等各桌收齊。</p>
     </>
   );
 }

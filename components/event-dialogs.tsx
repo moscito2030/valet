@@ -7,7 +7,7 @@ import { JungleFields, readSettings } from './jungle/Settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { EventCalendar } from './event-calendar';
+import { StageDateFields } from './event-calendar';
 import { api } from './scoreboard-shared';
 import { reportWriteError } from './admin/write-conflict';
 export function Modal({
@@ -28,6 +28,8 @@ export function Modal({
       ref={ref}
       className="modal"
       onCancel={(e) => {
+        // React also delivers a nested dialog's Escape to its parent.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}
@@ -76,9 +78,6 @@ export function CreateStageDialog({
   const [method, setMethod] = useState('mp');
   const [rankingMode, setRankingMode] = useState<'single' | 'double'>('single');
   const [gameMode, setGameMode] = useState<'bridge' | 'minibridge' | 'chicago'>('bridge');
-  const [eventDate, setEventDate] = useState(() =>
-    new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }),
-  );
   async function submit(ev: React.FormEvent<HTMLFormElement>) {
     ev.preventDefault();
     const form = new FormData(ev.currentTarget);
@@ -248,15 +247,7 @@ export function CreateStageDialog({
           />
         </label>
         <div className="form-grid create-details-grid">
-          <div className="field">
-            <span>開始日期</span>
-            <input name="date" type="hidden" value={eventDate} />
-            <EventCalendar dates={[]} value={eventDate} onChange={setEventDate} unrestricted />
-          </div>
-          <label className="field">
-            結束日期（選填）
-            <input name="endDate" type="date" min={eventDate} aria-describedby="create-date-help" />
-          </label>
+          <StageDateFields describedBy="create-date-help" />
           <p className="footnote create-details-help" id="create-date-help">單日比賽只需填開始日期。</p>
           <label className="field create-details-wide">
             賽場位置（選填）

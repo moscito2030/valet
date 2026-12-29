@@ -270,6 +270,28 @@
   color: var(--theme-text, #31432b);
   min-width: 0;
 }
+.signed-number {
+  position: relative;
+  min-width: 0;
+}
+.create-details-grid .signed-number input {
+  height: 44px;
+}
+.signed-number .icon-button {
+  display: none;
+}
+/* Some touch keyboards have digits and a decimal point but no minus key. */
+@media (any-pointer: coarse) {
+  .signed-number:focus-within .icon-button {
+    display: inline-flex;
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 40px;
+  }
+  .signed-number:focus-within input:not([readonly]) {
+    padding-inline: 6px 40px;
+  }
+}
 .field textarea {
   resize: vertical;
   line-height: 1.7;
@@ -368,8 +390,7 @@
   font-size: 12px;
   padding: 10px 12px;
 }
-.admin-content .import-export-section input[type='number'],
-.admin-content .import-export-section .chicago-fields input[readonly][inputmode='numeric'] {
+.admin-content .import-export-section input[type='number']:not(.chicago-fields *) {
   max-width: 9rem;
 }
 .admin-content .scoring-settings > .field {
@@ -384,7 +405,7 @@
   .event-identity-form .field:nth-child(-n + 2) {
     grid-column: 1 / -1;
   }
-  .event-identity-form input[type='date'] {
+  .event-identity-form .calendar-date-field {
     padding-inline: 6px;
   }
 }
@@ -528,6 +549,11 @@
   margin-top: 8px;
   color: var(--theme-muted, #8c997f);
 }
+.audit-list h4 {
+  margin: 0 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .audit-item {
   display: flex;
   gap: 16px;
@@ -542,16 +568,24 @@
   margin-top: 5px;
   flex-shrink: 0;
 }
+.audit-item > div {
+  min-width: 0;
+}
 .audit-item strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   font-weight: 500;
 }
 .audit-item p {
-  margin: 8px 0;
-  color: var(--theme-muted, #8b987e);
+  margin: 4px 0 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   line-height: 1.8;
 }
-.audit-item small {
-  color: var(--theme-muted, #a5af9a);
-  font-size: 10px;
+.audit-item .audit-note {
+  white-space: pre-wrap;
+  color: var(--theme-muted, #8b987e);
 }

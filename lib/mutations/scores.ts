@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonical } from '../canonical-json';
-import { clubAssignmentFinalized, clubConfirmationKey } from '../club-confirmation';
+import { clubAssignmentFinalized, revokeClubApproval } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { participantNumber } from '../participant-number';
 import { penaltyRound, penaltyUnit } from '../penalties';
@@ -97,7 +97,7 @@ export function applyScoresCommand(
       changes.push({ key, before, after });
       if (after) e.results[key] = after;
       else delete e.results[key];
-      if (e.club) delete e.club.confirmations[clubConfirmationKey(e, a)];
+      revokeClubApproval(e, a);
     }
     detail = award ? `${assignmentId} · B${board} · NS ${award.ns} / EW ${award.ew}` : `${assignmentId} · B${board}`;
   } else if (command.action === 'clear-result') {
@@ -111,7 +111,7 @@ export function applyScoresCommand(
     if (before.split) throw new DomainError('請先由裁判撤銷不平衡合約，再清除成績');
     changes.push({ key, before, after: null });
     delete e.results[key];
-    if (e.club) delete e.club.confirmations[clubConfirmationKey(e, a)];
+    revokeClubApproval(e, a);
     detail = key + ': 清除成績，恢復為未收分';
   } else if (command.action === 'results' || command.action === 'results-import') {
     const seen = new Set<string>();

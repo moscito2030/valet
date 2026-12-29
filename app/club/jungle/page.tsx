@@ -12,7 +12,6 @@ import {
   type ScoreFormState,
 } from '@/lib/contract-choice';
 import { validJungleLead } from '@/lib/jungle-lead';
-import { contractScore } from '@/lib/scoring';
 import type { JungleCard } from '@/lib/read-models/jungle';
 import { isCancelled } from '@/lib/result-status';
 import type { JungleCommand } from '@/lib/jungle';
@@ -20,7 +19,8 @@ import { Modal } from '@/components/event-dialogs';
 import { MatchTable } from '@/components/jungle/MatchTable';
 import { RoundPicker } from '@/components/round-picker';
 import { ContractEntry } from '@/components/contract-entry';
-import { saveScoreLabel, ScorePencil, TeamLead } from '@/components/club-contract';
+import { ScorePencil, TeamLead } from '@/components/club-contract';
+import { ScoreSaveButton } from '@/components/score-entry';
 import { api, Contract, OpeningLead, responseError, signed } from '@/components/scoreboard-shared';
 import { IdentityCard } from './IdentityCard';
 
@@ -325,7 +325,7 @@ function PhoneCard({ id, token }: Link) {
   };
   const draft = editor?.draft;
   const board = table?.boards.find((b) => b.number === draft?.board);
-  const scored = draft && parsedResult(draft);
+  const scored = draft ? parsedResult(draft) : null;
   const canSave = scored && validJungleLead(scored) && !busy;
   const scoreboard = `/?event=${encodeURIComponent(id)}&view=${finished ? 'players' : 'rounds'}`;
   return (
@@ -366,18 +366,8 @@ function PhoneCard({ id, token }: Link) {
             disabled={busy}
             onChange={(choice) => setEditor({ ...editor, draft: { ...draft, choice } })}
           />
-          <div className="jungle-preview" aria-live="polite">
-            <span>
-              南北原始分{' '}
-              <b className="jungle-number">
-                {scored ? signed(contractScore(scored, board.vulnerability)) : '—'}
-              </b>
-            </span>
-          </div>
           <div className="button-row">
-            <button className="button primary" disabled={!canSave}>
-              {saveScoreLabel(scored)}
-            </button>
+            <ScoreSaveButton result={scored} vulnerability={board.vulnerability} disabled={!canSave} />
             <button type="button" className="button subtle" onClick={() => setEditor(undefined)}>
               關閉
             </button>

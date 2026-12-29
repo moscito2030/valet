@@ -1,5 +1,5 @@
 'use client';
-import { contractWithoutLead, describeContract, saveScoreLabel, ScorePencil, TeamLead } from '@/components/club-contract';
+import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -12,8 +12,7 @@ import { reloadWriteConflict } from '@/components/admin/write-conflict';
 import { ChicagoBoardRow } from '@/components/chicago-result';
 import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
-import { hcpProblem } from '@/lib/recorded-hcp';
-import { ChicagoHcpFields, DeclarerWarning, HcpFields, HcpSummary } from '@/components/hcp-fields';
+import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import { Seating } from './seating';
@@ -29,11 +28,9 @@ import { seatNames, sideNames, vulNames } from '@/lib/board-labels';
 import type { BoardPassingLocation } from '@/lib/board-passing';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { contractScore } from '@/lib/scoring';
-import { displayNumber } from '@/lib/score-format';
 import { normalizeLead } from '@/lib/lead-mismatches';
-import { ContractEntry } from '@/components/contract-entry';
-import { MiniContractFields } from '@/components/mini-contract-fields';
-import { applyHcp, applyMiniContract, asResult, emptyScoreForm, miniFieldsValue, parsedResult, scoreFormFromResult, storedContract, type ScoreFormState } from '@/lib/contract-choice';
+import { ScoreEntryFields, ScoreSaveButton, scoreEntry } from '@/components/score-entry';
+import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
@@ -172,7 +169,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const [notice, setNotice] = useState<{ message: string; success?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [correctingAssignment, setCorrectingAssignment] = useState<string>();
-  const [dialogReviewVersion, setDialogReviewVersion] = useState<string | null>(null);
   const [confirmationError, setConfirmationError] = useState('');
   const [confirmationRetry, setConfirmationRetry] = useState<ConfirmationRetry | null>(null);
   const confirmationAlert = useRef<HTMLElement>(null);
@@ -183,7 +179,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const autoFollow = useRef(createClubAutoFollow((key, value) => localStorage.setItem(key, value)));
   const version = useRef('');
   const latestReviewVersion = useRef('');
-  const dialogRevision = useRef<number | undefined>(undefined);
   const requested = useRef(0);
   const failedAtRequest = useRef(0);
   const applied = useRef<{ request: number; localRevision?: number }>({ request: 0 });
@@ -254,7 +249,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     } else if (request < previous.request) return;
     applied.current = { request: Math.max(request, previous.request), localRevision: view.localRevision };
     version.current = body.v ?? '';
-    // Block an old dialog even before React renders the poll response.
+    // Reject a stale review even before React renders the poll response.
     latestReviewVersion.current = view.reviewVersion;
     autoFollow.current(view);
     finished.current = view.status === 'finished';
@@ -397,13 +392,18 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   }
   function submit(confirm: boolean) {
     if (!data || submitting.current || (draft && refreshBoards.includes(draft.board))) return;
-    if (confirm && (!confirmationOpen || dialogReviewVersion !== latestReviewVersion.current)) return;
+    if (confirm) {
+      if (!canConfirm || !window.confirm('鎖定後，只有裁判能修改本桌本圈成績。')) return;
+      if (data.reviewVersion !== latestReviewVersion.current) {
+        setConfirmationError(reviewChanged);
+        return;
+      }
+    }
     const result = savable;
     if (!confirm && (!result || !board || data.assignment?.lockedBoards?.includes(result.board) ||
       latestCard.current && (latestCard.current.assignment?.id !== result.assignmentId ||
       !latestCard.current.assignment.boards.includes(result.board) || latestCard.current.assignment.lockedBoards?.includes(result.board)))) return;
     if (preview.current) {
-      setDialogReviewVersion(null);
       setCorrectingAssignment(undefined);
       if (confirm) { setData({...data, accepted:true, locked:true}); setNotice({ message: '預覽：本圈已確認，未寫入賽事。', success: true }); }
       else if (result) { setData({...data, boards:data.boards.map(b => b.number === result.board ? {...b,result:{...result,nsScore:contractScore(result,'None',data.gameMode === 'minibridge'),updatedAt:new Date().toISOString()}} : b)}); setDraft(null); }
@@ -411,7 +411,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     }
     if (confirm) {
       void send({ confirm: true, requestId: crypto.randomUUID(), round: data.round,
-        reviewVersion: data.reviewVersion, localRevision: dialogRevision.current });
+        reviewVersion: data.reviewVersion, localRevision: data.localRevision });
     } else if (result && editor) {
       void send(editor.failure?.retry ?? { confirm: false, requestId: crypto.randomUUID(), round: editor.round, result,
         baseVersion: editor.baseVersion });
@@ -421,17 +421,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     if (submitting.current) return;
     if (submission.confirm) {
       const current = outbox.sync(data && !retry ? data : undefined);
-      if (current.entries.length || current.replays.length) {
-        setDialogReviewVersion(null);
-        return;
-      }
+      if (current.entries.length || current.replays.length) return;
     }
     const queued = !submission.confirm && data && editor && context.current.token
       ? outbox.enqueue(data, submission, editor.base, editor.resolving) : 'unavailable';
     if (queued === 'occupied') return;
     submitting.current = true; setBusy(true); setError(null); setNotice(null);
     setConfirmationError('');
-    if (submission.confirm) setDialogReviewVersion(null);
     try {
       await sendOne(submission, queued === 'queued' ? 'initial' : 'direct');
     } finally { submitting.current = false; setBusy(false); }
@@ -584,9 +580,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       }
       setEditor(null);
       setCorrectingAssignment(undefined);
-      if (!outbox.snapshot().entries.length) {
-        setNotice(confirm ? { message: '本桌本圈成績已認可，雙方均已鎖定。', success: true } : scoreSaved);
-      }
+      if (!confirm && !outbox.snapshot().entries.length) setNotice(scoreSaved);
     } catch (e) {
       if (link !== context.current) return;
       if (mode === 'initial') {
@@ -625,15 +619,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const teamCard = data?.kind === 'teams' && !data.knockout && !!data.assignment;
   const correcting = !!data?.assignment && correctingAssignment === data.assignment.id;
   const reviewing = sharedReady && !correcting;
-  const showConfirmation = canReview && !!data?.assignment && !retry && (data.role === 'confirm' || reviewing);
-  const canConfirm = showConfirmation && active && missing === 0;
-  const dialogOutdated = dialogReviewVersion !== null && dialogReviewVersion !== data?.reviewVersion;
-  const confirmationOpen = canConfirm && dialogReviewVersion !== null && !dialogOutdated;
-  useEffect(() => {
-    if (dialogReviewVersion === null || confirmationOpen) return;
-    setDialogReviewVersion(null);
-    if (dialogOutdated) setConfirmationError(reviewChanged);
-  }, [dialogReviewVersion, confirmationOpen, dialogOutdated]);
+  const showConfirmation = active && canReview && !!data.assignment && (data.role === 'confirm' || reviewing);
+  const canConfirm = showConfirmation && missing === 0;
   const editable = active && (data?.role === 'input' || data?.role === 'shared') && !reviewing;
   const tableRoundActive = data?.mode === 'table' && active;
   const canSeat = active && data.seating && data.assignment && data.boards.length > 0;
@@ -656,13 +643,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   // Keep the segment and board range visible even for a long custom round name.
   const partStart = data?.segmentLabel?.lastIndexOf(' · ') ?? -1;
   const board = data?.boards.find(b => b.number === draft?.board);
-  const fields = draft ? storedContract(draft.choice, { passDefaults: draft.passDefaults, miniBridge: draft.miniBridge }) : null;
-  const completeLead = !draft?.choice.lead || !!normalizeLead(draft.choice.lead);
-  const scored = draft && fields ? asResult(completeLead ? fields : { ...fields, lead: '' }, draft) : null;
-  const previewNsScore = scored && board ? contractScore(scored, board.vulnerability, data?.gameMode === 'minibridge') : null;
-  const previewScore = previewNsScore === null ? '—' : teamCard
-    ? collectionScoreText({ nsScore: previewNsScore }, teamScoreSide) : displayNumber(previewNsScore);
-  const savable = draft && completeLead && (!chicago || !hcpProblem(draft.hcp)) ? parsedResult(draft) : null;
+  const { scored, savable } = scoreEntry(draft, chicago);
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const departures = data?.departures;
   const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
@@ -673,17 +654,17 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     : data?.finalized
       ? '本圈已結束，請依上面的指示移動。'
       : '本圈尚未結束，請等待裁判指示後再移動。';
-  const entryHint = data && !reviewing && !(teamCard && tableRoundActive) && !(chicago && active) && <p className="club-entry-hint">
-    {data.status === 'finished' ? '賽段已結束，成績已定案。'
-      : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
-      : data.finalized ? '本圈已結算'
-      : retry?.confirmed ? '本桌已確認'
-      : accepted ? '本桌成績已認可。若需更正，請聯絡裁判。'
-      : data.phase === 'break' ? '圈間休息，暫停輸入與確認'
-      : data.role === 'shared' ? '請輸入本圈成績。'
-      : data.role === 'input' ? '請由南北輸入全部成績，再由東西確認。'
-      : '請由東西核對全部成績，有誤請告知南北更正。'}
-  </p>;
+  const entryHint = !data || reviewing ? null
+    : data.status === 'finished' ? '賽段已結束，成績已定案。'
+    : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
+    : data.finalized ? '本圈已結算'
+    : accepted ? '已鎖定，更正請找裁判'
+    : data.phase === 'break' ? '圈間休息，暫停輸入與確認'
+    : !active ? null
+    : data.role === 'input' && !missing ? '待對方確認'
+    : data.role === 'input' && !chicago ? '請由南北輸入全部成績，再由東西確認。'
+    : data.role === 'shared' && !teamCard ? '請輸入本圈成績。'
+    : null;
   const scoreForm = data && draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && (
       <form ref={chicago ? undefined : scoreEditor} inert={busy} id="club-score-editor"
         className={chicago ? 'chicago-editor club-section' : 'panel club-section'}
@@ -693,16 +674,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           {error && <div className="alert error" role="alert">{error.message}</div>}
           {notice && <div className="alert" role="status">{notice.message}</div>}
         </> : <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>}
-        {data.gameMode === 'minibridge' && <div className="form-grid"><HcpFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyHcp(draft, value))} dealer={board?.dealer ?? 'N'} expected={board?.hcp} /><MiniContractFields value={miniFieldsValue(draft)} onChange={value => setDraft(applyMiniContract(draft, value))} /></div>}
-        {chicago && <ChicagoHcpFields value={draft.hcp} onChange={hcp => setDraft({ ...draft, hcp })} />}
-        <ContractEntry key={draft.board} value={draft.choice} onChange={choice => setDraft({ ...draft, choice })}
-          showLead disabled={busy || refreshBoards.includes(draft.board)}
-          showLevel={data.gameMode !== 'minibridge'} showStrain={data.gameMode !== 'minibridge'} showDoubled={data.gameMode !== 'minibridge'} />
-        <div className="score-preview club-score-preview" aria-live="polite">
-          <div className="score-preview-value">{scoreTitle} <b>{previewScore}</b></div>
-          {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board?.hcp} dealer={board?.dealer ?? 'N'} />}
+        <ScoreEntryFields key={draft.board} form={draft} onChange={setDraft} chicago={chicago}
+          dealer={board.dealer} expectedHcp={board.hcp} disabled={busy || refreshBoards.includes(draft.board)} />
+        {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board.hcp} dealer={board.dealer} />}
+        <div className="button-row">
+          <ScoreSaveButton result={scored} vulnerability={board.vulnerability} side={teamScoreSide}
+            disabled={busy || refreshBoards.includes(draft.board) || !savable} />
+          <button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button>
         </div>
-        <div className="button-row"><button className="button primary" disabled={busy || refreshBoards.includes(draft.board) || !savable}>{saveScoreLabel(scored)}</button><button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button></div>
       </form>
   );
   const changeSeating = canSeat && <button type="button" className="button subtle club-change-seating" disabled={busy}
@@ -712,20 +691,15 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     }}>更改入座</button>;
   const returnToReview = sharedReady && correcting &&
     <button className="button subtle" disabled={busy} onClick={() => setCorrectingAssignment(undefined)}>返回核對</button>;
-  const confirmation = data && (showConfirmation || confirmationError || (teamCard && returnToReview)) &&
-    <section className={teamCard ? 'club-team-review' : 'panel club-section'} aria-label="本圈確認">
-      {teamCard && returnToReview}
-      {showConfirmation && (reviewing
-        ? <p>請交給對方核對上方全部成績。</p>
-        : <><h3>本圈確認</h3><p>請核對上方全部成績。</p></>)}
+  const confirmation = data && (showConfirmation || confirmationError || returnToReview) &&
+    <section className={teamCard ? 'club-team-review' : 'club-review'} aria-label="本圈確認">
+      {returnToReview}
+      {reviewing && <p>請交給對方核對上方全部成績。</p>}
       {showConfirmation && missing > 0 && <p role="status">尚缺 {missing} 副成績，請先補齊；未完成的牌請裁判處理。</p>}
       {confirmationError && <div className="alert error"><span ref={confirmationAlert} role="alert" tabIndex={-1}>{confirmationError}</span></div>}
       {showConfirmation && <div className="button-row">
-        <button type="button" className="button round-console-play" aria-haspopup="dialog" disabled={!canConfirm || busy} onClick={() => {
-          setConfirmationError('');
-          dialogRevision.current = data.localRevision;
-          setDialogReviewVersion(data.reviewVersion);
-        }}>確認並鎖定</button>
+        <button type="button" className={reviewing ? 'button round-console-play' : 'button primary full'}
+          disabled={!canConfirm || busy} onClick={() => submit(true)}>確認並鎖定</button>
         {reviewing && <button className="button subtle" disabled={busy} onClick={() => {
           setConfirmationError('');
           setCorrectingAssignment(data.assignment?.id);
@@ -742,14 +716,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           <PairDisplayName name={data.pairName} />
         </a> : '裝置收分'
       )}</h1>
-      <div className="club-heading-meta">
-      {(!teamCard || showSeats) && <p className="club-event-name">{data?.name}</p>}
-      {!showSeats && <>{!teamCard && <span className="club-heading-separator" aria-hidden="true">·</span>}
-      <nav className="club-heading-tools" aria-label="收分參考工具">
-        <a href="/manual/players.html">收分操作手冊</a>
-        {data?.gameMode === 'minibridge' && <><span aria-hidden="true">·</span><MiniScoreReference value={scored} scorecard /></>}
-      </nav></>}
-      </div>
+      {(!teamCard || showSeats) && <div className="club-heading-meta">
+        <p className="club-event-name">{data?.name}</p>
+        {!showSeats && data?.gameMode === 'minibridge' && <>
+          <span className="club-heading-separator" aria-hidden="true">·</span>
+          <MiniScoreReference value={scored} scorecard />
+        </>}
+      </div>}
     </header>
     {!!replaced.length && data?.assignment && (
       <section className="alert club-substitution" role="alert">
@@ -897,7 +870,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               </div>;
             })}
           </ScrollingNames>}
-          {!tableRoundActive && entryHint}
           {data.assignment.lockedBoards?.length ? (
             <p className="alert">
               已保留原成績，請重打牌號{' '}
@@ -935,7 +907,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
                 : <span><Contract result={result} labels={sideNames} /><TeamLead result={result} /></span>}
               <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) : '—'}</span>
             </>;
-            return <div key={b.number} className="club-board-result">
+            return <div key={b.number} className="club-board-result" data-corrected={accepted ? undefined : b.corrected}>
               {card ? <ChicagoBoardRow number={number} round={data.round}
                 base={data.assignment!.base!} ns={card.ns} result={card.boards[index]} score={card.scores[index]}
                 pending={!!pending} canScore={canScore} onEdit={disabled || entry ? undefined : () => edit(b.number)} /> : teamCard ? <>
@@ -966,12 +938,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
               </button>}
             </div>;
           })}</div>
-          {tableRoundActive && entryHint}
-          {!chicago && !teamCard && <p>
-            {accepted ? '已認可' : missing ? '待輸入完成' : '待對方確認'}
-          </p>}
-          {card?.ns && active && !missing && <p>待對方確認</p>}
-          {teamCard ? confirmation : returnToReview}
+          {entryHint && <p className="club-entry-hint" aria-live="polite">{entryHint}</p>}
+          {confirmation}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
       {chicago && scoreForm && board ? (
@@ -980,21 +948,17 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
           {scoreForm}
         </Modal>
       ) : scoreForm}
-      {!teamCard && confirmation}
       {data.standings && <section className="panel">
-        <ChicagoStandings key={data.round} eventId={data.id} rows={data.standings} current={data.round} pair={data.pair} />
+        <ChicagoStandings key={data.round} eventId={data.id} rows={card?.standings ?? data.standings} current={data.round} pair={data.pair} />
       </section>}
-      {confirmationOpen && <Modal title="鎖定本桌本圈成績？" onClose={() => setDialogReviewVersion(null)}>
-        <p>鎖定後，只有裁判能修改本桌本圈成績。</p>
-        <div className="button-row">
-          <button type="button" className="button round-console-play" disabled={busy} onClick={() => void submit(true)}>確認並鎖定</button>
-          <button type="button" className="button subtle" onClick={() => setDialogReviewVersion(null)}>取消</button>
-        </div>
-      </Modal>}
     </>}
-    {chicago && <a className="chicago-scoreboard-link" href={`/?event=${encodeURIComponent(data.id)}&view=standings`}
-      target="_blank" rel="noopener noreferrer" title="公開記分板（另開分頁）">
-      公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
-    </a>}
+    {data && (!showSeats || chicago) && <nav className="club-footer-links" aria-label="收分參考工具">
+      <a href={`/?event=${encodeURIComponent(data.id)}&view=standings`} target="_blank" rel="noopener noreferrer">
+        公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
+      </a>
+      {!showSeats && <a href="/manual/players.html" target="_blank" rel="noopener noreferrer">
+        收分操作手冊<span aria-hidden>{'↗\uFE0E'}</span>
+      </a>}
+    </nav>}
   </main>;
 }

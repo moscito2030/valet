@@ -4,7 +4,7 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
 .chicago-standings :is(.rank, .score-value, td.mono, td:last-child),
 .chicago-matches :is(.match-meta, .match-team b, .match-team-link small),
 .chicago-round :is(.player-round, .text-button, .player-raw-score, .player-points-value),
-.chicago-detail :is(td, b, .chicago-settlement), .chicago-payment,
+.chicago-detail,
 [data-game-mode="chicago"] .hcp-cross input, .chicago-fields input,
 .chicago-plot text, .chicago-ohlc dd, .chicago-tables :is(td:first-child, td:nth-child(n+4)) {
   font-family: var(--chicago-numbers);
@@ -141,17 +141,6 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
 
 [data-game-mode="chicago"] .club-page-heading { overflow-wrap: anywhere; border-bottom: 0; }
 [data-game-mode="chicago"] .club-change-seating { float: right; min-height: 44px; margin-left: 8px; }
-.chicago-scoreboard-link {
-  display: flex;
-  width: fit-content;
-  margin: 8px auto 0;
-  align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-.chicago-scoreboard-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 
 .chicago-seating {
   display: grid;
@@ -165,6 +154,7 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
 .chicago-seating strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 1.45; font-weight: 600; }
 .chicago-seating b { color: var(--text-primary); font-size: 18px; font-weight: 600; }
 .chicago-scorecard { padding: 16px 16px 8px; container-type: inline-size; }
+.table-score-review.chicago-scorecard { padding: 0; }
 .club-page .chicago-heading {
   display: flex;
   justify-content: space-between;
@@ -239,30 +229,32 @@ button.chicago-board .contract small { font-size: 12px; color: var(--text-muted)
 .modal:has(> .chicago-editor, > .chicago-detail) .modal-heading { margin-bottom: 10px; }
 .modal:has(> .chicago-editor, > .chicago-detail) .modal-heading h2 { margin: 0; font-size: 18px; }
 #club-score-editor.chicago-editor { padding: 0; margin: 0; container: club-editor / inline-size; }
-.chicago-detail { font-size: 14px; font-variant-numeric: tabular-nums; }
-.chicago-deal, .chicago-points, .chicago-settlement {
+.chicago-detail { font-size: 15px; }
+.chicago-deal { color: var(--text-muted); font-size: 13px; }
+.chicago-detail dl { display: grid; gap: 8px; margin: 12px 0 0; }
+.chicago-detail dl > div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 6px;
 }
-.chicago-deal > span, .chicago-detail .muted { color: var(--text-muted); }
-.chicago-deal > span { font-size: 13px; }
-.chicago-points { margin: 16px 0 10px; }
-.chicago-detail table { border-block: 1px solid var(--border-default); }
-.chicago-detail :is(td, th) {
-  background: none;
-  color: inherit;
-  border: 0;
-  padding: 6px 0;
-  font-size: 14px;
-  font-weight: 400;
-  text-align: right;
+.chicago-detail dd { margin: 0 0 0 auto; text-align: right; overflow-wrap: anywhere; }
+.chicago-detail dl > div:first-child {
+  border-bottom: 1px solid var(--border-default);
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  font-weight: 600;
+  font-size: 16px;
 }
-.chicago-detail thead th { color: var(--text-muted); font-size: 13px; }
-.chicago-detail tbody th { text-align: left; }
-.chicago-settlement { margin-top: 12px; overflow-wrap: anywhere; }
+.chicago-detail .contract { font-size: inherit; font-weight: inherit; }
+.chicago-detail .contract small { font-size: 14px; }
+.chicago-settlement {
+  border-top: 1px solid var(--border-default);
+  padding-top: 12px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .chicago-settlement strong { font-size: 17px; }
 .chicago-detail .button { margin-top: 16px; min-height: 44px; }
 
@@ -270,32 +262,25 @@ button.chicago-board .contract small { font-size: 12px; color: var(--text-muted)
   [data-game-mode="chicago"] .hcp-cross input { font-size: 16px; }
 }
 
-.chicago-payment {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.chicago-payment { flex: 1 0 100%; justify-content: space-between; font-size: 14px; font-variant-numeric: tabular-nums; }
 .chicago-tables {
   margin-block: 14px;
-  table-layout: fixed;
+  table-layout: auto;
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
 .chicago-tables :is(th, td) {
-  text-align: right;
+  text-align: left;
   padding: 12px 8px;
   font-size: 15px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.chicago-tables :is(th, td):first-child { text-align: center; width: 3.25rem; }
-.chicago-tables :is(th, td):nth-child(2),
-.chicago-tables :is(th, td):nth-child(3) {
-  text-align: left;
-  overflow: hidden;
   white-space: nowrap;
+}
+.chicago-tables tr > :is(:first-child, :last-child) { width: 1%; }
+.chicago-tables tr > :first-child { text-align: center; }
+.chicago-tables tr > :last-child { text-align: right; }
+.chicago-tables td:is(:nth-child(2), :nth-child(3)) {
+  /* Let the two name columns share the space left by the numbers. */
+  max-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 560px) {

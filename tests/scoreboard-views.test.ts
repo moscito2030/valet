@@ -2628,10 +2628,20 @@ test('director movement options translate rover directions and retain schedule i
   assert.doesNotMatch(doc.body.textContent!, /\b(NS|EW)\b/);
 });
 
+function auditText(selector: string) {
+  return [...document.querySelectorAll('.audit-item ' + selector)].map(el => el.textContent);
+}
+
 test('audit translates system details and result changes without rewriting director reasons', async t => {
   const { AuditPanel } = await import('../components/admin/AuditPanel');
-  const before = { status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
-  const after = { status: 'cancelled' };
+  const assignmentId = 'r1m1o';
+  const event = {
+    id: 'test', kind: 'teams' as const, boards: [],
+    assignments: [{ id: assignmentId, matchId: 'r1m1', round: 1, table: 1, room: 'open' as const,
+      ns: 't1', ew: 't2', boards: [2, 3, 4] }],
+  };
+  const before = { assignmentId, board: 2, status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
+  const after = { assignmentId, board: 2, status: 'cancelled' };
   const entries = [
     { action: '套用賽程編排', reason: '指定 東西輪休 Mitchell · EW-R0505.ROV', detail: 'EW 輪休' },
     { action: '裁定調整分', detail: 'r1m1o · B2 · NS A+ / EW A−' },
@@ -2644,27 +2654,331 @@ test('audit translates system details and result changes without rewriting direc
     { action: '調整淘汰對局 IMP', detail: '代號 T-1 / -2 IMP' },
     { action: '發布設定', detail: '備註 暫定 VP -2.5:12' },
     { action: '裁判取消/恢復', detail: 'r1m1o:2: Cancelled；全部圈次完成', changes: [
-      { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: after, after: before },
-      { key: 'r1m1o:4', before: { level: 3, strain: 'NT', declarer: 'N', tricks: 8, nsScore: -50 }, after },
+      { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: { ...after, board: 3 }, after: { ...before, board: 3 } },
+      { key: 'r1m1o:4', before: { assignmentId, board: 4, level: 3, strain: 'NT', declarer: 'N', tricks: 8, nsScore: -50 }, after: { ...after, board: 4 } },
     ] },
   ];
   t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
     reason: 'NS 隊提出', ...entry, revision, at: '2026-10-18',
   }))));
   await withRenderedView(async ({ render }) => {
-    await render(createElement(AuditPanel, { eventId: 'test' }));
-    const details = [...document.querySelectorAll('.audit-item .mono')].map(el => el.textContent);
-    assert.deepEqual(details, [
-      '東西 輪休', 'r1m1o · B2 · 南北 A+ / 東西 A−', 'r1m1o:2: 南北/東西 分別指定合約',
-      'r1-2 −0.25 / 0 IMP', 'r1-2 勝方 t1，18 / −18 IMP；全部圈次完成', '移除 swiss-r1t1 暫定 VP −2.5:12',
-      'r2m1 −0.1 / −1 IMP；備註 T-1 / -2 IMP', 'R2T1 套用暫定 VP 10:−2',
-      '代號 T-1 / -2 IMP', '備註 暫定 VP -2.5:12',
-      'r1m1o:2: 已取消；全部圈次完成', 'r1m1o:2：調整分 南北 A+ / 東西 A− → 已取消',
-      'r1m1o:3：已取消 → 調整分 南北 A+ / 東西 A−',
-      'r1m1o:4：3NT N −1 (−50) → 已取消',
+    await render(createElement(AuditPanel, { event }));
+    assert.deepEqual(auditText('strong'), [
+      '08:00 裁判指定 東西輪休 Mitchell · 東西-R0505.ROV',
+      '08:00 裁判裁定調整分 第1圈 第1桌 · 開室 牌 2', '08:00 裁判裁定不平衡合約 第1圈 第1桌 · 開室 牌 2',
+      '08:00 裁判調整 第1輪 第2場 −0.25 / 0 IMP', '08:00 裁判確認 第1輪 第2場 勝方 t1，18 / −18 IMP',
+      '08:00 裁判移除第1圈 第1桌 暫定 VP −2.5:12', '08:00 裁判設定帶分 第2輪 第1場 −0.1 / −1 IMP',
+      '08:00 匯入 XLSX R2T1 套用暫定 VP 10:−2',
+      '08:00 裁判調整 代號 T-1 / -2 IMP', '08:00 修改發布設定', '08:00 取消 第1圈 第1桌 · 開室',
     ]);
-    assert.match(document.body.textContent!, /NS 隊提出/);
-    assert.match(document.body.textContent!, /T-1 扣 -0\.25/);
-    assert.match(document.body.textContent!, /指定 東西輪休 Mitchell · 東西-R0505.ROV/);
+    assert.deepEqual(auditText('p.mono'), [
+      '東西 輪休', '南北 A+ / 東西 A−', '南北/東西 分別指定合約', '全部圈次完成',
+      '備註 T-1 / -2 IMP', '備註 暫定 VP -2.5:12', '全部圈次完成',
+      '牌 2：調整分 南北 A+ / 東西 A−\n→ 已取消',
+      '牌 3：已取消\n→ 調整分 南北 A+ / 東西 A−',
+      '牌 4：3NT 北 −1（−50）\n→ 已取消',
+    ]);
+    assert.ok(auditText('.audit-note').includes('NS 隊提出'));
+    assert.ok(auditText('.audit-note').includes('T-1 扣 -0.25'));
+    assert.doesNotMatch(document.body.textContent!, /r1m1o|Cancelled|結果變更/);
+  });
+});
+
+test('audit shows the player’s Chicago board number, signed scores and uppercase pair IDs', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = createEvent({ name: '測試', kind: 'pairs', gameMode: 'chicago', date: '2026-12-29', venue: '', names: Array.from('甲乙丙丁戊己', n => '測試' + n) });
+  const assignmentId = 'r4t1';
+  event.assignments = [{ id: assignmentId, matchId: assignmentId, round: 4, table: 1, room: 'pairs',
+    ns: 'p2', ew: 'p6', boards: [37, 38] }];
+  event.boards = [37, 38].map(number => ({ ...makeBoard(number), displayNumber: number - 36 }));
+  const original = { assignmentId, board: 37, level: 4, strain: 'H', declarer: 'S', tricks: 11, nsScore: 450 };
+  const pass = { ...original, board: 38, level: 0, tricks: 0, nsScore: 0 };
+  const entries = [
+    { action: '收分/更正', reason: '核對牌 1，南家 4♥ 剛好完成。', changes: [
+      { key: 'r4t1:37', before: original, after: { ...original, tricks: 10, nsScore: 420 } },
+    ] },
+    { action: '收分卡提交/確認', reason: '搭檔確認本圈', detail: 'p2 確認第 4 圈' },
+    { action: '收分卡提交/確認', reason: '搭檔輸入/更正', detail: 'p6 提交第 4 圈', changes: [
+      { key: 'r4t1:37', before: null, after: original },
+    ] },
+    { action: '清除此副成績', reason: '保留備註 p2', detail: 'r4t1:38: 清除成績，恢復為未收分', changes: [
+      { key: 'r4t1:38', before: pass, after: null },
+    ] },
+    { action: '收分卡提交/確認', reason: '搭檔輸入/更正', detail: 'p6 提交第 4 圈', changes: [
+      { key: 'r4t1:38', before: null, after: pass },
+    ] },
+    { action: '桌次入座', reason: '收分卡入座', detail: 'r4t1' },
+    { action: '芝加哥瑞士配對', reason: '產生瑞士配對並開始收分', detail: '第 4 圈 · 1 桌 · p3 輪空' },
+    { action: '修改搭檔名稱', reason: '更正雙人賽搭檔名稱', detail: 'p6："測試 p2" → "測試 p3"' },
+    { action: '裝置收分設定', reason: '設定收分模式', detail: '重新簽發 p2 輸入連結；舊連結失效' },
+  ];
+  const times = ['23:39', '23:38', '23:38', '16:01', '16:00', '15:59', '15:58', '15:57', '15:55'];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, i) => ({
+    ...entry, revision: entries.length - i, at: '2026-12-28T' + times[i] + ':42Z',
+  }))));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    const days = [...document.querySelectorAll('.audit-list section')];
+    assert.deepEqual(days.map(day => [day.querySelector('h4')?.textContent, day.querySelectorAll('.audit-item').length]),
+      [['2026/12/29', 5], ['2026/12/28', 4]]);
+    assert.deepEqual(auditText('strong'), [
+      '07:39 更正 第4圈 第1桌', '07:38 P2 確認第 4 圈', '07:38 P6 提交第 4 圈 · 牌 1',
+      '00:01 清除成績 第4圈 第1桌', '00:00 P6 提交第 4 圈 · 牌 2',
+      '23:59 選手入座 第4圈 第1桌', '23:58 裁判產生第 4 圈瑞士配對，P3 輪空',
+      '23:57 裁判修改 P6 名稱', '23:55 裁判重新簽發 P2 輸入連結',
+    ]);
+    assert.deepEqual(auditText('p.mono'), [
+      '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）', '4♥ 南 +1（+450）', '牌 2：Pass\n→ 未收分', 'Pass',
+      '1 桌', '"測試 p2" → "測試 p3"', '舊連結失效',
+    ]);
+    assert.deepEqual(auditText('.audit-note:last-child'), ['核對牌 1，南家 4♥ 剛好完成。', '保留備註 p2']);
+    assert.equal(document.querySelectorAll('.audit-dot').length, entries.length);
+    assert.equal(document.querySelector('.audit-list button'), null);
+    assert.doesNotMatch(document.body.textContent!, /搭檔確認本圈|搭檔輸入|收分卡提交|收分\/更正|結果變更|r4t1|牌 37|PASS/);
+  });
+});
+
+test('audit locates team rooms by schedule and uses wrapped or replacement board numbers', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = createEvent({ name: '測試', kind: 'teams', date: '2026-12-29', venue: '',
+    names: ['測試甲', '測試乙'], rounds: 1, boardsPerRound: 2 });
+  const rooms = [
+    { id: 'swiss-r3t12c', round: 3, table: 12, boards: [33] },
+    { id: 'r2m1-s2o', round: 5, table: 3, boards: [97] },
+    { id: 'r2-t2-t1c', round: 2, table: 1, boards: [8] },
+  ];
+  event.assignments = rooms.map(row => ({
+    ...row, matchId: row.id.slice(0, -1), room: row.id.endsWith('o') ? 'open' : 'closed', ns: 't1', ew: 't2',
+  }));
+  event.boards = [makeBoard(33), { ...makeBoard(97), displayNumber: 7 }, makeBoard(8)];
+  const changes = event.assignments.map(({ id: assignmentId, boards: [board] }, i) => ({
+    key: resultKey(assignmentId, board), before: null,
+    after: { assignmentId, board, level: 1, strain: 'NT', doubled: 1, declarer: i === 0 ? 'W' : 'E',
+      tricks: 7, nsScore: -90 },
+  }));
+  const { key, after: actual } = changes[0];
+  const split = { ns: { ...actual, declarer: 'N', nsScore: 90 }, ew: actual };
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{
+    at: '2026-12-29', revision: 1, action: '收分/更正', reason: '核對', changes,
+  }, {
+    at: '2026-12-29', revision: 2, action: '不平衡合約', reason: '核對',
+    changes: [{ key, before: actual, after: { ...actual, split } }],
+  }, {
+    at: '2026-12-29', revision: 3, action: '不平衡合約', reason: '再次核對',
+    changes: [{ key, before: { ...actual, split }, after: { ...actual, split: { ns: actual, ew: actual } } }],
+  }]));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    const ruling = '08:00 裁判裁定不平衡合約 第3圈 第12桌 · 閉室';
+    assert.deepEqual(auditText('strong'), ['08:00 提交', ruling, ruling]);
+    assert.deepEqual(auditText('p.mono'), [
+      '第 3 圈 第 12 桌 · 閉室 牌 1：1NT 西 =（−90）',
+      '第 5 圈 第 3 桌 · 開室 牌 7：1NT 東 =（−90）',
+      '第 2 圈 第 1 桌 · 閉室 牌 8：1NT 東 =（−90）',
+      '牌 1：1NT 西 =（−90）\n→ 南北 1NT 北 =（南北座標 +90）\n東西 1NT 西 =（南北座標 −90）',
+      '牌 1：1NT 西 =（−90）\n南北 1NT 北 =（南北座標 +90）\n東西 1NT 西 =（南北座標 −90）' +
+        '\n→ 1NT 西 =（−90）\n南北 1NT 西 =（南北座標 −90）\n東西 1NT 西 =（南北座標 −90）',
+    ]);
+  });
+});
+
+test('audit uses the recorded actor, room and action for table devices and Jungle Cup', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = createEvent({ name: '測試', kind: 'teams', date: '2026-12-29', venue: '',
+    names: ['測試甲', '測試乙'], rounds: 1, boardsPerRound: 2 });
+  const assignmentId = event.assignments.find(a => a.room === 'closed')!.id;
+  const before = { assignmentId, board: 1, level: 0, tricks: 0, nsScore: 0 };
+  const after = { assignmentId, board: 1, level: 1, strain: 'NT', declarer: 'E', tricks: 7, nsScore: -90 };
+  const key = resultKey(assignmentId, 1);
+  const entries = [
+    { action: '收分卡提交/確認', reason: '搭檔輸入/更正', detail: '["1","closed"] 提交第 1 圈', changes: [{ key, before, after }] },
+    { action: '收分卡提交/確認', reason: '搭檔確認本圈', detail: '["1","closed"] 確認第 1 圈；第 1 圈全桌確認完成，自動結算並發布成績' },
+    { action: '裝置收分設定', reason: '設定收分模式', detail: '重新簽發桌次 ["1","open"] 收分連結；舊連結失效' },
+    { action: '收分卡確認失敗', reason: '確認資料格式錯誤', detail: '第 1 圈 · 第 1 桌 · 開室' },
+    { action: '裁判取消剩餘牌並確認本桌', reason: '裁判取消本桌剩餘牌局並確認輸入',
+      detail: '第 1 圈桌次 ' + assignmentId + '：取消 1 副未輸入牌並由裁判確認；保留已有成績',
+      changes: [{ key, before: null, after: { ...before, status: 'cancelled' } }] },
+    { action: '叢林盃選手提交', reason: '南北登分', changes: [{ key, before: null, after }] },
+    { action: '叢林盃賽務', reason: '裁判登分與更正', changes: [{ key, before: after, after: before }] },
+    { action: '叢林盃選手提交', reason: '選手指認' },
+    { action: '叢林盃賽務', reason: '裁判代登指認' },
+    { action: '叢林盃賽務', reason: '揭曉結果' },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
+    ...entry, revision, at: '2026-12-29T00:02:00+08:00',
+  }))));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    assert.deepEqual(auditText('strong'), [
+      '00:02 第 1 桌 · 閉室 更正第 1 圈', '00:02 第 1 桌 · 閉室 確認第 1 圈，自動結算',
+      '00:02 裁判重新簽發 第 1 桌 · 開室 收分連結', '00:02 第 1 桌 · 開室 確認第 1 圈失敗',
+      '00:02 裁判取消剩餘牌並確認 第1圈 第1桌 · 閉室', '00:02 南北提交 第1圈 第1桌 · 閉室 · 牌 1',
+      '00:02 裁判更正 第1圈 第1桌 · 閉室', '00:02 選手指認', '00:02 裁判代登指認', '00:02 裁判揭曉結果',
+    ]);
+    assert.deepEqual(auditText('p'), [
+      '牌 1：Pass\n→ 1NT 東 =（−90）', '第 1 圈全桌確認完成，自動結算並發布成績', '舊連結失效', '確認資料格式錯誤',
+      '取消 1 副未輸入牌並由裁判確認；保留已有成績', '牌 1：已取消', '1NT 東 =（−90）', '牌 1：1NT 東 =（−90）\n→ Pass',
+    ]);
+  });
+});
+
+test('audit summarizes creation, pairings, settings, settlements and rulings without duplicating generated reasons', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = scoreViewFixture('pairs', 1).raw;
+  const entries = [
+    ['建立賽事', '固定圈次賽程', '', '裁判建立賽事'],
+    ['逐副公開設定', '牌 1, 2 隱藏合約', 'B1、B2: 公開 → 隱藏', '裁判隱藏牌 1, 2 的合約'],
+    ['公開淘汰賽勝負設定', '決賽 收回勝負公告', '', '裁判收回勝負公告 決賽'],
+    ['設定目前圈數', '開始第 4 圈', '3 → 4；進行中', '裁判開始第 4 圈'],
+    ['公布 Swiss 對戰', '公布瑞士制整圈對戰', '第 4 圈公布 3 場；依據第 2 圈及之前成績，剩餘 0 隊待配對', '裁判公布第 4 圈 3 場對戰'],
+    ['芝加哥計分設定', '儲存芝加哥設定', '逐副更新裁判排行榜', '裁判儲存芝加哥設定'],
+    ['發布設定', '修改賽段資訊', '', '裁判修改賽段資訊'],
+    ['發布設定', '設定給獎與賽程說明', '', '設定給獎與賽程說明'],
+    ['發布設定', '變更最大牌號', '最大牌號 32 → 16', '裁判變更最大牌號'],
+    ['匯入賽程編排', '匯入賽程編排', '輪空 VP：12 → 10', '裁判匯入賽程編排'],
+    ['圈次結算', '全桌確認', '第 4 圈全桌確認完成，自動結算並發布成績', '系統自動結算第 4 圈'],
+    ['圈次結算', '裁判核對待處理桌次後強制結算', '第 4 圈結算並發布（強制確認並取消未收牌）', '裁判強制結算第 4 圈'],
+    ['圈次結算', '補結算已確認圈次', '第 4 圈結算並發布', '裁判補結算第 4 圈'],
+    ['圈次結算', '全桌核對無誤', '第 4 圈結算並發布', '裁判結算第 4 圈'],
+    ['判罰扣分', '延誤', 'p2 測試甲 · 第 2 圈 · 3 IMP', '第 2 圈對 P2 判罰 3 IMP'],
+    ['撤銷判罰', '複核 p2', 'P2 測試甲 · 第 2 圈 · 3 IMP', '撤銷 P2 第 2 圈的 3 IMP 判罰'],
+    ['匯入入座名單', '複核名單', event.assignments[0].id + ': {} → {}', '裁判匯入入座名單'],
+    ['淘汰對局棄權/退賽', '測試退賽', 'r1m2t3 退賽', '裁判登記 第1輪 第2場 T3 退賽'],
+    ['匯入各圈時間區間', '匯入圈次時間', '', '裁判匯入各圈時間區間'],
+    ['匯入成績', '匯入成績', '', '裁判匯入成績'],
+    ['匯入牌型', '匯入牌型', '', '裁判匯入牌型'],
+    ['賽段封存設定', '解除封存賽段', '解除封存賽段', '裁判解除封存賽段'],
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map(([action, reason, detail], revision) => ({
+    action, reason, detail, revision, at: '2026-12-29T00:07:31Z',
+  }))));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    assert.deepEqual(auditText('strong'), entries.map(([, , , text]) => '08:07 ' + text));
+    assert.deepEqual(auditText('.audit-note'), ['全桌核對無誤', '延誤', '複核 p2', '複核名單', '測試退賽']);
+    assert.deepEqual(auditText('p.mono'), [
+      '固定圈次賽程', '公開 → 隱藏', '3 → 4；進行中', '依據第 2 圈及之前成績，剩餘 0 隊待配對', '逐副更新裁判排行榜',
+      '最大牌號 32 → 16', '輪空 VP：12 → 10', '第 4 圈全桌確認完成，自動結算並發布成績',
+      '第 4 圈結算並發布（強制確認並取消未收牌）', '第 4 圈結算並發布', '第 4 圈結算並發布',
+      '測試甲', '測試甲', '第 1 圈 第 1 桌：—\n→ —',
+    ]);
+  });
+});
+
+test('audit distinguishes blank score explanations from director notes using recorded mutations', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const initial = createEvent({ name: '測試', kind: 'pairs', date: '2026-12-29', venue: '',
+    names: ['測試甲', '測試乙', '測試丙', '測試丁'], rounds: 2, boardsPerRound: 2 });
+  let stored: StoredEvent = { event: initial, projection: project(initial), requests: [] };
+  const target = { assignmentId: initial.assignments[0].id, board: 1 };
+  const result = { ...target, level: 4, strain: 'H', declarer: 'S', tricks: 11, doubled: 1, lead: 'DT' };
+  for (const command of [
+    { action: 'results', results: [result] },
+    { action: 'results', results: [{ ...result, tricks: 10 }], reason: '更正 p2 所報分數。' },
+    { action: 'ruling', ...target, cancelled: true },
+    { action: 'ruling', ...target, cancelled: false },
+    { action: 'clear-result', ...target },
+  ]) {
+    stored = applyMutation(stored, mutationSchema.parse({ ...command, revision: stored.event.revision, requestId: randomUUID() }));
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(stored.event.audit));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event: stored.event }));
+    assert.deepEqual(auditText('strong').map(text => text!.slice(6)), [
+      '裁判建立賽事', '提交 第1圈 第1桌 · 牌 1', '更正 第1圈 第1桌',
+      '取消 第1圈 第1桌', '恢復 第1圈 第1桌', '清除成績 第1圈 第1桌',
+    ]);
+    assert.deepEqual(auditText('.audit-note'), ['更正 p2 所報分數。']);
+    assert.deepEqual(auditText('p.mono'), [
+      '固定圈次賽程', '4♥ 南 +1（+450）', '牌 1：4♥ 南 +1（+450）\n→ 4♥ 南 =（+420）',
+      '牌 1：4♥ 南 =（+420）\n→ 已取消', '恢復取消前成績', '牌 1：已取消\n→ 4♥ 南 =（+420）', '牌 1：4♥ 南 =（+420）\n→ 未收分',
+    ]);
+  });
+});
+
+test('audit does not attribute shared staff writes or handwritten explanations to the director', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const { canMutate } = await import('../lib/mutation-permissions');
+  const stage = scoreViewFixture('teams', 2, ['測試甲隊', '測試乙隊']);
+  const row = stage.play(stage.raw.assignments[0].id, 1);
+  const penaltyId = randomUUID();
+  for (const payload of [
+    { action: 'results', results: [row] },
+    { action: 'results', results: [{ ...row, tricks: 11 }], reason: '裁判請我核對。' },
+    { action: 'penalty', participantId: 't1', round: 1, amount: 1, reason: '超時', requestId: penaltyId },
+    { action: 'revoke-penalty', participantId: 't1', penaltyId, reason: '查明原因' },
+  ]) {
+    const command = mutationSchema.parse({ revision: stage.raw.revision, requestId: randomUUID(), ...payload });
+    assert.ok(canMutate('admin', command) && canMutate('director', command));
+    stage.change(command);
+  }
+  t.mock.method(globalThis, 'fetch', async () => Response.json(stage.raw.audit.slice(1)));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event: stage.raw }));
+    assert.deepEqual(auditText('strong').map(s => s!.slice(6)), [
+      '提交 第1圈 第1桌 · 開室 · 牌 1', '更正 第1圈 第1桌 · 開室',
+      '第 1 圈對 T1 判罰 1 VP', '撤銷 T1 第 1 圈的 1 VP 判罰',
+    ]);
+    assert.deepEqual(auditText('.audit-note:last-child'), ['裁判請我核對。', '超時', '查明原因']);
+  });
+});
+
+test('audit retains original knockout display numbers across successive replacements', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const { apply, fixture, pbn, result } = await import('./helpers/knockout');
+  let event = fixture(2, [[4]]);
+  const replace = (seed: number) => ({
+    action: 'knockout-replace', round: 1, sets: [{ dealSetId: 'r1', pbn: pbn([1, seed]) }],
+  });
+  event = apply(event, replace(41));
+  const { id, boards } = event.assignments[0];
+  assert.equal(boards[0], 5);
+  event = apply(event, { action: 'results', results: [result(id, 5)] });
+  event = apply(event, { action: 'results', results: [result(id, 5, true)] });
+  event = apply(event, replace(42));
+  assert.ok(!event.boards.some(b => b.number === 5));
+  t.mock.method(globalThis, 'fetch', async () => Response.json(event.audit.slice(-3).reverse()));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    assert.match(auditText('strong')[2]!, /提交 .* · 牌 1$/);
+    assert.deepEqual(auditText('p.mono'), [
+      '第 1 輪 整輪，替補 1，作廢 1 筆成績',
+      '第 1 圈 第 1 桌 · 開室 牌 1：4♠ 北 =（+420）\n→ 未收分', '牌 1：Pass\n→ 4♠ 北 =（+420）', 'Pass',
+    ]);
+    assert.doesNotMatch(document.body.textContent!, /牌 [56]/);
+  });
+});
+
+test('audit renders recorded lineup changes, historical after-only edits and confirmed PBN differences', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const { exportPbn } = await import('../lib/imports');
+  const stage = scoreViewFixture('teams', 2, ['測試甲隊', '測試乙隊']);
+  const [open, closed] = stage.raw.assignments;
+  const boards = [makeBoard(1), makeBoard(2)];
+  boards[0].dealer = 'W';
+  boards[1].vulnerability = 'EW';
+  stage.change({ action: 'pbn', pbn: exportPbn({ boards }), confirmNonstandard: true, reason: '已核對牌盒' });
+  stage.change({ action: 'rosters-import', reason: '', csv:
+    `teamId,captain,players\n${open.ns},測試甲,測試甲;測試乙;測試丙\n${open.ew},測試丁,測試丁;測試戊` });
+  stage.change({ action: 'lineups-import', reason: '', csv:
+    `assignmentId,N,E,S,W\n${open.id},測試甲,測試丁,,\n${closed.id},測試戊,測試丙,,` });
+  stage.change({ action: 'table-lineup', assignmentId: open.id, reason: '更新本桌東南西北姓名',
+    playerNames: { N: '測試乙', E: '測試丁', S: '', W: '' } });
+  stage.change({ action: 'lineups-import', confirmAdditions: true, reason: '核對名單',
+    csv: `assignmentId,N,E,S,W\n${open.id},測試己,測試丁,,` });
+  const old = { ...stage.raw.audit.at(-2), detail: open.id + '：' + JSON.stringify({ S: '測試；"甲" → 乙' }) };
+  t.mock.method(globalThis, 'fetch', async () => Response.json([...stage.raw.audit.slice(1), old]));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event: stage.raw }));
+    const [pbn, rosters, imported, changed, added, historical] = auditText('p.mono');
+    assert.match(pbn!, /發牌者 西（標準：北）.*身價 東西有身價（標準：南北有身價）/);
+    assert.match(rosters!, /→ 測試甲、測試乙、測試丙；隊長：測試甲/);
+    assert.equal(imported, '第 1 圈 第 1 桌 · 開室：—\n→ 北 測試甲 / 東 測試丁\n第 1 圈 第 1 桌 · 閉室：—\n→ 北 測試戊 / 東 測試丙');
+    assert.match(auditText('strong')[3]!, /^\d\d:\d\d 更新上場名單 第1圈 第1桌 · 開室$/);
+    assert.equal(changed, '北 測試甲 / 東 測試丁\n→ 北 測試乙 / 東 測試丁');
+    assert.match(added!, /^第 1 圈 第 1 桌 · 開室：北 測試乙 \/ 東 測試丁\n→ 北 測試己 \/ 東 測試丁；新增隊員：.*測試己/);
+    assert.equal(historical, '南 測試；"甲" → 乙');
+    assert.deepEqual(auditText('.audit-note:last-child'), ['已核對牌盒', '核對名單']);
+    assert.doesNotMatch(document.body.textContent!, /更新本桌東南西北姓名|r1m1[oc]|"N":/);
   });
 });

@@ -1,6 +1,6 @@
 import { chicagoHistory, chicagoSettlements } from '@/lib/chicago-history';
 import type { PublicEvent } from '@/lib/model';
-import { amount, signed, tone } from './chicago-result';
+import { amount, signed, stakeFormula, tone } from './chicago-result';
 import { MatchCard, MatchTeam } from './scoreboard/MatchCard';
 
 export function ChicagoMatches({
@@ -41,7 +41,7 @@ export function ChicagoMatches({
                 `${received} / ${total} 副`
               ) : played ? (
                 <span className="chicago-stake">
-                  南北 {clipped ? '實際變動' : `${signed(units)} IMP ×${amount(base)} =`}{' '}
+                  南北 {clipped ? '實際變動' : `${stakeFormula(base, units)} =`}{' '}
                   <strong className={tone(delta)}>{signed(delta)}</strong>
                 </span>
               ) : (

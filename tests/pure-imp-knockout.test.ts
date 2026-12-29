@@ -271,6 +271,35 @@ test('a shared whole-round replay resets publication and automatic release waits
   assert.match(exportPublicPbn(e), /BridgeboardGroup "r1-s1-b3"/);
 });
 
+test('knockout tablets flag a director correction only in the room awaiting a new review', () => {
+  let e = enable(fixture(2, [[2]]));
+  const [table, other] = e.assignments;
+  const view = () => clubView(e, tableDeviceKey(e, table));
+  const confirm = () => apply(e, { action: 'club-play', tokenHash, round: 1, confirm: true, reviewVersion: view().reviewVersion });
+  e = apply(e, { action: 'results', results: table.boards.map(b => result(table.id, b)) });
+  e = confirm();
+  e = apply(e, { action: 'results', results: [result(table.id, table.boards[1], true)] });
+  assert.deepEqual(view().boards.filter(b => b.corrected).map(b => b.number), [table.boards[1]]);
+  assert.ok(!clubView(e, tableDeviceKey(e, other)).boards.some(b => b.corrected));
+  e = confirm();
+  assert.ok(!view().boards.some(b => b.corrected));
+});
+
+test('replacing a cleared deal after a revoked review leaves the other scores editable', () => {
+  let e = enable(fixture(2, [[2]]));
+  const table = e.assignments[0];
+  e = apply(e, { action: 'results', results: table.boards.map(b => result(table.id, b)) });
+  e = apply(e, {
+    action: 'club-play', tokenHash, round: 1, confirm: true,
+    reviewVersion: clubView(e, tableDeviceKey(e, table)).reviewVersion,
+  });
+  e = apply(e, { action: 'clear-result', assignmentId: table.id, board: 1 });
+  e = apply(e, replace(42));
+  assert.ok(!e.assignments[0].lockedBoards?.includes(2));
+  e = apply(e, { action: 'club-play', tokenHash, round: 1, confirm: false, result: result(table.id, 2, true) });
+  assert.equal(e.results[resultKey(table.id, 2)].level, 4);
+});
+
 test('a segment import accepts matching unconfirmed tablet scores without rewriting them', () => {
   let e = enable(fixture(4, [[4, 4], [4]]));
   const batch = csv(e, 1);

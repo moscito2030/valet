@@ -351,6 +351,25 @@ test('Out-of-order entry and earlier corrections replay later rounds without cha
   assert.deepEqual(scores(), [27500, -7500]);
 });
 
+test('Chicago marks only the corrected Pass after an HCP-only change until reconfirmed', () => {
+  let event = change(stage({ boardsPerRound: 2 }), next);
+  const [other, table] = event.assignments;
+  const pass = { ...hearts, assignmentId: table.id, board: table.boards[0], level: 0, tricks: 0 };
+  const second = { ...hearts, assignmentId: table.id, board: table.boards[1] };
+  event = change(event, { action: 'results', results: [pass, second] });
+  event = change(event, { action: 'club-complete-table', round: 1, assignmentId: table.id });
+  event = change(event, { action: 'results', results: [{ ...pass, hcp: { N: 10, E: 9, S: 14, W: 7 } }] });
+  const corrected = (id: string) => clubView(event, id).boards.filter(b => b.corrected).map(b => b.displayNumber);
+  assert.deepEqual(corrected(table.ew), [1]);
+  assert.deepEqual(corrected(table.ns), [1]);
+  assert.deepEqual(corrected(other.ew), []);
+  event = change(event, { action: 'club-complete-table', round: 1, assignmentId: table.id });
+  assert.deepEqual(corrected(table.ew), []);
+  event = change(event, { action: 'club-finalize', force: true, round: 1 });
+  event = change(event, { action: 'results', results: [{ ...second, tricks: 11 }] });
+  assert.deepEqual(corrected(table.ew), []);
+});
+
 test('Chicago requires four integral point counts even at zero and on Pass', () => {
   const event = change(stage(), next);
   for (const hcp of [

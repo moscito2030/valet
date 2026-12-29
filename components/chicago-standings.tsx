@@ -1,34 +1,11 @@
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import type { Standing } from '@/lib/model';
-import type { chicagoScore } from '@/lib/chicago';
 import { chicagoChips } from '@/lib/chicago-history';
 import { participantNumber } from '@/lib/participant-number';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 import { rankStandings } from '@/lib/scoring';
-import { amount, payment, signed, tone } from './chicago-result';
-
-export function ChicagoPayment({
-  score,
-  base,
-}: {
-  score: ReturnType<typeof chicagoScore>;
-  base: number;
-}) {
-  const { nsImp, nsHcpAdvantage, nsDelta, nsUnits } = score;
-  const clipped = nsDelta !== nsUnits * base;
-  return (
-    <div className="chicago-payment">
-      <span>
-        南北 IMP {signed(nsImp)} · 點力差 {signed(nsHcpAdvantage)}
-      </span>
-      <strong className={tone(nsDelta)}>
-        {clipped && '負債地板 · '}
-        {clipped && nsDelta === 0 ? '實付 0' : payment(nsDelta)}
-      </strong>
-    </div>
-  );
-}
+import { amount, signed, tone } from './chicago-result';
 
 function previousRanks(rows: Standing[], round: number) {
   // A bye alone doesn't publish a new set of standings.
@@ -183,7 +160,7 @@ export function ChicagoStandings({
                   </td>
                   {club && (
                     <td className={tone(delta ?? 0)}>
-                      {delta === undefined ? '—' : signed(delta)}
+                      {delta === undefined ? '−' : signed(delta)}
                     </td>
                   )}
                 </tr>

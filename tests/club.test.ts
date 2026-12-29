@@ -206,27 +206,43 @@ test('only the current seats determine pair roles, even with obsolete settings i
 test('approval rejects stale results, survives other table writes, and resets on director correction', () => {
   const s = setup(), a = s.state.event.assignments[0];
   const confirm = (reviewVersion: string, pair = a.ew) => s.apply({ action: 'club-play', round: 1, confirm: true, tokenHash: s.hash(pair), reviewVersion });
+  const corrected = (pair: string) => clubView(s.state.event, pair).boards.filter(b => b.corrected).map(b => b.number);
   for (const b of a.boards) s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, b) });
   const old = clubView(s.state.event, a.ew).reviewVersion;
   s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, a.boards[0], 10) });
   assert.throws(() => confirm(old), /重新檢查/);
   const current = clubView(s.state.event, a.ew).reviewVersion;
+  assert.deepEqual(corrected(a.ew), []);
   const other = s.state.event.assignments.find(b => b.round === 1 && b.id !== a.id)!;
   s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(other.ns), result: s.result(other.id, other.boards[0]) });
   confirm(current);
   assert.equal(clubView(s.state.event, a.ns).accepted, true);
   s.apply({ action: 'results', results: [s.result(a.id, a.boards[0], 8)] });
   assert.equal(clubView(s.state.event, a.ns).accepted, false);
+  assert.deepEqual(corrected(a.ns), [a.boards[0]]);
+  assert.deepEqual(corrected(a.ew), [a.boards[0]]);
+  assert.deepEqual(corrected(other.ew), []);
+  s.apply({ action: 'results', results: [s.result(a.id, a.boards[1], 10)] });
+  assert.deepEqual(corrected(a.ew), a.boards);
   assert.throws(() => confirm(current), /重新檢查/);
   confirm(clubView(s.state.event, a.ew).reviewVersion);
   assert.equal(clubView(s.state.event, a.ew).locked, true);
+  assert.deepEqual(corrected(a.ew), []);
+  s.apply({ action: 'adjusted-score', assignmentId: a.id, board: a.boards[1], award: { ns: 'A+', ew: 'A−' } });
+  assert.deepEqual(corrected(a.ew), [a.boards[1]]);
+  confirm(clubView(s.state.event, a.ew).reviewVersion);
+  assert.deepEqual(corrected(a.ew), []);
 });
 
 test('legacy confirmations cannot approve new workflow', () => {
   const s = setup(), a = s.state.event.assignments[0];
   for (const b of a.boards) s.apply({ action: 'club-play', round: 1, confirm: false, tokenHash: s.hash(a.ns), result: s.result(a.id, b) });
-  s.state.event.club!.confirmations[`1:${a.ew}`] = { at: 'old', forced: false };
-  assert.equal(clubView(s.state.event, a.ew).accepted, false);
+  for (const reviewVersion of [undefined, 'old', JSON.stringify([a.id, 'other', a.ew, [[a.boards[0]]]])]) {
+    s.state.event.club!.confirmations[`1:${a.ew}`] = { at: 'old', forced: false, reviewVersion };
+    const view = clubView(s.state.event, a.ew);
+    assert.equal(view.accepted, false);
+    assert.ok(!view.boards.some(b => b.corrected));
+  }
   assert.throws(() => s.apply({ action: 'club-finalize', round: 1, force: false }), /未確認/);
   s.apply({ action: 'club-finalize', round: 1, force: true });
   assert.ok(s.state.event.club!.finalized.includes(1));
