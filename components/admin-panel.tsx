@@ -545,7 +545,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         )}
         {consoleOpen && <KnockoutPanel key={event.knockout ? conflicts : formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
         {section === 'penalty' && <PenaltyPanel key={conflicts} busy={disabled} event={event} save={save} />}
-        {section === 'audit' && event.canDirect && <AuditPanel key={event.id} eventId={event.id} />}
+        {section === 'audit' && event.canDirect && <AuditPanel key={event.id} event={event} />}
       </div>
     </section>
   );

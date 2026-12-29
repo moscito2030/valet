@@ -63,20 +63,23 @@ export function ScoreEntryFields({
 }
 
 export function ScoreSaveButton({
-  result, vulnerability, side = 'NS', disabled, saving,
+  result, vulnerability, side = 'NS', disabled, saving, actionLabel, onClick,
 }: {
   result: ResultInput | null;
   vulnerability: Vulnerability;
   side?: 'NS' | 'EW';
   disabled: boolean;
   saving?: boolean;
+  actionLabel?: string;
+  onClick?: () => void;
 }) {
   const score = result?.level
     ? collectionScoreText({ nsScore: contractScore(result, vulnerability) }, side)
     : null;
   return (
-    <button type="submit" className="button primary" disabled={disabled} aria-live="polite">
-      {saving ? '儲存中…' : saveScoreLabel(result) + (score === null ? '' : ' · ' + score)}
+    <button type={onClick ? 'button' : 'submit'} className="button primary" disabled={disabled}
+      aria-live="polite" onClick={onClick}>
+      {saving ? '儲存中…' : (actionLabel ?? saveScoreLabel(result)) + (score === null ? '' : ' · ' + score)}
     </button>
   );
 }

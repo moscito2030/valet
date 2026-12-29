@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ContractEntry } from '../components/contract-entry';
 import { saveScoreLabel } from '../components/club-contract';
+import { ScoreSaveButton } from '../components/score-entry';
 import { OpeningLead } from '../components/scoreboard-shared';
 import { emptyContractChoice, type ContractChoice } from '../lib/contract-choice';
 
@@ -42,13 +43,30 @@ test('a stored ten selects T in the required lead editor and renders as T in the
   }
 });
 
-test('score buttons show only the completed contract, declarer and result, even before a required lead', () => {
+test('the base save label identifies the contract independently of the lead', () => {
   const score = { assignmentId: 'a', board: 1, level: 4, strain: 'S', declarer: 'S', tricks: 9, doubled: 2, lead: '' } as const;
   assert.equal(saveScoreLabel(null), '儲存這副成績');
   assert.equal(saveScoreLabel(score), '儲存 4♠\uFE0Ex 南 −1');
   assert.equal(saveScoreLabel({ ...score, lead: 'H2' }), saveScoreLabel(score));
   assert.equal(saveScoreLabel({ ...score, level: 7, strain: 'NT', doubled: 4, tricks: 0 }), '儲存 7NTxx 南 −13');
   assert.equal(saveScoreLabel({ ...score, level: 0 }), '儲存 Pass');
+});
+
+test('Jungle Cup save and re-entry buttons keep signed NS scores while waiting for a lead and omit them for Pass', () => {
+  const score = { assignmentId: 'a', board: 1, level: 1, strain: 'NT', declarer: 'N', tricks: 7, doubled: 1, lead: '' } as const;
+  const renderButton = (level: number, tricks: number, actionLabel?: string) => {
+    const html = renderToStaticMarkup(createElement(ScoreSaveButton, {
+      result: { ...score, level, tricks }, vulnerability: 'NS', disabled: level !== 0, actionLabel,
+      onClick: actionLabel ? () => {} : undefined,
+    }));
+    return JSDOM.fragment(html).querySelector('button')!;
+  };
+  assert.equal(renderButton(1, 7).textContent, '儲存 1NT 北 = · +90');
+  assert.equal(renderButton(1, 6).textContent, '儲存 1NT 北 −1 · −100');
+  assert.equal(renderButton(0, 0).textContent, '儲存 Pass');
+  assert.equal(renderButton(1, 7, '下一步：閉室').textContent, '下一步：閉室 · +90');
+  assert.equal(renderButton(1, 6, '儲存兩室成績').textContent, '儲存兩室成績 · −100');
+  assert.equal(renderButton(0, 0, '儲存兩室成績').textContent, '儲存兩室成績');
 });
 
 test('Jungle Cup keeps the result label and omits dummy hints', () => {

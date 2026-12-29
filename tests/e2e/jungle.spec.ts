@@ -523,6 +523,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     await phone.getByRole('radio', { name: 'Pass', exact: true }).click();
     await expect(phone.locator('.contract-lead')).toContainText('首引（免填）');
     await expect(phone.getByRole('radio', { name: '首引紅心' })).toBeDisabled();
+    await expect(save).toHaveText('儲存 Pass');
     await save.click();
     await expect(save).toHaveCount(0);
   };
@@ -555,13 +556,17 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   const leadRank = phone.getByRole('radio', { name: '首引 T' });
   await expect(leadRank).toHaveText('T');
   await expect(phone.locator('.contract-lead')).toContainText('首引（必填）');
-  await expect(save).toHaveText('儲存 1NT 北 =');
+  await expect(save).toHaveText('儲存 1NT 北 = · +90');
   await expect(save).toBeDisabled();
-  await expect(phone.locator('.jungle-preview')).toHaveText('南北原始分 +90');
+  await expect(phone.locator('#club-score-editor')).not.toContainText('原始分');
+  await phone.getByRole('radio', { name: '東', exact: true }).click();
+  await expect(save).toHaveText('儲存 1NT 東 = · −90');
+  await phone.getByRole('radio', { name: '北', exact: true }).click();
   await leadSuit.click();
   await expect(save).toBeDisabled();
   await leadRank.click();
   await expect(save).toBeEnabled();
+  await expect(save).toHaveText('儲存 1NT 北 = · +90');
   await fits(phone);
   await save.click();
   await expect(first.locator('.contract')).toHaveText('1NT 北 =');
@@ -584,6 +589,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(leadRank).toBeChecked();
   await phone.getByRole('radio', { name: '超 1 墩，8 墩' }).click();
   await expect(save).toBeEnabled();
+  await expect(save).toHaveText('儲存 1NT 北 +1 · +120');
   await save.click();
   await expect(first).toContainText('+120');
   const centers = await first.locator(':scope > *').evaluateAll((cells) =>
@@ -697,13 +703,17 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await button(page, '開室牌 1 更正').click();
   await expect(dialog.getByRole('radio', { name: '超 1 墩，8 墩' })).toBeChecked();
   await expect(dialog.getByRole('radio', { name: '首引 T' })).toBeChecked();
+  await expect(dialog).not.toContainText('原始分');
   await button(page, '清除首引').click();
-  await expect(button(page, '儲存 1NT 北 +1')).toBeDisabled();
+  await expect(button(page, '儲存 1NT 北 +1 · +120')).toBeDisabled();
+  await dialog.getByRole('radio', { name: '東', exact: true }).click();
+  await expect(button(page, '儲存 1NT 東 +1 · −120')).toBeDisabled();
+  await dialog.getByRole('radio', { name: '北', exact: true }).click();
   await dialog.getByRole('radio', { name: '首引紅心' }).click();
   await dialog.getByRole('radio', { name: '首引 T' }).click();
   await dialog.getByRole('radio', { name: '剛好完成，7 墩' }).click();
   await fits(page);
-  await button(page, '儲存 1NT 北 =').click();
+  await button(page, '儲存 1NT 北 = · +90').click();
   await expect(page.locator('.jungle-boards')).toContainText('+90');
   await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT/);
   await advance(page, '結束本圈並公開成績');
@@ -1181,7 +1191,7 @@ test('match links select the round’s first shared board and director can still
   await expect(page.getByRole('radio', { name: '首引方塊' })).toBeChecked();
   await expect(page.getByRole('radio', { name: '首引 A' })).toBeChecked();
   await page.getByRole('radio', { name: '超 1 墩，8 墩' }).click();
-  await button(page, '儲存 1NT 北 +1').click();
+  await button(page, '儲存 1NT 北 +1 · +120').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(rows.first().locator('td')).toHaveText(['1', /[+]120/, /[+]90/, '5']);
 });
@@ -1400,7 +1410,7 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await expect(page.locator('.jungle-section h3').first()).toHaveText('已投票 1 / 8 人', {
     timeout: 12000,
   });
-  const save = button(page, '儲存兩室成績');
+  const save = button(page, '儲存兩室成績 · +90');
   for (const name of ['1 階', '無將', '北', '剛好完成，7 墩'])
     await modal.getByRole('radio', { name, exact: true }).click();
   await expect(save).toBeDisabled();

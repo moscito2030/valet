@@ -2630,8 +2630,14 @@ test('director movement options translate rover directions and retain schedule i
 
 test('audit translates system details and result changes without rewriting director reasons', async t => {
   const { AuditPanel } = await import('../components/admin/AuditPanel');
-  const before = { status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
-  const after = { status: 'cancelled' };
+  const assignmentId = 'r1m1o';
+  const event = {
+    id: 'test', kind: 'teams' as const, boards: [],
+    assignments: [{ id: assignmentId, matchId: 'r1m1', round: 1, table: 1, room: 'open' as const,
+      ns: 't1', ew: 't2', boards: [2, 3, 4] }],
+  };
+  const before = { assignmentId, board: 2, status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
+  const after = { assignmentId, board: 2, status: 'cancelled' };
   const entries = [
     { action: '套用賽程編排', reason: '指定 東西輪休 Mitchell · EW-R0505.ROV', detail: 'EW 輪休' },
     { action: '裁定調整分', detail: 'r1m1o · B2 · NS A+ / EW A−' },
@@ -2644,27 +2650,108 @@ test('audit translates system details and result changes without rewriting direc
     { action: '調整淘汰對局 IMP', detail: '代號 T-1 / -2 IMP' },
     { action: '發布設定', detail: '備註 暫定 VP -2.5:12' },
     { action: '裁判取消/恢復', detail: 'r1m1o:2: Cancelled；全部圈次完成', changes: [
-      { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: after, after: before },
-      { key: 'r1m1o:4', before: { level: 3, strain: 'NT', declarer: 'N', tricks: 8, nsScore: -50 }, after },
+      { key: 'r1m1o:2', before, after }, { key: 'r1m1o:3', before: { ...after, board: 3 }, after: { ...before, board: 3 } },
+      { key: 'r1m1o:4', before: { assignmentId, board: 4, level: 3, strain: 'NT', declarer: 'N', tricks: 8, nsScore: -50 }, after: { ...after, board: 4 } },
     ] },
   ];
   t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
     reason: 'NS 隊提出', ...entry, revision, at: '2026-10-18',
   }))));
   await withRenderedView(async ({ render }) => {
-    await render(createElement(AuditPanel, { eventId: 'test' }));
+    await render(createElement(AuditPanel, { event }));
     const details = [...document.querySelectorAll('.audit-item .mono')].map(el => el.textContent);
     assert.deepEqual(details, [
-      '東西 輪休', 'r1m1o · B2 · 南北 A+ / 東西 A−', 'r1m1o:2: 南北/東西 分別指定合約',
+      '東西 輪休', '第 1 圈 第 1 桌 · 開室 牌 2 · 南北 A+ / 東西 A−', '第 1 圈 第 1 桌 · 開室 牌 2：南北/東西 分別指定合約',
       'r1-2 −0.25 / 0 IMP', 'r1-2 勝方 t1，18 / −18 IMP；全部圈次完成', '移除 swiss-r1t1 暫定 VP −2.5:12',
       'r2m1 −0.1 / −1 IMP；備註 T-1 / -2 IMP', 'R2T1 套用暫定 VP 10:−2',
       '代號 T-1 / -2 IMP', '備註 暫定 VP -2.5:12',
-      'r1m1o:2: 已取消；全部圈次完成', 'r1m1o:2：調整分 南北 A+ / 東西 A− → 已取消',
-      'r1m1o:3：已取消 → 調整分 南北 A+ / 東西 A−',
-      'r1m1o:4：3NT N −1 (−50) → 已取消',
+      '第 1 圈 第 1 桌 · 開室 牌 2：已取消；全部圈次完成', '第 1 圈 第 1 桌 · 開室 牌 2：調整分 南北 A+ / 東西 A− → 已取消',
+      '第 1 圈 第 1 桌 · 開室 牌 3：已取消 → 調整分 南北 A+ / 東西 A−',
+      '第 1 圈 第 1 桌 · 開室 牌 4：3NT 北 −1（−50）→ 已取消',
     ]);
     assert.match(document.body.textContent!, /NS 隊提出/);
     assert.match(document.body.textContent!, /T-1 扣 -0\.25/);
     assert.match(document.body.textContent!, /指定 東西輪休 Mitchell · 東西-R0505.ROV/);
+  });
+});
+
+test('audit shows the player’s Chicago board number, signed scores and uppercase pair IDs', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = createEvent({ name: '測試', kind: 'pairs', gameMode: 'chicago', date: '2026-12-29', venue: '', names: Array.from('甲乙丙丁戊己', n => '測試' + n) });
+  const assignmentId = 'r4t1';
+  event.assignments = [{ id: assignmentId, matchId: assignmentId, round: 4, table: 1, room: 'pairs',
+    ns: 'p2', ew: 'p6', boards: [37, 38] }];
+  event.boards = [37, 38].map(number => ({ ...makeBoard(number), displayNumber: number - 36 }));
+  const original = { assignmentId, board: 37, level: 4, strain: 'H', declarer: 'S', tricks: 11, nsScore: 450 };
+  const pass = { ...original, board: 38, level: 0, tricks: 0, nsScore: 0 };
+  const entries = [
+    { action: '裝置收分設定', detail: '重新簽發 p2 輸入連結；舊連結失效' },
+    { action: '芝加哥瑞士配對', detail: '第 4 圈 · 1 桌 · p3 輪空' },
+    { action: '修改搭檔名稱', detail: 'p6："測試 p2" → "測試 p3"' },
+    { action: '桌次入座', detail: 'r4t1' },
+    { action: '裁判取消剩餘牌並確認本桌', detail: '第 4 圈桌次 r4t1：取消 1 副未輸入牌並由裁判確認；保留已有成績' },
+    { action: '收分卡提交/確認', detail: 'p2 提交第 4 圈' },
+    { action: '收分卡提交/確認', detail: 'p6 確認第 4 圈；第 4 圈全桌確認完成，自動結算並發布成績' },
+    { action: '收分/更正', changes: [
+      { key: 'r4t1:37', before: original, after: { ...original, tricks: 10, nsScore: 420 } },
+      { key: 'r4t1:38', before: null, after: pass },
+    ] },
+    { action: '清除此副成績', detail: 'r4t1:38: 清除成績，恢復為未收分', changes: [
+      { key: 'r4t1:38', before: pass, after: null },
+    ] },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json(entries.map((entry, revision) => ({
+    reason: '保留備註 p2', ...entry, revision, at: '2026-12-29',
+  }))));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    assert.deepEqual([...document.querySelectorAll('.audit-item .mono')].map(el => el.textContent), [
+      '重新簽發 P2 輸入連結；舊連結失效', '第 4 圈 · 1 桌 · P3 輪空', 'P6："測試 p2" → "測試 p3"',
+      '第 4 圈 第 1 桌', '第 4 圈 第 1 桌：取消 1 副未輸入牌並由裁判確認；保留已有成績',
+      'P2 提交第 4 圈', 'P6 確認第 4 圈；第 4 圈全桌確認完成，自動結算並發布成績',
+      '第 4 圈 第 1 桌 牌 1：4♥ 南 +1（+450）→ 4♥ 南 =（+420）',
+      '第 4 圈 第 1 桌 牌 2：未收分 → Pass', '第 4 圈 第 1 桌 牌 2：清除成績，恢復為未收分',
+      '第 4 圈 第 1 桌 牌 2：Pass → 刪除',
+    ]);
+    assert.match(document.body.textContent!, /保留備註 p2/);
+  });
+});
+
+test('audit locates team rooms by schedule and uses wrapped or replacement board numbers', async t => {
+  const { AuditPanel } = await import('../components/admin/AuditPanel');
+  const event = createEvent({ name: '測試', kind: 'teams', date: '2026-12-29', venue: '',
+    names: ['測試甲', '測試乙'], rounds: 1, boardsPerRound: 2 });
+  const rooms = [
+    { id: 'swiss-r3t12c', round: 3, table: 12, boards: [33] },
+    { id: 'r2m1-s2o', round: 5, table: 3, boards: [97] },
+    { id: 'r2-t2-t1c', round: 2, table: 1, boards: [8] },
+  ];
+  event.assignments = rooms.map(row => ({
+    ...row, matchId: row.id.slice(0, -1), room: row.id.endsWith('o') ? 'open' : 'closed', ns: 't1', ew: 't2',
+  }));
+  event.boards = [makeBoard(33), { ...makeBoard(97), displayNumber: 7 }, makeBoard(8)];
+  const changes = event.assignments.map(({ id: assignmentId, boards: [board] }, i) => ({
+    key: resultKey(assignmentId, board), before: null,
+    after: { assignmentId, board, level: 1, strain: 'NT', doubled: 1, declarer: i === 0 ? 'W' : 'E',
+      tricks: 7, nsScore: -90 },
+  }));
+  const { key, after: actual } = changes[0];
+  const split = { ns: { ...actual, declarer: 'N', nsScore: 90 }, ew: actual };
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{
+    at: '2026-12-29', revision: 1, action: '收分/更正', reason: '核對', changes,
+  }, {
+    at: '2026-12-29', revision: 2, action: '不平衡合約', reason: '核對',
+    changes: [{ key, before: actual, after: { ...actual, split } }],
+  }]));
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(AuditPanel, { event }));
+    const popovers = document.querySelectorAll('.editor-popover');
+    assert.equal(popovers[1].querySelector('.block')!.textContent,
+      '不平衡合約：無判罰 → 南北 1NT 北 =（南北座標 +90）；東西 1NT 西 =（南北座標 −90）');
+    assert.deepEqual([...popovers[0].querySelectorAll('.mono')].map(el => el.textContent), [
+      '第 3 圈 第 12 桌 · 閉室 牌 1：未收分 → 1NT 西 =（−90）',
+      '第 5 圈 第 3 桌 · 開室 牌 7：未收分 → 1NT 東 =（−90）',
+      '第 2 圈 第 1 桌 · 閉室 牌 8：未收分 → 1NT 東 =（−90）',
+    ]);
   });
 });
