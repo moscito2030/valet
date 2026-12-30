@@ -139,10 +139,26 @@ function passingLocationLabel(location: BoardPassingLocation) {
   return location.kind === 'table' ? `第 ${location.table} 桌` : `中繼${location.relay}`;
 }
 
+// The HTML parser must run this even when the browser cannot parse Next's runtime.
+// Keep it on this page only (the club layout would also cover /club/jungle).
+const compatibilityCheck = `<script>(function(){
+  try {
+    if ('noModule' in document.createElement('script') && 'AbortController' in window &&
+        'fromEntries' in Object && window.Promise && Promise.prototype.finally && window.globalThis) {
+      new Function('var x; x ??= x?.y ?? 0');
+      return;
+    }
+  } catch (e) {}
+  location.replace('/club-legacy.html' + location.search + location.hash);
+})();</script>`;
+
 export default function ClubPage() {
   const [denied, setDenied] = useState('');
   if (denied) return <main className="club-page"><div className="alert error" role="alert">{denied}</div></main>;
-  return <ActiveScorecard onDenied={setDenied} />;
+  return <>
+    <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck }} />
+    <ActiveScorecard onDenied={setDenied} />
+  </>;
 }
 
 function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) {
