@@ -96,16 +96,46 @@
         else return;
         event.preventDefault(); buttons[next].focus(); select(buttons[next]);
       });
-      panel.addEventListener('toggle', event => {
-        launcher.setAttribute('aria-expanded', String(event.newState === 'open'));
-        if (event.newState === 'open') buttons.find(b => b.dataset.choice === choice)?.focus();
-      });
-      // Native popovers handle outside clicks and Escape, including focus restoration.
+      const onToggle = open => {
+        launcher.setAttribute('aria-expanded', String(open));
+        if (open) buttons.find(b => b.dataset.choice === choice)?.focus();
+      };
+      if (typeof panel.showPopover === 'function') {
+        panel.addEventListener('toggle', event => onToggle(event.newState === 'open'));
+      } else {
+        panel.removeAttribute('popover');
+        panel.hidden = true;
+        const outside = event => {
+          if (!event.composedPath().includes(this)) close(false);
+        };
+        const escape = event => {
+          if (event.key === 'Escape') close();
+        };
+        const close = (restoreFocus = true) => {
+          panel.hidden = true;
+          document.removeEventListener('click', outside, true);
+          document.removeEventListener('keydown', escape);
+          onToggle(false);
+          if (restoreFocus) launcher.focus();
+        };
+        launcher.addEventListener('click', () => {
+          if (!panel.hidden) return close();
+          panel.hidden = false;
+          document.addEventListener('click', outside, true);
+          document.addEventListener('keydown', escape);
+          onToggle(true);
+        });
+        root.querySelector('.close').addEventListener('click', () => close());
+        this.closeFallback = () => close(false);
+      }
       this.sync = sync;
       window.addEventListener('valet-theme-change', sync);
       sync();
     }
-    disconnectedCallback() { window.removeEventListener('valet-theme-change', this.sync); }
+    disconnectedCallback() {
+      this.closeFallback?.();
+      window.removeEventListener('valet-theme-change', this.sync);
+    }
   }
   customElements.define('valet-theme-picker', ThemePicker);
 })();

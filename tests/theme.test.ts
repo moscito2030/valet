@@ -27,6 +27,47 @@ test('appearance restores only known themes and survives unavailable storage', (
   assert.equal(boot('untrusted-value').root.dataset.theme, 'forest');
   assert.equal(boot(null, true, true).root.dataset.theme, 'forest');
 });
+test('without native popovers the appearance picker toggles and dismisses inside a shadow root', () => {
+  const dom = new JSDOM('<valet-theme-picker></valet-theme-picker>', { url: 'http://localhost', runScripts: 'outside-only' });
+  const { window } = dom;
+  Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener() {} }) });
+  Object.defineProperty(window.HTMLElement.prototype, 'showPopover', { value: undefined });
+  runInContext(script, dom.getInternalVMContext());
+  const host = window.document.querySelector('valet-theme-picker')!;
+  const picker = host.shadowRoot!;
+  const launcher = picker.querySelector<HTMLButtonElement>('.launcher')!;
+  const panel = picker.querySelector('section')!;
+  const check = (open: boolean) => {
+    assert.equal(panel.hidden, !open);
+    assert.equal(launcher.getAttribute('aria-expanded'), String(open));
+  };
+  check(false);
+  launcher.click();
+  check(true);
+  const nord = picker.querySelector<HTMLButtonElement>('[data-choice=nord]')!;
+  nord.click();
+  check(true);
+  picker.querySelector<HTMLButtonElement>('.close')!.click();
+  check(false);
+  assert.equal(picker.activeElement, launcher);
+  launcher.click();
+  assert.equal(picker.activeElement, nord);
+  window.document.body.click();
+  check(false);
+  launcher.click();
+  check(true);
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  check(false);
+  assert.equal(picker.activeElement, launcher);
+  launcher.click();
+  host.remove();
+  window.document.body.append(host);
+  check(false);
+  launcher.click();
+  launcher.click();
+  check(false);
+  window.close();
+});
 test('Chicago gains default to green and the picker remembers a swap independently of the theme', () => {
   const dom = new JSDOM('<valet-theme-picker></valet-theme-picker>', { url: 'http://localhost', runScripts: 'outside-only' });
   const { window } = dom;
