@@ -11,14 +11,17 @@ import type { AdminEvent } from './scoreboard-shared';
 
 const keys = Object.keys(chicagoFields) as (keyof typeof chicagoFields)[];
 
-export function readChicagoConfig(form: FormData) {
+type StoredConfig = ChicagoRules & Pick<ChicagoConfig, 'totalRounds' | 'boardsPerRound'>;
+
+export function readChicagoConfig(form: FormData, locked?: StoredConfig) {
   return chicagoSchema.safeParse({
-    ...Object.fromEntries(keys.map((key) => [key, Number(form.get(key) || NaN)])),
+    // Stored stages may include retired fields that the strict command schema rejects.
+    ...Object.fromEntries(
+      keys.map((key) => [key, locked ? locked[key] : Number(form.get(key) || NaN)]),
+    ),
     liveStandings: form.has('liveStandings'),
   });
 }
-
-type StoredConfig = ChicagoRules & Pick<ChicagoConfig, 'totalRounds' | 'boardsPerRound'>;
 
 export function ChicagoFields({ config, locked }: { config?: StoredConfig; locked?: boolean }) {
   return (
@@ -90,9 +93,7 @@ export function ChicagoSettings({
       onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
-        const parsed = event.currentRound
-          ? chicagoSchema.safeParse({ ...config, liveStandings: form.has('liveStandings') })
-          : readChicagoConfig(form);
+        const parsed = readChicagoConfig(form, event.currentRound ? config : undefined);
         if (!parsed.success) return setError(displayScoreError(parsed.error.issues[0].message));
         setError('');
         void save({ action: 'chicago-config', chicago: parsed.data, reason: '儲存芝加哥設定' });

@@ -18,7 +18,9 @@ test('Chicago settings fill each column in stage creation and director informati
   })));
 
   async function checkFields(amount: string) {
-    await expect(inputs).toHaveCount(8);
+    await expect(inputs).toHaveCount(7);
+    await expect(grid.getByLabel('底注除數')).toHaveValue('80');
+    await expect(grid.getByLabel('最小賭注')).toHaveValue('50');
     await expect(floor).toHaveValue('−' + amount);
     await expect(toggle).toHaveCount(1);
     await expect(toggle).toBeHidden();

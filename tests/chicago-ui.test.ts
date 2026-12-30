@@ -39,6 +39,7 @@ const fixture = () =>
     name: '手洗測試',
     kind: 'pairs',
     gameMode: 'chicago',
+    chicago: { baseDivisor: 40 },
     names: ['陳柏宇 / 林佳穎', '張家豪 / 許雅婷', '黃冠宇 / 吳佩珊'],
     date: '2026-12-01',
     venue: '',
@@ -148,6 +149,8 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     await render(createElement(Scoreboard));
     assert.equal(document.querySelector('[popovertarget="movement-information"] .stat-detail')!.textContent,
       `每圈 ${event.boardsPerRound} 副`);
+    assert.match(document.querySelector('#movement-information')!.textContent!,
+      /正資產，合計除以 40，向上取到 50 的倍數。雙方都沒有正資產時，底注為 0/);
     const standings = () => document.querySelector('.chicago-standings');
     assert.ok(standings()!.matches('.league-panel'));
     assert.ok(standings()!.querySelector('.panel-heading h3 + .search input'));
@@ -298,7 +301,7 @@ test('Only the Chicago director tab follows provisional standings across table u
     date: '2026-12-01',
     venue: '',
     names: ['甲', '乙', '丙', '丁'],
-    chicago: { liveStandings: true },
+    chicago: { baseDivisor: 40, liveStandings: true },
   });
   const started = applyMutation(storedWithProjection(stage, []), {
     action: 'chicago-next',
@@ -355,7 +358,7 @@ test('Only the Chicago director tab follows provisional standings across table u
 
     stored = applyMutation(stored, {
       action: 'chicago-config',
-      chicago: chicagoSchema.parse({ liveStandings: false }),
+      chicago: chicagoSchema.parse({ ...stage.chicago, liveStandings: false }),
       reason: '測試',
       requestId: randomUUID(),
       revision: stored.event.revision,
@@ -492,13 +495,17 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
     });
     const form = new FormData(document.querySelector('form')!);
     assert.deepEqual(readChicagoConfig(form).data, chicagoSchema.parse({}));
+    assert.equal(form.get('baseDivisor'), '80');
     form.set('initialBankroll', '');
     assert.equal(readChicagoConfig(form).success, false);
     form.set('initialBankroll', '0');
     assert.equal(readChicagoConfig(form).success, true);
     form.set('baseDivisor', '0');
     assert.equal(readChicagoConfig(form).success, false);
-    assert.match(document.body.textContent!, /最小賭注.*單方負分底注.*即時更新排行榜/s);
+    assert.deepEqual(
+      Array.from(document.querySelectorAll('.chicago-fields .field'), el => el.firstChild!.textContent),
+      ['初始資產', '底注除數', '最小賭注', '單副單位上限', '負債地板', '圈數', '每圈副數'],
+    );
     checkStandingsNote();
     assert.doesNotMatch(document.body.textContent!, /CrossIMP|Double Winner/);
   });
@@ -522,6 +529,7 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
   assert.match(admin(playing), /輪空 · 黃冠宇/);
   delete playing.chicago!.maxUnitsPerBoard;
   delete playing.chicago!.debtFloor;
+  Object.assign(playing.chicago!, { obsoleteSetting: 50 });
   await withRenderedView(async ({ render, button }) => {
     let saved: Record<string, unknown> | undefined;
     await render(
@@ -544,7 +552,7 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
     );
     await act(async () => button('儲存芝加哥設定')!.click());
     assert.equal(saved?.action, 'chicago-config');
-    assert.equal(chicagoSchema.parse(saved.chicago).liveStandings, true);
+    assert.deepEqual(saved.chicago, chicagoSchema.parse({ baseDivisor: 40, liveStandings: true }));
   });
 });
 

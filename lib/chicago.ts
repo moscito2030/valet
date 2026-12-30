@@ -7,12 +7,10 @@ import { assertCompleteHcp } from './recorded-hcp';
 export function chicagoBase(
   a: number,
   b: number,
-  rules: Pick<ChicagoRules, 'minBet' | 'oneNegativeBase' | 'baseDivisor'>,
+  rules: Pick<ChicagoRules, 'minBet' | 'baseDivisor'>,
 ) {
-  if (a < 0 && b < 0) return 0;
-  if (a < 0 || b < 0) return rules.oneNegativeBase;
-  if (a + b <= 0) return 0;
-  return Math.ceil((a + b) / rules.baseDivisor / rules.minBet) * rules.minBet;
+  const total = Math.max(a, 0) + Math.max(b, 0);
+  return Math.ceil(total / rules.baseDivisor / rules.minBet) * rules.minBet;
 }
 
 export type ChicagoScoring = Pick<

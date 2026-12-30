@@ -90,7 +90,6 @@ export function applyChicagoCommand(
         rules.initialBankroll !== before.initialBankroll ||
         rules.minBet !== before.minBet ||
         rules.baseDivisor !== before.baseDivisor ||
-        rules.oneNegativeBase !== before.oneNegativeBase ||
         rules.maxUnitsPerBoard !==
           (before.maxUnitsPerBoard ?? chicagoScoringDefaults.maxUnitsPerBoard) ||
         rules.debtFloor !== (before.debtFloor ?? chicagoScoringDefaults.debtFloor))

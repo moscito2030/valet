@@ -13,6 +13,7 @@ import { standardBoardMetadata } from '../lib/domain/board-factory';
 import { contractScore, project, storedWithProjection } from '../lib/scoring';
 import {
   createSchema,
+  resultKey,
   resultSchema,
   type BridgeEvent,
   type Mutation,
@@ -56,9 +57,8 @@ const hearts: ResultInput = {
 test('Chicago defaults, strict settings, limits and club-only commands', () => {
   assert.deepEqual(config, {
     initialBankroll: 10000,
-    baseDivisor: 40,
+    baseDivisor: 80,
     minBet: 50,
-    oneNegativeBase: 50,
     maxUnitsPerBoard: 15,
     debtFloor: -7500,
     totalRounds: 6,
@@ -66,7 +66,7 @@ test('Chicago defaults, strict settings, limits and club-only commands', () => {
     liveStandings: false,
   });
   const event = stage();
-  assert.equal(event.chicago!.oneNegativeBase, 50);
+  assert.equal(event.chicago!.baseDivisor, 80);
   assert.equal(event.chicago!.maxUnitsPerBoard, 15);
   assert.equal(event.chicago!.debtFloor, -7500);
   assert.deepEqual(
@@ -79,8 +79,6 @@ test('Chicago defaults, strict settings, limits and club-only commands', () => {
     { initialBankroll: 1e9 },
     { minBet: 0 },
     { minBet: 2.5 },
-    { oneNegativeBase: -1 },
-    { oneNegativeBase: 0.5 },
     { maxUnitsPerBoard: 0 },
     { maxUnitsPerBoard: 1.5 },
     { maxUnitsPerBoard: 45 },
@@ -89,6 +87,7 @@ test('Chicago defaults, strict settings, limits and club-only commands', () => {
     { debtFloor: -100000001 },
     { baseDivisor: 0 },
     { baseDivisor: -2 },
+    { unknownSetting: 50 },
     { liveStandings: 'false' },
     { totalRounds: 0 },
     { totalRounds: 65 },
@@ -126,40 +125,39 @@ test('Chicago defaults, strict settings, limits and club-only commands', () => {
   );
 });
 
-test('Chicago stakes are symmetric, rounded up and respect zero and negative boundaries', () => {
+test('Chicago stakes count only positive balances and round up to the next bet multiple', () => {
   for (const [a, b, expected] of [
     [-1, -2, 0],
-    [-1, 0, 37],
-    [-100, 20, 37],
+    [-1, 0, 0],
+    [-100, 20, 50],
+    [-5000, 25000, 350],
     [0, 0, 0],
     [0, 1, 50],
-    [1, 1999, 50],
-    [1, 2000, 100],
-    [10000, 10000, 500],
-    [10001, 10000, 550],
+    [0, 8000, 100],
+    [1, 3999, 50],
+    [1, 4000, 100],
+    [10000, 10000, 250],
+    [10001, 10000, 300],
   ]) {
-    const rules = { ...config, oneNegativeBase: 37 };
-    assert.equal(chicagoBase(a, b, rules), expected);
-    assert.equal(chicagoBase(b, a, rules), expected);
+    assert.equal(chicagoBase(a, b, config), expected);
+    assert.equal(chicagoBase(b, a, config), expected);
   }
-  assert.equal(chicagoBase(1, -1, config), 50);
-  assert.equal(chicagoBase(1, -1, { ...config, oneNegativeBase: 0 }), 0);
+  assert.equal(chicagoBase(10001, -500, { baseDivisor: 40, minBet: 10 }), 260);
 });
 
 test('Chicago locks caps and floors at pairing, including the first pairing of an older draft', () => {
-  const rules = chicagoSchema.parse({ maxUnitsPerBoard: 44, debtFloor: 0, oneNegativeBase: 0 });
+  const rules = chicagoSchema.parse({ maxUnitsPerBoard: 44, debtFloor: 0 });
   const stageWithLimits = change(stage(), { action: 'chicago-config', chicago: rules });
   const paired = change(stageWithLimits, next);
   assert.equal(paired.chicago!.maxUnitsPerBoard, 44);
   assert.equal(paired.chicago!.debtFloor, 0);
-  assert.equal(paired.chicago!.oneNegativeBase, 0);
-  for (const override of [{ maxUnitsPerBoard: 1 }, { debtFloor: -1 }, { oneNegativeBase: 50 }])
+  for (const override of [{ maxUnitsPerBoard: 1 }, { debtFloor: -1 }, { baseDivisor: 40 }])
     assert.throws(
       () => change(paired, { action: 'chicago-config', chicago: { ...rules, ...override } }),
       /已產生對戰/,
     );
 
-  const legacy = stage({ oneNegativeBase: 0 });
+  const legacy = stage({ baseDivisor: 40 });
   delete legacy.chicago!.maxUnitsPerBoard;
   delete legacy.chicago!.debtFloor;
   const started = change(legacy, next);
@@ -169,14 +167,57 @@ test('Chicago locks caps and floors at pairing, including the first pairing of a
     action: 'chicago-config',
     chicago: chicagoSchema.parse({ ...legacy.chicago, liveStandings: true }),
   });
-  assert.equal(updated.chicago!.oneNegativeBase, 0);
+  assert.equal(updated.chicago!.baseDivisor, 40);
   assert.equal(updated.chicago!.maxUnitsPerBoard, 15);
   assert.equal(updated.chicago!.debtFloor, -7500);
   assert.equal(updated.chicago!.liveStandings, true);
 });
 
+test('Finished Chicago stages replay the saved stakes even when one pair opened below zero', () => {
+  const event = createEvent({
+    ...input,
+    names: ['甲', '乙'],
+    chicago: { totalRounds: 2, boardsPerRound: 2, baseDivisor: 40 },
+  });
+  event.status = 'finished';
+  event.currentRound = 2;
+  event.club!.finalized = [1, 2];
+  const table = { table: 1, room: 'pairs' as const, ns: 'p1', ew: 'p2' };
+  event.assignments = [
+    { ...table, id: 'r1t1', matchId: 'r1t1', round: 1, boards: [1, 2], base: 500 },
+    { ...table, id: 'r2t1', matchId: 'r2t1', round: 2, boards: [3, 4], base: 50 },
+  ];
+  for (const { id, round, boards } of event.assignments) {
+    for (const board of boards) {
+      event.results[resultKey(id, board)] = {
+        ...hearts,
+        assignmentId: id,
+        board,
+        level: 0,
+        tricks: 0,
+        nsScore: 0,
+        updatedAt: event.updatedAt,
+        hcp: round === 1 ? { N: 2, E: 17, S: 3, W: 18 } : { N: 12, E: 8, S: 12, W: 8 },
+      };
+    }
+  }
+  // Round two opened at 25,000 and −5,000. Re-pairing would give a different stake.
+  for (const [base, delta] of [[50, -400], [0, 0], [37, -296]]) {
+    event.assignments[1].base = base;
+    const snapshot = audienceEvent(event);
+    const tables = snapshot.chicagoTables!;
+    assert.deepEqual(tables.map((t) => t.base), [500, base]);
+    const rows = snapshot.projection.standings;
+    assert.deepEqual(rows.map((r) => r.score), [25000 + delta, -5000 - delta]);
+    assert.deepEqual(rows[0].roundDeltas, { 1: 15000, 2: delta });
+    assert.deepEqual(project(event, true).standings, rows);
+    assert.deepEqual(clubView(event, 'p1').standings, rows);
+    assert.equal(chicagoSettlements(tables, snapshot.chicago!).get(tables[1])!.nsDelta, delta);
+  }
+});
+
 test('Replaying a finished Chicago stage preserves pre-limit ranks and individual payments', () => {
-  const started = change(stage({ totalRounds: 1, oneNegativeBase: 0 }), next);
+  const started = change(stage({ totalRounds: 1, baseDivisor: 40 }), next);
   // 40 units in two large wins beat 36 in four smaller ones under the old rules.
   const results = started.assignments.flatMap((table, index) =>
     table.boards.map((board, i) => ({
@@ -318,7 +359,7 @@ test('Each payment stops at the losing side’s floor, including repeat losses a
 });
 
 test('Out-of-order entry and earlier corrections replay later rounds without changing fixed stakes', () => {
-  let event = change(stage({ totalRounds: 3 }), {
+  let event = change(stage({ totalRounds: 3, boardsPerRound: 5 }), {
     action: 'participants-setup',
     names: ['甲', '乙'],
   });
@@ -331,22 +372,22 @@ test('Out-of-order entry and earlier corrections replay later rounds without cha
   });
   const scores = () => project(event).standings.map((row) => row.score);
   event = change(event, next);
-  event = change(event, { action: 'results', results: [4, 2, 1, 3].map(won) });
+  event = change(event, { action: 'results', results: [4, 2, 1, 5, 3].map(won) });
   assert.deepEqual(scores(), [10000, 10000]);
   event = change(event, { action: 'club-finalize', force: true, round: 1 });
   assert.deepEqual(scores(), [27500, -7500]);
   event = change(event, next);
   const second = event.assignments[1];
-  assert.equal(second.base, 50);
-  event = change(event, { action: 'results', results: [{ ...won(5), assignmentId: second.id }] });
+  assert.equal(second.base, 350);
+  event = change(event, { action: 'results', results: [{ ...won(6), assignmentId: second.id }] });
   event = change(event, { action: 'club-finalize', force: true, round: 2 });
   assert.deepEqual(scores(), [27500, -7500]);
   assert.deepEqual(project(event).standings[0].roundDeltas, { 1: 17500, 2: 0 });
   const reverse = { ...won(2), hcp: { N: 20, S: 20, E: 0, W: 0 } };
   event = change(event, { action: 'results', results: [reverse] });
-  assert.deepEqual(scores(), [25750, -5750]);
-  assert.deepEqual(project(event).standings[0].roundDeltas, { 1: 15000, 2: 750 });
-  assert.equal(event.assignments[1].base, 50);
+  assert.deepEqual(scores(), [26500, -6500]);
+  assert.deepEqual(project(event).standings[0].roundDeltas, { 1: 11250, 2: 5250 });
+  assert.equal(event.assignments[1].base, 350);
   event = change(event, { action: 'results', results: [won(2)] });
   assert.deepEqual(scores(), [27500, -7500]);
 });
@@ -433,7 +474,7 @@ test('Chicago uses one independent internal board per table and cycles local met
   let event = change(stage({ boardsPerRound: 17, totalRounds: 2 }), next);
   assert.throws(() => change(event, next), /未結算/);
   const [a, b] = event.assignments;
-  assert.equal(a.base, 500);
+  assert.equal(a.base, 250);
   assert.ok(!a.boards.some((n) => b.boards.includes(n)));
   assert.throws(
     () => change(event, { action: 'results', results: [{ ...hearts, assignmentId: b.id }] }),
@@ -441,7 +482,7 @@ test('Chicago uses one independent internal board per table and cycles local met
   );
   event = change(event, { action: 'results', results: [hearts] });
   event = change(event, { action: 'club-finalize', round: 1, force: true });
-  assert.equal(project(event).standings[0].score, 14000);
+  assert.equal(project(event).standings[0].score, 12000);
   event = change(event, next);
   assert.equal(new Set(event.assignments.flatMap((a) => a.boards)).size, 68);
   for (const board of event.boards) {
@@ -452,18 +493,18 @@ test('Chicago uses one independent internal board per table and cycles local met
   }
   assert.deepEqual(
     event.assignments.map((a) => a.base),
-    [500, 500, 600, 400],
+    [250, 250, 300, 250],
   );
   event = change(event, { action: 'results', results: [{ ...hearts, tricks: 8 }] });
   assert.deepEqual(
     event.assignments.map((a) => a.base),
-    [500, 500, 600, 400],
+    [250, 250, 300, 250],
   );
 });
 
 test('Chicago keeps correction and bye totals stable across settlements and permits a two-pair rematch', () => {
   let event = change(
-    stage({ boardsPerRound: 1, totalRounds: 3, oneNegativeBase: 20, maxUnitsPerBoard: 44 }),
+    stage({ boardsPerRound: 1, totalRounds: 3, baseDivisor: 40, maxUnitsPerBoard: 44 }),
     {
       action: 'participants-setup',
       names: ['甲', '乙'],
@@ -479,12 +520,12 @@ test('Chicago keeps correction and bye totals stable across settlements and perm
   event = change(event, { action: 'results', results: [scored] });
   assert.equal(project(event).standings[1].score, -4500);
   event = change(event, next);
-  assert.equal(event.assignments[1].base, 20);
+  assert.equal(event.assignments[1].base, 650);
   assert.equal(event.assignments[1].ns, 'p1');
   assert.equal(event.assignments[1].ew, 'p2');
   const pass = { ...scored, level: 0, tricks: 0, hcp: { N: 10, E: 10, S: 10, W: 10 } };
   event = change(event, { action: 'results', results: [pass] });
-  assert.equal(event.assignments[1].base, 20);
+  assert.equal(event.assignments[1].base, 650);
   assert.deepEqual(
     project(event).standings.map((row) => row.score),
     [10000, 10000],
@@ -494,7 +535,7 @@ test('Chicago keeps correction and bye totals stable across settlements and perm
 test('Chicago applies custom settings before pairing, separately from mini and ordinary bridge', () => {
   const rules = { ...config, initialBankroll: 800, minBet: 10, totalRounds: 3, boardsPerRound: 2 };
   const event = change(change(stage(), { action: 'chicago-config', chicago: rules }), next);
-  assert.deepEqual([event.rounds, event.boardsPerRound, event.assignments[0].base], [3, 2, 40]);
+  assert.deepEqual([event.rounds, event.boardsPerRound, event.assignments[0].base], [3, 2, 20]);
   for (const gameMode of ['minibridge', 'bridge'] as const) {
     const other = createEvent({
       ...input,
