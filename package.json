@@ -2,6 +2,7 @@
   "name": "valet",
   "version": "0.1.0",
   "private": true,
+  "browserslist": ["chrome 90", "edge 111", "firefox 111", "safari 16.4"],
   "scripts": {
     "dev": "next dev",
     "dev:local": "node scripts/dev-local.mjs",
