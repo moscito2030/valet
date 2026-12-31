@@ -4,7 +4,6 @@ import { playerBoardError } from './schedule-limits';
 export const chicagoScoringDefaults = {
   initialBankroll: 10000,
   maxUnitsPerBoard: 15,
-  debtFloor: -7500,
 } as const;
 
 export const chicagoFields = {
@@ -25,13 +24,6 @@ export const chicagoFields = {
     step: 1,
     value: chicagoScoringDefaults.maxUnitsPerBoard,
   },
-  debtFloor: {
-    label: '負債地板',
-    min: -100000000,
-    max: 0,
-    step: 1,
-    value: chicagoScoringDefaults.debtFloor,
-  },
   totalRounds: { label: '圈數', min: 1, max: 64, step: 1, value: 6 },
   boardsPerRound: { label: '每圈副數', min: 1, max: 32, step: 1, value: 4 },
 } as const;
@@ -49,7 +41,6 @@ export const chicagoSchema = z
     baseDivisor: field('baseDivisor'),
     minBet: field('minBet'),
     maxUnitsPerBoard: field('maxUnitsPerBoard'),
-    debtFloor: field('debtFloor'),
     totalRounds: field('totalRounds'),
     boardsPerRound: field('boardsPerRound'),
     liveStandings: z.boolean('即時更新排行榜須為開或關').default(false),
@@ -60,7 +51,4 @@ export const chicagoSchema = z
   });
 
 export type ChicagoConfig = z.infer<typeof chicagoSchema>;
-// Stored stages paired before these limits existed have neither field.
-type Limits = Pick<ChicagoConfig, 'maxUnitsPerBoard' | 'debtFloor'>;
-export type ChicagoRules = Omit<ChicagoConfig, 'totalRounds' | 'boardsPerRound' | keyof Limits> &
-  Partial<Limits>;
+export type ChicagoRules = Omit<ChicagoConfig, 'totalRounds' | 'boardsPerRound'>;

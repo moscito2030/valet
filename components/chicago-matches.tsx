@@ -29,8 +29,8 @@ export function ChicagoMatches({
     <div className="match-grid">
       {matches.map(({ table, base, ns, ew, boards, received, total }) => {
         const northSouth = byId.get(ns)!;
-        const { played, units, delta } = northSouth;
-        const clipped = units * base !== delta;
+        const { played, units } = northSouth;
+        const delta = units * base;
         return (
           <MatchCard
             key={table}
@@ -41,7 +41,7 @@ export function ChicagoMatches({
                 `${received} / ${total} 副`
               ) : played ? (
                 <span className="chicago-stake">
-                  南北 {clipped ? '實際變動' : `${stakeFormula(base, units)} =`}{' '}
+                  南北 {stakeFormula(base, units)} ={' '}
                   <strong className={tone(delta)}>{signed(delta)}</strong>
                 </span>
               ) : (

@@ -1,4 +1,4 @@
-import { chicagoBoard, chicagoOpening, chicagoRound } from '@/lib/chicago-history';
+import { chicagoBoard, chicagoRound } from '@/lib/chicago';
 import { ChicagoBoardRow } from './chicago-result';
 import { isPlayed } from '@/lib/result-status';
 import { resultKey, type Assignment } from '@/lib/model';
@@ -26,8 +26,7 @@ function reviewBoards(event: AdminEvent, a: Assignment) {
   if (event.chicago) {
     const corrected = clubAssignmentFinalized(event, a) ? undefined : clubCorrectedBoards(event, a);
     const boards = a.boards.map(board => chicagoBoard(event.results[resultKey(a.id, board)]));
-    const opening = chicagoOpening(event.projection.standings, a, event.chicago.initialBankroll);
-    const { scores } = chicagoRound(boards, a.base!, event.chicago, opening);
+    const { scores } = chicagoRound(boards, a.base!, event.chicago);
     return <div className="club-board-list chicago-boards">
       {a.boards.map((board, index) => (
         <div key={board} className="club-board-result" data-corrected={corrected?.has(board) || undefined}>

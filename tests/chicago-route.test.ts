@@ -119,7 +119,7 @@ for (const backend of ['local', 'PGlite'])
         request('POST', { stage: { ...stage, chicago }, revision: 1 }),
         ctx(competition.id),
       );
-    for (const invalid of [{ minBet: 0 }, { maxUnitsPerBoard: 0 }, { debtFloor: 1 }])
+    for (const invalid of [{ minBet: 0 }, { maxUnitsPerBoard: 0 }])
       await read(await create(invalid), 400);
     const config = { totalRounds: 2, boardsPerRound: 2 };
     const { id } = await read(await create(config), 201);
@@ -191,7 +191,8 @@ for (const backend of ['local', 'PGlite'])
     assert.equal(rest.role, null);
     assert.deepEqual(rest.standings?.find((row) => row.id === 'p5')?.roundDeltas, {});
     assert.equal(first.chicago?.maxUnitsPerBoard, 15);
-    assert.equal(first.chicago?.debtFloor, -7500);
+    assert.equal(first.pot, 1000);
+    assert.deepEqual(first.jackpots, {});
     assert.equal(first.chicago?.baseDivisor, 80);
     assert.equal(first.role, 'input');
     assert.equal(first.assignment?.base, 250);
@@ -242,8 +243,8 @@ for (const backend of ['local', 'PGlite'])
     await play(ns, pass);
     await play(ns, pass, 409);
     let board = await snapshot();
-    assert.equal(balance(board, 'p1').score, 10000);
-    assert.deepEqual(balance(board, 'p1').roundDeltas, {});
+    assert.equal(balance(board, 'p1').score, 9750);
+    assert.deepEqual(balance(board, 'p1').roundDeltas, { 1: -250 });
     const history = (view: PublicEvent, pair: string) =>
       chicagoHistory(view.chicagoTables!, pair, view.chicago!.initialBankroll, view.currentRound!);
     const hidden = (view: PublicEvent, firstCount: number, secondCount: number) => {
@@ -260,10 +261,11 @@ for (const backend of ['local', 'PGlite'])
         /"hcp"|"nsScore"|"declarer"|"tricks"|"nsDelta"|"ewDelta"|"reviewVersion"/,
       );
       for (const row of view.projection.standings) {
-        assert.equal(row.score, 10000);
-        assert.equal(row.rank, 1);
+        const bye = row.id === 'p5';
+        assert.equal(row.score, bye ? 10000 : 9750);
+        assert.equal(row.rank, bye ? 1 : 2);
         assert.equal(row.played, 0);
-        assert.deepEqual(row.roundDeltas, {});
+        assert.deepEqual(row.roundDeltas, bye ? {} : { 1: -250 });
       }
     };
     hidden(board, 1, 0);
@@ -271,11 +273,11 @@ for (const backend of ['local', 'PGlite'])
       chicagoCard(view).standings.map((r) => [r.id, r.rank, r.score, r.roundDeltas?.[view.round]]);
     const partial = await card(ns);
     assert.deepEqual(ranking(partial), [
-      ['p2', 1, 10750, 750],
-      ['p3', 2, 10000, undefined],
-      ['p4', 2, 10000, undefined],
+      ['p2', 1, 10500, 500],
       ['p5', 2, 10000, undefined],
-      ['p1', 5, 9250, -750],
+      ['p3', 3, 9750, -250],
+      ['p4', 3, 9750, -250],
+      ['p1', 5, 9000, -1000],
     ]);
     assert.deepEqual(partial.standings, board.projection.standings);
     const untouched = await card(other);
@@ -291,8 +293,8 @@ for (const backend of ['local', 'PGlite'])
     const privateTag = privateResponse.headers.get('ETag')!;
     const admin = await read(privateResponse);
     assert.equal(admin.canDirect, true);
-    assert.equal(balance(admin, 'p1').score, 9250);
-    assert.equal(balance(admin, 'p2').score, 10750);
+    assert.equal(balance(admin, 'p1').score, 9000);
+    assert.equal(balance(admin, 'p2').score, 10500);
     assert.deepEqual(admin.results['r1t1:1'].hcp, pass.result.hcp);
     hidden(publicSnapshot((await repo.getEvent(id)).event, admin.projection), 1, 0);
     const conditional = (etag: string) => {
@@ -313,7 +315,7 @@ for (const backend of ['local', 'PGlite'])
     const otherResponse = await api.club.GET(request('GET', undefined, other), context);
     assert.equal(otherResponse.headers.get('Cache-Control'), 'no-store');
     const otherCard: Card = await read(otherResponse);
-    assert.doesNotMatch(JSON.stringify(otherCard), /r1t1|"hcp"|"nsScore"|"score":9250/);
+    assert.doesNotMatch(JSON.stringify(otherCard), /r1t1|"hcp"|"nsScore"|"score":9000/);
     assert.deepEqual(otherCard.standings, board.projection.standings);
     api.admin('staff');
     const staff = await read(await api.director.GET(conditional(privateTag), context));
@@ -349,30 +351,30 @@ for (const backend of ['local', 'PGlite'])
     board = await snapshot();
     hidden(board, 2, 1);
     const full = await director();
-    assert.equal(balance(full, 'p1').score, 11250);
-    assert.equal(balance(full, 'p3').score, 10000);
+    assert.equal(balance(full, 'p1').score, 11000);
+    assert.equal(balance(full, 'p3').score, 9750);
     assert.equal(Object.keys(full.results).length, 3);
     assert.equal((await card(ns)).boards[1].result?.nsScore, 620);
     const complete = ranking(await card(ew));
     assert.deepEqual(complete, [
-      ['p1', 1, 11250, 1250],
-      ['p3', 2, 10000, undefined],
-      ['p4', 2, 10000, undefined],
+      ['p1', 1, 11000, 1000],
       ['p5', 2, 10000, undefined],
-      ['p2', 5, 8750, -1250],
+      ['p3', 3, 9750, -250],
+      ['p4', 3, 9750, -250],
+      ['p2', 5, 8500, -1500],
     ]);
     assert.deepEqual(ranking(await card(other)), [
-      ['p4', 1, 10750, 750],
-      ['p1', 2, 10000, undefined],
-      ['p2', 2, 10000, undefined],
+      ['p4', 1, 10500, 500],
       ['p5', 2, 10000, undefined],
-      ['p3', 5, 9250, -750],
+      ['p1', 3, 9750, -250],
+      ['p2', 3, 9750, -250],
+      ['p3', 5, 9000, -1000],
     ]);
     for (const token of [other, otherEw, bye]) {
       const view = await card(token);
       assert.deepEqual(view.standings, board.projection.standings);
       assert.equal(view.chicagoTables, undefined);
-      assert.doesNotMatch(JSON.stringify(view), /r1t1|"nsScore":620|"score":11250|"score":9250/);
+      assert.doesNotMatch(JSON.stringify(view), /r1t1|"nsScore":620|"score":11000|"score":9000/);
     }
     api.admin(false);
     await read(await api.director.GET(request('GET'), context), 401);
@@ -406,11 +408,11 @@ for (const backend of ['local', 'PGlite'])
     await confirm(otherEw);
     assert.deepEqual((await repo.getEvent(id)).event.club?.finalized, [1]);
     board = await snapshot();
-    assert.equal(balance(board, 'p1').score, 11250);
-    assert.equal(balance(board, 'p3').score, 9250);
-    assert.equal(history(board, 'p1')[0].low, 9250);
-    assert.equal(history(board, 'p1')[0].close, 11250);
-    assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 1250 });
+    assert.equal(balance(board, 'p1').score, 11000);
+    assert.equal(balance(board, 'p3').score, 9000);
+    assert.equal(history(board, 'p1')[0].low, 9000);
+    assert.equal(history(board, 'p1')[0].close, 11000);
+    assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 1000 });
     assert.deepEqual(board.chicagoTables![0].boards?.[0], {
       level: 0,
       strain: 'H',
@@ -429,12 +431,13 @@ for (const backend of ['local', 'PGlite'])
       assert.equal(view.finalized, true);
       assert.deepEqual(view.chicagoTables, board.chicagoTables);
       assert.deepEqual(view.standings, board.projection.standings);
-      if (view.assignment) assert.deepEqual(chicagoCard(view).standings, board.projection.standings);
+      if (view.assignment)
+        assert.deepEqual(chicagoCard(view).standings, board.projection.standings);
     }
     const correction = { ...neutral, hcp: { N: 12, S: 10, E: 8, W: 10 } };
     await patch({ action: 'results', results: [correction] });
-    assert.equal(balance(await snapshot(), 'p3').score, 8750);
-    assert.equal((await card(ns)).standings?.find((r) => r.id === 'p3')?.score, 8750);
+    assert.equal(balance(await snapshot(), 'p3').score, 8500);
+    assert.equal((await card(ns)).standings?.find((r) => r.id === 'p3')?.score, 8500);
     await patch({ action: 'results', results: [neutral] });
     await patch(advance);
     const latest = await card(ns);
@@ -442,7 +445,8 @@ for (const backend of ['local', 'PGlite'])
     const between = await snapshot();
     assert.deepEqual(between.chicagoTables!.slice(0, 2), board.chicagoTables);
     assert.ok(between.chicagoTables!.slice(2).every((t) => t.received === 0 && !t.boards));
-    assert.deepEqual(balance(between, 'p1').roundDeltas, { '1': 1250 });
+    assert.deepEqual(balance(between, 'p1').roundDeltas, { '1': 1000, '2': -300 });
+    assert.equal(latest.pot, 2100);
     assert.equal(latest.chicagoTables, undefined);
     assert.equal(latest.names?.ew, '丁');
     assert.equal(latest.assignment?.base, 300);
@@ -454,30 +458,44 @@ for (const backend of ['local', 'PGlite'])
     await manage({ action: 'complete-table', round: 2, assignmentId: latest.assignment!.id });
     const cancelled = ranking(await card(ns));
     assert.deepEqual(cancelled.slice(0, 2), [
-      ['p1', 1, 11250, 0],
-      ['p4', 2, 10750, 0],
+      ['p1', 1, 10700, -300],
+      ['p4', 2, 10200, -300],
     ]);
     assert.ok((await snapshot()).chicagoTables!.slice(2).every((t) => !t.boards));
     await manage({ action: 'finalize', round: 2, force: true, reason: '測試缺牌結算' });
     board = await snapshot();
     assert.equal(board.status, 'review');
     const last = history(board, 'p1')[1];
-    assert.equal(last.open, 11250);
-    assert.equal(last.close, 11250);
+    assert.equal(last.open, 11000);
+    assert.equal(last.close, 10700);
     assert.deepEqual(last.table?.boards, ['cancelled', 'cancelled']);
     assert.equal(history(board, 'p2')[1].table, undefined);
-    assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 1250, '2': 0 });
+    assert.deepEqual(balance(board, 'p1').roundDeltas, { '1': 1000, '2': -300 });
+    const unclaimed = await card(ns);
+    assert.equal(unclaimed.pot, 0);
+    assert.equal(unclaimed.forfeited, 2100);
     assert.equal(
-      board.projection.standings.reduce((total, row) => total + row.score!, 0),
+      board.projection.standings.reduce((total, row) => total + row.score!, 0) +
+        unclaimed.forfeited,
+      50000,
+    );
+    const made = { ...submit(latest, 0).result, level: 6, tricks: 12 };
+    await patch({ action: 'results', results: [made] });
+    const paid = await card(ns, unclaimed.v);
+    assert.equal(paid.forfeited, 0);
+    assert.deepEqual(paid.jackpots, { p1: 2100 });
+    assert.equal(chicagoCard(paid).total, chicagoCard(paid).nsDelta - 300 + 2100);
+    assert.equal(
+      paid.standings!.reduce((sum, row) => sum + row.score, 0),
       50000,
     );
     await patch({ action: 'settings', status: 'finished' });
     const finished = await snapshot();
     assert.equal(finished.status, 'finished');
     if (db) {
-      // Version c2 could have replayed old final scores with the new limits.
+      // 舊版快取尚未計入彩池。
       await db.sql`UPDATE bridge_projection_cache SET projection =
-        jsonb_set(projection || '{"chicagoVersion":"c2"}'::jsonb, '{projection,standings,0,score}', '9999')
+        jsonb_set(projection || '{"chicagoVersion":"c3"}'::jsonb, '{projection,standings,0,score}', '9999')
         WHERE event_id = ${id} AND audience = 'public'`;
       assert.deepEqual((await snapshot()).projection.standings, finished.projection.standings);
     }

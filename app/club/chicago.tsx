@@ -1,5 +1,5 @@
 import { amount, ChicagoChange } from '@/components/chicago-result';
-import { chicagoBoard, chicagoOpening, chicagoRound } from '@/lib/chicago-history';
+import { chicagoBoard, chicagoRound } from '@/lib/chicago';
 import type { ClubView } from '@/lib/club-view';
 import type { OutboxEntry } from '@/lib/club-outbox';
 import { contractScore, rankStandings } from '@/lib/scoring';
@@ -17,8 +17,7 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
   const rules = view.chicago!;
   const table = view.assignment!;
   const rows = view.standings!;
-  const opening = chicagoOpening(rows, table, rules.initialBankroll);
-  const round = chicagoRound(boards, table.base!, rules, opening);
+  const round = chicagoRound(boards, table.base!, rules);
   // Only this card knows its table's unpublished scores. rankStandings writes
   // ranks in place, so even rows from other tables need a private copy.
   const standings =
@@ -31,8 +30,11 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
             const delta = side === 'ns' ? round.nsDelta : -round.nsDelta;
             return {
               ...row,
-              score: opening[side] + delta,
-              roundDeltas: { ...row.roundDeltas, [view.round]: delta || 0 },
+              score: row.score + delta,
+              roundDeltas: {
+                ...row.roundDeltas,
+                [view.round]: row.roundDeltas[view.round] + delta,
+              },
             };
           }),
         );
@@ -41,6 +43,7 @@ export function chicagoCard(view: ClubView, entries: OutboxEntry[] = []) {
     ...round,
     standings,
     ns: view.role === 'input',
+    total: standings.find((row) => row.id === view.pair)!.roundDeltas[view.round],
   };
 }
 
@@ -86,11 +89,11 @@ export function ChicagoCardHeader({
       <h2 className="chicago-heading">
         <span>
           第 {view.roundLabel} 圈 · 第 {table.table} 桌<small>底注 {amount(table.base!)}</small>
+          <small>彩池 {amount(view.pot!)}</small>
         </span>
         {received === card.boards.length ? (
           <span className="chicago-total">
-            <small>{pending ? '總計含待送' : '總計'}</small>{' '}
-            <ChicagoChange delta={card.ns ? card.nsDelta : -card.nsDelta} />
+            <small>{pending ? '總計含待送' : '總計'}</small> <ChicagoChange delta={card.total} />
           </span>
         ) : (
           <small className="chicago-progress">
@@ -102,11 +105,18 @@ export function ChicagoCardHeader({
         {sides.map((seat) => {
           const name = view.names?.[seat] || table[seat].toUpperCase();
           const mine = table[seat] === view.pair;
+          const jackpot = view.jackpots![table[seat]];
           return (
             <div key={seat} aria-current={mine || undefined}>
               <small>
                 {seat === 'ns' ? '南北' : '東西'}
                 {mine && ' · 我方'}
+                {!!jackpot && (
+                  <span>
+                    {' '}
+                    · 彩金 <ChicagoChange delta={jackpot} />
+                  </span>
+                )}
               </small>
               <strong title={name}>{name}</strong>
             </div>

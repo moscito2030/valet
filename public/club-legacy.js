@@ -607,7 +607,9 @@
       var group = add(row, 'div', 'team');
       var ours = entering && recorderSide() === side;
       var role = view.mode === 'pair' ? (side === 'ns' ? ' · 輸入' : ' · 確認') : '';
-      add(group, 'small', '', directions[side] + (ours ? ' · 我方' : role));
+      var jackpot = view.jackpots && view.jackpots[assignment[side]];
+      add(group, 'small', '', directions[side] + (ours ? ' · 我方' : role) +
+        (jackpot ? ' · 彩金 +' + jackpot.toLocaleString('zh-TW') : ''));
       var names = [];
       for (var j = 0; j < 2; j++) {
         var seat = places[side][j];
@@ -983,7 +985,8 @@
     var header = add(panel, 'div', 'row heading');
     var table = view.deviceLabel || (view.assignment ? '第 ' + view.assignment.table + ' 桌' : view.pairName);
     var round = view.segmentLabel || (view.round ? '第 ' + (view.roundLabel || view.round) + ' 圈' : '尚未開始');
-    var stake = view.gameMode === 'chicago' && view.assignment && !seating ? ' · 底注 ' + view.assignment.base : '';
+    var stake = view.gameMode === 'chicago' && view.assignment && !seating
+      ? ' · 底注 ' + view.assignment.base.toLocaleString('zh-TW') + ' · 彩池 ' + view.pot.toLocaleString('zh-TW') : '';
     add(header, 'h2', '', table + ' · ' + round + stake);
     if (editor) {
       renderEditor(panel);

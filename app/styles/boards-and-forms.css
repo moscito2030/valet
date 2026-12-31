@@ -274,9 +274,6 @@
   position: relative;
   min-width: 0;
 }
-.create-details-grid .signed-number input {
-  height: 44px;
-}
 .signed-number .icon-button {
   display: none;
 }

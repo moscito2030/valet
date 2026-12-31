@@ -323,7 +323,7 @@ export function project(e: ProjectionInput, chicagoDirector = false): Projection
   const counts = { received: Object.keys(e.results).length, expected: expectedResultCount(e) };
   if (e.chicago) return {
     ...counts,
-    standings: rankStandings(chicagoStandings(e, e.chicago, chicagoDirector)),
+    standings: rankStandings(chicagoStandings(e, e.chicago, chicagoDirector).rows),
     matches: [],
     pairScores: {},
   };
