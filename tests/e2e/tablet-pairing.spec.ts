@@ -25,7 +25,7 @@ async function entry(page: Page, legacy = false) {
   expect((await image.boundingBox())!.width).toBeGreaterThan(350);
   const code = await page.locator('#tablet-code').innerText();
   expect(code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
-  await expect(page.locator('main')).not.toContainText(/演練|第 \d+ 桌|成績/, { useInnerText: true });
+  await expect(page.locator('main')).not.toContainText(/平板登錄|演練|第 \d+ 桌|成績/, { useInnerText: true });
   await expect(page.locator('#tablet-review')).toBeHidden();
   return { code, image: (await image.getAttribute('src'))! };
 }
@@ -361,11 +361,15 @@ test('legacy tablet follows release after link rotation and keeps only a local r
     await expect(legacy.locator('#card')).toBeEmpty();
     await dispatch('release');
     await waitingWithScores(legacy, code);
+    await expect(legacy.getByText('已被裁判退掉')).toBeVisible();
     await screenshot(legacy, '09-legacy-offline-entry');
     await legacy.reload();
     const dialog = await review(legacy);
     await screenshot(legacy, '10-legacy-offline-review');
-    await dialog.getByRole('button', { name: '關閉' }).click();
+    const close = dialog.getByRole('button', { name: '關閉' });
+    await expect(close).toHaveText('×');
+    await close.click();
+    await expect(dialog).toBeHidden();
 
     await legacy.close();
     legacy = await context.newPage();

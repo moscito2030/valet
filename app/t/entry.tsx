@@ -17,7 +17,6 @@ export function TabletEntry() {
 
   return <>
     <main className="tablet-entry">
-      <h1>平板登錄</h1>
       <p id="tablet-notice" role="status" />
       <img id="tablet-qr" hidden alt="平板派機 QR Code" />
       <strong id="tablet-code" data-selectable />

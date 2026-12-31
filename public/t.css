@@ -8,7 +8,6 @@
   text-align: center;
 }
 .tablet-entry [hidden] { display: none; }
-.tablet-entry h1 { margin: 0 0 18px; font-size: 20px; }
 .tablet-entry p { margin: 0; font-size: 16px; }
 .tablet-entry p:not(:empty) { margin-bottom: 16px; }
 #tablet-qr { width: 62vmin; max-width: 464px; border-radius: 12px; border: 1px solid var(--border-default); }
@@ -27,3 +26,11 @@
   color: var(--text-primary);
 }
 #tablet-review-dialog::backdrop { background: var(--action-secondary); opacity: .7; }
+#review-close {
+  width: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 24px;
+  line-height: 1;
+}

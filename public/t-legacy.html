@@ -11,7 +11,6 @@
   </head>
   <body>
     <main class="tablet-entry">
-      <h1>平板登錄</h1>
       <p id="tablet-notice" role="status"></p>
       <img id="tablet-qr" hidden alt="平板派機 QR Code">
       <strong id="tablet-code" data-selectable></strong>
@@ -22,7 +21,7 @@
     <dialog id="tablet-review-dialog" class="panel" aria-labelledby="review-heading">
       <div class="row heading">
         <h2 id="review-heading">核對補登成績</h2>
-        <button id="review-close">關閉</button>
+        <button id="review-close" aria-label="關閉">×</button>
       </div>
       <ul id="review-list"></ul>
       <button id="review-clear">已核對，清除舊紀錄</button>
