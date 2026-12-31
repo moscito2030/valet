@@ -2,7 +2,7 @@
 import { compatibilityCheck } from '@/lib/legacy-check';
 import tabletDevice from '@/public/tablet-device';
 import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
-import { RetiredTablet } from '@/components/retired-tablet';
+import { RetiredTablet, reviewLine, type ReviewLine } from '@/components/retired-tablet';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -22,7 +22,7 @@ import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
 import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
-import { outboxKey, retiredScores, type RetiredScore, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { outboxKey, readOutbox, retiredScores, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel, collectionScoreText } from '@/lib/collection-score';
@@ -152,14 +152,23 @@ function passingLocationLabel(location: BoardPassingLocation) {
 }
 
 
-type Denial = { message: string; occupied?: boolean; scores?: RetiredScore[] };
+type Denial = { message: string; occupied?: boolean; scores?: ReviewLine[]; watch?: { device: string; lease: string } };
+
+function returnToEntry() {
+  location.replace('/t#retired');
+}
 
 export default function ClubPage() {
   const [denied, setDenied] = useState<Denial>();
-  if (denied?.scores?.length) return <RetiredTablet message={denied.message} scores={denied.scores}
-    onReviewed={() => location.replace('/t#retired')} />;
+  useEffect(() => {
+    if (denied?.watch) return tabletDevice.watchRetirement(denied.watch.device, denied.watch.lease, returnToEntry);
+  }, [denied]);
   if (denied) return <main className="club-page">
     <div className="alert error" role="alert">{denied.message}</div>
+    {!!denied.scores?.length && <section className="panel club-section">
+      <strong>以下成績未確認送達，已停止補送。請裁判核對並補登。</strong>
+      <RetiredTablet scores={denied.scores} onReviewed={returnToEntry} />
+    </section>}
     {denied.occupied && <div className="button-row">
       <button className="button primary" onClick={() => location.reload()}>重試</button>
       <button className="button subtle" onClick={() => location.replace('/t')}>返回登錄頁</button>
@@ -236,22 +245,32 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       }
     }
   }
-  function revokeLink(message: unknown, code?: string, scores?: RetiredScore[]) {
-    const { lease } = context.current;
-    if (code === 'tablet-revoked' && lease) {
+  function revokeLink(message: unknown, code?: string) {
+    const { lease, device } = context.current;
+    const denial: Denial = { message: serverMessage(message) || '連結已失效或收分模式未開啟',
+      occupied: code === 'table-occupied' };
+    if (lease && (code === 'tablet-revoked' || code === 'club-link-invalid')) {
       const view = latestCard.current;
-      scores ??= retiredScores(lease, true, view ? { key: outboxKey(view), box: outbox.snapshot() } : undefined);
       const direct = unsaved.current;
-      if (direct) scores.push({ key: '', table: view?.deviceLabel ?? '本桌',
-        round: view?.roundLabel ?? String(direct.round), board: displayedBoardNumber(direct.result.board, view ?? undefined), result: direct.result });
-      if (!scores.length) location.replace('/t#retired');
+      // Normally /t can recover the lease's queue. Keep the only copy on
+      // screen if storage failed before or during the last submission.
+      if (view && !readOutbox(outboxKey(view)))
+        denial.scores = retiredScores(lease, true, { key: outboxKey(view), box: outbox.snapshot() }).map(reviewLine);
+      if (direct) {
+        const line = reviewLine({ key: '', table: view?.deviceLabel ?? '本桌',
+          round: view?.roundLabel ?? String(direct.round), board: displayedBoardNumber(direct.result.board, view ?? undefined), result: direct.result });
+        if (!tabletDevice.saveReview(lease, direct.requestId, line.text)) (denial.scores ??= []).push(line);
+      }
+      if (!denial.scores?.length) {
+        if (code === 'tablet-revoked') returnToEntry();
+        else if (device) denial.watch = { device, lease };
+      }
     }
     // Invalidate pending reads and replay loops immediately. Unmounting
     // drops the editor and timers but keeps the outbox for a valid link.
     context.current = { id: '', token: '' };
     latestCard.current = null;
-    onDenied({ message: serverMessage(message) || '連結已失效或收分模式未開啟',
-      occupied: code === 'table-occupied', scores });
+    onDenied(denial);
   }
   async function read() {
     const link = context.current;
@@ -280,8 +299,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     if (view.lease && (!link.lease || !latestCard.current)) {
       if (!link.lease) tabletDevice.remember(view.lease);
       link.lease = view.lease;
-      const previous = retiredScores(view.lease, false);
-      if (previous.length) return revokeLink('前次指派已被裁判退掉', 'tablet-revoked', previous);
     }
     // A conflict reload can see a newer local card than a poll started later.
     // Keep request order for ties and for cards without a comparable revision.

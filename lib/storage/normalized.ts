@@ -23,8 +23,7 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { project, storedWithProjection } from '../scoring';
 import { applyVersionedMutation, seedResultWrites } from './cell-write';
-import { fixedTables } from '../table-device';
-import { hasTabletSchema, queueReleaseTablets, queueTabletGuard } from './tablets';
+import { hasTabletSchema, queueReleaseTablets, queueTabletGuard, tabletsToRelease } from './tablets';
 import { captureSql, commitSql, isConflict } from './batch';
 import { inheritCompetition } from '../competitions';
 import { competitionInfo, stageVenue } from '../competitions';
@@ -182,8 +181,8 @@ export function createNormalizedRepository(query: Sql) {
       });
       try {
         queueStage(cap.sql, next, {}, loaded, command, { agent: !!agent, director });
-        if (fixedTables(stored.event) !== fixedTables(next.event) && await hasTabletSchema(query))
-          queueReleaseTablets(cap.sql, [id]);
+        const release = tabletsToRelease(stored.event, next.event);
+        if (release && await hasTabletSchema(query)) queueReleaseTablets(cap.sql, [id], release);
         queueTabletGuard(cap.sql, id, command.tablet);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);

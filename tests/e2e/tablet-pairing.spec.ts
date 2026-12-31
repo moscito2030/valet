@@ -25,7 +25,8 @@ async function entry(page: Page, legacy = false) {
   expect((await image.boundingBox())!.width).toBeGreaterThan(350);
   const code = await page.locator('#tablet-code').innerText();
   expect(code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
-  await expect(page.locator('main')).not.toContainText(/演練|第 \d+ 桌|成績/);
+  await expect(page.locator('main')).not.toContainText(/演練|第 \d+ 桌|成績/, { useInnerText: true });
+  await expect(page.locator('#tablet-review')).toBeHidden();
   return { code, image: (await image.getAttribute('src'))! };
 }
 
@@ -46,36 +47,13 @@ async function frame(phone: Page, src: string) {
   }, src);
 }
 
-async function waitForScans(phone: Page) {
+async function waitForScans(phone: Page, count = 5) {
   const scans = () => phone.evaluate(() => Number(document.querySelector('video')!.dataset.scans ?? 0));
   const before = await scans();
-  await expect.poll(scans).toBeGreaterThanOrEqual(before + 5);
+  await expect.poll(scans, { timeout: 10000 }).toBeGreaterThanOrEqual(before + count);
 }
 
-test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
-  test.setTimeout(180000);
-  await phone.setViewportSize({ width: 390, height: 844 });
-  const errors: string[] = [];
-  phone.on('pageerror', e => errors.push(e.message));
-  await phone.addInitScript(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 480;
-    Object.assign(window, { camera: canvas });
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = 'white';
-    setInterval(() => ctx.fillRect(0, 0, 2, 2), 100);
-    const pixels = CanvasRenderingContext2D.prototype.getImageData;
-    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
-      const video = document.querySelector('video');
-      if (video && this.canvas.width === 640 && this.canvas.height === 480)
-        video.dataset.scans = String(Number(video.dataset.scans ?? 0) + 1);
-      return pixels.apply(this, args);
-    };
-    Object.defineProperty(navigator, 'mediaDevices', {
-      value: { getUserMedia: async () => canvas.captureStream(10) },
-    });
-  });
+async function setupStage(phone: Page) {
   const id = await addStage(phone.request, origin, {
     name: '平板派機演練', kind: 'teams', names: ['赤隊', '藍隊', '黃隊', '綠隊'],
     date: '2026-12-31', venue: '練習館', rounds: 2, boardsPerRound: 2,
@@ -95,6 +73,56 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     requestId: randomUUID(), reason: '開始第一圈',
   } });
   expect(round.status()).toBe(200);
+  return { id, stage, configure, link };
+}
+
+async function waitingWithScores(page: Page, code: string) {
+  await expect(page.locator('#tablet-code')).toHaveText(code, { timeout: 20000 });
+  await expect(page.locator('#tablet-qr')).toBeVisible();
+  await expect(page.getByRole('button', { name: '核對補登成績' })).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(/演練|第 \d+ 桌|第 \d+ 圈|牌 \d+|Pass/);
+  await expect(page.getByRole('dialog')).toBeHidden();
+}
+
+async function review(page: Page) {
+  await page.getByRole('button', { name: '核對補登成績' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('第 1 桌 · 開室 · 第 1 圈 · 牌 2 · Pass');
+  return dialog;
+}
+
+test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
+  test.setTimeout(180000);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = [];
+  phone.on('pageerror', e => errors.push(e.message));
+  await phone.addInitScript(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    Object.assign(window, { camera: canvas });
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'white';
+    setInterval(() => ctx.fillRect(0, 0, 2, 2), 100);
+    const pixels = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      const video = document.querySelector('video');
+      const frame = pixels.apply(this, args);
+      if (video && this.canvas.width === 640 && this.canvas.height === 480) {
+        video.dataset.scans = String(Number(video.dataset.scans ?? 0) + 1);
+        const glare = Number(video.dataset.glare);
+        if (glare > 0) {
+          frame.data.fill(255);
+          video.dataset.glare = String(glare - 1);
+        }
+      }
+      return frame;
+    };
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: async () => canvas.captureStream(10) },
+    });
+  });
+  const { id, stage, configure, link } = await setupStage(phone);
 
   // Compiling another tab's route in next dev can force a full reload during a scan.
   await phone.routeWebSocket(/\/_next\/hmr/, socket => {
@@ -157,13 +185,17 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await button(third).click();
     await waitForScans(phone);
     await expect(target).toHaveText(third + ' · 將替換 ' + two.code);
+    // Five unreadable frames, then the same QR still in the camera.
+    await panel.locator('video').evaluate(video => { video.dataset.glare = '5'; });
+    await waitForScans(phone, 10);
+    await expect(target).toHaveText(third + ' · 將替換 ' + two.code);
     expect(await states()).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: '["1","open"]', code: one.code }),
       expect.objectContaining({ key: '["2","open"]', code: two.code }),
     ]));
     // Removing and then presenting A again allows a deliberate rescan.
     await frame(phone, '');
-    await waitForScans(phone);
+    await waitForScans(phone, 18);
     await button(first).click();
     await frame(phone, one.image);
     await expect(target).toHaveText(second);
@@ -230,24 +262,47 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await contexts[0].setOffline(true);
     await savePass(2);
     await expect(a.getByText(/1 筆待送/)).toBeVisible();
+    let replays = 0;
+    a.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/club/')) replays++; });
+    await configure({ action: 'issue-table', deviceKey: '["1","open"]' });
+    const status = a.waitForResponse(origin + '/api/tablet');
+    await contexts[0].setOffline(false);
+    await expect(a.locator('main')).toContainText('連結已失效', { timeout: 15000 });
+    await expect(a.locator('main')).not.toContainText(/演練|Pass|重送/);
+    expect((await status).ok()).toBe(true);
     await button(first).click();
     await panel.getByLabel('裝置短碼').fill(two.code);
     await panel.getByRole('button', { name: /^(換機|指派)$/ }).click();
     await expect(button(first)).toContainText(two.code);
-    let replays = 0;
-    a.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/club/')) replays++; });
-    await contexts[0].setOffline(false);
-    await expect(a.getByText('已被裁判退掉')).toBeVisible({ timeout: 15000 });
-    await expect(a.locator('main')).toContainText('牌 2 · Pass');
+    await waitingWithScores(a, one.code);
+    await expect(a.getByText('已被裁判退掉')).toBeVisible();
+    await screenshot(a, '08-retired-offline-entry');
+    await a.goto(origin + '/t');
+    await waitingWithScores(a, one.code);
+    const dialog = await review(a);
     await screenshot(a, '07-retired-offline-review');
+    await dialog.getByRole('button', { name: '關閉' }).click();
+    await waitingWithScores(a, one.code);
+
+    // Closing the review doesn't acknowledge it or block dispatch to a new table.
+    await button(second).click();
+    await panel.getByLabel('裝置短碼').fill(one.code);
+    await panel.getByRole('button', { name: '指派', exact: true }).click();
+    await expect(a.locator('main')).toContainText(second, { timeout: 15000 });
+    await expect(a.locator('main')).not.toContainText(/Pass|待送/);
+    await a.getByRole('button', { name: '裝置 QR' }).click();
+    await waitingWithScores(a, one.code);
     await button(first).click();
     await panel.getByLabel('裝置短碼').fill(one.code);
     await panel.getByRole('button', { name: '換機' }).click();
     await expect(button(first)).toContainText(one.code);
-    await a.reload();
-    await expect(a.locator('main')).toContainText('牌 2 · Pass');
-    await a.getByRole('button', { name: /已核對/ }).click();
     await expect(a.getByRole('button', { name: '輸入牌 2' })).toBeVisible({ timeout: 15000 });
+    await a.reload();
+    await expect(a.getByRole('button', { name: '輸入牌 2' })).toBeVisible();
+    await a.getByRole('button', { name: '裝置 QR' }).click();
+    await (await review(a)).getByRole('button', { name: /已核對/ }).click();
+    await a.getByRole('button', { name: '返回收分卡' }).click();
+    await expect(a.getByRole('button', { name: '輸入牌 2' })).toBeVisible();
     expect(replays).toBe(0);
     expect((await stage()).results['r1m1o:2']).toBeUndefined();
 
@@ -258,23 +313,75 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     expect(await states()).toEqual([]);
     replays = 0;
     await contexts[0].setOffline(false);
-    await expect(a.locator('main')).toContainText('牌 2 · Pass', { timeout: 15000 });
+    await waitingWithScores(a, one.code);
     await expect(legacy.locator('#tablet-code')).toHaveText(three.code, { timeout: 15000 });
     await expect(legacy.locator('#tablet-qr')).toBeVisible();
 
-    // Opening /t directly must still offer the undelivered score for review.
-    await a.goto(origin + '/t');
-    await expect(a.locator('main')).toContainText('牌 2 · Pass');
-    await expect(a.locator('#tablet-qr')).toBeHidden();
-    await a.getByRole('button', { name: /已核對/ }).click();
-    await expect(a.locator('#tablet-code')).toHaveText(one.code);
-    await expect(a.locator('#tablet-qr')).toBeVisible();
+    await a.reload();
+    await waitingWithScores(a, one.code);
+    await (await review(a)).getByRole('button', { name: /已核對/ }).click();
     await a.reload();
     await expect(a.locator('#tablet-code')).toHaveText(one.code);
+    await expect(a.getByRole('button', { name: '核對補登成績' })).toBeHidden();
     expect(replays).toBe(0);
     expect((await stage()).results['r1m1o:2']).toBeUndefined();
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
+  }
+});
+
+test('legacy tablet follows release after link rotation and keeps only a local review across reload and reassignment', async ({ page: phone, browser }) => {
+  const { id, link, stage, configure } = await setupStage(phone);
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+  try {
+    await context.route('https://**/*', route => route.abort());
+    let legacy = await context.newPage();
+    const { code } = await entry(legacy, true);
+    const key = '["1","open"]';
+    const dispatch = async (action: 'assign' | 'release') => {
+      const response = await phone.request.post('/api/admin/club/' + id + '/tablets', {
+        headers: { origin }, data: { action, key, code },
+      });
+      expect(response.status()).toBe(200);
+    };
+    await legacy.goto(origin + link, { waitUntil: 'commit' });
+    await legacy.getByRole('button', { name: /北家.*指定為輸入者/ }).click();
+    await legacy.getByRole('button', { name: '入座完成' }).click();
+    await legacy.getByRole('button', { name: '輸入牌 2' }).click();
+    await legacy.getByRole('button', { name: 'Pass', exact: true }).click();
+    await context.setOffline(true);
+    await legacy.getByRole('button', { name: '儲存 Pass' }).click();
+    await expect(legacy.locator('#messages')).toContainText('連線中斷');
+    let replays = 0;
+    context.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/club/')) replays++; });
+    await configure({ action: 'issue-table', deviceKey: key });
+    await context.setOffline(false);
+    await expect(legacy.locator('#messages')).toContainText('連結已失效', { timeout: 20000 });
+    await expect(legacy.locator('#card')).toBeEmpty();
+    await dispatch('release');
+    await waitingWithScores(legacy, code);
+    await screenshot(legacy, '09-legacy-offline-entry');
+    await legacy.reload();
+    const dialog = await review(legacy);
+    await screenshot(legacy, '10-legacy-offline-review');
+    await dialog.getByRole('button', { name: '關閉' }).click();
+
+    await legacy.close();
+    legacy = await context.newPage();
+    await legacy.goto(origin + '/t-legacy.html');
+    await waitingWithScores(legacy, code);
+    await dispatch('assign');
+    await expect(legacy.getByRole('button', { name: '輸入牌 2' })).toBeVisible({ timeout: 15000 });
+    await expect(legacy.locator('#card')).not.toContainText('Pass');
+    await legacy.getByRole('button', { name: '裝置 QR' }).click();
+    await (await review(legacy)).getByRole('button', { name: /已核對/ }).click();
+    await legacy.reload();
+    await expect(legacy.locator('#tablet-code')).toHaveText(code);
+    await expect(legacy.getByRole('button', { name: '核對補登成績' })).toBeHidden();
+    expect(replays).toBe(0);
+    expect((await stage()).results['r1m1o:2']).toBeUndefined();
+  } finally {
+    await context.close();
   }
 });

@@ -1,4 +1,4 @@
-import { localTablets, type Tablets } from './tablets';
+import { localTablets, tabletsToRelease, type Tablets } from './tablets';
 import { localClubStatus } from './club-status';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
@@ -133,10 +133,11 @@ export function createLocalRepository(directory: string): EventRepository & {
   readClubStatus(id: string, validator: string | null, correctionId?: string | null, reviewId?: string | null): Promise<Response>;
 } {
   const file = path.join(directory, 'events.json');
-  const tablets = localTablets(directory, localLock, async id => {
+  const tablets = localTablets(directory, localLock, async (id, key) => {
     const data = await localRead();
     const stage = data.filter(isStage).find(s => s.event.id === id);
-    return !!stage && fixedTables(stage.event) && !archived(data, stage.event);
+    return !!stage && fixedTables(stage.event) && !archived(data, stage.event) &&
+      tableDevices(stage.event).some(table => table.key === key);
   });
   async function localLock<T>(fn: () => Promise<T>): Promise<T> {
     const previous = locks.get(file);
@@ -248,8 +249,8 @@ export function createLocalRepository(directory: string): EventRepository & {
       const writeVersions = trackVersions(before.event, next.event, versions, command, changes);
       data[index] = { ...next, resultWrites: scores, writeVersions } as LocalEvent;
       await localSave(data);
-      if (fixedTables(before.event) !== fixedTables(next.event))
-        await tablets.removeStages(new Set([id]));
+      const release = tabletsToRelease(before.event, next.event);
+      if (release) await tablets.removeStages(new Set([id]), release);
       return Object.assign(present(next), { stageRevision: localStageRevision(next.event) });
     });
   }

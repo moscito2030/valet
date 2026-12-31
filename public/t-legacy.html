@@ -17,7 +17,16 @@
       <strong id="tablet-code" data-selectable></strong>
       <p id="tablet-error" role="alert"></p>
       <button id="tablet-back" hidden>返回收分卡</button>
+      <button id="tablet-review" hidden>核對補登成績</button>
     </main>
+    <dialog id="tablet-review-dialog" class="panel" aria-labelledby="review-heading">
+      <div class="row heading">
+        <h2 id="review-heading">核對補登成績</h2>
+        <button id="review-close">關閉</button>
+      </div>
+      <ul id="review-list"></ul>
+      <button id="review-clear">已核對，清除舊紀錄</button>
+    </dialog>
     <script src="/tablet-device.js"></script>
     <script src="/t-legacy.js"></script>
   </body>

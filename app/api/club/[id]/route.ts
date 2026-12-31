@@ -39,6 +39,8 @@ async function linkTable(id: string, tokenHash: string, event?: BridgeEvent): Pr
       WHERE t.event_id = ${id} AND t.token_hash = ${tokenHash} AND s.club_enabled AND s.table_mode
         AND NOT (s.settings ? 'chicago' OR s.settings ? 'jungle')
         AND s.settings->>'status' <> 'finished' AND (s.archived OR c.archived) IS NOT TRUE`;
+    // queueStage clears a table token's label when the physical table disappears.
+    if (row && !row.device_label) throw new DomainError('無效的桌次連結', 403, 'club-link-invalid');
     if (row) return { id, key: String(row.device_key), label: String(row.device_label), size: Number(row.movement_size) };
   } else {
     const stage = event ?? (await getEvent(id)).event;
@@ -95,7 +97,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     } else {
       const { event, scoreVersions, tableIdentities } = stored!;
       const pair = clubDevice(event, tokenHash, tablet);
-      if (!event.club?.enabled || !pair) throw new DomainError('連結已失效或收分模式未開啟', 403);
+      if (!event.club?.enabled || !pair) throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
       view = { ...clubView(event, pair, undefined, scoreVersions, tableIdentities), localRevision: event.revision };
     }
     if (tablet && !('unchanged' in view))

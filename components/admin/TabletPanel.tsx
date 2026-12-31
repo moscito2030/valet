@@ -8,6 +8,7 @@ import { pairingOrder } from '@/lib/table-device';
 import { api } from '../scoreboard-shared';
 
 type Status = { tablets: TabletStatus[] };
+const clearAfterMs = 3000;
 
 function Scanner({ onCode, onError }: { onCode: (code: string) => void; onError: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -33,7 +34,8 @@ function Scanner({ onCode, onError }: { onCode: (code: string) => void; onError:
       if (stopped) return;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-      let misses = 0;
+      let emptySince: number | undefined;
+      let lastFrame = 0;
       timer = setInterval(() => {
         if (document.hidden || player.readyState < 2) return;
         const width = Math.min(640, player.videoWidth);
@@ -45,11 +47,17 @@ function Scanner({ onCode, onError }: { onCode: (code: string) => void; onError:
         }
         ctx.drawImage(player, 0, 0, width, height);
         const qr = decode(ctx.getImageData(0, 0, width, height).data, width, height, { inversionAttempts: 'dontInvert' });
-        if (qr && /^VALET:[2-9A-HJKMNP-Z]{6}$/.test(qr.data)) {
-          misses = 0;
-          scan(qr.data.slice(6));
-        } else if (++misses >= 3) {
-          // A single blurry frame shouldn't reassign a stationary tablet.
+        // Glare, a paused camera or a background tab don't establish that
+        // the director moved away. Require a continuous run of empty frames.
+        const now = performance.now();
+        if (now - lastFrame > 1000) emptySince = undefined;
+        lastFrame = now;
+        if (qr) {
+          emptySince = undefined;
+          if (/^VALET:[2-9A-HJKMNP-Z]{6}$/.test(qr.data)) scan(qr.data.slice(6));
+        } else if (emptySince === undefined) {
+          emptySince = now;
+        } else if (now - emptySince >= clearAfterMs) {
           scan('');
         }
       }, 220);

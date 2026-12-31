@@ -2,7 +2,8 @@ import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DomainError } from '../domain-error';
-import type { TabletGrant } from '../model';
+import type { BridgeEvent, TabletGrant } from '../model';
+import { fixedTables, tableDevices } from '../table-device';
 import { captureSql, commitSql } from './batch';
 import type { Sql } from './neon';
 
@@ -52,12 +53,23 @@ function changed() {
   return new DomainError('本桌裝置已變更，請重新確認。', 409);
 }
 
+type Release = 'all' | string[];
+
+export function tabletsToRelease(before: BridgeEvent, after: BridgeEvent): Release | undefined {
+  if (fixedTables(before) !== fixedTables(after)) return 'all';
+  if (!fixedTables(after)) return;
+  // Compare the entire schedule, including rooms and later knockout rounds.
+  const remaining = new Set(tableDevices(after).map(t => t.key));
+  const removed = tableDevices(before).map(t => t.key).filter(key => !remaining.has(key));
+  if (removed.length) return removed;
+}
+
 export function localTablets(
   directory: string,
   lock: <T>(fn: () => Promise<T>) => Promise<T>,
-  active: (id: string) => Promise<boolean>,
+  active: (id: string, key: string) => Promise<boolean>,
 ): Tablets & {
-  removeStages(ids: Set<string>): Promise<void>;
+  removeStages(ids: Set<string>, release?: Release): Promise<void>;
 } {
   const file = path.join(directory, 'tablets.json');
   async function read(): Promise<Device[]> {
@@ -86,7 +98,7 @@ export function localTablets(
   async function ensure(rows: Device[], hash: string): Promise<Device> {
     const found = rows.find(d => d.hash === hash);
     // A previous version may have left a tablet bound to an inactive stage.
-    if (found?.binding && !await active(found.binding.id)) delete found.binding;
+    if (found?.binding && !await active(found.binding.id, found.binding.key)) delete found.binding;
     if (found) return found;
     let code = shortCode();
     while (rows.some(d => d.code === code)) code = shortCode();
@@ -99,8 +111,11 @@ export function localTablets(
   }
   return {
     // The event write already holds the local lock.
-    removeStages: ids => update(rows => {
-      for (const row of rows) if (row.binding && ids.has(row.binding.id)) delete row.binding;
+    removeStages: (ids, release = 'all') => update(rows => {
+      for (const row of rows) {
+        if (row.binding && ids.has(row.binding.id) && (release === 'all' || release.includes(row.binding.key)))
+          delete row.binding;
+      }
     }),
     register: hash => change(async rows => {
       const { code, binding } = await ensure(rows, hash);
@@ -111,7 +126,7 @@ export function localTablets(
         binding?.id === id ? [{ code, key: binding.key, lastSeen: binding.seen ?? null }] : []);
     },
     assign: (target, code) => change(async rows => {
-      if (!await active(target.id)) throw revoked();
+      if (!await active(target.id, target.key)) throw revoked();
       const device = rows.find(d => d.code === code);
       if (!device) throw unknownCode();
       const old = occupant(rows, target.id, target.key);
@@ -125,7 +140,7 @@ export function localTablets(
       delete old.binding;
     }),
     claim: (target, hash) => change(async rows => {
-      if (!await active(target.id)) throw revoked();
+      if (!await active(target.id, target.key)) throw revoked();
       const old = occupant(rows, target.id, target.key);
       if (old && old.hash !== hash) throw occupied(target.label);
       const device = await ensure(rows, hash);
@@ -136,7 +151,7 @@ export function localTablets(
     async verify(id, hash, lease, touch = false) {
       const verify = async (rows: Device[]) => {
         const binding = rows.find(d => d.hash === hash)?.binding;
-        if (!binding || binding.id !== id || binding.lease !== lease || !await active(id)) throw revoked();
+        if (!binding || binding.id !== id || binding.lease !== lease || !await active(id, binding.key)) throw revoked();
         if (touch && (!binding.seen || Date.now() - Date.parse(binding.seen) >= 60000))
           binding.seen = new Date().toISOString();
         const { key, label, size } = binding;
@@ -160,11 +175,12 @@ export async function hasTabletSchema(sql: Sql) {
 
 // The stage lock(s) are held by the settings or competition write. Clear only
 // ownership, leaving each device's QR and the stage's single-table links intact.
-export function queueReleaseTablets(sql: Sql, ids: string[]) {
+export function queueReleaseTablets(sql: Sql, ids: string[], release: Release = 'all') {
   sql`SELECT pg_advisory_xact_lock(74951, 1)`;
   sql`UPDATE bridge_tablets SET event_id = NULL, device_key = NULL,
       device_label = NULL, movement_size = NULL, lease = NULL, last_seen = NULL
-    WHERE event_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`;
+    WHERE event_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))
+      AND coalesce(${release === 'all' ? null : JSON.stringify(release)}::jsonb ? device_key, true)`;
 }
 
 export function sqlTablets(sql: Sql): Tablets {
@@ -203,7 +219,8 @@ export function sqlTablets(sql: Sql): Tablets {
   // across stages. The unique constraint also protects concurrent first opens.
   async function bind({ id, key, label, size }: Destination, code: string, replace: boolean) {
     const cap = captureSql();
-    // A disable or archive can commit after the route validated its destination.
+    // The schedule can change after the route validated its destination.
+    // A knockout table can exist before the two teams are known.
     cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
     cap.sql`SELECT pg_advisory_xact_lock(74951, 1)`;
     cap.sql`SELECT set_config('valet.tablet', CASE WHEN EXISTS (
@@ -211,6 +228,14 @@ export function sqlTablets(sql: Sql): Tablets {
       WHERE s.id = ${id} AND s.club_enabled AND s.table_mode AND s.settings->>'status' <> 'finished'
         AND NOT (s.settings ? 'chicago' OR s.settings ? 'jungle')
         AND (s.archived OR c.archived) IS NOT TRUE
+        AND CASE WHEN s.settings ? 'knockout' THEN EXISTS (
+          SELECT 1 FROM jsonb_array_elements(s.settings->'knockout'->'rounds') r,
+            jsonb_array_elements(r->'matches') m
+          WHERE m->>'dealSet' IS NOT NULL AND m->>'table' = ${key}::jsonb->>0
+            AND ${key}::jsonb->>1 IN ('open', 'closed')
+        ) ELSE EXISTS (
+          SELECT 1 FROM bridge_assignments WHERE event_id = s.id AND device_key = ${key}
+        ) END
     ) THEN 'ok' ELSE 'revoked' END, true)`;
     requireTabletGuard(cap.sql);
     if (replace)

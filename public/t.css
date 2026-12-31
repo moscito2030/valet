@@ -20,3 +20,10 @@
   -webkit-user-select: text;
 }
 #tablet-error { color: var(--danger); }
+#tablet-back:not([hidden]) + #tablet-review { margin-top: 10px; }
+#tablet-review-dialog {
+  width: calc(100% - 30px);
+  margin: auto;
+  color: var(--text-primary);
+}
+#tablet-review-dialog::backdrop { background: var(--action-secondary); opacity: .7; }

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { createEvent } from '../lib/domain/event-factory';
+import { exportMovement } from '../lib/imports';
 import { compatibilityCheck } from '../lib/legacy-check';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository } from '../lib/storage/neon';
@@ -280,6 +281,68 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
     assert.equal((await card(a, rescan, undefined, 'tablet')).status, 403);
     await repo.deleteEvent(previous, (await repo.getEvent(previous)).event.revision);
     assert.deepEqual(await (await entry(a, initial.code)).json(), { code: initial.code });
+  });
+
+  await t.test('a schedule change releases only vanished physical tables and invalidates their links', async () => {
+    const stage = createEvent({ ...sample, kind: 'teams' });
+    const [old, , kept] = pairingOrder(tableDevices(stage));
+    const oldLink = uuid(), newLink = uuid();
+    stage.club = { ...event.club!, tokens: { [old.key]: hash(oldLink) } };
+    await insertTestStage(repo, stage);
+    const meta = async () => ({ requestId: randomUUID(), revision: (await repo.getEvent(stage.id)).event.revision,
+      reason: '調整開賽前桌次' });
+    const openLink = (token: string, lease = '') => card(a, lease, undefined, token, '', stage.id);
+    const { lease } = await (await openLink(oldLink)).json();
+    assert.ok(lease);
+    assert.equal((await admin({ ...assign, key: kept.key, code: codeB }, stage.id)).status, 200);
+    const before = await (await entry(b, codeB)).json();
+    // Table 1 disappears. Table 2 remains in round 2 only.
+    const assignments = stage.assignments.map(row => ({
+      ...row, table: String(row.table) === '1' ? 'A' : row.round === 1 ? 'B' : row.table,
+    }));
+    const { event: next } = await repo.mutateEvent(stage.id, {
+      ...await meta(), action: 'movement', csv: exportMovement({ ...stage, assignments }),
+    });
+    assert.deepEqual(await tablets.list(stage.id), [{ code: codeB, key: kept.key, lastSeen: null }]);
+    assert.deepEqual(await (await entry(b, codeB)).json(), before);
+    assert.deepEqual(await (await entry(a, initial.code)).json(), { code: initial.code });
+    assert.equal((await (await openLink(oldLink, lease)).json()).code, 'tablet-revoked');
+    assert.equal((await (await openLink(oldLink)).json()).code, 'club-link-invalid');
+    // A claim or scan accepted by the route before the edit must fail inside the lock.
+    const stale = { id: stage.id, ...old, size: 3 };
+    await assert.rejects(tablets.claim(stale, hash(a)), { code: 'tablet-revoked' });
+    await assert.rejects(tablets.assign(stale, codeB), { code: 'tablet-revoked' });
+    assert.deepEqual(await (await entry(b, codeB)).json(), before);
+
+    const target = tableDevices(next).find(d => d.label === '第 A 桌 · 開室')!;
+    const issue = async (token: string) => repo.mutateEvent(stage.id, {
+      ...await meta(), action: 'club-config', mode: 'table', enabled: true, deviceKey: target.key, tokenHash: hash(token),
+    });
+    await issue(newLink);
+    const fresh = await (await openLink(newLink)).json();
+    assert.equal(fresh.pair, target.key);
+    assert.ok(fresh.lease && fresh.lease !== lease);
+    await issue(uuid());
+    assert.equal((await (await openLink(newLink, fresh.lease)).json()).code, 'club-link-invalid');
+    assert.equal((await (await entry(a)).json()).assignment.lease, fresh.lease);
+    await tablets.release(stage.id, target.key, initial.code);
+    assert.equal((await (await openLink(newLink, fresh.lease)).json()).code, 'tablet-revoked');
+    await tablets.release(stage.id, kept.key, codeB);
+  });
+
+  await t.test('a future knockout table is valid even before its opponents are known', async () => {
+    const stage = knockout(3);
+    const token = uuid();
+    const [future] = pairingOrder(tableDevices(stage));
+    assert.ok(stage.assignments.every(a => String(a.table) !== '1'));
+    assert.equal(future.key, '["1","open"]');
+    stage.club = { ...event.club!, tokens: { [future.key]: hash(token) } };
+    await insertTestStage(repo, stage);
+    const view = await (await card(a, '', undefined, token, '', stage.id)).json();
+    assert.equal(view.pair, future.key);
+    assert.ok(view.lease);
+    assert.equal((await (await entry(a)).json()).assignment.lease, view.lease);
+    await tablets.release(stage.id, future.key, initial.code);
   });
 
   for (const end of ['disable', 'pair mode', 'finish', 'archive stage', 'archive competition'])

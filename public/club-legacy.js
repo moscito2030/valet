@@ -110,19 +110,30 @@
     showMessages();
   }
 
-  function retired(body) {
+  function retireCard(body, invalidLink) {
     var pending = body && body.result ? body : retry && retry.body;
-    var number = pending && pending.result && displayedBoardNumber(pending.result.board);
-    var label = view && view.deviceLabel;
+    var line;
+    if (pending && pending.result) {
+      var description = document.createElement('span');
+      describeResult(description, pending.result);
+      var points = description.querySelector('small');
+      if (points) points.textContent = ' · ' + points.textContent;
+      line = view.deviceLabel + ' · 第 ' + (view.roundLabel || pending.round) + ' 圈 · 牌 ' +
+        displayedBoardNumber(pending.result.board) + ' · ' + description.textContent;
+    }
     busy = false;
-    deny('已被裁判退掉');
+    deny(invalidLink || '已被裁判退掉');
     function back() { location.replace('/t-legacy.html#retired'); }
-    if (!number) return back();
-    var panel = add(root, 'section', 'panel');
-    add(panel, 'strong', '', '以下成績未確認送達，已停止補送。請裁判核對並補登。');
-    add(panel, 'p', '', label + ' · 第 ' + pending.round + ' 圈 · 牌 ' + number);
-    describeResult(panel, pending.result);
-    button(panel, '已核對，返回登錄頁', back, false, 'full');
+    if (line && !tabletDevice.saveReview(lease, pending.requestId, line)) {
+      // If storage stopped working, don't navigate away from the only copy.
+      var panel = add(root, 'section', 'panel');
+      add(panel, 'strong', '', '以下成績未確認送達，已停止補送。請裁判核對並補登。');
+      add(panel, 'p', '', line);
+      button(panel, '已核對，返回登錄頁', back, false, 'full');
+      return;
+    }
+    if (invalidLink) tabletDevice.watchRetirement(device, lease, back);
+    else back();
   }
 
   function send(url, body, done) {
@@ -131,7 +142,8 @@
     function finish(status, data, error) {
       if (request !== xhr) return;
       request = null;
-      if (data.code === 'tablet-revoked') return retired(body);
+      if (data.code === 'tablet-revoked') return retireCard(body);
+      if (lease && data.code === 'club-link-invalid') return retireCard(body, data.error);
       if (data.code === 'table-occupied') {
         busy = false;
         deny(data.error);
