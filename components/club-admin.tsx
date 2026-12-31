@@ -10,6 +10,7 @@ import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
+import { TabletPanel } from './admin/TabletPanel';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
 import type { ClubStatus } from '@/lib/storage/club-status';
@@ -227,6 +228,9 @@ export function ClubAdmin({
               : undefined
           }
         />
+      )}
+      {canDirect && event.club?.enabled && tableMode && !event.chicago && event.teamFormat !== 'jungle' && (
+        <TabletPanel key={event.id} id={event.id} devices={devices} disabled={busy} />
       )}
       {reviewAssignment && (
         <Modal

@@ -307,11 +307,15 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     }
     await insertTestStage(repo, e);
     const ctx = { params: Promise.resolve({ id: e.id }) };
+    const devices = tokens.map(() => randomBytes(32).toString('hex'));
+    const leases: string[] = [];
     const request = (device = 0, body?: unknown) => new Request('http://localhost/api/club/' + e.id, {
-      headers: { host: 'localhost', origin: 'http://localhost', authorization: 'Bearer ' + tokens[device] },
+      headers: { host: 'localhost', origin: 'http://localhost', authorization: 'Bearer ' + tokens[device],
+        'X-Valet-Device': devices[device], ...(leases[device] && { 'X-Valet-Lease': leases[device] }) },
       method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     });
     const read = async (device = 0): Promise<ClubView & { localRevision?: number }> => (await GET(request(device), ctx)).json();
+    if (!phones) for (const i of devices.keys()) leases[i] = (await (await GET(request(i), ctx)).json()).lease;
     const post = async (body: unknown, device = 0) => (await POST(request(device, body), ctx)).status;
     return { e, a, other, read, post };
   }

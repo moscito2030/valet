@@ -51,8 +51,10 @@ for (const storage of ['local', 'PGlite'] as const)
     const id = await insertStage(token);
     await insertStage(otherStageToken);
     const origin = 'https://valet.test';
+    const device = new Headers({ 'X-Valet-Device': 'd'.repeat(64) });
     const submit = async (deviceToken?: string, requestOrigin = origin) => {
       const headers = new Headers({ Host: 'valet.test', Origin: requestOrigin });
+      if (deviceToken === token) device.forEach((v, k) => headers.set(k, v));
       if (deviceToken !== undefined) headers.set('Authorization', `Bearer ${deviceToken}`);
       const request = new Request(`${origin}/api/club/${id}`, {
         method: 'POST', headers, body: JSON.stringify({ requestId: randomUUID(), round: 1, confirm: true, localRevision: db ? undefined : before.revision }),
@@ -62,10 +64,12 @@ for (const storage of ['local', 'PGlite'] as const)
     };
     const before = (await repo.getEvent(id)).event;
     const tablet = await get(new Request(`${origin}/api/club/${id}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...Object.fromEntries(device) },
     }), { params: Promise.resolve({ id }) });
     assert.equal(tablet.status, 200);
-    assert.equal((await tablet.json()).localRevision, db ? undefined : before.revision);
+    const card = await tablet.json();
+    if (card.lease) device.set('X-Valet-Lease', card.lease);
+    assert.equal(card.localRevision, db ? undefined : before.revision);
     for (const rejection of [
       { name: 'missing token', token: undefined, status: 401, bodyUsed: false },
       { name: 'malformed token', token: 'invalid', status: 401, bodyUsed: false },
@@ -128,10 +132,12 @@ for (const mode of ['pair', 'table'] as const)
     const context = { params: Promise.resolve({ id }) };
     const prepare = async (a: typeof first, confirm = false) => {
       const key = mode === 'table' ? tableDeviceKey(event, a) : confirm ? a.ew : a.ns;
-      const headers = { Host: 'valet.test', Origin: origin, Authorization: `Bearer ${tokens[key]}` };
+      const headers: Record<string, string> = { Host: 'valet.test', Origin: origin,
+        Authorization: `Bearer ${tokens[key]}`, 'X-Valet-Device': createHash('sha256').update(key).digest('hex') };
       const response = await GET(new Request(url, { headers }), context);
       assert.equal(response.status, 200);
-      const view: ClubView & { localRevision: number } = await response.json();
+      const view: ClubView & { localRevision: number; lease?: string } = await response.json();
+      if (view.lease) headers['X-Valet-Lease'] = view.lease;
       assert.equal(view.localRevision, (await repo.getEvent(id)).event.revision);
       const body = JSON.stringify({
         requestId: randomUUID(), round: view.round, confirm, localRevision: view.localRevision,

@@ -32,6 +32,7 @@ import { adminResponse, createNormalizedRepository, readScoreboard } from '../li
 import type { EventRepository } from '../lib/storage/repository';
 import { submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey } from '../lib/table-device';
+import { testTabletStore } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
 
 function preparing(tables = 2) {
@@ -104,8 +105,9 @@ async function localFile(t: TestContext, documents: object[] = []) {
 // The route uses the real parser, permission check, repository and HTTP error mapping.
 // Substitute only the session and the server-only store, never a connection string.
 function routes(t: TestContext, repo: EventRepository, sql: Sql | null, director = true) {
+  const hashDevice = (id: string) => createHash('sha256').update(id).digest('hex');
   const modules = {
-    '../lib/store': { ...repo, normalizedSql: () => sql, competitionRedirect: async () => null },
+    '../lib/store': { ...repo, normalizedSql: () => sql, tabletStore: testTabletStore(repo, sql), competitionRedirect: async () => null },
     '../lib/auth': { isAdmin: async () => true, isDirector: async () => director },
     '../lib/event-access': { getAccessibleEvent: repo.getEvent },
   };
@@ -134,13 +136,13 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null, director
       exports: modules[name as keyof typeof modules], loaded: true,
     });
   }
-  return async (route: keyof typeof paths, id: string, body: object, token?: string) => {
+  return async (route: keyof typeof paths, id: string, body: object, token?: string, lease?: string) => {
     const method = route === 'admin' || route === 'public' || route === 'card' ? 'GET' : route.startsWith('delete') ? 'DELETE'
       : route === 'patch' || route === 'archive' ? 'PATCH' : 'POST';
     const origin = 'https://valet.test';
     const req = new Request(origin + '/api/' + route, {
       method, headers: { Host: 'valet.test', Origin: origin, ...(token && (method === 'GET' && route !== 'card'
-        ? { 'If-None-Match': token } : { Authorization: 'Bearer ' + token })) },
+        ? { 'If-None-Match': token } : { Authorization: 'Bearer ' + token, 'X-Valet-Device': hashDevice(id), ...(lease && { 'X-Valet-Lease': lease }) })) },
       body: method === 'GET' ? undefined : JSON.stringify(body),
     });
     return require(paths[route])[method](req, { params: Promise.resolve({ id }) }) as Promise<Response>;
@@ -201,10 +203,10 @@ for (const kind of ['local', 'normalized'] as const) {
       assert.equal((await initial.json()).results[key].tricks, 7);
       const card = await send('card', id, {}, token);
       assert.equal(card.status, 200);
-      const { boards } = await card.json();
+      const { boards, lease } = await card.json();
       const saved = await send('tablet', id, {
         confirm: false, requestId: randomUUID(), round: 1, result: score(table, 10), baseVersion: boards[0].scoreVersion,
-      }, token);
+      }, token, lease);
       assert.equal(saved.status, 200);
       const updated = await send('public', id, {}, initial.headers.get('etag')!);
       assert.equal(updated.status, 200);
@@ -1468,6 +1470,7 @@ for (const storage of ['local', 'PGlite']) test(`F6 ${storage} archive races`, a
           return { revision: saved.revision, results: saved.results, confirmations: saved.club?.confirmations,
             finalized: saved.club?.finalized, requests, audit: saved.audit };
         };
+        const lease = tablet ? (await (await send('card', id, {}, token)).json()).lease : undefined;
         let sealed: Awaited<ReturnType<typeof state>> | undefined;
         beforeLock = async () => {
           if (scope === 'competition') {
@@ -1481,7 +1484,7 @@ for (const storage of ['local', 'PGlite']) test(`F6 ${storage} archive races`, a
         const response = tablet
           ? await send('tablet', id, { requestId: randomUUID(), round: 1, localRevision: revision,
               ...(operation === 'tablet score' ? { confirm: false, result: score(a), baseVersion: 0 }
-                : { confirm: true, reviewVersion: clubReviewVersion(event, a) }) }, token)
+                : { confirm: true, reviewVersion: clubReviewVersion(event, a) }) }, token, lease)
           : await send('patch', id, command(revision, { action: 'clear-result', assignmentId: a.id, board: 1 }));
         const body = await response.json();
         assert.ok(sealed, 'archive must commit between the initial check and the write');

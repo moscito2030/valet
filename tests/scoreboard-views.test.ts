@@ -2568,6 +2568,7 @@ for (const status of [401, 403]) test(`F8 director poll ${status} removes privat
   t.mock.timers.enable({ apis: ['setTimeout'] });
   t.mock.method(QRCode, 'toDataURL', async () => 'data:image/png;base64,AA==');
   t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+    if (url.endsWith('/tablets')) return Response.json({ tablets: [] });
     if (url.endsWith('/status')) return new Response(null, { status: ++polls === 1 ? 503 : status });
     if (options?.method === 'POST') return Response.json({ path: '/synthetic' });
     return adminResponse(stored, true, null);

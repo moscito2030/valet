@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import {
-  emptyOutbox, outboxKey, queueScore, readOutbox, reconcileOutbox, settleScore, writeOutbox,
+  emptyOutbox, outboxKey, queueScore, readOutbox, reconcileOutbox, retiredScores, settleScore, writeOutbox,
   type ScoreSubmission,
 } from '../lib/club-outbox';
 import { clubView } from '../lib/club-view';
@@ -34,6 +34,8 @@ function fixture() {
 function storage(t: TestContext) {
   const values = new Map<string, string>();
   const localStorage = {
+    get length() { return values.size; },
+    key: (i: number) => Array.from(values.keys())[i] ?? null,
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value); },
     removeItem: (key: string) => { values.delete(key); },
@@ -46,6 +48,24 @@ function storage(t: TestContext) {
   });
   return localStorage;
 }
+
+test('retirement isolates old and pre-migration scores even on the same table and preserves the review', t => {
+  const store = storage(t);
+  const { view, score, key: beforeMigration } = fixture();
+  const lease = randomUUID(), fresh = randomUUID();
+  const key = outboxKey({ ...view, lease });
+  const submission = score();
+  const box = queueScore(emptyOutbox(), view, submission, null, now);
+  store.setItem('valet:club-outbox:bad]', 'unrecognized');
+  assert.ok(writeOutbox(beforeMigration, box));
+  assert.ok(writeOutbox(key, box));
+  assert.deepEqual(readOutbox(outboxKey({ ...view, lease: fresh })), emptyOutbox());
+  assert.deepEqual(retiredScores(fresh, false).map(s => s.key), [beforeMigration, key]);
+  assert.deepEqual(retiredScores(lease, true).map(s => s.key), [key]);
+  assert.equal(retiredScores(lease, false).length, 1);
+  store.getItem = () => { throw new Error('storage disabled'); };
+  assert.deepEqual(retiredScores(lease, true, { key, box }).map(s => s.result), [submission.result]);
+});
 
 test('S7/S9/S12 persist only this card’s score inputs, scoped by stage, mode and device', t => {
   const store = storage(t);

@@ -5,7 +5,7 @@ import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation,
 import { applyMutation } from '../mutations/apply';
 import { participantIdentityKey, scoringBoardKey, scoringRulesKey } from '../scoring-context';
 import { seatingRevision } from '../table-seating';
-import { deviceAssignment } from '../table-device';
+import { clubDevice, deviceAssignment } from '../table-device';
 
 export { canonical } from '../canonical-json';
 
@@ -47,7 +47,7 @@ function adjustedTables(event: BridgeEvent, command: Extract<Mutation, { action:
 }
 
 function clubTable(event: BridgeEvent, command: Extract<Mutation, { action: 'club-play' | 'club-seat' }>) {
-  const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === command.tokenHash)?.[0];
+  const device = clubDevice(event, command.tokenHash, command.tablet);
   if (!device) return {};
   if (event.club?.mode === 'table') return { table: deviceAssignment(event, device, command.round) };
   const table = event.assignments.find(a => a.round === command.round && (a.ns === device || a.ew === device));

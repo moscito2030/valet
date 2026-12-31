@@ -1,3 +1,4 @@
+import { DomainError } from '../domain-error';
 import { archivedWriteError } from './repository';
 import type { Sql } from './neon';
 
@@ -23,6 +24,7 @@ export async function commitSql(sql: Sql, batches: SqlBatch[]) {
   try {
     return await sql.transaction(batches);
   } catch (error) {
+    if ((error as { code?: string }).code === 'VA403') throw new DomainError('已被裁判退掉', 403, 'tablet-revoked');
     if ((error as { code?: string }).code === 'VA409') throw archivedWriteError();
     throw error;
   }

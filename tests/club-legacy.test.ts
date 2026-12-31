@@ -140,6 +140,7 @@ function browser(t: TestContext, randomFallback = false) {
     confirm: () => true,
   });
   if (randomFallback) Object.defineProperty(window, 'crypto', { value: undefined });
+  window.eval(readFileSync('public/tablet-device.js', 'utf8'));
   window.eval(js);
   function take(method = 'GET', url = endpoint) {
     const req = requests.shift();
@@ -631,4 +632,29 @@ test('舊版芝加哥收分卡在結算後標出得獎方的彩金', t => {
   assert.doesNotMatch(sides[0].textContent!, /彩金/);
   assert.match(sides[1].textContent!, /東西.*彩金 \+1,000/);
   assert.match(ui.text(), /本圈已結算/);
+});
+
+test('retired legacy tablet stops polling and preserves a failed result for manual review', t => {
+  for (const duringPost of [true, false]) {
+    const ui = browser(t);
+    const lease = randomUUID();
+    ui.take().respond({ ...seated(), lease });
+    ui.row(1).click();
+    ui.click('Pass');
+    const post = ui.save();
+    assert.equal(post.headers.get('x-valet-lease'), lease);
+    const denied = { error: '已被裁判退掉', code: 'tablet-revoked' };
+    if (duringPost) post.respond(denied, 403);
+    else {
+      post.onerror();
+      ui.tick();
+      ui.take('GET', endpoint + '?v=1%2B2').respond(denied, 403);
+    }
+    assert.ok(ui.stopped());
+    assert.match(ui.text(), /已被裁判退掉.*停止補送.*牌 1Pass/s);
+    assert.ok(ui.find('已核對，返回登錄頁'));
+    assert.ok(!ui.find('重試') && !ui.find('儲存 Pass'));
+    ui.tick();
+    assert.equal(ui.requests.length, 0);
+  }
 });

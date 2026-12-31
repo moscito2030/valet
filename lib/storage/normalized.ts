@@ -23,6 +23,7 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { project, storedWithProjection } from '../scoring';
 import { applyVersionedMutation, seedResultWrites } from './cell-write';
+import { queueTabletGuard } from './tablets';
 import { captureSql, commitSql, isConflict } from './batch';
 import { inheritCompetition } from '../competitions';
 import { competitionInfo, stageVenue } from '../competitions';
@@ -180,6 +181,7 @@ export function createNormalizedRepository(query: Sql) {
       });
       try {
         queueStage(cap.sql, next, {}, loaded, command, { agent: !!agent, director });
+        queueTabletGuard(cap.sql, id, command.tablet);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
         const version = batches.find(rows => rows[0]?.data_version)![0];

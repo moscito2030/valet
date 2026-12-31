@@ -1,0 +1,223 @@
+import { test, expect, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { addStage, loginLocalDirector, removeLocalStage } from './stage';
+
+const origin = 'http://127.0.0.1:3117';
+test.use({ actionTimeout: 15000, trace: 'off', screenshot: 'off', video: 'off' });
+test.beforeEach(loginLocalDirector);
+test.afterEach(removeLocalStage);
+
+async function screenshot(page: Page, name: string) {
+  const directory = process.env.VALET_TABLET_SCREENS;
+  if (directory) await page.screenshot({ path: directory + '/' + name + '.png', animations: 'disabled' });
+}
+
+async function entry(page: Page, legacy = false) {
+  if (legacy) {
+    // The detector must redirect even if the main application never starts.
+    await page.addInitScript(() => { Reflect.deleteProperty(HTMLScriptElement.prototype, 'noModule'); });
+  }
+  await page.goto(origin + '/t', { waitUntil: 'commit' });
+  if (legacy) await expect(page).toHaveURL(origin + '/t-legacy.html');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex, nofollow/);
+  const image = page.locator('#tablet-qr');
+  await expect(image).toBeVisible({ timeout: 30000 });
+  expect((await image.boundingBox())!.width).toBeGreaterThan(350);
+  const code = await page.locator('#tablet-code').innerText();
+  expect(code).toMatch(/^[2-9A-HJKMNP-Z]{6}$/);
+  await expect(page.locator('main')).not.toContainText(/演練|第 \d+ 桌|成績/);
+  return { code, image: (await image.getAttribute('src'))! };
+}
+
+// Feed the real PNG from the waiting tablet into a video track. All decoding,
+// duplicate suppression, ordering and writes are the production code paths.
+async function frame(phone: Page, src: string) {
+  await phone.evaluate(async src => {
+    const canvas = (window as Window & { camera?: HTMLCanvasElement }).camera!;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, 640, 480);
+    if (src) {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      ctx.drawImage(image, 146, 66, 348, 348);
+    }
+  }, src);
+}
+
+test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
+  test.setTimeout(180000);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  const errors: string[] = [];
+  phone.on('pageerror', e => errors.push(e.message));
+  await phone.addInitScript(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    Object.assign(window, { camera: canvas });
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'white';
+    setInterval(() => ctx.fillRect(0, 0, 2, 2), 100);
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia: async () => canvas.captureStream(10) },
+    });
+  });
+  const id = await addStage(phone.request, origin, {
+    name: '平板派機演練', kind: 'teams', names: ['赤隊', '藍隊', '黃隊', '綠隊'],
+    date: '2026-12-31', venue: '練習館', rounds: 2, boardsPerRound: 2,
+  });
+  const stage = async () => (await phone.request.get('/api/admin/events/' + id)).json();
+  async function configure(command: object) {
+    const response = await phone.request.post('/api/admin/club/' + id, {
+      headers: { origin }, data: { ...command, revision: (await stage()).revision },
+    });
+    expect(response.status()).toBe(200);
+    return response.json();
+  }
+  await configure({ action: 'enable', enabled: true, mode: 'table' });
+  const link = (await configure({ action: 'issue-table', deviceKey: '["1","open"]' })).path;
+  const round = await phone.request.patch('/api/events/' + id, { headers: { origin }, data: {
+    action: 'round-control', phase: 'playing', round: 1, revision: (await stage()).revision,
+    requestId: randomUUID(), reason: '開始第一圈',
+  } });
+  expect(round.status()).toBe(200);
+
+  // Compiling another tab's route in next dev can force a full reload during a scan.
+  await phone.routeWebSocket(/\/_next\/hmr/, socket => {
+    let ready = false;
+    socket.connectToServer().onMessage(message => {
+      if (!ready || typeof message !== 'string') socket.send(message);
+      if (typeof message === 'string' && JSON.parse(message).type === 'sync') ready = true;
+    });
+  });
+  const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext({
+    viewport: { width: 1024, height: 768 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true,
+  })));
+  try {
+    for (const context of contexts) {
+      await context.route('https://**/*', route => route.abort());
+      context.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+    }
+    let a = await contexts[0].newPage();
+    const b = await contexts[1].newPage();
+    const legacy = await contexts[2].newPage();
+    const one = await entry(a);
+    await screenshot(a, '01-tablet-entry');
+    await a.reload();
+    await expect(a.locator('#tablet-code')).toHaveText(one.code);
+    const two = await entry(b);
+    const three = await entry(legacy, true);
+    await screenshot(legacy, '02-legacy-entry');
+    expect(new Set([one.code, two.code, three.code]).size).toBe(3);
+
+    const button = (name: string) => phone.getByRole('button', { name, exact: true });
+    await phone.goto('/?event=' + id + '&view=standings');
+    await expect(phone.getByRole('region', { name: '總排名' })).toBeVisible({ timeout: 20000 });
+    await button('登入身分：裁判').click({ timeout: 25000 });
+    await phone.locator('.identity-menu').click();
+    await button('圈次與裝置收分').click();
+    const panel = phone.getByRole('region', { name: '平板派機' });
+    const target = panel.locator('.tablet-target');
+    const first = '第 1 桌 · 開室';
+    const second = '第 1 桌 · 閉室';
+    const third = '第 2 桌 · 開室';
+    await expect(target).toHaveText(first);
+    await button('待處理 4').click();
+    await button(first + ' 成績核對').click();
+    await expect(phone.getByRole('heading', { name: /成績核對/ })).toBeVisible();
+    await phone.keyboard.press('Escape');
+    await phone.keyboard.press('Escape');
+    const states = async () => (await (await phone.request.get('/api/admin/club/' + id + '/tablets')).json()).tablets;
+    expect(await states()).toEqual([]);
+    await button('開始掃描').click();
+    await expect(panel.locator('video')).toBeVisible();
+    await frame(phone, one.image);
+    await expect(target).toHaveText(second, { timeout: 15000 });
+    await expect(button(first)).toContainText(one.code);
+    await panel.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await screenshot(phone, '03-director-scan');
+    await frame(phone, two.image);
+    await expect(target).toHaveText(third);
+    await frame(phone, three.image);
+    await expect(target).toHaveText('第 2 桌 · 閉室');
+    await frame(phone, '');
+    await button('停止掃描').click();
+    await expect(a).toHaveURL(/\/club\?event=.*#tablet\./, { timeout: 20000 });
+    await expect(b).toHaveURL(/\/club\?event=.*#tablet\./, { timeout: 20000 });
+    await expect(legacy).toHaveURL(/\/club-legacy\.html\?event=.*#tablet\./, { timeout: 20000 });
+    await expect(legacy.locator('#card')).toContainText(third);
+    await expect(b.locator('main')).toContainText(second);
+    await a.getByRole('button', { name: /北家.*指定為輸入者/ }).click({ timeout: 20000 });
+    await a.getByRole('button', { name: '入座完成' }).click();
+    const savePass = async (board: number) => {
+      await a.getByRole('button', { name: '輸入牌 ' + board, exact: true }).click();
+      await a.getByRole('radio', { name: 'Pass' }).click();
+      await a.getByRole('button', { name: '儲存 Pass' }).click();
+    };
+    await savePass(1);
+    await expect.poll(async () => (await stage()).results['r1m1o:1']?.level).toBe(0);
+    await expect(panel.locator('time')).toHaveCount(3, { timeout: 22000 });
+    for (const theme of ['light', 'sepia', 'nord', 'dracula', 'forest']) {
+      await phone.evaluate(t => document.documentElement.dataset.theme = t, theme);
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+    }
+    await panel.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await screenshot(phone, '04-director-devices');
+
+    await b.getByRole('button', { name: '裝置 QR' }).click();
+    await expect(b.locator('#tablet-code')).toHaveText(two.code);
+    await button(first).click();
+    await button('開始掃描').click();
+    await frame(phone, (await b.locator('#tablet-qr').getAttribute('src'))!);
+    await expect(button(first)).toContainText(two.code);
+    await expect(button(second)).not.toContainText(two.code);
+    await button('停止掃描').click();
+    await expect(a.locator('#tablet-code')).toHaveText(one.code, { timeout: 20000 });
+    await expect(a.getByText('已被裁判退掉')).toBeVisible();
+    await screenshot(a, '05-tablet-retired');
+    await expect(b.getByRole('button', { name: /更正牌 1/ })).toBeVisible({ timeout: 20000 });
+    await a.goto(origin + link);
+    await expect(a.locator('main').getByRole('alert')).toContainText(first + '已有其他裝置使用');
+    await expect(a.locator('main')).not.toContainText(/演練|Pass|入座|南北|東西/);
+    await screenshot(a, '06-link-occupied');
+    await button('退掉' + first + ' ' + two.code).click();
+    await expect(button(first)).not.toContainText(two.code);
+    await a.getByRole('button', { name: '重試' }).click();
+    await expect(a.getByRole('button', { name: /更正牌 1/ })).toBeVisible();
+    await a.reload();
+    await expect(a.getByRole('button', { name: /更正牌 1/ })).toBeVisible();
+    await a.close();
+    a = await contexts[0].newPage();
+    await a.goto(origin + link);
+    await expect(a.getByRole('button', { name: /更正牌 1/ })).toBeVisible();
+    await expect(b.locator('#tablet-code')).toHaveText(two.code, { timeout: 20000 });
+
+    await contexts[0].setOffline(true);
+    await savePass(2);
+    await expect(a.getByText(/1 筆待送/)).toBeVisible();
+    await button(first).click();
+    await panel.getByLabel('裝置短碼').fill(two.code);
+    await panel.getByRole('button', { name: /^(換機|指派)$/ }).click();
+    await expect(button(first)).toContainText(two.code);
+    let replays = 0;
+    a.on('request', r => { if (r.method() === 'POST' && r.url().includes('/api/club/')) replays++; });
+    await contexts[0].setOffline(false);
+    await expect(a.getByText('已被裁判退掉')).toBeVisible({ timeout: 15000 });
+    await expect(a.locator('main')).toContainText('牌 2 · Pass');
+    await screenshot(a, '07-retired-offline-review');
+    await button(first).click();
+    await panel.getByLabel('裝置短碼').fill(one.code);
+    await panel.getByRole('button', { name: '換機' }).click();
+    await expect(button(first)).toContainText(one.code);
+    await a.reload();
+    await expect(a.locator('main')).toContainText('牌 2 · Pass');
+    await a.getByRole('button', { name: /已核對/ }).click();
+    await expect(a.getByRole('button', { name: '輸入牌 2' })).toBeVisible({ timeout: 15000 });
+    expect(replays).toBe(0);
+    expect((await stage()).results['r1m1o:2']).toBeUndefined();
+    expect(errors).toEqual([]);
+  } finally {
+    await Promise.all(contexts.map(context => context.close()));
+  }
+});

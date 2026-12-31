@@ -1,4 +1,4 @@
-import type { Assignment, BridgeEvent } from './model';
+import type { Assignment, BridgeEvent, TabletGrant } from './model';
 import { isInterleaved } from './team-movement';
 
 type Schedule = Pick<BridgeEvent, 'kind' | 'teamMovement' | 'assignments' | 'knockout'>;
@@ -33,6 +33,26 @@ export function tableDevices(event: Schedule) {
       ]),
     ).values(),
   ];
+}
+
+export function pairingOrder(devices: ReturnType<typeof tableDevices>) {
+  return [...devices].sort((a, b) => {
+    const [tableA, roomA] = JSON.parse(a.key);
+    const [tableB, roomB] = JSON.parse(b.key);
+    return tableA.localeCompare(tableB, 'zh-TW', { numeric: true }) ||
+      Number(roomA === 'closed') - Number(roomB === 'closed');
+  });
+}
+
+export function fixedTables(event: Pick<BridgeEvent, 'club' | 'chicago' | 'jungle'>) {
+  return !!event.club?.enabled && event.club.mode === 'table' && !event.chicago && !event.jungle;
+}
+
+export function clubDevice(event: BridgeEvent, tokenHash: string, tablet?: TabletGrant) {
+  if (tablet && !fixedTables(event)) return;
+  if (tablet && tokenHash === 'tablet') return tablet.key;
+  const key = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
+  return !tablet || key === tablet.key ? key : undefined;
 }
 
 export function deviceAssignment(event: Schedule, key: string, round: number) {
