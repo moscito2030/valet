@@ -1,12 +1,5 @@
 import { useState } from 'react';
-import {
-  chicagoFields,
-  chicagoSchema,
-  type ChicagoConfig,
-  type ChicagoRules,
-} from '@/lib/chicago-schema';
-import { SignedNumberField } from './signed-number-field';
-import { displayScoreError } from '@/lib/score-format';
+import { chicagoFields, chicagoSchema, type ChicagoConfig } from '@/lib/chicago-schema';
 import type { AdminEvent } from './scoreboard-shared';
 
 const keys = Object.keys(chicagoFields) as (keyof typeof chicagoFields)[];
@@ -18,32 +11,12 @@ export function readChicagoConfig(form: FormData) {
   });
 }
 
-type StoredConfig = ChicagoRules & Pick<ChicagoConfig, 'totalRounds' | 'boardsPerRound'>;
-
-export function ChicagoFields({ config, locked }: { config?: StoredConfig; locked?: boolean }) {
+export function ChicagoFields({ config, locked }: { config?: ChicagoConfig; locked?: boolean }) {
   return (
     <>
       <div className="form-grid create-details-grid chicago-fields">
         {keys.map((key) => {
           const { label, value, ...limits } = chicagoFields[key];
-          const stored = config?.[key];
-          if (locked && stored === undefined)
-            return (
-              <label key={key + '-locked'} className="field">
-                {label}
-                <input readOnly value="未設限" />
-              </label>
-            );
-          if (key === 'debtFloor')
-            return (
-              <SignedNumberField
-                key={key + (locked ? '-locked' : '')}
-                name={key}
-                {...chicagoFields.debtFloor}
-                defaultValue={stored ?? value}
-                readOnly={locked}
-              />
-            );
           return (
             <label key={key} className="field">
               {label}
@@ -52,7 +25,7 @@ export function ChicagoFields({ config, locked }: { config?: StoredConfig; locke
                 name={key}
                 {...limits}
                 required
-                defaultValue={stored ?? value}
+                defaultValue={config?.[key] ?? value}
                 readOnly={locked}
               />
             </label>
@@ -90,10 +63,8 @@ export function ChicagoSettings({
       onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
-        const parsed = event.currentRound
-          ? chicagoSchema.safeParse({ ...config, liveStandings: form.has('liveStandings') })
-          : readChicagoConfig(form);
-        if (!parsed.success) return setError(displayScoreError(parsed.error.issues[0].message));
+        const parsed = readChicagoConfig(form);
+        if (!parsed.success) return setError(parsed.error.issues[0].message);
         setError('');
         void save({ action: 'chicago-config', chicago: parsed.data, reason: '儲存芝加哥設定' });
       }}

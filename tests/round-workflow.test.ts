@@ -1333,7 +1333,7 @@ test('Chicago pairings keep single-line columns and reserve space for names duri
     }
     assert.equal(window.getComputedStyle(table).tableLayout, 'auto');
     assert.deepEqual([...table.rows[0].cells].map(c => c.textContent), ['桌次', '南北', '東西', '底注']);
-    assert.deepEqual([...table.rows[1].cells].map(c => c.textContent), ['1', ...names, '500']);
+    assert.deepEqual([...table.rows[1].cells].map(c => c.textContent), ['1', ...names, '250']);
     for (const cell of table.querySelectorAll('th, td')) {
       const style = window.getComputedStyle(cell);
       assert.equal(style.whiteSpace, 'nowrap');

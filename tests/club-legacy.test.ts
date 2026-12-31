@@ -593,7 +593,10 @@ test('MiniBridge limits contracts and Chicago requires 40 HCP even on Pass', t =
   assert.deepEqual(r.hcp, { N: 13 });
   assert.equal(r.miniBridge, true);
   const chicago = browser(t);
-  chicago.take().respond({ ...seated(), gameMode: 'chicago' });
+  const card = seated();
+  chicago.take().respond({ ...card, assignment: { ...card.assignment, base: 250 }, gameMode: 'chicago', pot: 1000 });
+  assert.match(chicago.text(), /底注 250 · 彩池 1,000/);
+  assert.doesNotMatch(chicago.text(), /彩金/);
   chicago.row(1).click();
   chicago.click('Pass');
   for (const seat of ['北', '東', '南', '西']) input(chicago, seat, 9);
@@ -601,4 +604,18 @@ test('MiniBridge limits contracts and Chicago requires 40 HCP even on Pass', t =
   assert.ok(chicago.find('儲存 Pass')?.disabled);
   input(chicago, '西', 13);
   assert.deepEqual(resultSchema.parse(chicago.save().json().result).hcp, { N: 9, S: 9, E: 9, W: 13 });
+});
+
+test('舊版芝加哥收分卡在結算後標出得獎方的彩金', t => {
+  const ui = browser(t);
+  const view = seated();
+  ui.take().respond({
+    ...view, gameMode: 'chicago', finalized: true, pot: 0,
+    assignment: { ...view.assignment, base: 250 }, jackpots: { [view.assignment!.ew]: 1000 },
+  });
+  assert.match(ui.text(), /底注 250 · 彩池 0/);
+  const sides = ui.document.querySelectorAll('.matchup .team');
+  assert.doesNotMatch(sides[0].textContent!, /彩金/);
+  assert.match(sides[1].textContent!, /東西.*彩金 \+1,000/);
+  assert.match(ui.text(), /本圈已結算/);
 });

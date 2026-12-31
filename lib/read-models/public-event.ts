@@ -1,5 +1,5 @@
 import { publicJungle, publicJungleSchedule, publishJungleCancellations } from './jungle';
-import { chicagoTables } from '../chicago-history';
+import { chicagoTables } from '../chicago';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';

@@ -16,10 +16,10 @@ export function signed(value: number) {
   return value > 0 ? `+${value}` : displayNumber(value);
 }
 
-// Chicago and knockout validation can run on the client or return an API error.
+// Knockout validation can return a signed numeric limit.
 export function displayScoreError(message: string) {
   return message.replace(
-    /^(負債地板須為 |Too small: expected number to be >=)(-\d+)(?= 到 |$)/,
+    /^(Too small: expected number to be >=)(-\d+)$/,
     (_, prefix, min) => prefix + displayNumber(min),
   );
 }

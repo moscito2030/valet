@@ -655,7 +655,13 @@ export default function Scoreboard() {
                       {event.knockout ? event.knockout.rounds.map(r => <div key={r.size}>{roundTitle(r)} · {r.segments.join(' + ')} 副{r.overtime.length > 0 && ` · 加賽 ${r.overtime.length} 節`}</div>) : `${event.rounds} 圈，每圈 ${event.boardsPerRound} 副；共 ${boardCount} 副。`}
                     </div>
                     {event.chicago
-                      ? <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>
+                      ? <>
+                          <div>每桌手洗，請從搭檔專屬收分卡查看座位、對手與底注。</div>
+                          <div>新配對的底注只計南北與東西的正資產，合計除以 {event.chicago.baseDivisor}，向上取到 {event.chicago.minBet} 的倍數。</div>
+                          <div>雙方都沒有正資產時，底注為 0。已開圈的底注維持原值。</div>
+                          <div>開圈時雙方各繳一倍底注進滿貫彩池。每做成一個滿貫分一份，無人做成則累積，末圈剩餘充公。</div>
+                          <div>資產無下限，負資產仍須全額支付。</div>
+                        </>
                       : <div>實際對戰、牌組與輪空請見「{knockout ? '對戰表' : '圈次與對戰'}」。</div>}
                   </div>
                   <div

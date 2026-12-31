@@ -96,10 +96,10 @@ test('History keeps local order, omits missing and cancelled boards, and switche
   assert.deepEqual(
     history.map((r) => [r.round, r.played, r.open, r.high, r.low, r.close, r.delta]),
     [
-      [1, 3, 500, 3000, -1000, -1000, -1500],
-      [2, 0, -1000, -1000, -1000, -1000, 0],
-      [3, 2, -1000, -1000, -1500, -1100, -100],
-      [4, 0, -1100, -1100, -1100, -1100, 0],
+      [1, 3, 500, 2500, -1500, -1500, -2000],
+      [2, 0, -1500, -1500, -1500, -1500, 0],
+      [3, 2, -1500, -1500, -2100, -1700, -200],
+      [4, 0, -1700, -1700, -1710, -1710, -10],
     ],
   );
   assert.equal(history[1].table, undefined);
@@ -110,8 +110,8 @@ test('History keeps local order, omits missing and cancelled boards, and switche
   assert.equal(chicagoRound([game, pass], 0).nsDelta, 0);
 });
 
-test('Cross-table history replays an opponent’s earlier losses before a switch of seats', () => {
-  const rules = chicagoSchema.parse({ initialBankroll: 500, maxUnitsPerBoard: 7, debtFloor: -111 });
+test('換桌、換方位後逐副全額結算，未結算圈次只扣底注', () => {
+  const rules = chicagoSchema.parse({ initialBankroll: 500, maxUnitsPerBoard: 7 });
   const win = { ...pass, hcp: { N: 0, S: 0, E: 20, W: 20 } };
   const lose = { ...pass, hcp: { N: 20, S: 20, E: 0, W: 0 } };
   const tables: ChicagoTable[] = [
@@ -122,17 +122,17 @@ test('Cross-table history replays an opponent’s earlier losses before a switch
   const settlements = chicagoSettlements(tables, rules);
   const history = (id: string) => chicagoHistory(tables, id, rules.initialBankroll, 3, settlements);
   const [first, second] = history('B');
-  assert.equal(first.close, -111);
+  assert.equal(first.close, -300);
   assert.deepEqual(
     second.scores.map((s) => s!.nsDelta),
-    [0, 611, -611],
+    [-700, 700, -700],
   );
-  assert.equal(second.high, 500);
-  assert.equal(second.low, -111);
+  assert.equal(second.high, -300);
+  assert.equal(second.low, -1100);
   assert.deepEqual(
     history('C')[1].scores.map((s) => s!.ewDelta),
-    [0, -611, 611],
+    [700, -700, 700],
   );
   assert.equal(history('C')[2].played, 0);
-  assert.equal(history('C')[2].close, 500);
+  assert.equal(history('C')[2].close, 1000);
 });

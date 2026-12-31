@@ -1,5 +1,5 @@
-import { chicagoTables } from './chicago-history';
-import { project } from './scoring';
+import { chicagoStandings } from './chicago';
+import { rankStandings } from './scoring';
 import { seatSide, seatingOptions } from './table-seating';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
@@ -55,10 +55,14 @@ function tableDepartures(
 // The SQL poller can cache this across pairs, never their private scorecards.
 export function chicagoClubResults(event: BridgeEvent) {
   const round = event.currentRound ?? 0;
+  const { rows, tables, pot, forfeited, payouts } = chicagoStandings(event, event.chicago!);
   return {
-    standings: project(event).standings,
+    standings: rankStandings(rows),
+    pot,
+    forfeited,
+    jackpots: payouts[round] ?? {},
     ...(event.club?.finalized.includes(round) && {
-      chicagoTables: chicagoTables(event).filter((table) => table.round === round),
+      chicagoTables: tables.filter((table) => table.round === round),
     }),
   };
 }

@@ -49,7 +49,6 @@ test('compact and plain decimal scores use the same minus in text and accessible
 
 test('numeric limits in API errors are formatted only for display', async () => {
   for (const [error, shown] of [
-    ['負債地板須為 -100000000 到 0 的整數', '負債地板須為 −100000000 到 0 的整數'],
     ['Too small: expected number to be >=-10000', 'Too small: expected number to be >=−10000'],
     ['代號 T-1 到 T-3', '代號 T-1 到 T-3'],
   ]) {
