@@ -1489,8 +1489,9 @@ for (const storage of ['local', 'PGlite']) test(`F6 ${storage} archive races`, a
         const body = await response.json();
         assert.ok(sealed, 'archive must commit between the initial check and the write');
         const after = await state();
-        assert.deepEqual([response.status, body.code, Object.keys(after.results).length, after.audit.length],
-          [409, 'event-archived', Object.keys(sealed.results).length, sealed.audit.length]);
+        // A leased tablet needs the retirement response to show its offline
+        // scores. Staff and databases without tablet support retain the archive error.
+        assert.deepEqual([response.status, body.code], lease ? [403, 'tablet-revoked'] : [409, 'event-archived']);
         assert.deepEqual(after, sealed);
       });
     }

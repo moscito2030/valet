@@ -99,7 +99,7 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
     });
     return body ? routes.POST(request, ctx(stageId)) : routes.GET(request, ctx(stageId));
   };
-  const submit = (board: number) => ({ requestId: randomUUID(), round: 1, confirm: false, baseVersion: 0,
+  const submit = (board: number, baseVersion = 0) => ({ requestId: randomUUID(), round: 1, confirm: false, baseVersion,
     result: result(first.id, board) });
 
   if (pg) await t.test('old schema including read-only preview, explicit migration, all original rows preserved', async () => {
@@ -107,6 +107,9 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
     assert.equal(await hasTabletSchema(sql), false);
     assert.equal((await card('')).status, 200);
     assert.equal((await card('', '', submit(2))).status, 200);
+    for (const enabled of [false, true])
+      await repo.mutateEvent(id, { action: 'club-config', enabled, requestId: randomUUID(),
+        revision: (await repo.getEvent(id)).event.revision, reason: '切換收分' });
     sql.readOnly = true;
     await db.exec('SET default_transaction_read_only = on');
     director = true;
@@ -188,7 +191,7 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
   assert.equal((await admin({ ...assign, code: codeB, key: closed.key })).status, 200);
   assert.equal((await card(b)).status, 403);
   const grant = await tablets.verify(id, hash(a), lease);
-  const oldScore = submit(1);
+  const oldScore = submit(1, current.boards[0].scoreVersion);
   const seat = { requestId: randomUUID(), round: 1, assignmentId: first.id, revision: current.seating.revision,
     recorderSeat: 'N', seating: { players: { N: null, S: null, E: null, W: null } } };
   assert.equal((await card(a, lease, seat, 'tablet')).status, 200);
@@ -223,7 +226,7 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
   assert.notEqual(fresh, lease);
   assert.equal((await card(a, lease, oldScore, 'tablet')).status, 403);
   assert.equal((await repo.getEvent(id)).event.results[first.id + ':1'], undefined);
-  assert.equal((await card(a, fresh, submit(1), 'tablet')).status, 200);
+  assert.equal((await card(a, fresh, submit(1, current.boards[0].scoreVersion), 'tablet')).status, 200);
   assert.equal((await repo.getEvent(id)).event.results[first.id + ':1'].level, 0);
 
   await t.test('confirmed scores and round changes preserve the same assignment', async () => {
@@ -240,6 +243,10 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
     assert.equal(next.round, 2);
     assert.equal(next.lease, fresh);
     assert.equal(next.pair, open.key);
+    await repo.mutateEvent(id, { action: 'round-control', phase: 'break', round: 2, requestId: randomUUID(),
+      revision: (await repo.getEvent(id)).event.revision, reason: '暫停收分' });
+    assert.equal((await (await entry(a, initial.code)).json()).assignment.lease, fresh);
+    assert.equal((await (await card(a)).json()).lease, fresh);
     assert.equal((await card(b)).status, 403);
   });
 
@@ -273,5 +280,97 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
     assert.equal((await card(a, rescan, undefined, 'tablet')).status, 403);
     await repo.deleteEvent(previous, (await repo.getEvent(previous)).event.revision);
     assert.deepEqual(await (await entry(a, initial.code)).json(), { code: initial.code });
+  });
+
+  for (const end of ['disable', 'pair mode', 'finish', 'archive stage', 'archive competition'])
+    await t.test(end + ' retires all tablets and frees them for links to the next stage', async t => {
+      const stage = createEvent({ ...sample, kind: end === 'pair mode' ? 'pairs' : 'teams', rounds: 1 });
+      const [one, two] = pairingOrder(tableDevices(stage));
+      const token = uuid();
+      stage.currentRound = 1;
+      stage.roundPhase = 'playing';
+      stage.club = { mode: 'table', enabled: true, confirmations: {}, finalized: [], tokens: { [one.key]: hash(token) } };
+      await insertTestStage(repo, stage);
+      const current = async () => (await repo.getEvent(stage.id)).event;
+      const meta = async () => ({ requestId: randomUUID(), revision: (await current()).revision, reason: '收分設定' });
+      const { lease } = await (await card(a, '', undefined, token, '', stage.id)).json();
+      assert.ok(lease);
+      assert.equal((await admin({ ...assign, code: codeB, key: two.key }, stage.id)).status, 200);
+      assert.equal((await tablets.list(stage.id)).length, 2);
+
+      if (end === 'finish') {
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'club-finalize', round: 1, force: true });
+        assert.equal((await current()).status, 'review');
+        assert.equal((await (await entry(a)).json()).assignment.lease, lease);
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'settings', status: 'finished' });
+      } else if (end === 'archive competition') {
+        const { competition, revision } = await current();
+        await repo.mutateCompetition(competition!.id, {
+          name: stage.name, venue: '', revision: competition!.revision, requestId: randomUUID(),
+          archived: true, stages: [{ id: stage.id, revision }],
+        });
+      } else if (end === 'archive stage') {
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'stage-archive', archived: true });
+      } else if (end === 'disable') {
+        // Disable between lease verification and reading the card. The card
+        // still needs the retirement response to preserve its offline queue.
+        const store = require('../lib/store') as typeof import('../lib/store');
+        const slow = t.mock.method(store, 'tabletStore', async () => ({
+          ...tablets,
+          async verify(...args: Parameters<typeof tablets.verify>) {
+            const grant = await tablets.verify(...args);
+            await repo.mutateEvent(stage.id, { ...await meta(), action: 'club-config', enabled: false });
+            return grant;
+          },
+        }), { times: 1 });
+        const response = await card(a, lease, undefined, token, '', stage.id);
+        assert.equal(slow.mock.callCount(), 1);
+        assert.equal((await response.json()).code, 'tablet-revoked');
+      } else {
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'club-config', enabled: false });
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'club-config', enabled: true, mode: 'pair' });
+      }
+
+      assert.deepEqual(await tablets.list(stage.id), []);
+      assert.deepEqual(await (await entry(a, initial.code)).json(), { code: initial.code });
+      assert.deepEqual(await (await entry(b, codeB)).json(), { code: codeB });
+      for (const body of [undefined, submit(1)]) {
+        const denied = await card(a, lease, body, 'tablet', '', stage.id);
+        assert.equal(denied.status, 403);
+        assert.equal((await denied.json()).code, 'tablet-revoked');
+      }
+      assert.equal((await admin({ ...assign, key: one.key }, stage.id)).status, 409);
+      // A claim authorized before the change may only reach storage afterwards.
+      await assert.rejects(tablets.claim({ id: stage.id, ...one, size: 0 }, hash(a)), { code: 'tablet-revoked' });
+      if (end === 'disable') {
+        await repo.mutateEvent(stage.id, { ...await meta(), action: 'club-config', enabled: true });
+        assert.deepEqual(await tablets.list(stage.id), []);
+        assert.equal((await card(a, lease, undefined, token, '', stage.id)).status, 403);
+      }
+      assert.equal((await card(a)).status, 200);
+      assert.equal((await admin(release)).status, 200);
+    });
+
+  await t.test('old inactive bindings cannot redirect entry or block a new single-table link', async () => {
+    const stage = createEvent({ ...sample, kind: 'teams' });
+    stage.club = { ...event.club!, tokens: {} };
+    await insertTestStage(repo, stage);
+    assert.equal((await admin(assign, stage.id)).status, 200);
+    assert.equal((await admin({ ...assign, key: closed.key, code: codeB }, stage.id)).status, 200);
+    const { assignment } = await (await entry(a)).json();
+    // Reproduce data saved before disabling collection also released tablets.
+    if (pg) {
+      await pg.sql`UPDATE bridge_stages SET settings = jsonb_set(settings, '{club,enabled}', 'false')
+        WHERE id = ${stage.id}`;
+    } else {
+      const file = join(dir, 'events.json');
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      data.find((row: { event?: { id: string } }) => row.event?.id === stage.id).event.club.enabled = false;
+      await writeFile(file, JSON.stringify(data));
+    }
+    await assert.rejects(tablets.verify(stage.id, hash(a), assignment.lease), { code: 'tablet-revoked' });
+    assert.deepEqual(await (await entry(a, initial.code)).json(), { code: initial.code });
+    assert.equal((await card(b)).status, 200);
+    assert.deepEqual(await tablets.list(stage.id), []);
   });
 });

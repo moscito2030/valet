@@ -30,7 +30,7 @@ function hash(request: Request) {
 }
 // Link claims are GET-only. A POST must carry the lease from a successful
 // read, even when the table has since become vacant or returned to this device.
-async function linkTable(id: string, tokenHash: string, director: boolean, event?: BridgeEvent): Promise<Destination | undefined> {
+async function linkTable(id: string, tokenHash: string, event?: BridgeEvent): Promise<Destination | undefined> {
   const sql = normalizedSql();
   if (sql) {
     const [row] = await sql`SELECT t.device_key, t.device_label, t.movement_size
@@ -38,7 +38,7 @@ async function linkTable(id: string, tokenHash: string, director: boolean, event
       LEFT JOIN bridge_competitions c ON c.id = s.competition_id
       WHERE t.event_id = ${id} AND t.token_hash = ${tokenHash} AND s.club_enabled AND s.table_mode
         AND NOT (s.settings ? 'chicago' OR s.settings ? 'jungle')
-        AND (${director} OR (s.archived OR c.archived) IS NOT TRUE)`;
+        AND s.settings->>'status' <> 'finished' AND (s.archived OR c.archived) IS NOT TRUE`;
     if (row) return { id, key: String(row.device_key), label: String(row.device_label), size: Number(row.movement_size) };
   } else {
     const stage = event ?? (await getEvent(id)).event;
@@ -50,7 +50,7 @@ async function linkTable(id: string, tokenHash: string, director: boolean, event
   }
 }
 
-async function authorize(request: Request, id: string, tokenHash: string, director: boolean, event?: BridgeEvent) {
+async function authorize(request: Request, id: string, tokenHash: string, event?: BridgeEvent) {
   const tablets = await tabletStore();
   const lease = request.headers.get('x-valet-lease');
   if (lease !== null || tokenHash === 'tablet') {
@@ -58,10 +58,23 @@ async function authorize(request: Request, id: string, tokenHash: string, direct
     return tablets.verify(id, deviceHash(request), lease, request.method === 'GET');
   }
   if (!tablets) return;
-  const target = await linkTable(id, tokenHash, director, event);
+  const target = await linkTable(id, tokenHash, event);
   if (!target) return;
   if (request.method !== 'GET') throw revoked();
   return tablets.claim(target, deviceHash(request));
+}
+
+// A stage can close between authorization and the card read or write. A
+// reissued link can also be invalid while the tablet still owns the table.
+async function checkRetirement(request: Request, params: Promise<{ id: string }>, error: unknown) {
+  const lease = request.headers.get('x-valet-lease');
+  if (lease && error instanceof DomainError &&
+      (error.status === 404 || error.code === 'club-link-invalid' || error.code === 'event-archived')) {
+    try {
+      await (await tabletStore())?.verify((await params).id, deviceHash(request), lease);
+    } catch (denied) { return denied; }
+  }
+  return error;
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -72,7 +85,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const sql = normalizedSql();
     const director = await isDirector();
     const stored = sql ? undefined : await getEvent(id);
-    const tablet = await authorize(request, id, tokenHash, director, stored?.event);
+    const tablet = await authorize(request, id, tokenHash, stored?.event);
     let view;
     if (sql) {
       // A card opened before migration may already have a matching version.
@@ -88,7 +101,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (tablet && !('unchanged' in view))
       await (await tabletStore())!.verify(id, tablet.hash, tablet.lease, true);
     return NextResponse.json({ ...view, lease: tablet?.lease }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch (e) { return errorResponse(e); }
+  } catch (e) { return errorResponse(await checkRetirement(request, params, e)); }
 }
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const tokenHash = hash(request);
@@ -100,7 +113,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const body = await readingBody;
     const id = (await params).id;
     const director = await isDirector();
-    const tablet = await authorize(request, id, tokenHash, director);
+    const tablet = await authorize(request, id, tokenHash);
     if (body && typeof body === 'object' && 'seating' in body) {
       await mutateEvent(id, { ...seatingSubmission.parse(body), action: 'club-seat', tokenHash, tablet, reason: '收分卡入座' }, director);
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
@@ -115,7 +128,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (sql) await submitTablet(sql, id, command, director);
     else await mutateEvent(id, command, director);
     return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch (e) {
+  } catch (error) {
+    const e = await checkRetirement(request, params, error);
     if (tokenHash && readingBody && !(e instanceof DomainError && e.code === 'tablet-revoked')) {
       const body = await readingBody.catch(() => null);
       await recordClubConfirmationFailure(body, tokenHash, e, async (failure) =>

@@ -46,6 +46,12 @@ async function frame(phone: Page, src: string) {
   }, src);
 }
 
+async function waitForScans(phone: Page) {
+  const scans = () => phone.evaluate(() => Number(document.querySelector('video')!.dataset.scans ?? 0));
+  const before = await scans();
+  await expect.poll(scans).toBeGreaterThanOrEqual(before + 5);
+}
+
 test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
   test.setTimeout(180000);
   await phone.setViewportSize({ width: 390, height: 844 });
@@ -59,6 +65,13 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = 'white';
     setInterval(() => ctx.fillRect(0, 0, 2, 2), 100);
+    const pixels = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+      const video = document.querySelector('video');
+      if (video && this.canvas.width === 640 && this.canvas.height === 480)
+        video.dataset.scans = String(Number(video.dataset.scans ?? 0) + 1);
+      return pixels.apply(this, args);
+    };
     Object.defineProperty(navigator, 'mediaDevices', {
       value: { getUserMedia: async () => canvas.captureStream(10) },
     });
@@ -130,11 +143,30 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await phone.keyboard.press('Escape');
     const states = async () => (await (await phone.request.get('/api/admin/club/' + id + '/tablets')).json()).tablets;
     expect(await states()).toEqual([]);
+    await button(third).click();
+    await panel.getByLabel('裝置短碼').fill(two.code);
+    await panel.getByRole('button', { name: '指派', exact: true }).click();
+    await expect(button(third)).toContainText(two.code);
+    await button(first).click();
     await button('開始掃描').click();
     await expect(panel.locator('video')).toBeVisible();
     await frame(phone, one.image);
     await expect(target).toHaveText(second, { timeout: 15000 });
     await expect(button(first)).toContainText(one.code);
+    // Leave A in the camera while manually selecting B's occupied table.
+    await button(third).click();
+    await waitForScans(phone);
+    await expect(target).toHaveText(third + ' · 將替換 ' + two.code);
+    expect(await states()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: '["1","open"]', code: one.code }),
+      expect.objectContaining({ key: '["2","open"]', code: two.code }),
+    ]));
+    // Removing and then presenting A again allows a deliberate rescan.
+    await frame(phone, '');
+    await waitForScans(phone);
+    await button(first).click();
+    await frame(phone, one.image);
+    await expect(target).toHaveText(second);
     await panel.evaluate(el => el.scrollIntoView({ block: 'center' }));
     await screenshot(phone, '03-director-scan');
     await frame(phone, two.image);
@@ -143,6 +175,9 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await expect(target).toHaveText('第 2 桌 · 閉室');
     await frame(phone, '');
     await button('停止掃描').click();
+    // A and B may have opened their first cards mid-scan. Each new lease
+    // resets lastSeen, so wait for three check-ins before using the cards.
+    await expect(panel.locator('time')).toHaveCount(3, { timeout: 32000 });
     await expect(a).toHaveURL(/\/club\?event=.*#tablet\./, { timeout: 20000 });
     await expect(b).toHaveURL(/\/club\?event=.*#tablet\./, { timeout: 20000 });
     await expect(legacy).toHaveURL(/\/club-legacy\.html\?event=.*#tablet\./, { timeout: 20000 });
@@ -157,7 +192,6 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     };
     await savePass(1);
     await expect.poll(async () => (await stage()).results['r1m1o:1']?.level).toBe(0);
-    await expect(panel.locator('time')).toHaveCount(3, { timeout: 22000 });
     for (const theme of ['light', 'sepia', 'nord', 'dracula', 'forest']) {
       await phone.evaluate(t => document.documentElement.dataset.theme = t, theme);
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
@@ -214,6 +248,29 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await expect(a.locator('main')).toContainText('牌 2 · Pass');
     await a.getByRole('button', { name: /已核對/ }).click();
     await expect(a.getByRole('button', { name: '輸入牌 2' })).toBeVisible({ timeout: 15000 });
+    expect(replays).toBe(0);
+    expect((await stage()).results['r1m1o:2']).toBeUndefined();
+
+    await contexts[0].setOffline(true);
+    await savePass(2);
+    await expect(a.getByText(/1 筆待送/)).toBeVisible();
+    await configure({ action: 'enable', enabled: false });
+    expect(await states()).toEqual([]);
+    replays = 0;
+    await contexts[0].setOffline(false);
+    await expect(a.locator('main')).toContainText('牌 2 · Pass', { timeout: 15000 });
+    await expect(legacy.locator('#tablet-code')).toHaveText(three.code, { timeout: 15000 });
+    await expect(legacy.locator('#tablet-qr')).toBeVisible();
+
+    // Opening /t directly must still offer the undelivered score for review.
+    await a.goto(origin + '/t');
+    await expect(a.locator('main')).toContainText('牌 2 · Pass');
+    await expect(a.locator('#tablet-qr')).toBeHidden();
+    await a.getByRole('button', { name: /已核對/ }).click();
+    await expect(a.locator('#tablet-code')).toHaveText(one.code);
+    await expect(a.locator('#tablet-qr')).toBeVisible();
+    await a.reload();
+    await expect(a.locator('#tablet-code')).toHaveText(one.code);
     expect(replays).toBe(0);
     expect((await stage()).results['r1m1o:2']).toBeUndefined();
     expect(errors).toEqual([]);

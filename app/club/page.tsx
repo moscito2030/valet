@@ -2,6 +2,7 @@
 import { compatibilityCheck } from '@/lib/legacy-check';
 import tabletDevice from '@/public/tablet-device';
 import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
+import { RetiredTablet } from '@/components/retired-tablet';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -20,7 +21,7 @@ import { guideCardNote, type ClubView } from '@/lib/club-view';
 import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
-import { seats, type Result, type ResultInput, type SeatingSubmission } from '@/lib/model';
+import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
 import { outboxKey, retiredScores, type RetiredScore, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
@@ -155,25 +156,14 @@ type Denial = { message: string; occupied?: boolean; scores?: RetiredScore[] };
 
 export default function ClubPage() {
   const [denied, setDenied] = useState<Denial>();
+  if (denied?.scores?.length) return <RetiredTablet message={denied.message} scores={denied.scores}
+    onReviewed={() => location.replace('/t#retired')} />;
   if (denied) return <main className="club-page">
     <div className="alert error" role="alert">{denied.message}</div>
     {denied.occupied && <div className="button-row">
       <button className="button primary" onClick={() => location.reload()}>重試</button>
       <button className="button subtle" onClick={() => location.replace('/t')}>返回登錄頁</button>
     </div>}
-    {!!denied.scores?.length && <section className="panel club-section">
-      <strong>以下成績未確認送達，已停止補送。請裁判核對並補登。</strong>
-      <ul>{denied.scores.map((s, i) => <li key={i}>
-        {s.table} · 第 {s.round} 圈 · 牌 {s.board} · {describeContract(s.result)}
-        {s.result.hcp && ' · 大牌點 ' + seats.map(p => seatNames[p] + ' ' + s.result.hcp![p]).join(' · ')}
-      </li>)}</ul>
-      <button className="button subtle" onClick={() => {
-        try {
-          for (const { key } of denied.scores!) if (key) window.localStorage.removeItem(key);
-        } catch { /* The old queue remains isolated from future assignments. */ }
-        location.replace('/t#retired');
-      }}>已核對，清除舊紀錄並返回登錄頁</button>
-    </section>}
   </main>;
   return <>
     <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />

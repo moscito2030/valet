@@ -19,7 +19,7 @@ import { enteredBoardCounts } from '@/lib/round-progress';
 import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
 import { clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
-import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
+import { fixedTables, tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
@@ -229,7 +229,7 @@ export function ClubAdmin({
           }
         />
       )}
-      {canDirect && event.club?.enabled && tableMode && !event.chicago && event.teamFormat !== 'jungle' && (
+      {canDirect && fixedTables(event) && (
         <TabletPanel key={event.id} id={event.id} devices={devices} disabled={busy} />
       )}
       {reviewAssignment && (

@@ -34,7 +34,7 @@ import {
   scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
 } from './cell-write';
 import { project } from '../scoring';
-import { tableDevices } from '../table-device';
+import { fixedTables, tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import { archivedWriteError, type EventRepository } from './repository';
 
@@ -133,7 +133,11 @@ export function createLocalRepository(directory: string): EventRepository & {
   readClubStatus(id: string, validator: string | null, correctionId?: string | null, reviewId?: string | null): Promise<Response>;
 } {
   const file = path.join(directory, 'events.json');
-  const tablets = localTablets(directory, localLock);
+  const tablets = localTablets(directory, localLock, async id => {
+    const data = await localRead();
+    const stage = data.filter(isStage).find(s => s.event.id === id);
+    return !!stage && fixedTables(stage.event) && !archived(data, stage.event);
+  });
   async function localLock<T>(fn: () => Promise<T>): Promise<T> {
     const previous = locks.get(file);
     let release!: () => void;
@@ -244,6 +248,8 @@ export function createLocalRepository(directory: string): EventRepository & {
       const writeVersions = trackVersions(before.event, next.event, versions, command, changes);
       data[index] = { ...next, resultWrites: scores, writeVersions } as LocalEvent;
       await localSave(data);
+      if (fixedTables(before.event) !== fixedTables(next.event))
+        await tablets.removeStages(new Set([id]));
       return Object.assign(present(next), { stageRevision: localStageRevision(next.event) });
     });
   }
@@ -291,6 +297,8 @@ export function createLocalRepository(directory: string): EventRepository & {
         if (input.archived !== undefined)
           assertStageVersions(data.filter(isStage).filter(s => stageCompetitionId(s.event) === id), input.stages);
         await localSave(saveCompetitionRecord(data, next));
+        if (input.stages && !!previous.competition.archived !== !!next.competition.archived)
+          await tablets.removeStages(new Set(input.stages.map(s => s.id)));
       }
       return next;
     });

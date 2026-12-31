@@ -44,8 +44,10 @@ export function pairingOrder(devices: ReturnType<typeof tableDevices>) {
   });
 }
 
-export function fixedTables(event: Pick<BridgeEvent, 'club' | 'chicago' | 'jungle'>) {
-  return !!event.club?.enabled && event.club.mode === 'table' && !event.chicago && !event.jungle;
+export function fixedTables(event: Pick<BridgeEvent,
+  'club' | 'chicago' | 'jungle' | 'teamFormat' | 'status' | 'stageArchived' | 'competition'>) {
+  return !!event.club?.enabled && event.club.mode === 'table' && !event.chicago && !event.jungle &&
+    event.teamFormat !== 'jungle' && event.status !== 'finished' && !event.stageArchived && !event.competition?.archived;
 }
 
 export function clubDevice(event: BridgeEvent, tokenHash: string, tablet?: TabletGrant) {

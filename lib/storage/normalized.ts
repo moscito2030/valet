@@ -23,7 +23,8 @@ import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { project, storedWithProjection } from '../scoring';
 import { applyVersionedMutation, seedResultWrites } from './cell-write';
-import { queueTabletGuard } from './tablets';
+import { fixedTables } from '../table-device';
+import { hasTabletSchema, queueReleaseTablets, queueTabletGuard } from './tablets';
 import { captureSql, commitSql, isConflict } from './batch';
 import { inheritCompetition } from '../competitions';
 import { competitionInfo, stageVenue } from '../competitions';
@@ -181,6 +182,8 @@ export function createNormalizedRepository(query: Sql) {
       });
       try {
         queueStage(cap.sql, next, {}, loaded, command, { agent: !!agent, director });
+        if (fixedTables(stored.event) !== fixedTables(next.event) && await hasTabletSchema(query))
+          queueReleaseTablets(cap.sql, [id]);
         queueTabletGuard(cap.sql, id, command.tablet);
         agent?.queue(cap.sql, stored, next);
         const batches = await commitSql(sql(), cap.batches);
@@ -222,9 +225,11 @@ export function createNormalizedRepository(query: Sql) {
       const stages = input.archived === undefined ? undefined : input.stages;
       if (input.archived !== undefined)
         assertStageVersions((await loadStages(sql(), id)).map(stage => stage.stored), stages);
+      const release = stages && !!previous.competition.archived !== !!next.competition.archived && await hasTabletSchema(query);
       const conflict = await writeOnce(sql(), (cap) => {
         if (stages) queueStageChecks(cap, stages);
         queueCompetition(cap, next, previous.competition.revision);
+        if (release) queueReleaseTablets(cap, stages.map(s => s.id));
       });
       if (!conflict) return next;
     }

@@ -1,8 +1,7 @@
 /* Both entry pages use this ES5 poller. Only the assigned device receives a lease. */
-(function () {
+function startTabletEntry(id, reviewPending) {
   'use strict';
   var legacy = location.pathname === '/t-legacy.html';
-  var id = tabletDevice();
   var qr = document.getElementById('tablet-qr');
   var code = document.getElementById('tablet-code');
   var error = document.getElementById('tablet-error');
@@ -21,13 +20,13 @@
     clearTimeout(timer);
     if (pending || document.hidden) return;
     var xhr = new XMLHttpRequest();
-    pending = true;
+    pending = xhr;
     xhr.open('POST', '/api/tablet', true);
     xhr.timeout = 15000;
     xhr.setRequestHeader('X-Valet-Device', id);
     if (code.textContent) xhr.setRequestHeader('X-Valet-Code', code.textContent);
     xhr.onloadend = function () {
-      pending = false;
+      pending = null;
       var data;
       try { data = JSON.parse(xhr.responseText); } catch (e) {}
       if (xhr.status === 200 && data && data.code) {
@@ -42,6 +41,8 @@
           }
           back.hidden = false;
           back.onclick = function () { location.replace(card); };
+        } else if (reviewPending && reviewPending()) {
+          return;
         } else if (showing) {
           back.hidden = true;
           document.getElementById('tablet-notice').textContent = '已被裁判退掉';
@@ -62,4 +63,16 @@
   document.addEventListener('visibilitychange', poll);
   window.addEventListener('online', poll);
   poll();
-})();
+  return function () {
+    document.removeEventListener('visibilitychange', poll);
+    window.removeEventListener('online', poll);
+    clearTimeout(timer);
+    if (pending) {
+      pending.onloadend = null;
+      pending.abort();
+    }
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = startTabletEntry;
+else startTabletEntry(tabletDevice());

@@ -33,6 +33,7 @@ function Scanner({ onCode, onError }: { onCode: (code: string) => void; onError:
       if (stopped) return;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+      let misses = 0;
       timer = setInterval(() => {
         if (document.hidden || player.readyState < 2) return;
         const width = Math.min(640, player.videoWidth);
@@ -44,7 +45,13 @@ function Scanner({ onCode, onError }: { onCode: (code: string) => void; onError:
         }
         ctx.drawImage(player, 0, 0, width, height);
         const qr = decode(ctx.getImageData(0, 0, width, height).data, width, height, { inversionAttempts: 'dontInvert' });
-        if (qr && /^VALET:[2-9A-HJKMNP-Z]{6}$/.test(qr.data)) scan(qr.data.slice(6));
+        if (qr && /^VALET:[2-9A-HJKMNP-Z]{6}$/.test(qr.data)) {
+          misses = 0;
+          scan(qr.data.slice(6));
+        } else if (++misses >= 3) {
+          // A single blurry frame shouldn't reassign a stationary tablet.
+          scan('');
+        }
       }, 220);
     }
     void start().catch(() => { if (!stopped) failed(); });
@@ -144,7 +151,7 @@ export function TabletPanel({ id, devices, disabled }: {
     }} onCode={code => {
       if (locked || writing.current || code === last.current) return;
       last.current = code;
-      void change('assign', current.key, code);
+      if (code) void change('assign', current.key, code);
     }} />}
     <p className="tablet-target" role="status">{current.label}{occupied && ' · 將替換 ' + occupied.code}</p>
     <form onSubmit={e => { e.preventDefault(); void change('assign', current.key, input); }}>
@@ -162,7 +169,7 @@ export function TabletPanel({ id, devices, disabled }: {
       return <div className="tablet-row" key={key}>
         <button className="button subtle tablet-columns" type="button" disabled={locked}
           aria-label={label} aria-pressed={key === current.key}
-          onClick={() => { select(key); setError(''); last.current = ''; }}>
+          onClick={() => { select(key); setError(''); }}>
           <span>{label}</span>
           <strong>{tablet?.code ?? '—'}</strong>
           {time ? <time dateTime={tablet!.lastSeen!} title={time.date}>{time.time}</time> : <span>—</span>}

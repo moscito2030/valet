@@ -52,7 +52,11 @@ function changed() {
   return new DomainError('本桌裝置已變更，請重新確認。', 409);
 }
 
-export function localTablets(directory: string, lock: <T>(fn: () => Promise<T>) => Promise<T>): Tablets & {
+export function localTablets(
+  directory: string,
+  lock: <T>(fn: () => Promise<T>) => Promise<T>,
+  active: (id: string) => Promise<boolean>,
+): Tablets & {
   removeStages(ids: Set<string>): Promise<void>;
 } {
   const file = path.join(directory, 'tablets.json');
@@ -64,10 +68,10 @@ export function localTablets(directory: string, lock: <T>(fn: () => Promise<T>) 
       throw error;
     }
   }
-  async function update<T>(edit: (rows: Device[]) => T) {
+  async function update<T>(edit: (rows: Device[]) => T | Promise<T>) {
     const rows = await read();
     const before = JSON.stringify(rows);
-    const result = edit(rows);
+    const result = await edit(rows);
     const after = JSON.stringify(rows);
     if (before !== after) {
       await mkdir(directory, { recursive: true });
@@ -76,11 +80,13 @@ export function localTablets(directory: string, lock: <T>(fn: () => Promise<T>) 
     }
     return result;
   }
-  function change<T>(edit: (rows: Device[]) => T) {
+  function change<T>(edit: (rows: Device[]) => T | Promise<T>) {
     return lock(() => update(edit));
   }
-  function ensure(rows: Device[], hash: string): Device {
+  async function ensure(rows: Device[], hash: string): Promise<Device> {
     const found = rows.find(d => d.hash === hash);
+    // A previous version may have left a tablet bound to an inactive stage.
+    if (found?.binding && !await active(found.binding.id)) delete found.binding;
     if (found) return found;
     let code = shortCode();
     while (rows.some(d => d.code === code)) code = shortCode();
@@ -92,19 +98,20 @@ export function localTablets(directory: string, lock: <T>(fn: () => Promise<T>) 
     return rows.find(d => d.binding?.id === id && d.binding.key === key);
   }
   return {
-    // Called inside the event deletion lock, like ON DELETE SET NULL in SQL.
+    // The event write already holds the local lock.
     removeStages: ids => update(rows => {
       for (const row of rows) if (row.binding && ids.has(row.binding.id)) delete row.binding;
     }),
-    register: hash => change(rows => {
-      const { code, binding } = ensure(rows, hash);
+    register: hash => change(async rows => {
+      const { code, binding } = await ensure(rows, hash);
       return { code, assignment: binding && { id: binding.id, lease: binding.lease } };
     }),
     async list(id) {
       return (await read()).flatMap(({ code, binding }) =>
         binding?.id === id ? [{ code, key: binding.key, lastSeen: binding.seen ?? null }] : []);
     },
-    assign: (target, code) => change(rows => {
+    assign: (target, code) => change(async rows => {
+      if (!await active(target.id)) throw revoked();
       const device = rows.find(d => d.code === code);
       if (!device) throw unknownCode();
       const old = occupant(rows, target.id, target.key);
@@ -117,18 +124,19 @@ export function localTablets(directory: string, lock: <T>(fn: () => Promise<T>) 
       if (old?.code !== code) throw changed();
       delete old.binding;
     }),
-    claim: (target, hash) => change(rows => {
+    claim: (target, hash) => change(async rows => {
+      if (!await active(target.id)) throw revoked();
       const old = occupant(rows, target.id, target.key);
       if (old && old.hash !== hash) throw occupied(target.label);
-      const device = ensure(rows, hash);
+      const device = await ensure(rows, hash);
       if (device.binding && !old) throw alreadyAssigned();
       device.binding ??= { ...target, lease: randomUUID() };
       return { hash, lease: device.binding.lease, ...target };
     }),
     async verify(id, hash, lease, touch = false) {
-      const verify = (rows: Device[]) => {
+      const verify = async (rows: Device[]) => {
         const binding = rows.find(d => d.hash === hash)?.binding;
-        if (!binding || binding.id !== id || binding.lease !== lease) throw revoked();
+        if (!binding || binding.id !== id || binding.lease !== lease || !await active(id)) throw revoked();
         if (touch && (!binding.seen || Date.now() - Date.parse(binding.seen) >= 60000))
           binding.seen = new Date().toISOString();
         const { key, label, size } = binding;
@@ -150,13 +158,40 @@ export async function hasTabletSchema(sql: Sql) {
   return row.ready === true;
 }
 
+// The stage lock(s) are held by the settings or competition write. Clear only
+// ownership, leaving each device's QR and the stage's single-table links intact.
+export function queueReleaseTablets(sql: Sql, ids: string[]) {
+  sql`SELECT pg_advisory_xact_lock(74951, 1)`;
+  sql`UPDATE bridge_tablets SET event_id = NULL, device_key = NULL,
+      device_label = NULL, movement_size = NULL, lease = NULL, last_seen = NULL
+    WHERE event_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`;
+}
+
 export function sqlTablets(sql: Sql): Tablets {
+  async function lookup(hash: string) {
+    const [row] = await sql`SELECT t.code, t.event_id, t.lease, t.device_key, t.device_label, t.movement_size,
+        t.last_seen IS NULL OR t.last_seen <= now() - interval '60 seconds' AS due,
+        s.club_enabled AND s.table_mode AND s.settings->>'status' <> 'finished'
+          AND NOT (s.settings ? 'chicago' OR s.settings ? 'jungle')
+          AND (s.archived OR c.archived) IS NOT TRUE AS active
+      FROM bridge_tablets t LEFT JOIN bridge_stages s ON s.id = t.event_id
+      LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+      WHERE t.device_hash = ${hash}`;
+    return row;
+  }
   async function register(hash: string): Promise<Registration> {
     for (;;) {
-      const [row] = await sql`SELECT code, event_id, lease FROM bridge_tablets WHERE device_hash = ${hash}`;
+      const row = await lookup(hash);
+      if (row?.event_id && !row.active && !sql.readOnly) {
+        // Repair a stale binding without releasing a newer assignment.
+        const cleared = await sql`UPDATE bridge_tablets SET event_id = NULL, device_key = NULL,
+            device_label = NULL, movement_size = NULL, lease = NULL, last_seen = NULL
+          WHERE device_hash = ${hash} AND lease = ${row.lease} RETURNING code`;
+        if (!cleared.length) continue;
+      }
       if (row) return {
         code: String(row.code),
-        assignment: row.event_id ? { id: String(row.event_id), lease: String(row.lease) } : undefined,
+        assignment: row.active ? { id: String(row.event_id), lease: String(row.lease) } : undefined,
       };
       const code = shortCode();
       const inserted = await sql`INSERT INTO bridge_tablets (device_hash, code)
@@ -168,7 +203,16 @@ export function sqlTablets(sql: Sql): Tablets {
   // across stages. The unique constraint also protects concurrent first opens.
   async function bind({ id, key, label, size }: Destination, code: string, replace: boolean) {
     const cap = captureSql();
+    // A disable or archive can commit after the route validated its destination.
+    cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
     cap.sql`SELECT pg_advisory_xact_lock(74951, 1)`;
+    cap.sql`SELECT set_config('valet.tablet', CASE WHEN EXISTS (
+      SELECT 1 FROM bridge_stages s LEFT JOIN bridge_competitions c ON c.id = s.competition_id
+      WHERE s.id = ${id} AND s.club_enabled AND s.table_mode AND s.settings->>'status' <> 'finished'
+        AND NOT (s.settings ? 'chicago' OR s.settings ? 'jungle')
+        AND (s.archived OR c.archived) IS NOT TRUE
+    ) THEN 'ok' ELSE 'revoked' END, true)`;
+    requireTabletGuard(cap.sql);
     if (replace)
       cap.sql`UPDATE bridge_tablets SET event_id = NULL, device_key = NULL,
           device_label = NULL, movement_size = NULL, lease = NULL, last_seen = NULL
@@ -211,10 +255,8 @@ export function sqlTablets(sql: Sql): Tablets {
       return { hash, lease, ...target };
     },
     async verify(id, hash, lease, touch = false) {
-      const [row] = await sql`SELECT device_key, device_label, movement_size,
-          last_seen IS NULL OR last_seen <= now() - interval '60 seconds' AS due
-        FROM bridge_tablets WHERE device_hash = ${hash} AND event_id = ${id} AND lease = ${lease}`;
-      if (!row) throw revoked();
+      const row = await lookup(hash);
+      if (!row?.active || row.event_id !== id || row.lease !== lease) throw revoked();
       if (touch && row.due && !sql.readOnly)
         await sql`UPDATE bridge_tablets SET last_seen = now() WHERE device_hash = ${hash}
           AND lease = ${lease} AND (last_seen IS NULL OR last_seen <= now() - interval '60 seconds')`;
@@ -231,6 +273,10 @@ export function queueTabletGuard(sql: Sql, id: string, grant?: TabletGrant) {
     SELECT 1 FROM bridge_tablets WHERE device_hash = ${grant.hash} AND event_id = ${id}
       AND device_key = ${grant.key} AND lease = ${grant.lease} FOR SHARE
   ) THEN 'ok' ELSE 'revoked' END, true)`;
+  requireTabletGuard(sql);
+}
+
+function requireTabletGuard(sql: Sql) {
   sql`DO $$ BEGIN
     IF current_setting('valet.tablet') <> 'ok' THEN
       RAISE EXCEPTION 'tablet-revoked' USING ERRCODE = 'VA403';

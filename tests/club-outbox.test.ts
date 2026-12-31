@@ -61,10 +61,36 @@ test('retirement isolates old and pre-migration scores even on the same table an
   assert.ok(writeOutbox(key, box));
   assert.deepEqual(readOutbox(outboxKey({ ...view, lease: fresh })), emptyOutbox());
   assert.deepEqual(retiredScores(fresh, false).map(s => s.key), [beforeMigration, key]);
+  assert.deepEqual(retiredScores(undefined, false).map(s => s.key), [key]);
   assert.deepEqual(retiredScores(lease, true).map(s => s.key), [key]);
   assert.equal(retiredScores(lease, false).length, 1);
   store.getItem = () => { throw new Error('storage disabled'); };
   assert.deepEqual(retiredScores(lease, true, { key, box }).map(s => s.result), [submission.result]);
+});
+
+test('retirement keeps the displayed board at entry time and submits the serial number', t => {
+  storage(t);
+  const event = createEvent({
+    name: '牌號循環', kind: 'teams', names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+    date: '2026-12-19', venue: '', rounds: 5, boardsPerRound: 8,
+  });
+  event.currentRound = 5;
+  event.roundPhase = 'playing';
+  event.club = { mode: 'table', enabled: true, tokens: {}, finalized: [1, 2, 3, 4], confirmations: {} };
+  const view = clubView(event, tableDeviceKey(event, event.assignments[0]));
+  assert.equal(view.maxBoardNumber, 32);
+  const lease = randomUUID();
+  const key = outboxKey({ ...view, lease });
+  const submission: ScoreSubmission = {
+    confirm: false, requestId: randomUUID(), round: 5, baseVersion: 0,
+    result: { assignmentId: view.assignment!.id, board: 33, level: 0, strain: 'NT', declarer: 'N', doubled: 1, tricks: 0, lead: '' },
+  };
+  assert.ok(writeOutbox(key, queueScore(emptyOutbox(), view, submission, null, now)));
+  assert.equal(readOutbox(key)!.entries[0].submission.result.board, 33);
+  assert.deepEqual(retiredScores(lease, true).map(s => [s.round, s.board, s.result.board]), [['5', 1, 33]]);
+  view.boards[0].displayNumber = 7;
+  assert.equal(queueScore(emptyOutbox(), view, submission, null, now).entries[0].displayNumber, 7);
+  assert.equal(retiredScores(undefined, false)[0].board, 1);
 });
 
 test('S7/S9/S12 persist only this card’s score inputs, scoped by stage, mode and device', t => {
@@ -243,6 +269,8 @@ test('KO replacement keeps the offline original for local review only and protec
   const { view, key, score, a } = fixture();
   const old = score();
   const queued = queueScore(emptyOutbox(), view, old, null, now);
+  // Older queues could lack the displayed number.
+  delete queued.entries[0].displayNumber;
   const replacement = {
     ...view, knockout: {round: 1, matchId: 'r1m1', segmentId: 'r1m1-s1', overtime: false},
     assignment: {...a, boards: [10, 2, 3], lockedBoards: [2, 3]},

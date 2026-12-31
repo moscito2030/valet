@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayedBoardNumber } from './board-navigation';
 import type { ClubView } from './club-view';
 import { seatSide } from './table-seating';
 import { resultSchema, seats, seatingSubmission, type SeatingSubmission, type Assignment, type Result, type ResultInput } from './model';
@@ -77,7 +78,7 @@ export function outboxKey({ id, mode, pair, lease }: Pick<ClubView, 'id' | 'mode
 }
 
 export type RetiredScore = { key: string; table: string; round: string; board: number; result: ResultInput };
-export function retiredScores(lease: string, revoked: boolean, current?: { key: string; box: ClubOutbox }) {
+export function retiredScores(lease: string | undefined, revoked: boolean, current?: { key: string; box: ClubOutbox }) {
   const scores: RetiredScore[] = [];
   const keys = new Set(current ? [current.key] : []);
   try {
@@ -89,6 +90,7 @@ export function retiredScores(lease: string, revoked: boolean, current?: { key: 
   for (const key of keys) {
     try {
       const [, mode, pair, previous] = JSON.parse(key.slice(prefix.length));
+      // With no current assignment, only review queues that had a lease.
       if (mode !== 'table' || (lease === previous) !== revoked) continue;
       const box = readOutbox(key) ?? (key === current?.key ? current.box : null);
       if (!box) continue;
@@ -226,7 +228,7 @@ export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSub
   if (old?.state === 'pending' || box.entries.some(e => e.submission.requestId === submission.requestId)) return box;
   const entry: OutboxEntry = {
     submission, createdAt: now, state: 'pending', roundLabel: view.roundLabel,
-    displayNumber: view.boards.find(b => b.number === submission.result.board)?.displayNumber,
+    displayNumber: displayedBoardNumber(submission.result.board, view),
     table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
     // Saving an unchanged result must not count as delivery on the next poll.
     unchangedNsScore: base && sameScore(base, submission.result) ? base.nsScore : undefined,
