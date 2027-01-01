@@ -139,7 +139,8 @@ for (const pairMethod of ['mp', 'crossimp', 'butler'] as const) {
         declarer: 'N', doubled: 1, tricks: 0, lead: '',
       })),
     });
-    event = adjust(event, 'p1', 1.5, 1, '逾時');
+    const reason = 'NS 逾時，EW 已確認（EW-R0505.ROV）';
+    event = adjust(event, 'p1', 1.5, 1, reason);
     event = adjust(event, 'p1', -1, 1, '複核補分');
     event = adjust(event, 'p1', -0.5, 2, '第二圈補分');
     event = adjust(event, 'p2', 3, 1, '其他搭檔');
@@ -150,7 +151,7 @@ for (const pairMethod of ['mp', 'crossimp', 'butler'] as const) {
     event.boards[1].published = false;
     const partial = publicSnapshot(event);
     assert.deepEqual(partial.penalties?.p1, [
-      { round: 1, amount: 1.5, reason: '逾時' },
+      { round: 1, amount: 1.5, reason },
       { round: 1, amount: -1, reason: '複核補分' },
       { round: 2, amount: -0.5 },
     ]);
@@ -172,7 +173,7 @@ for (const pairMethod of ['mp', 'crossimp', 'butler'] as const) {
       event.club!.finalized.push(2);
       await show();
       assert.deepEqual([...document.querySelectorAll('#standing-p1 > div')].slice(1).map(row => row.textContent), [
-        `第 1 圈　−1.50 ${unit} · 逾時`,
+        `第 1 圈　−1.50 ${unit} · 南北逾時，東西已確認（EW-R0505.ROV）`,
         `第 1 圈　+1.00 ${unit} · 複核補分`,
         `第 2 圈　+0.50 ${unit} · 第二圈補分`,
         `調整合計 0.00 ${unit}`,

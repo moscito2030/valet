@@ -7,6 +7,7 @@ import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
+import { publicDirectionText } from '@/lib/board-labels';
 import type { PublicEvent, Standing } from '@/lib/model';
 import { penaltyRound, penaltyUnit } from '@/lib/penalties';
 import { participantNumber } from '@/lib/participant-number';
@@ -273,7 +274,7 @@ export function StandingsView({
                             ))}
                           {entries?.map(({ round, amount, reason }, index) => reason !== undefined && (
                             <div key={index}>
-                              {penaltyRound(round)}　<ScoreValue value={-amount} signed /> {unit} · {reason}
+                              {penaltyRound(round)}　<ScoreValue value={-amount} signed /> {unit} · {publicDirectionText(reason)}
                             </div>
                           ))}
                           {penalty && (
