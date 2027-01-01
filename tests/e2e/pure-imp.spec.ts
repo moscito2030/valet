@@ -723,7 +723,6 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   const number = rows.first().locator('td').first();
   expect((await number.evaluate(typography)).font).toEqual(boardNumber.font);
   await expect(number).toHaveCSS('text-align', 'left');
-  await expect(number).toHaveCSS('padding-left', '0px');
   await expectRoomScores(rows.first(), [negative, negative]);
   await expectRoomScores(rows.last(), [neutral, missing]);
   const background = (el: Element) => getComputedStyle(el).backgroundColor;
@@ -732,6 +731,12 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   const viewport = page.viewportSize()!;
   for (const width of viewport.width === 390 ? [390, 320] : [viewport.width]) {
     await page.setViewportSize({ ...viewport, width });
+    const inset = await card.locator('thead th').first().evaluate(cell => getComputedStyle(cell).paddingLeft);
+    expect(inset).toBe('14px');
+    for (const row of [dialog.locator('thead tr'), rows.first()]) {
+      await expect(row.locator(':scope > :first-child')).toHaveCSS('padding-left', inset);
+      await expect(row.locator(':scope > :last-child')).toHaveCSS('padding-right', inset);
+    }
     const overflow = await dialog.locator('.team-butler-scroll, th, td').evaluateAll(cells =>
       cells.filter(cell => cell.scrollWidth > cell.clientWidth ||
         (cell.querySelector('.contract')?.getClientRects().length ?? 0) > 1)
