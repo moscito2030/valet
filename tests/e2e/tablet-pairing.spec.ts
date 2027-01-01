@@ -378,7 +378,11 @@ test('legacy tablet follows release after link rotation and keeps only a local r
     await dispatch('assign');
     await expect(legacy.getByRole('button', { name: '輸入牌 2' })).toBeVisible({ timeout: 15000 });
     await expect(legacy.locator('#card')).not.toContainText('Pass');
-    await legacy.getByRole('button', { name: '裝置 QR' }).click();
+    await expect(legacy.locator('#card a, #card nav')).toHaveCount(0);
+    const showQR = legacy.getByRole('button', { name: '裝置 QR' });
+    const box = await showQR.boundingBox();
+    expect(box!.x + box!.width / 2).toBeCloseTo(legacy.viewportSize()!.width / 2, 0);
+    await showQR.click();
     await (await review(legacy)).getByRole('button', { name: /已核對/ }).click();
     await legacy.reload();
     await expect(legacy.locator('#tablet-code')).toHaveText(code);

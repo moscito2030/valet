@@ -1035,7 +1035,7 @@
       return;
     }
     if (lease && !retry && !busy) {
-      button(add(root, 'nav'), '裝置 QR', function () { location.replace('/t-legacy.html#qr.' + lease); });
+      button(root, '裝置 QR', function () { location.replace('/t-legacy.html#qr.' + lease); }, false, 'device-qr');
     }
     if (seating) {
       renderSeats(panel);
