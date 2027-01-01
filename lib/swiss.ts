@@ -250,5 +250,6 @@ export function publishSwiss(event: BridgeEvent, round: number, partial: boolean
     byeBasis: preview.byeBasis,
     scores: preview.scores.map(({ id, score, ready }) => ({ id, score, ready })),
   });
-  return `第 ${round} 圈公布 ${preview.pairs.length} 場${preview.bye ? '；輪空 ' + preview.bye : ''}；依據第 ${preview.sourceRound} 圈及之前成績，剩餘 ${preview.remaining} 隊待配對`;
+  const source = round === 1 ? '' : `依據第 ${preview.sourceRound} 圈及之前成績，`;
+  return `第 ${round} 圈公布 ${preview.pairs.length} 場${preview.bye ? '；輪空 ' + preview.bye : ''}；${source}剩餘 ${preview.remaining} 隊待配對`;
 }

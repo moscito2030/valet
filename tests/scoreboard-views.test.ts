@@ -1894,7 +1894,7 @@ test('information, publication and archive keep independent director controls', 
       ...props(true), event: { ...props(true).event, ...overrides },
     }));
   const information = renderToStaticMarkup(createElement(InformationPanel, props(true)));
-  assert.match(information, /儲存賽段資訊.*隊制計分.*儲存給獎與賽程說明.*儲存 K 棒與彈幕設定.*勝和負場數/s);
+  assert.match(information, /儲存賽段資訊.*隊制計分.*儲存給獎與賽程說明.*彈幕預設啟動.*儲存彈幕設定.*勝和負場數/s);
   assert.doesNotMatch(information, /儲存公開時機|封存賽段|賽段狀態|完成覆核並結束賽段/);
   assert.doesNotMatch(renderToStaticMarkup(createElement(InformationPanel, props(false))), /儲存賽段資訊/);
   assert.match(renderToStaticMarkup(createElement(ArchivePanel, props(true))), /封存賽段/);

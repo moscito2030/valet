@@ -134,9 +134,10 @@ function describe(entry: Audit, location: Locations): Summary {
   const atTable = (text: string) => [text, table].filter(Boolean).join(' ');
   function score(headline: string, note?: string, submission = false, content?: string) {
     const board = submission && single ? location.board(entry, single.board) : '';
-    const auto = detail.includes('全桌確認完成，自動結算') ? '，自動結算' : '';
+    const auto = detail.match(/(第 \d+ 圈)全桌確認完成，自動結算/);
+    if (auto) headline = headline.replace(/第 ?\d+-\d+ ?圈/, auto[1]);
     return {
-      headline: (board ? `${headline} · ${board}` : headline) + auto,
+      headline: (board ? `${headline} · ${board}` : headline) + (auto ? '，自動結算' : ''),
       content, note, tableInHeadline: !!table, boardInHeadline: !!board,
     };
   }
@@ -202,8 +203,7 @@ function describe(entry: Audit, location: Locations): Summary {
         : { headline: [verb, where, board].join(' '), content, note: explanation };
     }
     case '圈次結算': {
-      const number = detail.match(/^第 (\d+) 圈/)?.[1];
-      const round = number ? location.round(Number(number)) : '';
+      const round = clause.match(/^第 \d+ 圈/)?.[0] ?? '';
       if (reason === '全桌確認' || clause.includes('自動結算'))
         return { headline: '系統自動結算' + round, note: note('全桌確認') };
       const forced = '裁判核對待處理桌次後強制結算';
@@ -285,7 +285,7 @@ function describe(entry: Audit, location: Locations): Summary {
       if (reason === '設定給獎與賽程說明') return { headline: reason };
       const content = detail.replace(/^雙人計分改為 (mp|crossimp|butler)(?=；|$)/,
         (_, method: keyof typeof methodNames) => '雙人計分改為 ' + methodNames[method]);
-      return /^(修改賽段資訊|設定 K 棒與彈幕|設定隊制計分方式|設定雙人計分方式|變更最大牌號|完成覆核並結束賽段|移除暫定 VP)$/.test(reason)
+      return /^(修改賽段資訊|設定 K 棒與彈幕|設定彈幕|設定隊制計分方式|設定雙人計分方式|變更最大牌號|完成覆核並結束賽段|移除暫定 VP)$/.test(reason)
         ? director(reason, undefined, content) : { headline: '修改發布設定', content, note: note() };
     }
     case '匯入牌型':
