@@ -173,7 +173,7 @@ for (const pairMethod of ['mp', 'crossimp', 'butler'] as const) {
       event.club!.finalized.push(2);
       await show();
       assert.deepEqual([...document.querySelectorAll('#standing-p1 > div')].slice(1).map(row => row.textContent), [
-        `第 1 圈　−1.50 ${unit} · 南北逾時，東西已確認（EW-R0505.ROV）`,
+        `第 1 圈　−1.50 ${unit} · NS 逾時，EW 已確認（EW-R0505.ROV）`,
         `第 1 圈　+1.00 ${unit} · 複核補分`,
         `第 2 圈　+0.50 ${unit} · 第二圈補分`,
         `調整合計 0.00 ${unit}`,
