@@ -15,6 +15,7 @@ import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
+import { TeamRoomResult } from '../team-room-result';
 import { PairScoreChart } from './PairScoreChart';
 import { ParticipantPicker, positionDetail } from './PlayerDetail';
 
@@ -314,34 +315,20 @@ export function PlayersView({
                         {displayBoardNumber(b)}
                       </button>
                     </td>
-                    {[a, closed].map((assignment, index) => {
-                      const result = assignment
-                        ? awardedResult(
-                            event.results[resultKey(assignment.id, b)],
-                            assignment.ns === playerId ? 'ns' : 'ew',
-                          )
-                        : undefined;
-                      const ownScore =
-                        isPlayed(result) && assignment
-                          ? result.nsScore * (assignment.ns === playerId ? 1 : -1)
-                          : null;
-                      return (
-                        <td key={index}>
-                          <button
-                            className="contract-link full"
-                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '開' : '閉'}室成績`}
-                            title="查看牌局" onClick={() => openBoard(assignment)}
-                          >
-                            <Contract result={result} />
-                            <small className="block mono team-raw-score">
-                              {result?.status === 'cancelled' || ownScore === null
-                                ? '—'
-                                : signed(ownScore)}
-                            </small>
-                          </button>
-                        </td>
-                      );
-                    })}
+                    {[a, closed].map((assignment, index) => (
+                      <td key={index}>
+                        <button
+                          className="contract-link full"
+                          aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '開' : '閉'}室成績`}
+                          title="查看牌局" onClick={() => openBoard(assignment)}
+                        >
+                          <TeamRoomResult
+                            result={assignment && event.results[resultKey(assignment.id, b)]}
+                            side={assignment?.ns === playerId ? 'ns' : 'ew'}
+                          />
+                        </button>
+                      </td>
+                    ))}
                     <td>
                       {event.teamMethod === 'bam' ? <button type="button" className="contract-link team-imp-average-trigger"
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}

@@ -18,19 +18,21 @@
 .team-butler-scroll { overflow: auto; max-height: 48vh; border-block: 1px solid var(--theme-border, #e2e7dd); }
 .team-butler-scroll table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 .team-butler-rankings { min-width: 1000px; }
-.team-butler-boards { table-layout: fixed; }
-/* Preserve the outlines of small digits on low-density displays. */
-.team-butler-boards .score-value { text-rendering: geometricPrecision; }
 .team-butler-scroll th, .team-butler-scroll td { padding: 13px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--theme-border, #edf0e8); }
 .team-butler-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--theme-surface-muted, #f4f6ef); color: var(--theme-muted, #728574); font-size: 12px; font-weight: 500; }
 .team-butler-scroll .butler-player { position: sticky; left: 0; width: 96px; min-width: 96px; max-width: 96px; box-sizing: border-box; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .team-butler-scroll .butler-player-second { left: 96px; }
-.team-butler-scroll tbody .butler-player,
-.team-butler-boards tbody td:first-child { font-size: inherit; font-weight: 400; }
-.team-butler-scroll tbody .butler-player { background: var(--surface-bg); z-index: 1; font-family: inherit; color: var(--ink); }
+.team-butler-scroll tbody .butler-player { font-size: inherit; font-weight: 400; background: var(--surface-bg); z-index: 1; font-family: inherit; color: var(--ink); }
 .team-butler-scroll thead .butler-player { z-index: 3; }
 .team-butler-rankings tbody tr:nth-child(even) { background: var(--surface-table-stripe); }
 .team-butler-rankings tbody tr:nth-child(even) .butler-player { background: var(--surface-table-stripe); }
+.team-butler-boards :is(th, td) { padding: 5px 0; text-align: left; }
+.team-butler-boards th:first-child { width: 2.5em; }
+.team-butler-boards tbody td:first-child { font-size: inherit; }
+/* Let long contracts widen their room and keep the following Butler column close. */
+.team-butler-boards tr > :nth-child(even) { width: 28%; text-align: center; }
+/* Align units within each Butler column and preserve small digit outlines. */
+.team-butler-boards .score-value { display: inline-block; min-width: 3.5ch; text-align: right; text-rendering: geometricPrecision; }
 .butler-positive { color: var(--theme-positive, #28634c); font-weight: 600; }
 .butler-negative { color: var(--danger); font-weight: 600; }
 .team-butler-notes { padding: 12px 24px 20px; color: var(--theme-muted, #768779); font-size: 12px; line-height: 1.8; }

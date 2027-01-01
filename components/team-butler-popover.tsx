@@ -1,13 +1,15 @@
 'use client';
 
 import { displayNumber } from '@/lib/score-format';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BarChart3, X } from 'lucide-react';
 import { displayedBoardNumber } from '@/lib/board-navigation';
-import { resultKey, type PublicEvent } from '@/lib/model';
+import { resultKey, type PublicEvent, type Result } from '@/lib/model';
+import { isPlayed } from '@/lib/result-status';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { ScoreValue } from './score-value';
+import { TeamRoomResult } from './team-room-result';
 import { teamButlerStats } from '@/lib/team-butler';
 
 type Props = {
@@ -20,6 +22,8 @@ function boardImpTone(value: number | undefined) {
   if (value === undefined) return 'muted';
   return value > 0 ? 'score-high' : value < 0 ? 'score-low' : 'score-neutral';
 }
+
+type RoomScore = { result: Result; side: 'ns' | 'ew'; imp?: number };
 
 function TeamButlerBoards({
   event,
@@ -34,13 +38,15 @@ function TeamButlerBoards({
   const tables = event.assignments.filter((a) => a.ns === teamId || a.ew === teamId);
   const rounds = stats.rounds
     .map((round) => {
-      const scores = new Map<number, { open?: number; closed?: number }>();
+      const scores = new Map<number, { open?: RoomScore; closed?: RoomScore }>();
       for (const a of tables) {
         if (a.round !== round || a.room === 'pairs') continue;
-        const imps = stats.boardImps[a.ns === teamId ? 'ns' : 'ew'];
+        const side = a.ns === teamId ? 'ns' : 'ew';
         for (const board of a.boards) {
           const row = scores.get(board) ?? {};
-          row[a.room] = imps.get(resultKey(a.id, board));
+          const key = resultKey(a.id, board);
+          const result = event.results[key];
+          if (isPlayed(result)) row[a.room] = { result, side, imp: stats.boardImps[side].get(key) };
           scores.set(board, row);
         }
       }
@@ -56,7 +62,9 @@ function TeamButlerBoards({
           <tr>
             <th scope="col">牌號</th>
             <th scope="col">開室</th>
+            <th scope="col">Butler</th>
             <th scope="col">閉室</th>
+            <th scope="col">Butler</th>
           </tr>
         </thead>
         {rounds.map(({ round, scores }, index) => (
@@ -64,11 +72,20 @@ function TeamButlerBoards({
             {[...scores].sort(([a], [b]) => a - b).map(([board, row]) => (
               <tr key={board} className={index % 2 === 1 ? 'even-round' : undefined}>
                 <td>{displayedBoardNumber(board, event)}</td>
-                {(['open', 'closed'] as const).map((room) => (
-                  <td key={room} className={boardImpTone(row[room])}>
-                    <ScoreValue value={row[room]} signed={(row[room] ?? 0) > 0} decimals={0} compact={false} />
-                  </td>
-                ))}
+                {(['open', 'closed'] as const).map((room) => {
+                  const score = row[room];
+                  const imp = score?.imp;
+                  return (
+                    <Fragment key={room}>
+                      <td>
+                        {score ? <TeamRoomResult result={score.result} side={score.side} /> : '—'}
+                      </td>
+                      <td className={boardImpTone(imp)}>
+                        <ScoreValue value={imp} signed={(imp ?? 0) > 0} decimals={0} compact={false} />
+                      </td>
+                    </Fragment>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

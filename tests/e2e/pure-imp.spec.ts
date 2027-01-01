@@ -608,7 +608,9 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   await mutate(page.request, id, {
     action: 'results',
     results: assignments.flatMap((a) =>
-      a.boards.map((b) => result(a.id, b, a.room === 'open' && b % 2 === 1)),
+      a.boards.map((b) => b === 4
+        ? { ...result(a.id, b), level: 3, doubled: 4, tricks: 8 }
+        : result(a.id, b, a.room === 'open' && b % 2 === 1)),
     ),
   });
   const closed = assignments.find(a => a.round === 2 && a.room === 'closed' && [a.ns, a.ew].includes('t4'))!;
@@ -698,7 +700,7 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
     };
   };
   const player = dialog.locator('tbody tr').first();
-  const playerFont = await player.locator('th').evaluate(typography);
+  const boardNumber = await card.locator('tbody .text-button').first().evaluate(typography);
   const numberFont = await player.locator('td').first().evaluate(typography);
   expect(numberFont.scaling).toEqual([]);
   const expectRoomScores = async (row: Locator, colors: string[]) => {
@@ -709,20 +711,36 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
     }
   };
   await tabs.getByRole('button', { name: '單副' }).click();
-  await expect(dialog.locator('thead th')).toHaveText(['牌號', '開室', '閉室']);
+  await expect(dialog.locator('thead th')).toHaveText(['牌號', '開室', 'Butler', '閉室', 'Butler']);
   const rows = dialog.locator('tbody tr');
   await expect(rows).toHaveCount(4);
-  await expect(rows.first().locator('td')).toHaveText(['1', '−5', '−5']);
-  await expect(rows.last().locator('td')).toHaveText(['4', '0', '—']);
-  expect((await rows.first().locator('td').first().evaluate(typography)).font).toEqual(playerFont.font);
+  await expect(rows.first().locator('td:nth-child(odd)')).toHaveText(['1', '−5', '−5']);
+  await expect(rows.first().locator('.contract[data-suit="S"] small')).toHaveText('北 =');
+  await expect(rows.first().locator('.contract').last()).toHaveText('Pass');
+  await expect(rows.first().locator('.team-raw-score')).toHaveText(['−420', '0']);
+  await expect(rows.last().locator('.contract')).toHaveText('3NTxx 北 −1');
+  await expect(rows.last().locator('td:nth-child(odd), td:nth-child(4)')).toHaveText(['4', '0', '—', '—']);
+  const number = rows.first().locator('td').first();
+  expect((await number.evaluate(typography)).font).toEqual(boardNumber.font);
+  await expect(number).toHaveCSS('text-align', 'left');
+  await expect(number).toHaveCSS('padding-left', '0px');
   await expectRoomScores(rows.first(), [negative, negative]);
   await expectRoomScores(rows.last(), [neutral, missing]);
   const background = (el: Element) => getComputedStyle(el).backgroundColor;
   expect(await rows.first().evaluate(background)).toBe(await rows.nth(1).evaluate(background));
   expect(await rows.first().evaluate(background)).not.toBe(await rows.nth(2).evaluate(background));
-  expect(await dialog.locator('.team-butler-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const viewport = page.viewportSize()!;
+  for (const width of viewport.width === 390 ? [390, 320] : [viewport.width]) {
+    await page.setViewportSize({ ...viewport, width });
+    const overflow = await dialog.locator('.team-butler-scroll, th, td').evaluateAll(cells =>
+      cells.filter(cell => cell.scrollWidth > cell.clientWidth ||
+        (cell.querySelector('.contract')?.getClientRects().length ?? 0) > 1)
+        .map(cell => cell.textContent));
+    expect(overflow, `單副 ${width}px`).toEqual([]);
+  }
   await dialog.getByRole('combobox', { name: '查看隊伍' }).selectOption('t1');
-  await expect(rows.first().locator('td')).toHaveText(['1', '+5', '+5']);
+  await expect(rows.first().locator('td:nth-child(odd)')).toHaveText(['1', '+5', '+5']);
+  await expect(rows.first().locator('.team-raw-score')).toHaveText(['+420', '0']);
   await expectRoomScores(rows.first(), [positive, positive]);
 });
 

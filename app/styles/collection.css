@@ -90,7 +90,7 @@
 .player-results tbody .contract-link,
 .player-results tbody .player-round,
 .player-results tbody .player-points-value,
-.player-results tbody .contract,
+:is(.player-results, .team-butler-boards) tbody .contract,
 .player-results tbody .cancelled-contract {
   font-size: 13px;
 }

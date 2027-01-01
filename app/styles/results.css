@@ -577,7 +577,7 @@ table a:focus-visible {
   padding-top: 8px;
   padding-bottom: 8px;
 }
-.team-player-results .team-raw-score { margin-top: 2px; }
+:is(.team-player-results, .team-butler-boards) .team-raw-score { margin-top: 2px; }
 
 
 .team-imp-columns { font-size: 15px; font-weight: 400; }
@@ -680,12 +680,15 @@ table a:focus-visible {
   border-radius: 4px;
 }
 /* Board links use the same readable, neutral treatment in team and pair results. */
-.player-results tbody .text-button {
+.player-results tbody .text-button,
+.team-butler-boards tbody td:first-child {
   color: var(--forest);
+  font-weight: 600;
+}
+.player-results tbody .text-button {
   justify-content: flex-end;
   width: min(100%, 4ch);
   min-width: 2ch;
-  font-weight: 600;
   cursor: pointer;
 }
 .player-results tbody .text-button:focus-visible {

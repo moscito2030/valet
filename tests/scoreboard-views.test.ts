@@ -2174,27 +2174,64 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
     assert.equal(tabs[2].getAttribute('aria-pressed'), 'true');
     assert.equal(dialog.querySelector('.team-butler-notes'), null);
     assert.equal(dialog.querySelectorAll('.butler-imp, .compact-imp').length, 0);
-    assert.deepEqual([...dialog.querySelectorAll('thead th')].map(th => th.textContent), ['牌號', '開室', '閉室']);
+    assert.deepEqual([...dialog.querySelectorAll('thead th')].map(th => th.textContent),
+      ['牌號', '開室', 'Butler', '閉室', 'Butler']);
+    assert.equal(dialog.querySelector('table button, table a'), null);
     const rounds = [...dialog.querySelectorAll('tbody')];
     assert.deepEqual(rounds.map(r => r.getAttribute('aria-label')), ['第 1 圈', '第 2 圈']);
     assert.equal(rounds[0].querySelectorAll('.even-round').length, 0);
     assert.equal(rounds[1].querySelectorAll('.even-round').length, 2);
     const cells = () => [...dialog.querySelectorAll('tbody tr')].map(tr =>
-      [...tr.children].map(cell => cell.textContent));
+      [...tr.children].map(cell => cell.querySelector('.contract')
+        ? [...cell.children].map(line => line.textContent)
+        : cell.textContent));
     assert.deepEqual(cells(), [
-      ['1', '+3', '−2'], ['2', '—', '0'],
-      ['1', '0', '0'], ['2', '—', '—'],
+      ['1', ['1NT 北 =', '+100'], '+3', ['1NT 北 =', '−50'], '−2'],
+      ['2', '—', '—', ['1NT 北 =', '0'], '0'],
+      ['1', ['1NT 北 =', '0'], '0', ['1NT 北 =', '0'], '0'],
+      ['2', '—', '—', '—', '—'],
     ]);
-    const tones = () => [...rounds[0].querySelectorAll('td:not(:first-child)')].map(cell => cell.className);
+    const tones = () => [...rounds[0].querySelectorAll('td:nth-child(2n + 3)')].map(cell => cell.className);
     assert.deepEqual(tones(), ['score-high', 'score-low', 'muted', 'score-neutral']);
     await select('t4');
-    assert.deepEqual(cells()[0], ['1', '−3', '+2']);
+    assert.deepEqual(cells()[0], ['1', ['1NT 北 =', '−100'], '−3', ['1NT 北 =', '+50'], '+2']);
     assert.deepEqual(tones().slice(0, 2), ['score-low', 'score-high']);
     assert.equal(dialog.querySelector('.score-value')?.getAttribute('aria-label'), '−3');
     await act(async () => tabs[1].click());
     assert.equal(tabs[1].getAttribute('aria-pressed'), 'true');
     assert.equal(picker.value, 't4');
     assert.ok(picker.querySelector('option[value=""]'));
+  });
+});
+
+test('single-board Butler shows the published award without a comparison and hides it after withdrawal', async () => {
+  const raw = fixture();
+  const open = raw.assignments[0];
+  for (const board of raw.boards) board.publishedContract = board.publishedVp = true;
+  for (const a of raw.assignments) for (const board of a.boards) {
+    raw.results[resultKey(a.id, board)] = {
+      assignmentId: a.id, board, level: 3, strain: 'NT', declarer: 'N', doubled: 1,
+      tricks: 9, lead: '', nsScore: 400, updatedAt: raw.updatedAt, status: 'cancelled',
+    };
+  }
+  const result = raw.results[resultKey(open.id, 1)];
+  result.status = 'played';
+  result.split = {
+    ns: { ...result },
+    ew: { ...result, doubled: 2, declarer: 'E', tricks: 8, nsScore: 100 },
+  };
+  await withRenderedView(async ({ render }) => {
+    const show = () => render(createElement(TeamButlerPopover, { event: audienceEvent(raw), teamId: open.ew }));
+    await show();
+    const dialog = document.querySelector('.team-butler-popover')!;
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.team-butler-tabs button:last-child')!.click());
+    assert.equal(dialog.querySelector('.contract')?.textContent, '3NTx 東 −1 · 判');
+    assert.equal(dialog.querySelector('.team-raw-score')?.textContent, '−100');
+    assert.equal(dialog.querySelector('.score-value')?.textContent, '—');
+    raw.boards[0].publishedContract = false;
+    await show();
+    assert.equal(dialog.querySelector('.team-butler-boards'), null);
+    assert.doesNotMatch(dialog.textContent!, /3NT|−100/);
   });
 });
 
