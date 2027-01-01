@@ -104,7 +104,16 @@ test('a reissued single-table link still follows retirement after a reload', asy
     throw new Error('無法開啟本機桌次連結');
   }
   await tablet.getByRole('button', { name: /北家.*指定為輸入者/ }).click({ timeout: 30000 });
-  await tablet.getByRole('button', { name: '入座完成' }).click();
+  // The score card can open before seating updates the revision that configure reads.
+  const [seating] = await Promise.all([
+    tablet.waitForResponse(r =>
+      r.url() === origin + '/api/club/' + id && r.request().method() === 'POST' &&
+      'seating' in r.request().postDataJSON(),
+    ),
+    tablet.getByRole('button', { name: '入座完成' }).click(),
+  ]);
+  expect(seating.status()).toBe(200);
+  expect((await seating.json()).ok).toBe(true);
   await expect(tablet.getByRole('button', { name: '輸入牌 1' })).toBeVisible();
   const endpoint = '/api/admin/club/' + id + '/tablets';
   const [{ key, code }] = (await (await page.request.get(endpoint)).json()).tablets;
@@ -116,7 +125,9 @@ test('a reissued single-table link still follows retirement after a reload', asy
   });
   expect(released.ok()).toBe(true);
   await expect(tablet.getByText('已被裁判退掉')).toBeVisible({ timeout: 20000 });
-  expect(await tablet.locator('#tablet-code').innerText() === code).toBe(true);
+  const tabletCode = tablet.locator('#tablet-code');
+  await expect(tabletCode).not.toBeEmpty();
+  expect(await tabletCode.innerText() === code).toBe(true);
   expect(probes).toBe(0);
 });
 
