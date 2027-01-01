@@ -1006,15 +1006,6 @@
     if (view.assignment && view.boards.length) renderCard(panel);
     else if (view.round && !view.assignment && view.mode === 'pair') add(panel, 'p', '', '本圈輪空，無需輸入或確認。');
     if (!active()) renderGuide();
-    var nav = add(root, 'nav');
-    function link(label, url) {
-      var node = add(nav, 'a', '', label + ' ↗\uFE0E');
-      node.href = url;
-      node.target = '_blank';
-      node.rel = 'noopener noreferrer';
-    }
-    link('公開記分板', '/?event=' + encodeURIComponent(eventId) + '&view=standings');
-    link('收分操作手冊', '/manual/players.html');
   }
 
   if (!eventId || !token) deny('請使用裁判提供的專屬連結');

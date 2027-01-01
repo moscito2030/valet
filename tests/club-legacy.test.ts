@@ -378,6 +378,19 @@ function seated() {
   return { ...clubView(e, table), v: '1+2' };
 }
 
+test('舊版收分卡在載入、收分與換圈時都沒有主站連結或頁尾導覽列', t => {
+  const ui = browser(t);
+  assert.equal(ui.document.querySelector('a, nav'), null);
+  const view = { ...seated(), v: '' };
+  ui.take().respond(view);
+  assert.ok(ui.find('更改入座'));
+  assert.equal(ui.document.querySelector('a, nav'), null);
+  ui.tick();
+  ui.take().respond({ ...view, phase: 'break', tableGuide: { kind: 'pending' } });
+  assert.match(ui.text(), /等待本桌下一圈安排/);
+  assert.equal(ui.document.querySelector('a, nav'), null);
+});
+
 test('version poll, conflict, mandatory readback and stale edit protection', t => {
   const ui = browser(t);
   const view = seated();

@@ -27,8 +27,6 @@ small { display: block; }
 .notice, .error { padding: 8px 12px; font-size: 12px; background: var(--mini-score-selected-bg); }
 .error { color: var(--danger); background: var(--seat-vul-bg); }
 .error button { margin-left: 10px; min-width: 74px; }
-nav { text-align: center; margin-top: 14px; }
-a { color: var(--action-secondary); font-size: 14px; padding: 10px; text-decoration: none; }
 button, input {
   color: var(--text-primary);
   background: var(--surface-bg);
@@ -141,5 +139,4 @@ button:enabled:active, button[aria-pressed="true"] {
   .row > * + * { margin-left: 2px; }
   .line .number, .line .score, .description { font-size: 14px; }
   .field button { font-size: 16px; }
-  nav a { padding: 6px; }
 }
