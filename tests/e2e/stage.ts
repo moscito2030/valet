@@ -1,5 +1,19 @@
-import { expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test';
+import { test as base, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test';
+import { withLocalServer } from '../../scripts/ko-e2e-server';
 import { createSmokeStage, removeSmokeCompetition } from '../../scripts/smoke-stage.mjs';
+
+// A Playwright worker is a separate process. Its pages, API headers and extra
+// browser contexts all use the same loopback origin for the worker's lifetime.
+export let origin: string;
+export const test = base.extend<{}, { localServer: string }>({
+  localServer: [async ({}, use) => {
+    await withLocalServer(async (url: string) => {
+      origin = url;
+      await use(url);
+    });
+  }, { scope: 'worker' }],
+  baseURL: async ({ localServer }, use) => use(localServer),
+});
 
 // Let Next initialize the page, then ignore dev-server reloads while another tab compiles.
 export function disableHotReload(target: Page | BrowserContext) {
@@ -12,7 +26,6 @@ export function disableHotReload(target: Page | BrowserContext) {
   });
 }
 
-// Projects share the isolated local server and its 50-competition limit.
 const teardown = new WeakMap<APIRequestContext, () => Promise<void>>();
 
 export async function addStage(request: APIRequestContext, origin: string, stage: { name: string; [key: string]: unknown }): Promise<string> {
@@ -37,7 +50,6 @@ export async function removeLocalStage({ page }: { page: Page }) {
 }
 
 export async function loginLocalDirector({ page }: { page: Page }) {
-  const origin = 'http://127.0.0.1:3117';
   await page.route('https://**/*', (route) =>
     route.request().resourceType() === 'stylesheet'
       ? route.fulfill({ contentType: 'text/css', body: '' })

@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { addStage, loginLocalDirector, removeLocalStage } from './stage';
+import { test, addStage, loginLocalDirector, removeLocalStage } from './stage';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 test.beforeEach(loginLocalDirector);

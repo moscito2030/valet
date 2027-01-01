@@ -1,10 +1,9 @@
-import { addStage, loginLocalDirector, removeLocalStage } from './stage';
-import { test, expect, type Locator, type Page, type APIRequestContext } from '@playwright/test';
+import { test, origin, addStage, loginLocalDirector, removeLocalStage } from './stage';
+import { expect, type Locator, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
 import { finalAdjustments, result } from '../helpers/knockout';
 
-const origin = 'http://127.0.0.1:3117';
 async function get(request: APIRequestContext, id: string): Promise<BridgeEvent> {
   const response = await request.get(`/api/admin/events/${id}`);
   expect(response.ok(), await response.text()).toBeTruthy();

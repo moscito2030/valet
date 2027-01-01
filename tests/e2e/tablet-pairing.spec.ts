@@ -1,8 +1,7 @@
-import { test, expect, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { addStage, disableHotReload, loginLocalDirector, removeLocalStage } from './stage';
+import { test, origin, addStage, disableHotReload, loginLocalDirector, removeLocalStage } from './stage';
 
-const origin = 'http://127.0.0.1:3117';
 test.use({ actionTimeout: 15000, trace: 'off', screenshot: 'off', video: 'off' });
 test.beforeEach(loginLocalDirector);
 test.afterEach(removeLocalStage);

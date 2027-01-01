@@ -125,7 +125,9 @@ npm run typecheck
 npm run build
 ```
 
-純 IMP 淘汰賽端到端回歸使用 `npm run test:knockout`（需先安裝 Playwright Chromium）。指令自行啟動 `127.0.0.1:3117`，每次建立新的 `.tmp/ko-e2e-*` 本機資料目錄並清空資料庫連線設定，不重用既有伺服器；涵蓋桌面與手機的編排、加賽、判罰、棄權及權限。詳見[純 IMP 淘汰賽手冊](manual/src/knockout.md)。
+端到端回歸使用 `npm run test:knockout`，需先安裝 Playwright Chromium 和 WebKit。每輪先準備 DDS 並建置一次。每個 worker 在 `127.0.0.1` 的空閒連接埠啟動獨立伺服器，清空資料庫連線設定，結束時移除自己的 `.tmp/ko-e2e-*` 假資料目錄。涵蓋[純 IMP 淘汰賽](manual/src/knockout.md)、叢林盃、平板派機等流程。
+
+流程與[視覺回歸](docs/visual-testing.md)各預設 4 個 workers。可設定環境變數 `PLAYWRIGHT_WORKERS`，也可單次指定 `npm run test:knockout -- --workers=2` 或 `npm run test:visual -- --workers=2`。命令列設定優先。
 
 雙夢家分析使用 [bridge-dds](https://github.com/bookchris/bridge-dds-js)；VP 換算依據 [WBF 連續 VP 公式](https://www.worldbridge.org/wp-content/uploads/2019/06/VP-Scale-Functiondetails.pdf)。
 

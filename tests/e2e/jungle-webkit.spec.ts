@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { JunglePlayer } from '../../lib/jungle';
 import type { PublicEvent } from '../../lib/model';
 import { jungleNames } from '../helpers/jungle-names';
-import { addStage, loginLocalDirector } from './stage';
+import { test, origin, addStage, loginLocalDirector } from './stage';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off', actionTimeout: 15000 });
-const origin = 'http://127.0.0.1:3117';
 
 async function revealedCup(page: Page, names: string[]) {
   await loginLocalDirector({ page });
