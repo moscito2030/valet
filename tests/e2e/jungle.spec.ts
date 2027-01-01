@@ -5,7 +5,7 @@ import { seatNames, vulNames } from '../../lib/board-labels';
 import { exportPbn } from '../../lib/imports';
 import { openingLeadMismatches } from '../../lib/lead-mismatches';
 import { predealContract, predealNames, predeals } from '../helpers/jungle-predeal';
-import { addStage, loginLocalDirector } from './stage';
+import { addStage, disableHotReload, loginLocalDirector } from './stage';
 import { jungleNames } from '../helpers/jungle-names';
 import type { PublicEvent } from '../../lib/model';
 import type { JungleCard } from '../../lib/read-models/jungle';
@@ -1240,7 +1240,7 @@ test('a random redeal expires open director and phone drafts for the same board'
   });
   const admin = '/api/admin/club/' + id + '/jungle';
   const url = '/api/events/' + id;
-  await page.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(page);
   await page.goto('/?event=' + id);
   await openAdmin(page);
   await button(page, '賽程與牌局管理').click();
@@ -1265,18 +1265,30 @@ test('a random redeal expires open director and phone drafts for the same board'
     baseURL: origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
   await phone.route('https://**/*', r => r.abort());
-  await phone.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(phone);
   await phone.goto(links[north.id]);
   await button(phone, '牌 1').click();
   // Even a Pass with no opening lead must be tied to the original deal.
   for (const editor of [page, phone]) {
+    const lead = editor.getByRole('radio', { name: '首引紅心' });
+    const result = editor.getByRole('radio', { name: '剛好完成，7 墩' });
+    await editor.getByRole('radio', { name: '1 階' }).click();
+    await editor.getByRole('radio', { name: '北', exact: true }).click();
+    await expect(lead).toBeDisabled();
+    await expect(result).toBeDisabled();
+    await editor.getByRole('radio', { name: '無將' }).click();
+    await expect(result).toBeEnabled();
+    await lead.click();
+    await expect(lead).toBeChecked();
     await editor.getByRole('radio', { name: 'Pass', exact: true }).click();
+    await expect(lead).not.toBeChecked();
+    await expect(lead).toBeDisabled();
     await expect(button(editor, '儲存 Pass')).toBeEnabled();
   }
 
   const second = await page.context().newPage();
   await second.route('https://**/*', r => r.abort());
-  await second.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(second);
   await second.goto('/?event=' + id);
   await openAdmin(second);
   await button(second, '牌局管理').click();
@@ -1525,7 +1537,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   test.setTimeout(360000);
   // Compiling a new route on the local Next dev server can reload other tabs
   // mid-entry. Keep application requests and live score polling intact.
-  await page.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(page);
   const desktop = { width: 1440, height: 1000 };
   await page.setViewportSize(desktop);
   const dialog = page.getByRole('dialog');
@@ -1565,7 +1577,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   const viewer = await browser.newContext({
     baseURL: origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
-  await viewer.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(viewer);
   await viewer.route('https://**/*', r => r.abort());
   const spectator = await viewer.newPage();
   const phone = await viewer.newPage();

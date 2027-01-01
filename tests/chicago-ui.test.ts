@@ -670,6 +670,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     await act(async () => button('取消')!.click());
     await act(async () => boards()[0].click());
     assert.ok(document.querySelector('dialog[open] #club-score-editor'));
+    assert.equal(document.querySelectorAll('#club-score-editor .contract-entry button:enabled').length, 8);
     await act(async () => button('Pass')!.click());
     const save = () => document.querySelector<HTMLButtonElement>('#club-score-editor .button.primary')!;
     assert.equal(save().textContent, '儲存 Pass');
@@ -813,9 +814,11 @@ test('Chicago director corrections show each seat on the HCP cross and require 4
     await setHcp(E, 0);
     assert.equal(total.textContent, '合計 40 點');
     assert.equal(save.disabled, false);
-    for (const label of ['4 階', '紅心', '南', '超 1 墩，11 墩', '首引方塊', '首引 T']) {
-      await act(async () => form.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
-    }
+    const chip = (label: string) => form.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    for (const label of ['4 階', '紅心']) await act(async () => chip(label).click());
+    assert.ok(chip('超 1 墩，11 墩').disabled && chip('首引方塊').disabled);
+    for (const label of ['南', '首引方塊', '首引 T', '超 1 墩，11 墩']) await act(async () => chip(label).click());
+    assert.equal(chip('首引 T').getAttribute('aria-checked'), 'true');
     assert.equal(save.textContent, '儲存 4♥︎ 南 +1 · +450');
     assert.equal(save.disabled, false);
   });

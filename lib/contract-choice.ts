@@ -182,7 +182,6 @@ export function applyMiniContract(form: ScoreFormState, next: ResultInput): Scor
       level,
       strain,
       doubled: null,
-      tricks: form.choice.level === level ? form.choice.tricks : null,
     },
   };
 }

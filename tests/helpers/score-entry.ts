@@ -10,7 +10,7 @@ export function selectedLead(scope: ParentNode) {
 }
 
 export async function draftSpadeAce(scope: ParentNode) {
-  for (const label of ['1 階', '首引黑桃', '首引 A']) {
+  for (const label of ['1 階', '無將', '北', '首引黑桃', '首引 A']) {
     const button = scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     assert.ok(button && !button.disabled, label);
     await act(async () => button.click());
