@@ -546,9 +546,14 @@ test('legacy contract buttons open in stages and retain later choices until Pass
     ui.click('Pass');
     assert.equal(enabled(), 8);
     assert.equal(ui.find('儲存 Pass')?.disabled, false);
-    ui.click('3 階');
     assert.equal(ui.document.querySelectorAll('.field [aria-pressed=true]').length, 1);
-    assert.equal(ui.find('首引 A')?.disabled, true);
+    ui.click('3 階');
+    for (const name of ['紅心', '北', '賭倍（DBL）']) {
+      assert.equal(ui.find(name)?.getAttribute('aria-pressed'), 'true', name);
+    }
+    for (const name of ['=', '首引梅花', '首引 A']) {
+      assert.equal(ui.find(name)?.getAttribute('aria-pressed'), 'false', name);
+    }
   }
 });
 
@@ -589,7 +594,10 @@ test('display numbers, extreme deltas, changing levels, clearing a lead, and Eas
   const pass = resultSchema.parse(ui.save().json().result);
   assert.equal(pass.board, 2);
   assert.equal(pass.level, 0);
+  assert.equal(pass.strain, 'D');
+  assert.equal(pass.declarer, 'S');
   assert.equal(pass.doubled, 1);
+  assert.equal(pass.tricks, 0);
   assert.equal(pass.lead, '');
 });
 

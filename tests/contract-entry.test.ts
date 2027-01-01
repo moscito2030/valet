@@ -181,7 +181,7 @@ test('tricks, both pagers and lead wait for strain and declarer in either order'
   });
 });
 
-test('editing a contract keeps actual tricks and lead until Pass clears the other choices', async () => {
+test('editing a contract keeps actual tricks and lead until Pass clears them', async () => {
   await withEntry(async ({ render, root }) => {
     await render(createElement(Harness, { initial: { ...played(2), lead: 'CA' } }));
     const button = (name: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
@@ -193,9 +193,12 @@ test('editing a contract keeps actual tricks and lead until Pass clears the othe
     await act(async () => button('Pass').click());
     assert.equal(root.querySelectorAll('button:enabled').length, 8);
     assert.equal(button('Pass').getAttribute('aria-checked'), 'true');
-    await act(async () => button('1 階').click());
     assert.equal(root.querySelectorAll('[aria-checked=true], [aria-pressed=true]').length, 1);
-    assert.equal(button('首引 A').disabled, true);
+    await act(async () => button('1 階').click());
+    assert.equal(button('黑桃').getAttribute('aria-checked'), 'true');
+    assert.equal(button('西').getAttribute('aria-checked'), 'true');
+    assert.equal(doubleButtons(root)[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(root.querySelector('.contract-trick-row [aria-checked=true], .contract-lead [aria-checked=true]'), null);
   });
 });
 

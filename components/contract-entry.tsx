@@ -1,7 +1,6 @@
 'use client';
 import {
   canShiftTricks,
-  emptyContractChoice,
   formatDelta,
   formatDeltaSpan,
   pageForDelta,
@@ -230,7 +229,12 @@ export function ContractEntry({
 
   function chooseLevel(nextLevel: number) {
     if (disabled || nextLevel === value.level) return;
-    onChange(nextLevel === 0 ? { ...emptyContractChoice(), level: 0 } : { ...value, level: nextLevel });
+    onChange({
+      ...value,
+      level: nextLevel,
+      tricks: nextLevel === 0 ? null : value.tricks,
+      lead: showLead && nextLevel === 0 ? '' : value.lead,
+    });
   }
 
   return (

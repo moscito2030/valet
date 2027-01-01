@@ -805,8 +805,7 @@
     clearWrite();
     if (field === 'level' && editor.level !== value) {
       if (value === 0) {
-        editor.strain = editor.declarer = editor.tricks = null;
-        editor.doubled = 1;
+        editor.tricks = null;
         editor.leadSuit = editor.rank = '';
       }
       editor.page = editor.tricks === null ? 0 : Math.floor((editor.tricks - value - 6 + 2) / 5);
