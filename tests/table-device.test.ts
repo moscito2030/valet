@@ -760,6 +760,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   assert.equal(button('儲存這副成績')?.disabled, true);
   assert.equal(container.querySelector('.club-score-preview'), null);
   assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
+  assert.equal(container.querySelectorAll('#club-score-editor .contract-entry button:enabled').length, 8);
   await click('Pass');
   await click(saveScore);
   assert.deepEqual(empty().map(row => row.getAttribute('aria-label')), ['輸入牌 1', '輸入牌 2']);
@@ -1028,6 +1029,12 @@ test('MiniBridge retains the declarer warning above the signed save button', asy
   assert.ok(editor()!.querySelector('.declarer-warning + .button-row'));
   assert.equal(editor()!.querySelector('.club-score-preview'), null);
   assert.equal(preview(), '儲存 3NT 北 = · +400');
+  const contract = editor()!.querySelector('select')!;
+  await act(async () => {
+    contract.value = 'H-game';
+    contract.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  assert.equal(preview(), '儲存 4♥︎ 北 −1 · −50');
 });
 
 test('opening lead is optional, accepts either order, switches independently and clears on Pass', async t => {

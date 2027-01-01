@@ -804,16 +804,24 @@
   function choose(field, value) {
     clearWrite();
     if (field === 'level' && editor.level !== value) {
-      editor.page = 0;
-      editor.tricks = null;
-      if (value === 0) editor.leadSuit = editor.rank = '';
+      if (value === 0) {
+        editor.strain = editor.declarer = editor.tricks = null;
+        editor.doubled = 1;
+        editor.leadSuit = editor.rank = '';
+      }
+      editor.page = editor.tricks === null ? 0 : Math.floor((editor.tricks - value - 6 + 2) / 5);
     }
     editor[field] = field === 'doubled' && editor.doubled === value ? 1 : value;
     render();
   }
 
+  function resultDisabled() {
+    return !editor.level || !editor.strain || !editor.declarer;
+  }
+
   function chip(row, field, value, label, name, style) {
     var disabled = field !== 'level' && !editor.level;
+    if (field === 'tricks' || field === 'leadSuit' || field === 'rank') disabled = resultDisabled();
     var node = button(row, label, function () { choose(field, value); }, disabled, style);
     pressed(node, !disabled && editor[field] === value);
     if (name) node.setAttribute('aria-label', name);
@@ -890,14 +898,14 @@
     var after = !level || last < 13 - target;
     if (before) button(row, '‹', function () {
       editor.page--; render();
-    }, !level).setAttribute('aria-label', '更宕的結果');
+    }, resultDisabled()).setAttribute('aria-label', '更宕的結果');
     else row.className += ' end';
     for (var i = first; i <= last; i++) {
       chip(row, 'tricks', target + i, deltaText(i));
     }
     if (after) button(row, '›', function () {
       editor.page++; render();
-    }, !level).setAttribute('aria-label', '更超的結果');
+    }, resultDisabled()).setAttribute('aria-label', '更超的結果');
   }
 
   function leadFields(panel) {
@@ -907,7 +915,7 @@
     button(row, '清除', function () {
       editor.leadSuit = '';
       choose('rank', '');
-    }, !editor.leadSuit && !editor.rank).setAttribute('aria-label', '清除首引');
+    }, resultDisabled() || (!editor.leadSuit && !editor.rank)).setAttribute('aria-label', '清除首引');
     var ranks = 'AKQJT98765432';
     var rankRows = add(groupNode, 'div', 'ranks');
     for (var i = 0; i < ranks.length; i++) {

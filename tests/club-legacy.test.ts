@@ -526,6 +526,32 @@ test('waiting and inactive views do not permit scoring and stop polling only whe
   assert.ok(ui.stopped());
 });
 
+test('legacy contract buttons open in stages and retain later choices until Pass', t => {
+  for (const [first, second] of [['紅心', '北'], ['北', '紅心']]) {
+    const ui = browser(t);
+    ui.take().respond(seated());
+    ui.row(1).click();
+    const enabled = () => ui.document.querySelectorAll('.field button:enabled').length;
+    assert.equal(enabled(), 8);
+    ui.click('3 階');
+    assert.equal(enabled(), 8 + 5 + 4 + 2);
+    ui.click('賭倍（DBL）', first);
+    for (const name of ['更宕的結果', '=', '更超的結果', '首引梅花', '首引 A', '清除首引']) {
+      assert.equal(ui.find(name)?.disabled, true, name);
+    }
+    ui.click(second, '首引 A', '首引梅花', '=', '7 階');
+    for (const name of ['紅心', '北', '賭倍（DBL）', '−4', '首引梅花', '首引 A']) {
+      assert.equal(ui.find(name)?.getAttribute('aria-pressed'), 'true', name);
+    }
+    ui.click('Pass');
+    assert.equal(enabled(), 8);
+    assert.equal(ui.find('儲存 Pass')?.disabled, false);
+    ui.click('3 階');
+    assert.equal(ui.document.querySelectorAll('.field [aria-pressed=true]').length, 1);
+    assert.equal(ui.find('首引 A')?.disabled, true);
+  }
+});
+
 test('display numbers, extreme deltas, changing levels, clearing a lead, and East-West scoring', t => {
   const ui = browser(t);
   const view = seated();
@@ -540,7 +566,8 @@ test('display numbers, extreme deltas, changing levels, clearing a lead, and Eas
   assert.ok(!ui.find('+7'));
   ui.click('7 階', '紅心');
   assert.ok(!ui.find('更超的結果') && !ui.find('+1'));
-  assert.ok(ui.find('儲存這副成績')?.disabled);
+  assert.equal(ui.find('=')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(ui.document.querySelector<HTMLButtonElement>('#save')!.disabled, false);
   ui.click('賭倍（DBL）', '再賭倍（RDBL）', '更宕的結果', '更宕的結果', '更宕的結果', '−13');
   assert.ok(!ui.find('−14') && !ui.find('更宕的結果'));
   ui.click('首引 A', '清除首引');
@@ -618,7 +645,9 @@ test('MiniBridge limits contracts and Chicago requires 40 HCP even on Pass', t =
   mini.take().respond({ ...view, gameMode: 'minibridge' });
   mini.row(1).click();
   assert.ok(!mini.find('Pass') && !mini.find('賭倍（DBL）'));
-  mini.click('3NT', '南', '=');
+  mini.click('3NT');
+  assert.ok(mini.find('=')?.disabled && mini.find('首引黑桃')?.disabled);
+  mini.click('南', '=');
   assert.match(mini.text(), /莊家應為北家/);
   mini.click('北');
   input(mini, '北', 12);

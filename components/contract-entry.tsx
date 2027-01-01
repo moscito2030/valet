@@ -1,6 +1,7 @@
 'use client';
 import {
   canShiftTricks,
+  emptyContractChoice,
   formatDelta,
   formatDeltaSpan,
   pageForDelta,
@@ -132,7 +133,7 @@ function LeadEntry({ value, label, disabled, onChange }: {
   const suit = leadSuits.find(option => option.id === value[0])?.id ?? '';
   const rank = leadRanks.find(option => option.id === value.slice(suit.length))?.id ?? '';
   return (
-    <div className="contract-lead" role="group" aria-label={label}>
+    <div className={`contract-lead${disabled ? ' is-inactive' : ''}`} role="group" aria-label={label}>
       <div className="contract-group-label">{label}</div>
       <ChipRow inline label="首引花色" className="lead-suits" options={leadSuits} selected={suit}
         disabled={disabled} onSelect={id => onChange(id + rank)} />
@@ -213,12 +214,12 @@ export function ContractEntry({
   useEffect(() => {
     if (previousLevel.current === value.level) return;
     previousLevel.current = value.level;
-    if (value.level != null && value.level > 0 && value.tricks != null) setPage(pageForDelta(value.tricks - value.level - 6));
-    else setPage(0);
+    setPage(initialPage(value));
   }, [value.level, value.tricks]);
 
   const contractLevel = value.level != null && value.level > 0 ? value.level : null;
   const open = !disabled && contractLevel != null;
+  const resultOpen = open && value.strain != null && value.declarer != null;
   const deltas = contractLevel ? possibleDeltas(contractLevel, page) : trickDeltas(0);
   const range = trickRange(contractLevel, page, value.tricks);
   const previous = contractLevel ? possibleDeltas(contractLevel, page - 1) : [];
@@ -229,8 +230,7 @@ export function ContractEntry({
 
   function chooseLevel(nextLevel: number) {
     if (disabled || nextLevel === value.level) return;
-    setPage(0);
-    onChange({ ...value, level: nextLevel, tricks: null, lead: showLead && nextLevel === 0 ? '' : value.lead });
+    onChange(nextLevel === 0 ? { ...emptyContractChoice(), level: 0 } : { ...value, level: nextLevel });
   }
 
   return (
@@ -273,7 +273,7 @@ export function ContractEntry({
         />
       )}
       {showTricks && (
-        <div className={`contract-group${open ? '' : ' is-inactive'}`}>
+        <div className={`contract-group${resultOpen ? '' : ' is-inactive'}`}>
           <div className="contract-group-label" id={trickLabel}>
             <span>{jungleCup ? '結果' : '實得墩數'}</span>
             {contractLevel != null && (
@@ -289,7 +289,7 @@ export function ContractEntry({
                 type="button"
                 className="contract-chip contract-pager"
                 aria-label={previous.length ? `顯示 ${formatDeltaSpan(previous)}` : '更宕的結果'}
-                disabled={disabled || !canShiftTricks(contractLevel, page, -1)}
+                disabled={!resultOpen || !canShiftTricks(contractLevel, page, -1)}
                 onClick={() => setPage((current) => current - 1)}
               >
                 <span aria-hidden="true">‹</span>
@@ -305,7 +305,7 @@ export function ContractEntry({
               {deltas.map((delta, index) => {
                 const tricks = contractLevel == null ? null : tricksForDelta(contractLevel, delta);
                 const checked = tricks != null && value.tricks === tricks;
-                const tabIndex = !contractLevel || disabled ? -1 : selectedTrick >= 0 ? (index === selectedTrick ? 0 : -1) : index === 0 ? 0 : -1;
+                const tabIndex = !resultOpen ? -1 : selectedTrick >= 0 ? (index === selectedTrick ? 0 : -1) : index === 0 ? 0 : -1;
                 return (
                   <button
                     key={delta}
@@ -314,7 +314,7 @@ export function ContractEntry({
                     className="contract-chip"
                     aria-checked={checked}
                     aria-label={trickName(contractLevel, delta)}
-                    disabled={!contractLevel || disabled}
+                    disabled={!resultOpen}
                     tabIndex={tabIndex}
                     onClick={() => contractLevel != null && onChange({ ...value, tricks: tricksForDelta(contractLevel, delta) })}
                   >
@@ -328,7 +328,7 @@ export function ContractEntry({
                 type="button"
                 className="contract-chip contract-pager"
                 aria-label={next.length ? `顯示 ${formatDeltaSpan(next)}` : '更超的結果'}
-                disabled={disabled || !canShiftTricks(contractLevel, page, 1)}
+                disabled={!resultOpen || !canShiftTricks(contractLevel, page, 1)}
                 onClick={() => setPage((current) => current + 1)}
               >
                 <span aria-hidden="true">›</span>
@@ -341,7 +341,7 @@ export function ContractEntry({
         <LeadEntry
           label={showLead === 'required' ? (value.level === 0 ? '首引（免填）' : '首引（必填）') : '首引（選填）'}
           value={normalizeLead(value.lead) ?? formatCardText(value.lead)}
-          disabled={!open} onChange={lead => onChange({ ...value, lead })}
+          disabled={!resultOpen} onChange={lead => onChange({ ...value, lead })}
         />
       )}
     </div>

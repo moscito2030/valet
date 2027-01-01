@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { addStage, loginLocalDirector, removeLocalStage } from './stage';
+import { addStage, disableHotReload, loginLocalDirector, removeLocalStage } from './stage';
 
 const origin = 'http://127.0.0.1:3117';
 test.use({ actionTimeout: 15000, trace: 'off', screenshot: 'off', video: 'off' });
@@ -124,14 +124,7 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
   });
   const { id, stage, configure, link } = await setupStage(phone);
 
-  // Compiling another tab's route in next dev can force a full reload during a scan.
-  await phone.routeWebSocket(/\/_next\/hmr/, socket => {
-    let ready = false;
-    socket.connectToServer().onMessage(message => {
-      if (!ready || typeof message !== 'string') socket.send(message);
-      if (typeof message === 'string' && JSON.parse(message).type === 'sync') ready = true;
-    });
-  });
+  await disableHotReload(phone);
   const contexts = await Promise.all([1, 2, 3].map(() => browser.newContext({
     viewport: { width: 1024, height: 768 }, locale: 'zh-TW', timezoneId: 'Asia/Taipei', hasTouch: true,
   })));
@@ -349,7 +342,20 @@ test('legacy tablet follows release after link rotation and keeps only a local r
     await legacy.getByRole('button', { name: /北家.*指定為輸入者/ }).click();
     await legacy.getByRole('button', { name: '入座完成' }).click();
     await legacy.getByRole('button', { name: '輸入牌 2' }).click();
+    const lead = legacy.getByRole('button', { name: '首引黑桃' });
+    const result = legacy.getByRole('button', { name: '=', exact: true });
+    await expect(lead).toBeVisible();
+    await expect(lead).toHaveCSS('opacity', '0.45');
+    await legacy.getByRole('button', { name: '3 階' }).click();
+    await legacy.getByRole('button', { name: '無將' }).click();
+    await expect(lead).toBeDisabled();
+    await expect(result).toBeDisabled();
+    await legacy.getByRole('button', { name: '北', exact: true }).click();
+    await expect(result).toBeEnabled();
+    await lead.click();
     await legacy.getByRole('button', { name: 'Pass', exact: true }).click();
+    await expect(lead).toBeDisabled();
+    await expect(lead).toHaveAttribute('aria-pressed', 'false');
     await context.setOffline(true);
     await legacy.getByRole('button', { name: '儲存 Pass' }).click();
     await expect(legacy.locator('#messages')).toContainText('連線中斷');

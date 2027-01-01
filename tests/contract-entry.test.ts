@@ -85,7 +85,7 @@ test('Jungle Cup keeps the result label and omits dummy hints', () => {
 });
 
 test('level 7 centre page shows only −2 −1 = and hides the up pager', () => {
-  const html = trickSection(render({ ...emptyContractChoice(), level: 7, tricks: 13 }));
+  const html = trickSection(render({ ...played(), level: 7, tricks: 13 }));
   assert.match(html, /data-pager-start="true"/);
   assert.match(html, /data-pager-end="false"/);
   assert.match(html, /class="contract-range"[^>]*>−2…=/);
@@ -97,7 +97,7 @@ test('level 7 centre page shows only −2 −1 = and hides the up pager', () => 
 });
 
 test('level 1 high page stops at 13 tricks and labels only the visible results', () => {
-  const html = trickSection(render({ ...emptyContractChoice(), level: 1, tricks: 13 }));
+  const html = trickSection(render({ ...played(), level: 1, tricks: 13 }));
   assert.match(html, /data-pager-start="true"/);
   assert.match(html, /data-pager-end="false"/);
   assert.match(html, /class="contract-range"[^>]*>\+3…\+6/);
@@ -108,7 +108,7 @@ test('level 1 high page stops at 13 tricks and labels only the visible results',
 });
 
 test('level 1 centre page keeps five results and both pagers', () => {
-  const html = trickSection(render({ ...emptyContractChoice(), level: 1 }));
+  const html = trickSection(render({ ...played(), level: 1, tricks: null }));
   assert.match(html, /data-pager-start="true" data-pager-end="true"/);
   assert.match(html, /class="contract-range"[^>]*>−2…\+2/);
   assert.equal((html.match(/role="radio"/g) ?? []).length, 5);
@@ -157,8 +157,47 @@ function played(doubled: ContractChoice['doubled'] = null): ContractChoice {
 
 function Harness({ initial }: { initial: ContractChoice }) {
   const [value, setValue] = useState(initial);
-  return createElement(ContractEntry, { value, onChange: setValue });
+  return createElement(ContractEntry, { value, onChange: setValue, showLead: true });
 }
+
+test('tricks, both pagers and lead wait for strain and declarer in either order', async () => {
+  await withEntry(async ({ render, root }) => {
+    const button = (name: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    const results = () => root.querySelectorAll('.contract-trick-row button:enabled, .contract-lead button:enabled');
+    for (const [first, second] of [['紅心', '南'], ['南', '紅心']]) {
+      await render(createElement(Harness, { key: first, initial: emptyContractChoice() }));
+      assert.equal(root.querySelectorAll('.contract-level-set button:enabled').length, 8);
+      assert.equal(root.querySelectorAll('button:enabled').length, 8);
+      await act(async () => button('3 階').click());
+      assert.equal(root.querySelectorAll('.suits button:enabled, .seats button:enabled, .doubles button:enabled').length, 11);
+      assert.equal(results().length, 0);
+      await act(async () => button(first).click());
+      assert.equal(results().length, 0);
+      await act(async () => button(second).click());
+      assert.equal(root.querySelectorAll('.contract-trick-row button:enabled').length, 7);
+      assert.equal(root.querySelectorAll('.contract-lead [role=radio]:enabled').length, 17);
+      assert.equal(button('清除首引').disabled, true);
+    }
+  });
+});
+
+test('editing a contract keeps actual tricks and lead until Pass clears the other choices', async () => {
+  await withEntry(async ({ render, root }) => {
+    await render(createElement(Harness, { initial: { ...played(2), lead: 'CA' } }));
+    const button = (name: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+    for (const name of ['1 階', '黑桃', '西']) await act(async () => button(name).click());
+    for (const name of ['超 3 墩，10 墩', '首引梅花', '首引 A']) {
+      assert.equal(button(name).getAttribute('aria-checked'), 'true', name);
+    }
+    assert.equal(doubleButtons(root)[0].getAttribute('aria-pressed'), 'true');
+    await act(async () => button('Pass').click());
+    assert.equal(root.querySelectorAll('button:enabled').length, 8);
+    assert.equal(button('Pass').getAttribute('aria-checked'), 'true');
+    await act(async () => button('1 階').click());
+    assert.equal(root.querySelectorAll('[aria-checked=true], [aria-pressed=true]').length, 1);
+    assert.equal(button('首引 A').disabled, true);
+  });
+});
 
 function doubleButtons(root: HTMLElement) {
   const row = root.querySelector('.contract-chip-row.doubles');
