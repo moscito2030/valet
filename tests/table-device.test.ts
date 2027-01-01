@@ -709,7 +709,7 @@ function teamTablet(t: TestContext, boardsPerRound: number) {
     }
     return Response.json({ ok: true });
   });
-  const scoreTitle = () => page.container.querySelector('.club-board-meta span:last-child')?.textContent;
+  const scoreTitle = () => page.container.querySelector('.club-board-meta')?.textContent;
   return { ...page, view, network, scoreTitle, s, a };
 }
 
@@ -914,7 +914,7 @@ test('team card follows the recorder for split awards and defaults to NS without
   t.after(close);
   t.mock.method(globalThis, 'fetch', async () => Response.json(clubView(s.e, s.key(a))));
   const check = (title: string, value: string) => {
-    assert.equal(container.querySelector('.club-board-meta span:last-child')?.textContent, title);
+    assert.equal(container.querySelector('.club-board-meta')?.textContent, title);
     assert.equal(container.querySelector('.club-board-score')?.textContent, value);
   };
   await render();
@@ -1166,6 +1166,7 @@ for (const mode of ['table', 'pair'] as const) {
       return response;
     });
     await render();
+    assert.doesNotMatch(container.textContent!, /\d+\s*\/\s*\d+\s*副/);
     await click('輸入');
     await click('Pass');
     await click(saveScore);

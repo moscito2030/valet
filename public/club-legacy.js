@@ -717,7 +717,6 @@
     var showEW = recorderSide() === 'ew' || view.role === 'confirm';
     matchup(panel, entering);
     var meta = add(panel, 'div', 'row meta');
-    add(meta, 'span', 'description', count + ' / ' + total + ' 副');
     add(meta, 'span', 'score', '南北原始分');
     if (showEW) add(meta, 'span', 'score', '東西原始分');
     for (var i = 0; i < total; i++) boardRow(panel, view.boards[i], entering, showEW);
