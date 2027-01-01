@@ -66,7 +66,7 @@ function TeamButlerBoards({
                 <td>{displayedBoardNumber(board, event)}</td>
                 {(['open', 'closed'] as const).map((room) => (
                   <td key={room} className={boardImpTone(row[room])}>
-                    <ScoreValue value={row[room]} signed={(row[room] ?? 0) > 0} decimals={0} />
+                    <ScoreValue value={row[room]} signed={(row[room] ?? 0) > 0} decimals={0} compact={false} />
                   </td>
                 ))}
               </tr>

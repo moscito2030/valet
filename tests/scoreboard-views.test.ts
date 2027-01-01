@@ -2173,6 +2173,7 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
     assert.equal(picker.value, 't1');
     assert.equal(tabs[2].getAttribute('aria-pressed'), 'true');
     assert.equal(dialog.querySelector('.team-butler-notes'), null);
+    assert.equal(dialog.querySelectorAll('.butler-imp, .compact-imp').length, 0);
     assert.deepEqual([...dialog.querySelectorAll('thead th')].map(th => th.textContent), ['牌號', '開室', '閉室']);
     const rounds = [...dialog.querySelectorAll('tbody')];
     assert.deepEqual(rounds.map(r => r.getAttribute('aria-label')), ['第 1 圈', '第 2 圈']);

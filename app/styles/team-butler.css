@@ -19,6 +19,8 @@
 .team-butler-scroll table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 .team-butler-rankings { min-width: 1000px; }
 .team-butler-boards { table-layout: fixed; }
+/* Preserve the outlines of small digits on low-density displays. */
+.team-butler-boards .score-value { text-rendering: geometricPrecision; }
 .team-butler-scroll th, .team-butler-scroll td { padding: 13px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--theme-border, #edf0e8); }
 .team-butler-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--theme-surface-muted, #f4f6ef); color: var(--theme-muted, #728574); font-size: 12px; font-weight: 500; }
 .team-butler-scroll .butler-player { position: sticky; left: 0; width: 96px; min-width: 96px; max-width: 96px; box-sizing: border-box; text-align: left; white-space: normal; overflow-wrap: anywhere; }
