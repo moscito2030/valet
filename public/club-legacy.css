@@ -83,7 +83,7 @@ button:enabled:active, button[aria-pressed="true"] {
 .roster.three button { width: calc(33.3% - 8px); }
 .matchup { background: var(--surface-soft); margin: 10px 0; padding: 10px; border-radius: 6px; }
 .matchup strong { display: block; margin: 2px 0; }
-.meta { padding-bottom: 6px; }
+.meta { justify-content: flex-end; padding-bottom: 6px; }
 .board {
   display: block;
   background: transparent;

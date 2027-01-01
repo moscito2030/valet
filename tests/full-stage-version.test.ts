@@ -276,6 +276,8 @@ for (const kind of ['local', 'normalized'] as const) {
           if (tab === '裁判更正成績') {
             await act(async () => splitLevel().click());
             assert.equal(splitLevel().getAttribute('aria-checked'), 'true');
+            const tricks = document.querySelector('.split-contract-editor .contract-trick-values [aria-checked=true]');
+            assert.equal(tricks?.getAttribute('aria-label'), '宕 2 墩，7 墩');
           }
           assert.deepEqual(values(), expected);
           await repo.mutateEvent(id, command(old, {

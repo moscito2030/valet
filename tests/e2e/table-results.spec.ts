@@ -1,11 +1,11 @@
-import { expect, test } from '@playwright/test';
-import { addStage, loginLocalDirector } from './stage';
+import { expect } from '@playwright/test';
+import { test, origin, addStage, loginLocalDirector } from './stage';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 test.beforeEach(loginLocalDirector);
 
 test('Chicago break shows one heading and table results open from the whole row or keyboard', async ({ page }) => {
-  const id = await addStage(page.request, 'http://127.0.0.1:3117', {
+  const id = await addStage(page.request, origin, {
     name: '桌次測試', kind: 'pairs', gameMode: 'chicago', date: '2026-12-29', venue: '測試館',
     names: ['測試甲', '測試乙', '測試丙', '測試丁'],
   });

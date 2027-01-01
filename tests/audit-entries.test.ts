@@ -99,6 +99,22 @@ test('audit preserves compound details including paired publications and leaves 
   assert.equal(rows(event, [original])[0].content, original.detail);
 });
 
+test('interleaved settlement headlines use the same round number as the detail', () => {
+  const event = apply(createEvent({
+    name: '交錯循環測試', date: '2026-12-29', venue: '', kind: 'teams',
+    names: ['甲', '乙', '丙'], rounds: 2, boardsPerRound: 1,
+  }), { action: 'movement-plan', plan: 'team-interleaved' });
+  const entries = [
+    ['圈次結算', '裁判核對待處理桌次後強制結算', '第 2 圈結算並發布（強制確認並取消未收牌）'],
+    ['圈次結算', '全桌確認', '第 2 圈全桌確認完成，自動結算並發布成績'],
+    ['收分卡提交/確認', '搭檔確認本圈', '["1","table"] 確認第 2 圈；第 2 圈全桌確認完成，自動結算並發布成績'],
+  ].map(([action, reason, detail], revision) => ({ action, reason, detail, revision, at: event.updatedAt }));
+  for (const row of rows(event, entries)) {
+    assert.match(row.headline, /第 2 圈/);
+    assert.match(row.content!, /^第 2 圈/);
+  }
+});
+
 test('audit publication scopes use the recorded limits and retain serials when boxes overlap', () => {
   const event = pairs();
   const publish = (revision: number): Audit => ({ at: event.updatedAt, revision, action: '公開全部成績與牌型',

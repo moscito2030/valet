@@ -1083,7 +1083,7 @@ test('tablet retains old offline entry separately, shows local numbers, and only
     await render(createElement(ClubPage));
     assert.equal(document.querySelector('.club-segment .tournament-name')?.textContent, '決賽');
     assert.equal(document.querySelectorAll('.club-matchup .tournament-name').length, 2);
-    assert.doesNotMatch(document.querySelector('.club-section')!.textContent!, /輸入：|確認：/);
+    assert.doesNotMatch(document.querySelector('.club-section')!.textContent!, /輸入：|確認：|\d+\s*\/\s*\d+\s*副/);
     assert.match(
       document.querySelector('.club-section h2')!.textContent!,
       /決賽 · 第 1 節 · 牌號 1, 2/,

@@ -1,18 +1,17 @@
-import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { seatNames, vulNames } from '../../lib/board-labels';
 import { exportPbn } from '../../lib/imports';
 import { openingLeadMismatches } from '../../lib/lead-mismatches';
 import { predealContract, predealNames, predeals } from '../helpers/jungle-predeal';
-import { addStage, loginLocalDirector } from './stage';
+import { test, origin, addStage, disableHotReload, loginLocalDirector } from './stage';
 import { jungleNames } from '../helpers/jungle-names';
 import type { PublicEvent } from '../../lib/model';
 import type { JungleCard } from '../../lib/read-models/jungle';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off', actionTimeout: 15000 });
 test.beforeEach(loginLocalDirector);
-const origin = 'http://127.0.0.1:3117';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function openAdmin(page: Page) {
   await button(page, '登入身分：裁判').click();
@@ -318,12 +317,14 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
     const headers = { origin, Authorization: 'Bearer ' + link.split('#')[1] };
     const serverFace = async () => (await page.request.get(url + '?identity', { headers })).json();
     const card = page.locator('.jungle-card');
-    const hold = async (role: string, phone = page) => {
+    const hold = async (role: string, phone = page, seen?: Promise<unknown>) => {
       const card = phone.locator('.jungle-card');
       await card.hover();
       await phone.mouse.down();
       await expect(card).toHaveAccessibleName(role);
       await expect(card.locator('.jungle-face[data-active="true"]')).toHaveCSS('opacity', '1');
+      // CSS opacity can reach 1 before the painted-frame callback records the reveal.
+      if (seen) await seen;
       await phone.mouse.up();
       await expect(card.locator('.jungle-face.spy')).toHaveCSS('opacity', '0');
     };
@@ -346,12 +347,14 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
             };
           }),
       );
-      await hold('間諜');
+      await hold('間諜', page, seen);
       delayed = await seen;
     } else {
-      const seen = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.ok());
-      await hold('間諜');
-      await seen;
+      const seen = page.waitForResponse((r) =>
+        r.url().endsWith(url) && r.request().method() === 'PATCH' &&
+        r.request().postDataJSON().type === 'seen' && r.ok(),
+      );
+      await hold('間諜', page, seen);
       let failNext = true;
       await page.context().route('**/jungle', (route) => {
         const req = route.request();
@@ -368,13 +371,20 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
       await tab.goto(link);
       await expect(tab.locator('.jungle-card')).toBeVisible();
     }
-    const failed = !delayed && page.waitForResponse((r) => r.status() === 503);
-    const box = (await card.boundingBox())!;
+    // The storage event cancels any active press in the second tab. Its own
+    // failed PATCH proves the tab has handled the swipe before we press again.
+    const failedDestroy = (phone: Page) => phone.waitForResponse((r) =>
+      r.url().endsWith(url) && r.request().method() === 'PATCH' &&
+      r.request().postDataJSON().type === 'destroy' && r.status() === 503,
+    );
+    const failed = delayed ? [] : [failedDestroy(page)];
+    if (tab) failed.push(failedDestroy(tab));
     await card.hover();
+    const box = (await card.boundingBox())!;
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2);
     await page.mouse.up();
-    if (failed) await failed;
+    await Promise.all(failed);
     if (delayed || offline) await page.reload();
     else await page.waitForResponse((r) => r.url().endsWith(url) && r.status() === 304);
     if (delayed) {
@@ -1240,7 +1250,7 @@ test('a random redeal expires open director and phone drafts for the same board'
   });
   const admin = '/api/admin/club/' + id + '/jungle';
   const url = '/api/events/' + id;
-  await page.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(page);
   await page.goto('/?event=' + id);
   await openAdmin(page);
   await button(page, '賽程與牌局管理').click();
@@ -1265,18 +1275,30 @@ test('a random redeal expires open director and phone drafts for the same board'
     baseURL: origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
   await phone.route('https://**/*', r => r.abort());
-  await phone.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(phone);
   await phone.goto(links[north.id]);
   await button(phone, '牌 1').click();
   // Even a Pass with no opening lead must be tied to the original deal.
   for (const editor of [page, phone]) {
+    const lead = editor.getByRole('radio', { name: '首引紅心' });
+    const result = editor.getByRole('radio', { name: '剛好完成，7 墩' });
+    await editor.getByRole('radio', { name: '1 階' }).click();
+    await editor.getByRole('radio', { name: '北', exact: true }).click();
+    await expect(lead).toBeDisabled();
+    await expect(result).toBeDisabled();
+    await editor.getByRole('radio', { name: '無將' }).click();
+    await expect(result).toBeEnabled();
+    await lead.click();
+    await expect(lead).toBeChecked();
     await editor.getByRole('radio', { name: 'Pass', exact: true }).click();
+    await expect(lead).not.toBeChecked();
+    await expect(lead).toBeDisabled();
     await expect(button(editor, '儲存 Pass')).toBeEnabled();
   }
 
   const second = await page.context().newPage();
   await second.route('https://**/*', r => r.abort());
-  await second.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(second);
   await second.goto('/?event=' + id);
   await openAdmin(second);
   await button(second, '牌局管理').click();
@@ -1525,7 +1547,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   test.setTimeout(360000);
   // Compiling a new route on the local Next dev server can reload other tabs
   // mid-entry. Keep application requests and live score polling intact.
-  await page.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(page);
   const desktop = { width: 1440, height: 1000 };
   await page.setViewportSize(desktop);
   const dialog = page.getByRole('dialog');
@@ -1565,7 +1587,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   const viewer = await browser.newContext({
     baseURL: origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
   });
-  await viewer.routeWebSocket('**/_next/webpack-hmr**', () => {});
+  await disableHotReload(viewer);
   await viewer.route('https://**/*', r => r.abort());
   const spectator = await viewer.newPage();
   const phone = await viewer.newPage();

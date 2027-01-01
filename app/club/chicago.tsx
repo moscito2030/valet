@@ -83,7 +83,6 @@ export function ChicagoCardHeader({
   pending: boolean;
 }) {
   const table = view.assignment!;
-  const received = card.boards.filter(Boolean).length;
   return (
     <>
       <h2 className="chicago-heading">
@@ -91,14 +90,10 @@ export function ChicagoCardHeader({
           第 {view.roundLabel} 圈 · 第 {table.table} 桌<small>底注 {amount(table.base!)}</small>
           <small>彩池 {amount(view.pot!)}</small>
         </span>
-        {received === card.boards.length ? (
+        {card.boards.every(Boolean) && (
           <span className="chicago-total">
             <small>{pending ? '總計含待送' : '總計'}</small> <ChicagoChange delta={card.total} />
           </span>
-        ) : (
-          <small className="chicago-progress">
-            {received} / {card.boards.length} 副
-          </small>
         )}
       </h2>
       <div className="chicago-matchup" role="group" aria-label="本桌配對">

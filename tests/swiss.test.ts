@@ -113,6 +113,8 @@ test('first Swiss round pairs roster neighbors in both modes and gives last odd 
         assert.equal(p.bye, n % 2 ? ids[n - 1] : undefined);
       }
       s.apply({ action: 'swiss-publish', round: 1, partial: false });
+      assert.equal(s.e.audit.at(-1)!.detail,
+        `第 1 圈公布 ${expected.length} 場${n % 2 ? '；輪空 ' + ids[n - 1] : ''}；剩餘 0 隊待配對`);
       assert.deepEqual(
         s.e.assignments.filter((a) => a.room === 'open').map((a) => [a.ns, a.ew]),
         expected,
@@ -178,6 +180,7 @@ test('current Swiss requires results, avoids rematches, preserves published pair
   assert.ok(p.scores.every((s) => s.score === 10));
   const old = s.e.assignments.map((a) => ({ ...a }));
   s.apply({ action: 'swiss-publish', round: 2, partial: false });
+  assert.equal(s.e.audit.at(-1)!.detail, '第 2 圈公布 4 場；依據第 1 圈及之前成績，剩餘 0 隊待配對');
   assert.deepEqual(s.e.assignments.slice(0, old.length), old);
   const seen = new Set<string>();
   for (const a of s.e.assignments.filter((a) => a.room === 'open')) {
@@ -198,9 +201,12 @@ test('delayed Swiss can publish first two rounds before scores and uses round N-
   s.apply({ action: 'swiss-publish', round: 1, partial: false });
   s.apply({ action: 'swiss-publish', round: 2, partial: false });
   assert.equal(s.e.swiss!.publications[1].sourceRound, 0);
+  assert.equal(s.e.audit.at(-1)!.detail, '第 2 圈公布 4 場；剩餘 0 隊待配對');
   assert.throws(() => swissPreview(s.e, 3, false), /未收齊/);
   fill(s.e, 1);
   assert.equal(swissPreview(s.e, 3, false).sourceRound, 1);
+  s.apply({ action: 'swiss-publish', round: 3, partial: false });
+  assert.equal(s.e.audit.at(-1)!.detail, '第 3 圈公布 4 場；依據第 1 圈及之前成績，剩餘 0 隊待配對');
 });
 test('partial publication excludes unresolved teams, retains legal completion, never infers byes', () => {
   const s = setup(8, 'current');

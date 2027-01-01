@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { loginLocalDirector } from './stage';
+import { expect } from '@playwright/test';
+import { test, loginLocalDirector } from './stage';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 test.beforeEach(loginLocalDirector);
