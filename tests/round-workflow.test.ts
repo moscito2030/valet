@@ -285,7 +285,7 @@ test('final settlement prompts before writing and publishes every completed grou
   assert.deepEqual(s.state.event.club!.finalized, [1, 2, 3]);
   assert.ok(s.state.event.boards.every((board) => board.published === true));
   assert.match(s.state.event.audit.at(-1)!.detail!, /進入成績覆核中.*公開成績與牌型 1-6/);
-  assert.match(lastAuditContent(s.state.event)!, /強制確認並取消未收牌.*進入成績覆核中.*公開成績與牌型 1-6/);
+  assert.equal(lastAuditContent(s.state.event), '第 3 圈結算並發布（強制確認並取消未收牌）；全部圈次完成，進入成績覆核中；公開成績與牌型 1-6');
   const audience = audienceEvent(s.state.event);
   assert.deepEqual(audience.results, s.state.event.results);
   assert.ok(audience.boards.every((board) => 'deal' in board));
@@ -295,16 +295,30 @@ test('skipping publication enters review with the existing flags; no eligible gr
   const s = beforeFinalSettlement();
   s.apply({ action: 'board-publication', board: 1, published: true });
   const flags = s.state.event.boards.map((board) => board.published);
+  const count = s.state.event.audit.length;
   s.apply({ ...settleFinal, reviewPublication: { publishGroups: [] } });
   assert.equal(s.state.event.status, 'review');
-  assert.match(lastAuditContent(s.state.event)!, /進入成績覆核中；暫不公開$/);
+  assert.equal(s.state.event.audit.length, count + 1);
+  assert.equal(lastAuditContent(s.state.event), '第 3 圈結算（暫不公開）（強制確認並取消未收牌）；全部圈次完成，進入成績覆核中');
   assert.deepEqual(s.state.event.boards.map((board) => board.published), flags);
+  assert.ok(Object.values(audienceEvent(s.state.event).results).every(result => result.board <= 2));
   const allPublished = beforeFinalSettlement();
   for (const board of [1, 3, 5]) allPublished.apply({ action: 'board-publication', board, published: true, confirmEarly: true });
   allPublished.apply({ ...settleFinal, reviewPublication: 'prompt' });
   assert.doesNotMatch(lastAuditContent(allPublished.state.event)!, /暫不公開|公開成績與牌型/);
   assert.equal(allPublished.state.event.status, 'review');
   assert.ok(allPublished.state.event.boards.every((board) => board.published === true));
+});
+
+test('skipping publication on the last table records one private automatic settlement', () => {
+  const s = beforeFinalSettlement();
+  const [first, last] = s.state.event.assignments.filter(a => a.round === 3);
+  s.apply({ action: 'club-complete-table', round: 3, assignmentId: first.id });
+  const count = s.state.event.audit.length;
+  s.apply({ action: 'club-complete-table', round: 3, assignmentId: last.id, reviewPublication: { publishGroups: [] } });
+  assert.equal(s.state.event.audit.length, count + 1);
+  assert.match(lastAuditContent(s.state.event)!, /；第 3 圈全桌確認完成，自動結算（暫不公開）；全部圈次完成，進入成績覆核中$/);
+  assert.deepEqual(audienceEvent(s.state.event).results, {});
 });
 
 test('last device confirmation enters review privately and the director can publish later', () => {
@@ -2035,7 +2049,21 @@ for (const kind of ['pairs', 'teams'] as const) test(kind + ' admin saves preser
       await click('儲存隊制計分');
       assert.deepEqual(s.state.event.bam, bam);
     }
-    await click('儲存 K 棒與彈幕設定');
+    const candles = container.querySelector<HTMLInputElement>('[name=showScoreCandles]');
+    if (kind === 'pairs') {
+      assert.match(container.textContent!, /展示 K 棒.*適用於雙人賽。/s);
+      assert.ok(candles?.checked);
+      candles.checked = false;
+      await click('儲存 K 棒與彈幕設定');
+      assert.equal(writes[1].showScoreCandles, false);
+    } else {
+      assert.equal(candles, null);
+      assert.doesNotMatch(container.textContent!, /K 棒|適用於雙人賽。/);
+      await click('儲存彈幕設定');
+      assert.ok(!('showScoreCandles' in writes[1]));
+      assert.equal(writes[1].reason, '設定彈幕');
+    }
+    assert.equal(writes[1].danmakuDefaultEnabled, false);
     await click('儲存給獎與賽程說明');
     assert.equal(writes.length, 3);
     assert.ok(writes.every(w => !('adjustedSession' in w || 'bam' in w || 'audienceRefreshSeconds' in w || 'winAward' in w)));

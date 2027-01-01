@@ -211,11 +211,7 @@ export function applyCollectionCommand(
     }
     club.finalized.push(command.round);
     club.publishedAssignments = club.publishedAssignments?.filter((id) => !assignments.some((a) => a.id === id));
-    const isCurrentRound = command.round === e.currentRound;
-    if (isCurrentRound) e.roundPhase = 'break';
-    detail =
-      '第 ' + command.round + ' 圈結算並發布' + (command.force ? '（強制確認並取消未收牌）' : '');
-    if (!isCurrentRound) detail += `；保留目前第 ${e.currentRound} 圈狀態`;
+    if (command.round === e.currentRound) e.roundPhase = 'break';
   }
   context.detail = detail;
 }

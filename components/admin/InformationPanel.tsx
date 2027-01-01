@@ -24,6 +24,7 @@ function editedText(value: FormDataEntryValue | null, original = '') {
 }
 
 export function InformationPanel({ busy, event, save }: Props) {
+  const isPairs = event.kind === 'pairs';
   return (
     <>
       {event.canDirect && (
@@ -82,7 +83,7 @@ export function InformationPanel({ busy, event, save }: Props) {
         </a>{' '}
         編輯。
       </p>
-      {event.canDirect && event.kind === 'pairs' && event.participants.length > 0 && (
+      {event.canDirect && isPairs && event.participants.length > 0 && (
         <PairNames participants={event.participants} busy={busy} save={save} />
       )}
       {event.chicago ? <ChicagoSettings event={event} busy={busy} save={save} /> : <>
@@ -133,20 +134,30 @@ export function InformationPanel({ busy, event, save }: Props) {
       {!event.chicago && event.canDirect && <form className="import-export-section" onSubmit={(e) => {
         e.preventDefault();
         const form = new FormData(e.currentTarget);
-        void save({ action: 'settings', status: event.status, danmakuDefaultEnabled: form.get('danmakuDefaultEnabled') === 'on', showScoreCandles: form.get('showScoreCandles') === 'on', reason: '設定 K 棒與彈幕' });
+        void save({
+          action: 'settings',
+          status: event.status,
+          danmakuDefaultEnabled: form.get('danmakuDefaultEnabled') === 'on',
+          ...(isPairs && { showScoreCandles: form.get('showScoreCandles') === 'on' }),
+          reason: isPairs ? '設定 K 棒與彈幕' : '設定彈幕',
+        });
       }}>
-        <h4>K 棒與彈幕（ドパガキ限定）</h4>
-        <label className="checkbox-label">
-          <input type="checkbox" name="showScoreCandles" key={String(event.showScoreCandles !== false)} defaultChecked={event.showScoreCandles !== false} disabled={busy} />
-          展示 K 棒
-        </label>
-        <p className="footnote">適用於雙人賽。</p>
+        <h4>{isPairs && 'K 棒與'}彈幕（ドパガキ限定）</h4>
+        {isPairs && (
+          <>
+            <label className="checkbox-label">
+              <input type="checkbox" name="showScoreCandles" key={String(event.showScoreCandles !== false)} defaultChecked={event.showScoreCandles !== false} disabled={busy} />
+              展示 K 棒
+            </label>
+            <p className="footnote">適用於雙人賽。</p>
+          </>
+        )}
         <label className="checkbox-label">
           <input type="checkbox" name="danmakuDefaultEnabled" key={String(!!event.danmakuDefaultEnabled)} defaultChecked={!!event.danmakuDefaultEnabled} disabled={busy} />
           彈幕預設啟動
         </label>
         <p className="footnote">牌型公開後播放，觀眾可自行關閉。</p>
-        <button className="button subtle" disabled={busy}>儲存 K 棒與彈幕設定</button>
+        <button className="button subtle" disabled={busy}>{isPairs ? '儲存 K 棒與彈幕設定' : '儲存彈幕設定'}</button>
       </form>}
       {!event.chicago && event.participants.length > 0 && (
         <table className="match-records" aria-label="勝和負場數">

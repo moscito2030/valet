@@ -99,6 +99,7 @@ export function applyMutation(
     for (const a of e.assignments) if (cleared.has(a.id)) rounds.add(a.round);
     e.clearedScoreRounds = [...rounds];
   }
+  let autoSettledRound: number | undefined;
   // Check only on writes that can complete a table, never on reads or a polling job.
   // Settlement and the final confirmation share one revision, projection and storage transaction.
   if (e.status === 'live' && e.club?.enabled &&
@@ -107,7 +108,7 @@ export function applyMutation(
     if (round > 0 && clubRoundReady(e, round)) {
       e.club.finalized.push(round);
       if (round === e.currentRound) e.roundPhase = 'break';
-      detail = [detail, `第 ${round} 圈全桌確認完成，自動結算並發布成績`].filter(Boolean).join('；');
+      autoSettledRound = round;
     }
   }
   if (e.club?.mode === 'table' && !validDeviceSchedule(e))
@@ -140,11 +141,19 @@ export function applyMutation(
         .join('；');
     }
   }
-  if (enterReviewIfComplete(e)) {
-    detail = [detail, '全部圈次完成，進入成績覆核中'].filter(Boolean).join('；');
-  }
+  const enteredReview = enterReviewIfComplete(e);
   const publication = applyReviewPublication(stored.event, e, command, clientRevision);
-  if (publication) detail = [detail, publication].filter(Boolean).join('；');
+  const skipped = publication === '暫不公開' && (command.action === 'club-finalize' || autoSettledRound !== undefined);
+  if (command.action === 'club-finalize') {
+    detail = `第 ${command.round} 圈${skipped ? '結算（暫不公開）' : '結算並發布'}`;
+    if (command.force) detail += '（強制確認並取消未收牌）';
+    if (command.round !== e.currentRound) detail += `；保留目前第 ${e.currentRound} 圈狀態`;
+  } else if (autoSettledRound) {
+    const settlement = skipped ? '結算（暫不公開）' : '結算並發布成績';
+    detail = [detail, `第 ${autoSettledRound} 圈全桌確認完成，自動${settlement}`].filter(Boolean).join('；');
+  }
+  if (enteredReview) detail = [detail, '全部圈次完成，進入成績覆核中'].filter(Boolean).join('；');
+  if (publication && !skipped) detail = [detail, publication].filter(Boolean).join('；');
   e.revision++;
   e.updatedAt = at;
   e.audit.push({
