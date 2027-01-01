@@ -23,7 +23,9 @@
 .team-butler-scroll thead th { position: sticky; top: 0; z-index: 2; background: var(--theme-surface-muted, #f4f6ef); color: var(--theme-muted, #728574); font-size: 12px; font-weight: 500; }
 .team-butler-scroll .butler-player { position: sticky; left: 0; width: 96px; min-width: 96px; max-width: 96px; box-sizing: border-box; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .team-butler-scroll .butler-player-second { left: 96px; }
-.team-butler-scroll tbody .butler-player { background: var(--surface-bg); z-index: 1; font-family: inherit; font-size: 13px; font-weight: 400; color: var(--ink); }
+.team-butler-scroll tbody .butler-player,
+.team-butler-boards tbody td:first-child { font-size: inherit; font-weight: 400; }
+.team-butler-scroll tbody .butler-player { background: var(--surface-bg); z-index: 1; font-family: inherit; color: var(--ink); }
 .team-butler-scroll thead .butler-player { z-index: 3; }
 .team-butler-rankings tbody tr:nth-child(even) { background: var(--surface-table-stripe); }
 .team-butler-rankings tbody tr:nth-child(even) .butler-player { background: var(--surface-table-stripe); }

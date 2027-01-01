@@ -16,6 +16,11 @@ type Props = {
   inline?: boolean;
 };
 
+function boardImpTone(value: number | undefined) {
+  if (value === undefined) return 'muted';
+  return value > 0 ? 'score-high' : value < 0 ? 'score-low' : 'score-neutral';
+}
+
 function TeamButlerBoards({
   event,
   teamId,
@@ -60,7 +65,7 @@ function TeamButlerBoards({
               <tr key={board} className={index % 2 === 1 ? 'even-round' : undefined}>
                 <td>{displayedBoardNumber(board, event)}</td>
                 {(['open', 'closed'] as const).map((room) => (
-                  <td key={room} className="muted butler-imp">
+                  <td key={room} className={boardImpTone(row[room])}>
                     <ScoreValue value={row[room]} signed={(row[room] ?? 0) > 0} decimals={0} />
                   </td>
                 ))}

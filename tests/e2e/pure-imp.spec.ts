@@ -600,6 +600,11 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
     names: ['甲隊', '乙隊', '丙隊', '丁隊'],
   });
   const { assignments } = await get(page.request, id);
+  const table = assignments.find(a => a.ns === 't4')!;
+  await mutate(page.request, id, {
+    action: 'lineups-import', confirmAdditions: true,
+    csv: `assignmentId,N,E,S,W\n${table.id},測試甲,,測試乙,`,
+  });
   await mutate(page.request, id, {
     action: 'results',
     results: assignments.flatMap((a) =>
@@ -613,10 +618,12 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   }
   await page.goto(`/?event=${id}&view=players&person=t1&round=1`);
   const card = page.locator('.team-player-results');
+  await expect(card).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.player-results [role="switch"], .team-player-results .butler-imp')).toHaveCount(0);
   const context = page.locator('.player-round-context');
   const labels = card.locator('.team-imp-labels > span');
-  const first = card.locator('tbody tr').first().locator('.team-imp-columns > span');
+  const imps = card.locator('.team-imp-columns');
+  const first = imps.first().locator(':scope > span');
   const summary = card.locator('.team-match-summary');
   await expect(context).toHaveText('第 1 桌 · 對手 丁隊');
   await expect(context.locator('button, a, [popover]')).toHaveCount(0);
@@ -625,6 +632,20 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   ]);
   await expect(labels).toHaveText(['T1', 'T4']);
   await expect(first).toHaveText(['9', '—']);
+  const rawScores = card.locator('.team-raw-score');
+  await expect(rawScores).toHaveText(['+420', '0', '0', '0']);
+  const offsets = await rawScores.evaluateAll(scores => scores.map(score => {
+    // Measure the actual text, since a centered block can still contain right-aligned digits.
+    const range = document.createRange();
+    range.selectNodeContents(score);
+    const text = range.getBoundingClientRect();
+    const contract = score.previousElementSibling!.getBoundingClientRect();
+    return Math.abs(text.x + text.width / 2 - (contract.x + contract.width / 2));
+  }));
+  expect(Math.max(...offsets)).toBeLessThan(0.5);
+  const color = (el: Element) => getComputedStyle(el).color;
+  const positive = await imps.first().evaluate(color);
+  const neutral = await imps.nth(1).evaluate(color);
   const font = (el: Element) => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily];
   expect(await labels.first().evaluate(font)).toEqual(await card.locator('th').first().evaluate(font));
   const [size, family] = await first.locator('.decimal-score').evaluate(font);
@@ -648,24 +669,39 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   await expect(context).toHaveText('第 2 桌 · 對手 乙隊');
   await expect(labels).toHaveText(['T4', 'T2']);
   await expect(first).toHaveText(['—', '9']);
+  const negative = await imps.first().evaluate(color);
   await page.locator('.team-butler-title-link').click();
   const dialog = page.getByRole('dialog', { name: 'Butler 統計', exact: true });
   await expect(dialog).toBeVisible();
   await expect(page.locator('.team-butler-roster strong')).toHaveText('丁隊');
   const tabs = dialog.getByRole('group', { name: '統計類型' });
   await expect(tabs.getByRole('button')).toHaveText(['個人', '搭檔', '單副']);
+  const typography = (el: Element) => {
+    const style = getComputedStyle(el);
+    return [style.fontSize, style.fontWeight, style.fontFamily];
+  };
+  const player = dialog.locator('tbody tr').first();
+  const playerFont = await player.locator('th').evaluate(typography);
+  const numberFont = await player.locator('td').first().evaluate(typography);
   await tabs.getByRole('button', { name: '單副' }).click();
   await expect(dialog.locator('thead th')).toHaveText(['牌號', '開室', '閉室']);
   const rows = dialog.locator('tbody tr');
   await expect(rows).toHaveCount(4);
   await expect(rows.first().locator('td')).toHaveText(['1', '−5', '−5']);
   await expect(rows.last().locator('td')).toHaveText(['4', '0', '0']);
+  expect(await rows.first().locator('td').first().evaluate(typography)).toEqual(playerFont);
+  for (const value of await rows.first().locator('.score-value').all()) {
+    expect(await value.evaluate(typography)).toEqual(numberFont);
+    await expect(value).toHaveCSS('color', negative);
+  }
+  await expect(rows.last().locator('.score-value').first()).toHaveCSS('color', neutral);
   const background = (el: Element) => getComputedStyle(el).backgroundColor;
   expect(await rows.first().evaluate(background)).toBe(await rows.nth(1).evaluate(background));
   expect(await rows.first().evaluate(background)).not.toBe(await rows.nth(2).evaluate(background));
   expect(await dialog.locator('.team-butler-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await dialog.getByRole('combobox', { name: '查看隊伍' }).selectOption('t1');
   await expect(rows.first().locator('td')).toHaveText(['1', '+5', '+5']);
+  await expect(rows.first().locator('.score-value').first()).toHaveCSS('color', positive);
 });
 
 test('BAM board VP aligns integers, tenths and hundredths in both views', async ({ page }) => {

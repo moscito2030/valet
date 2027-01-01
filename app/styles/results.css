@@ -269,13 +269,13 @@ table a:focus-visible {
   min-width: 2.5ch;
   text-align: right;
 }
-.player-results .score-low {
+:is(.player-results, .team-butler-boards) .score-low {
   color: var(--score-negative);
 }
-.player-results .score-high {
+:is(.player-results, .team-butler-boards) .score-high {
   color: var(--score-positive);
 }
-.player-results .score-neutral {
+:is(.player-results, .team-butler-boards) .score-neutral {
   color: var(--theme-text, #27332f);
 }
 @media (min-width: 561px) and (max-width: 1000px) {

@@ -333,13 +333,10 @@ export function PlayersView({
                             title="查看牌局" onClick={() => openBoard(assignment)}
                           >
                             <Contract result={result} />
-
                             <small className="block mono team-raw-score">
-                              <span>
-                                {result?.status === 'cancelled' || ownScore === null
-                                  ? '—'
-                                  : signed(ownScore)}
-                              </span>
+                              {result?.status === 'cancelled' || ownScore === null
+                                ? '—'
+                                : signed(ownScore)}
                             </small>
                           </button>
                         </td>

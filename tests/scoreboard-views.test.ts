@@ -2184,8 +2184,11 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
       ['1', '+3', '−2'], ['2', '—', '0'],
       ['1', '0', '0'], ['2', '—', '—'],
     ]);
+    const tones = () => [...rounds[0].querySelectorAll('td:not(:first-child)')].map(cell => cell.className);
+    assert.deepEqual(tones(), ['score-high', 'score-low', 'muted', 'score-neutral']);
     await select('t4');
     assert.deepEqual(cells()[0], ['1', '−3', '+2']);
+    assert.deepEqual(tones().slice(0, 2), ['score-low', 'score-high']);
     assert.equal(dialog.querySelector('.score-value')?.getAttribute('aria-label'), '−3');
     await act(async () => tabs[1].click());
     assert.equal(tabs[1].getAttribute('aria-pressed'), 'true');
