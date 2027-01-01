@@ -34,7 +34,7 @@ node scripts/upgrade-stage-settings.mjs --id "$ID" --dry-run --check-all-results
 node scripts/upgrade-stage-settings.mjs --id "$ID" --file "$BEFORE" --out "$AFTER"
 ```
 
-預設資料庫試跑使用唯讀交易。`--file` 只讀取 `valet-rows-1` 匯出檔，不連資料庫。有 `--out` 才另存新檔，拒絕覆蓋。限 `/home/box/valet-backups` 下的自有目錄 0700、檔案 0600。輸出只列欄位與筆數，退出碼 2 代表失敗。
+預設資料庫試跑使用唯讀交易。`--file` 只讀取 `valet-rows-1` 匯出檔，不連資料庫。有 `--out` 才另存新檔，拒絕覆蓋。請使用目前使用者家目錄下的 `$HOME/valet-backups`，傳入展開後的絕對路徑，不可經過符號連結。備份目錄與各層子目錄須由本人擁有且權限為 0700，檔案須由本人擁有且權限為 0600。輸出只列欄位與筆數，退出碼 2 代表失敗。
 
 試跑、寫入及離線轉檔都先檢查指定賽事的 `bridge_results.document.status`。舊版 XLSX 匯入工具會另建賽事，故切換版本時請在資料庫命令加上 `--check-all-results`。此參數只將 `average` 的唯讀計數擴至整張成績表，不能搭配 `--file`。若命中，僅列 `bridge_results.document.status.average` 及筆數，退出碼 2，資料庫回滾且不產生轉換檔。須另外核准處理這些成績並重驗排名。
 

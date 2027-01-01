@@ -1,9 +1,13 @@
 import { defineConfig } from '@playwright/test';
+
+// The original snapshots were captured on Windows. Keep other platforms separate.
+const baselines = process.platform === 'win32' ? 'baselines' : 'baselines/{platform}';
+
 export default defineConfig({
   testDir: './tests/visual',
   fullyParallel: false,
   workers: 1,
-  snapshotPathTemplate: '{testDir}/baselines/{projectName}/{arg}{ext}',
+  snapshotPathTemplate: `{testDir}/${baselines}/{projectName}/{arg}{ext}`,
   use: {
     baseURL: 'http://127.0.0.1:3107',
     locale: 'zh-TW',
@@ -22,7 +26,7 @@ export default defineConfig({
     url: 'http://127.0.0.1:3107/design-preview',
     reuseExistingServer: false,
     timeout: 120000,
-    env: { NEXT_DIST_DIR: '.next-visual' },
+    env: { NEXT_DIST_DIR: '.next-visual', STORAGE_MODE: 'demo', DATABASE_URL: '' },
   },
   expect: { toHaveScreenshot: { animations: 'disabled', maxDiffPixelRatio: 0.002 } },
 });

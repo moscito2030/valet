@@ -1,9 +1,21 @@
 .topbar .home-navigation { gap: 18px; }
 .interleaved-round > .footnote, .team-bye-note { margin: 0; padding: 16px 24px; }
 .interleaved-round > section { padding-top: 20px; border-top: 1px solid var(--line); }
-.interleaved-round > section > h4 { margin: 0 24px 8px; }
+.interleaved-round > section > h4 { margin: 0 24px 8px; overflow-wrap: anywhere; }
 .interleaved-round > section > p { margin: 0 24px 16px; color: var(--muted); font-size: 14px; }
 .player-results .interleaved-round table th:nth-child(n) { white-space: normal; }
+/* Limit only the seating table's name columns, leaving room for table and board numbers. */
+.player-results .interleaved-round > .table-scroll td:is(:nth-child(2), :nth-child(3)) {
+  max-width: 33cqw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media print {
+  .player-results .interleaved-round > .table-scroll td:is(:nth-child(2), :nth-child(3)) {
+    max-width: none;
+    white-space: normal;
+  }
+}
 @media (max-width: 600px) {
   .interleaved-round > .footnote, .team-bye-note { padding: 14px 16px; }
   .interleaved-round > section > h4, .interleaved-round > section > p { margin-inline: 16px; }

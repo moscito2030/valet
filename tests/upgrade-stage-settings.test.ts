@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
 import { upgradeDatabase, upgradeExport } from '../scripts/upgrade-stage-settings.mjs';
 import { createCompetition } from '../lib/competition-record';
 import { createEvent, makeBoard } from '../lib/events';
@@ -10,6 +14,56 @@ import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/st
 import { readProgress } from '../lib/storage/progress';
 import { saveCompetition, saveStage } from '../lib/storage/rows';
 import { createTestDb } from './helpers/sql';
+
+test(
+  'private exports stay under the current home and cannot be overwritten',
+  {
+    skip: process.platform === 'win32',
+  },
+  async (t) => {
+    const home = await fs.mkdtemp(join(await fs.realpath(tmpdir()), 'valet-home-'));
+    t.after(() => fs.rm(home, { recursive: true, force: true }));
+    const base = join(home, 'valet-backups');
+    const dir = join(base, 'fixture');
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const source = JSON.stringify({
+      format: 'valet-rows-1',
+      competitionId: 'test',
+      tables: {
+        bridge_storage_switch: [{ mode: 'normalized', per_table_at: '2026-10-01' }],
+        bridge_competitions: [{ id: 'test' }],
+        bridge_stages: [
+          { competition_id: 'test', settings: { parentEventId: 'test', stageName: 'Fixture' } },
+        ],
+        bridge_results: [],
+        bridge_boards: [],
+        bridge_participants: [],
+      },
+    });
+    const input = join(dir, 'before.json');
+    const output = join(dir, 'after.json');
+    await fs.writeFile(input, source, { mode: 0o600 });
+    const command = ['scripts/upgrade-stage-settings.mjs', '--id', 'test', '--file'];
+    const run = (file: string, ...args: string[]) =>
+      spawnSync(process.execPath, [...command, file, ...args], {
+        env: { HOME: home, NODE_ENV: 'test' },
+      }).status;
+    assert.equal(run(input, '--out', output), 0);
+    assert.equal(await fs.readFile(output, 'utf8'), source);
+    assert.equal((await fs.stat(output)).mode & 0o777, 0o600);
+    assert.equal(run(input, '--out', output), 2);
+    assert.equal(run(input, '--out', join(home, 'outside.json')), 2);
+    assert.equal(run(dir + '/../fixture/before.json'), 2);
+    await fs.symlink(input, join(dir, 'link.json'));
+    assert.equal(run(join(dir, 'link.json')), 2);
+    await fs.symlink(dir, join(base, 'alias'));
+    assert.equal(run(join(base, 'alias', 'before.json')), 2);
+    await fs.chmod(input, 0o644);
+    assert.equal(run(input), 2);
+    await fs.chmod(base, 0o755);
+    assert.equal(run(output), 2);
+  },
+);
 
 test('stage cleanup is scoped, atomic and idempotent in PostgreSQL and in private exports', async (t) => {
   const { db, sql, close } = await createTestDb();
