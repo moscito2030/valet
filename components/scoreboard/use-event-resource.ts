@@ -26,7 +26,8 @@ function progressVersions(tag: string, etag: string | null) {
 
 // A single public resource owns refresh ordering and the audience polling policy.
 export function useEventResource(id: string, tab: Tab, setError: (message: string) => void, summary?: EventSummary) {
-  const [event, setEvent] = useState<PublicEvent | null>(null);
+  const [snapshot, setSnapshot] = useState<Incoming | null>(null);
+  const event = snapshot?.event ?? null;
   const [fetching, setFetching] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [autoRefreshDisabled, setAutoRefreshDisabled] = useState(false);
@@ -57,7 +58,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     invalidateRequests();
     latest.current = null;
     receipts.current = null;
-    setEvent(null);
+    setSnapshot(null);
     setAutoRefresh(false);
   }, [invalidateRequests]);
   const resetEvent = useCallback(() => {
@@ -88,7 +89,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     receipts.current = { revision, data };
     if (latest.current) {
       latest.current = mergeEventProgress(latest.current, data);
-      setEvent(latest.current);
+      setSnapshot({ event: latest.current, progressRevision: revision });
     }
   }, []);
   const acceptSnapshot = useCallback((incoming: Incoming, disabled?: boolean) => {
@@ -116,7 +117,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       (next.competition?.revision ?? 0) > (current.competition?.revision ?? 0))) finishedCache.write(next);
     if (next !== current) {
       latest.current = next;
-      setEvent(next);
+      setSnapshot({ event: next, progressRevision: receipts.current?.revision ?? next.revision });
     }
     const revision = next.competition?.revision ?? next.revision;
     if (pendingPolicy.current && pendingPolicy.current.revision < revision) {
@@ -280,5 +281,6 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     };
   }, [autoRefresh, autoRefreshDisabled, event?.id, event?.status, event?.gameMode, event?.teamFormat, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
 
-  return { event, resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled };
+  return { event, progressRevision: snapshot?.progressRevision ?? 0,
+    resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled };
 }

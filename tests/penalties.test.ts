@@ -5,6 +5,7 @@ import { act, createElement } from 'react';
 import { AdminPanel } from '../components/admin-panel';
 import { auditDays } from '../components/admin/audit-entries';
 import { PenaltyPanel } from '../components/admin/PenaltyPanel';
+import Scoreboard from '../components/scoreboard';
 import { chicagoStandings } from '../lib/chicago';
 import {
   chicagoChips,
@@ -18,9 +19,12 @@ import { type JungleAdminInput, jungleSettings } from '../lib/jungle';
 import { mutationSchema, type BridgeEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { applyMutation } from '../lib/mutations/apply';
+import { publicTag, publicVersion } from '../lib/public-version';
 import { jungleCard } from '../lib/read-models/jungle';
 import { publicSnapshot } from '../lib/read-models/public-event';
+import { eventProgress } from '../lib/round-progress';
 import { project, storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
+import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { withRenderedView } from './helpers/render-view';
 
@@ -339,10 +343,37 @@ test('一般賽制判罰開賽前預選第 1 圈，未啟用俱樂部收分時�
   await withRenderedView(async ({ render }) => {
     for (const stage of [event, { ...scored, currentRound: 0 }]) {
       await render(createElement(PenaltyPanel, {
-        key: stage.revision, busy: false, event: { ...stage, projection: project(stage) }, save: async () => true,
+        busy: false, event: { ...stage, projection: project(stage) }, save: async () => true,
       }));
-      assert.equal(document.querySelector<HTMLSelectElement>('select[name=round]')!.value, stage === event ? '1' : '2');
+      assert.equal(penaltyRoundSelect().value, stage === event ? '1' : '2');
     }
+  });
+});
+
+function penaltyRoundSelect() {
+  return document.querySelector<HTMLSelectElement>('.penalty-form select[name=round]')!;
+}
+
+async function chooseRounds(...rounds: number[]) {
+  for (const round of rounds)
+    await act(async () => {
+      penaltyRoundSelect().value = String(round);
+      penaltyRoundSelect().dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+}
+
+test('縮減賽程後手選圈次失效，改回跟隨目前圈次', async () => {
+  await withRenderedView(async ({ render }) => {
+    const event = createEvent({ ...regular, kind: 'pairs', rounds: 3 });
+    const show = (rounds: number, currentRound: number) => render(createElement(PenaltyPanel, {
+      event: { ...event, rounds, currentRound, projection: project(event) }, busy: false, save: async () => true,
+    }));
+    await show(3, 1);
+    await chooseRounds(3);
+    await show(2, 2);
+    assert.equal(penaltyRoundSelect().value, '2');
+    await show(3, 1);
+    assert.equal(penaltyRoundSelect().value, '1');
   });
 });
 
@@ -364,24 +395,180 @@ for (const manual of [false, true]) {
       await render(createElement(AdminPanel, { eventId: event.id, onSaved() {} }));
       event = jungle(event, { type: 'next' });
       await act(async () => button('判罰調整')!.click());
-      const round = () => document.querySelector<HTMLSelectElement>('select[name=round]')!;
       assert.ok(button('新增判罰')!.disabled);
-      if (manual) {
-        for (const value of ['2', '1'])
-          await act(async () => {
-            round().value = value;
-            round().dispatchEvent(new window.Event('change', { bubbles: true }));
-          });
-      }
+      if (manual) await chooseRounds(2, 1);
       await act(async () => refresh.resolve());
       const expected = manual ? 1 : 2;
-      assert.equal(round().value, String(expected));
+      assert.equal(penaltyRoundSelect().value, String(expected));
       document.querySelector<HTMLInputElement>('input[name=amount]')!.value = '1';
       document.querySelector<HTMLInputElement>('input[name=reason]')!.value = '測試扣分';
       await act(async () => button('新增判罰')!.click());
       assert.equal(event.penalties!.t1[0].round, expected);
     });
   });
+}
+
+function firstRoundBreak(format: string) {
+  if (format === '叢林盃') return finish(jungle(draw(), { type: 'next' }));
+  if (format === '芝加哥') {
+    const opened = apply(createEvent({ ...stage, kind: 'pairs', gameMode: 'chicago' }), { action: 'chicago-next' });
+    return apply(opened, { action: 'club-finalize', round: 1, force: true });
+  }
+  const event = createEvent({ ...regular, kind: 'pairs' });
+  return apply(event, {
+    action: 'results',
+    results: event.assignments.filter(a => a.round === 1).map(a => ({
+      assignmentId: a.id, board: a.boards[0], level: 0, strain: 'NT', declarer: 'N',
+      doubled: 1, tricks: 0, lead: '',
+    })),
+  });
+}
+
+test('裁判輪詢先得知新圈，表單更新預選並等完整快照再開放送出', async t => {
+  let event = firstRoundBreak('芝加哥');
+  const progress = { currentRound: 1, revision: event.revision };
+  const refresh = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/status')) return Response.json(localClubStatus(event));
+    assert.equal(url, `/api/admin/events/${event.id}`);
+    if (event.currentRound === 2) await refresh.promise;
+    return adminResponse(storedWithProjection(event, []), true, null);
+  });
+  await withRenderedView(async ({ render, button }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    await render(createElement(AdminPanel, { eventId: event.id, progress, onSaved() {} }));
+    await act(async () => button('判罰調整')!.click());
+    event = apply(event, { action: 'chicago-next' });
+    await act(async () => { document.dispatchEvent(new window.Event('visibilitychange')); });
+    assert.equal(penaltyRoundSelect().value, '2');
+    assert.ok(button('新增判罰')!.disabled);
+    await act(async () => refresh.resolve());
+    assert.equal(penaltyRoundSelect().value, '2');
+    assert.ok(!button('新增判罰')!.disabled);
+  });
+});
+
+test('舊回應不蓋掉新圈次，重試載入後仍可跟隨退圈', async t => {
+  let event = firstRoundBreak('一般賽制');
+  const first = { currentRound: 1, revision: event.revision };
+  const delayed = Promise.withResolvers<Response>();
+  const admin = () => adminResponse(storedWithProjection(event, []), false, null);
+  let reads = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    reads++;
+    if (reads === 2) return delayed.promise;
+    if (reads === 3) return Response.json({ error: '暫時失敗' }, { status: 503 });
+    return admin();
+  });
+  await withRenderedView(async ({ render, button }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    const show = (progress: typeof first) => render(createElement(AdminPanel, {
+      eventId: event.id, progress, onSaved() {},
+    }));
+    await show(first);
+    await act(async () => button('判罰調整')!.click());
+    const previous = admin();
+    event = apply(event, { action: 'round-control', round: 2, phase: 'playing' });
+    await show({ currentRound: 2, revision: event.revision });
+    assert.equal(penaltyRoundSelect().value, '2');
+    assert.ok(button('新增判罰')!.disabled);
+    await act(async () => delayed.resolve(previous));
+    assert.equal(penaltyRoundSelect().value, '2');
+    assert.ok(button('新增判罰')!.disabled);
+    await act(async () => button('重試載入成績')!.click());
+    assert.ok(!button('新增判罰')!.disabled);
+    await show(first);
+    assert.equal(penaltyRoundSelect().value, '2');
+    event = apply(event, { action: 'round-control', round: 1, phase: 'break' });
+    await show({ currentRound: 1, revision: event.revision });
+    assert.equal(penaltyRoundSelect().value, '1');
+  });
+});
+
+for (const format of ['一般賽制', '芝加哥', '叢林盃']) {
+  for (const director of [false, true]) {
+    const action = director ? '裁判開圈時切入判罰' : '賽務在判罰分頁更新成績';
+    for (const manual of [false, true]) {
+      test(`${format}${action}，${manual ? '保留手選圈次' : '跟著目前圈次'}送出`, async t => {
+        let event = firstRoundBreak(format);
+        const { id } = event;
+        const opening = Promise.withResolvers<void>();
+        const secondRoundRead = Promise.withResolvers<void>();
+        const admin = () => adminResponse(storedWithProjection(event, []), director, null);
+        t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+          if (url === '/api/session') return Response.json({ admin: true, director });
+          if (url === '/api/events') return Response.json({ events: [{ id, status: event.status }] });
+          if (url === `/api/admin/events/${id}`) {
+            if (event.currentRound === 2) await secondRoundRead.promise;
+            return admin();
+          }
+          const tag = publicTag(event.revision, undefined, event.chicago && event.revision);
+          if (url.includes('/progress?')) return Response.json({
+            ...eventProgress(event), snapshotTag: `"${tag}"`, autoRefreshDisabled: false,
+          });
+          if (url.endsWith('/standings/' + tag)) {
+            if (!director && event.currentRound === 2) await secondRoundRead.promise;
+            return Response.json(publicSnapshot(event), { headers: { 'X-Valet-Public-Version': publicVersion } });
+          }
+          if (url === `/api/admin/club/${id}/jungle`) {
+            assert.ok(director);
+            if (options?.method !== 'POST') return Response.json({
+              revision: event.revision, results: event.results, scoreVersions: {},
+              players: event.jungle!.players, spies: event.jungle!.spies, submitted: [],
+            });
+            await opening.promise;
+            event = jungle(event, JSON.parse(String(options.body)).input);
+            return Response.json({ links: {} });
+          }
+          assert.equal(url, `/api/events/${id}`);
+          assert.equal(options?.method, 'PATCH');
+          const { reviewPublication, ...body } = JSON.parse(String(options.body));
+          if (body.action !== 'penalty') await opening.promise;
+          event = apply(event, body);
+          if (body.action === 'round-control') return Response.json({ revision: event.revision });
+          return admin();
+        });
+        await withRenderedView(async ({ render, button }) => {
+          Object.defineProperty(document, 'hidden', { value: false });
+          history.replaceState(null, '', '?event=' + id);
+          const click = (label: string) => act(async () => button(label)!.click());
+          await render(createElement(Scoreboard));
+          await click(director ? '裁判功能表' : '賽務功能表');
+          if (director) {
+            if (!event.jungle) await click('圈次與裝置收分');
+            if (event.chicago || event.jungle) {
+              await click('產生下一圈');
+              await click(event.chicago ? '確認配對' : '確認');
+            } else await click('開始第 2 圈');
+          }
+          await click('判罰調整');
+          assert.equal(penaltyRoundSelect().value, '1');
+          // Change away and back so the manual choice equals the original default.
+          if (manual) await chooseRounds(2, 1);
+          document.querySelector<HTMLInputElement>('input[name=amount]')!.value = '1';
+          document.querySelector<HTMLInputElement>('input[name=reason]')!.value = '測試扣分';
+          if (director) {
+            assert.ok(button('新增判罰')!.disabled);
+            await act(async () => opening.resolve());
+          } else {
+            event = event.jungle ? jungle(event, { type: 'next' }) : apply(event, event.chicago
+              ? { action: 'chicago-next' } : { action: 'round-control', round: 2, phase: 'playing' });
+            await act(async () => document.querySelector<HTMLButtonElement>('.event-refresh-button')!.click());
+          }
+          assert.match(button('目前圈數')!.textContent!, /目前圈數2 \/ /);
+          const expected = manual ? 1 : 2;
+          assert.equal(penaltyRoundSelect().value, String(expected));
+          if (!director || !event.chicago) assert.ok(button('新增判罰')!.disabled);
+          await act(async () => secondRoundRead.resolve());
+          assert.equal(penaltyRoundSelect().value, String(expected));
+          assert.ok(!button('新增判罰')!.disabled);
+          await click('新增判罰');
+          assert.equal(event.penalties![event.participants[0].id][0].round, expected);
+          assert.match(event.audit.at(-1)!.detail!, new RegExp(`第 ${expected} 圈`));
+        });
+      });
+    }
+  }
 }
 
 test('叢林盃隊伍 BAM 加扣影響名次、收分卡和下一圈，保留單場與間諜算式', async () => {

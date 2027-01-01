@@ -47,7 +47,6 @@ import { usePrivatePreview } from './scoreboard/use-private-preview';
 import { SessionControl } from './session-control';
 
 const JungleView = dynamic(() => import('./jungle/Scoreboard'));
-const JungleAdmin = dynamic(() => import('./jungle/Admin'));
 const AdminPanel = dynamic(() => import('./admin-panel').then((module) => module.AdminPanel));
 const BoardsView = dynamic(() => import('./scoreboard/BoardsView').then((module) => module.BoardsView));
 
@@ -138,7 +137,7 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+  const { event, progressRevision, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
   const jungle = event?.jungleCup;
@@ -760,7 +759,8 @@ export default function Scoreboard() {
                       key={id}
                       eventId={id}
                       active={tab === 'admin'}
-                      jungle={jungle && director && <JungleAdmin event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />}
+                      progress={{ currentRound: progressRound, revision: progressRevision }}
+                      jungle={jungle && director ? { event, refresh: refreshEvent, onAccessLost: leaveAdmin } : undefined}
                       onSnapshot={jungle ? undefined : applyConflictSnapshot}
                       onAccessLost={leaveAdmin}
                       onSaved={(reload) => {

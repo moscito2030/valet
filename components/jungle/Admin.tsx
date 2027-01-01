@@ -181,17 +181,22 @@ export default function JungleAdmin({
   event,
   refresh,
   onAccessLost,
+  busy,
+  setBusy,
+  onSaved,
 }: {
   event: PublicEvent;
   refresh: (signal?: AbortSignal, force?: boolean) => Promise<void>;
   onAccessLost: () => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onSaved: () => void;
 }) {
   const { settings, playerCount, voted, voting } = event.jungleCup!;
   const [players, setPlayers] = useState<JunglePlayer[]>([]);
   const [spies, setSpies] = useState<Record<string, string>>({});
   const [showSpies, setShowSpies] = useState(false);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<JunglePlayer>();
@@ -253,6 +258,7 @@ export default function JungleAdmin({
       if (input.type === 'reveal') setLinks({});
       setEditor(undefined);
       setBallot(undefined);
+      onSaved();
       await refresh();
     } catch (e) {
       const { status, message } = e as Error & { status: number };

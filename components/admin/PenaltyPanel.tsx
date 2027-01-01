@@ -1,5 +1,5 @@
 import { canCorrectScores } from '@/lib/stage-lifecycle';
-import { useState, type ChangeEvent } from 'react';
+import { useState } from 'react';
 import { isImpKnockout } from '@/lib/knockout-status';
 import { canonical } from '@/lib/canonical-json';
 import { participantIdentityKey, scoringRulesKey } from '@/lib/scoring-context';
@@ -13,12 +13,13 @@ import type { AdminEvent } from '../scoreboard-shared';
 type Props = {
   busy: boolean;
   event: AdminEvent;
+  progressRound?: number;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
 
-export function PenaltyPanel({ busy, event, save }: Props) {
+export function PenaltyPanel({ busy, event, progressRound, save }: Props) {
   const [participantId, setParticipantId] = useState<string>();
-  const [jungleRound, setJungleRound] = useState<number>();
+  const [manualRound, setManualRound] = useState<number>();
   const [selected, setSelected] = useState<{ id: string; key: string } | null>(null);
   if (isImpKnockout(event)) return <p>淘汰賽請至「淘汰賽」分頁選擇對局，由裁判調整 IMP 或處理棄權。</p>;
   const locked = busy || !canCorrectScores(event);
@@ -27,12 +28,9 @@ export function PenaltyPanel({ busy, event, save }: Props) {
   const participant = event.participants.find(p => p.id === participantId) ?? event.participants[0];
   const draftKey = (id?: string) => canonical([event.id, scoringRulesKey(event), event.pairMethodChangedAfter,
     participantIdentityKey(event.participants.find(p => p.id === id)), id && event.penalties?.[id]]);
-  const round = event.club?.enabled || event.clubEnabled ? event.currentRound : roundProgress(event).round;
-  // The Jungle tab can open a round before the admin snapshot refreshes.
-  const roundProps = event.teamFormat === 'jungle' ? {
-    value: jungleRound && jungleRound <= event.rounds ? jungleRound : round || 1,
-    onChange: (e: ChangeEvent<HTMLSelectElement>) => setJungleRound(Number(e.target.value)),
-  } : { defaultValue: round || 1 };
+  const currentRound = progressRound ??
+    (event.club?.enabled || event.clubEnabled ? event.currentRound : roundProgress(event).round);
+  if (manualRound && manualRound > event.rounds) setManualRound(undefined);
   const rows = event.participants.flatMap(({ id, name }) =>
     (event.penalties?.[id] ?? []).map(entry => ({
       ...entry, participantId: id, name: `${participantNumber(id)} ${name}`,
@@ -62,7 +60,8 @@ export function PenaltyPanel({ busy, event, save }: Props) {
         </label>
         <label className="field">
           圈次
-          <select name="round" {...roundProps} required>
+          <select name="round" required value={manualRound ?? (currentRound || 1)}
+            onChange={e => setManualRound(Number(e.target.value))}>
             {!event.rounds && <option value="">尚未編排</option>}
             {Array.from({ length: event.rounds }, (_, i) => (
               <option key={i} value={i + 1}>{penaltyRound(i + 1)}</option>
