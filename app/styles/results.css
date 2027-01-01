@@ -517,9 +517,6 @@ table a:focus-visible {
   .player-results table:has(.player-points) tr > * {
     padding-inline: 2.5px;
   }
-  .interleaved-round .team-imp-columns {
-    min-width: max-content;
-  }
 }
 
 .movement-session-note {
@@ -586,6 +583,7 @@ table a:focus-visible {
 .team-butler-title-link:hover { color: var(--forest); }
 .team-butler-title-link:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; border-radius: 4px; }
 .team-imp-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; width: 100%; text-align: center; }
+.interleaved-round .team-imp-columns { min-width: max-content; }
 .team-imp-labels { font-size: 10px; margin-top: 4px; }
 .team-imp-neutral { display: block; text-align: center; font-size: 11px; white-space: nowrap; }
 
