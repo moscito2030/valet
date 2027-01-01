@@ -41,7 +41,10 @@ export async function GET(request: Request, { params }: Context) {
     const sql = normalizedSql();
     if (sql) {
       // Only the held card needs the private face. Its state is independent of score polling.
-      const [head] = await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision,
+      const [head] = await sql`SELECT sw.mode, sw.per_table_at, s.id,
+          greatest(s.revision,
+            (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
+            (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) AS revision,
           s.archived OR c.archived AS archived,
           CASE WHEN ${identity} THEN s.settings->'jungle' END AS cup,
           EXISTS (SELECT FROM jsonb_each_text(s.settings->'jungle'->'hashes') WHERE value = ${hash}) AS valid

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { act, createElement } from 'react';
+import { AdminPanel } from '../components/admin-panel';
 import { auditDays } from '../components/admin/audit-entries';
+import { PenaltyPanel } from '../components/admin/PenaltyPanel';
 import { chicagoStandings } from '../lib/chicago';
 import {
   chicagoChips,
@@ -19,6 +22,7 @@ import { jungleCard } from '../lib/read-models/jungle';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { project, storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
 import { adminResponse } from '../lib/storage/normalized';
+import { withRenderedView } from './helpers/render-view';
 
 const stage = { name: '判罰測試', date: '2027-01-01', venue: '', names: ['甲', '乙', '丙', '丁'] };
 const regular = { ...stage, rounds: 2, boardsPerRound: 1 };
@@ -142,6 +146,34 @@ test('跨圈加扣相抵仍依圈計入隊伍成績，未公開累計分時不�
   assert.equal(teamStandingsThroughRound(view, 1)[0].score, 11.5);
   assert.equal(teamStandingsThroughRound(view, 2)[0].score, 10);
   assert.equal(view.projection.standings[0].penalty, 0);
+});
+
+test('芝加哥首圈照名單配對、底注採調整後資產，第二圈依調整後資產配對', () => {
+  const next = { action: 'chicago-next' };
+  const start = createEvent({ ...stage, kind: 'pairs', gameMode: 'chicago' });
+  const opened = apply(adjust(start, 'p1', 4000), next);
+  assert.deepEqual(
+    opened.assignments.map(({ ns, ew, base }) => [ns, ew, base]),
+    [
+      ['p1', 'p2', 200],
+      ['p3', 'p4', 250],
+    ],
+  );
+  assert.deepEqual(revoke(opened, 'p1', opened.penalties!.p1[0].id).assignments, opened.assignments);
+  const settled = apply(opened, { action: 'club-finalize', round: 1, force: true });
+  assert.deepEqual(
+    apply(settled, next).assignments.slice(2).map(({ ns, ew, base }) => [ns, ew, base]),
+    [
+      ['p2', 'p3', 250],
+      ['p4', 'p1', 200],
+    ],
+  );
+});
+
+test('芝加哥奇數對賽前扣分仍由名單最後一對輪空', () => {
+  const start = createEvent({ ...stage, names: ['甲', '乙', '丙'], kind: 'pairs', gameMode: 'chicago' });
+  const opened = apply(adjust(start, 'p1', 1), { action: 'chicago-next' });
+  assert.deepEqual(opened.assignments.map(({ ns, ew }) => [ns, ew]), [['p1', 'p2']]);
 });
 
 test('芝加哥依調整後資產配對及進位，既有底注、彩金與逐副損益不變', () => {
@@ -292,6 +324,64 @@ function finish(event: BridgeEvent) {
       },
     });
   return jungle(event, { type: 'finish' });
+}
+
+test('一般賽制判罰開賽前預選第 1 圈，未啟用俱樂部收分時沿用登分進度', async () => {
+  const event = createEvent({ ...regular, kind: 'pairs' });
+  const second = event.assignments.find(a => a.round === 2)!;
+  const scored = apply(event, {
+    action: 'results',
+    results: [{
+      assignmentId: second.id, board: second.boards[0], level: 0, strain: 'NT',
+      declarer: 'N', doubled: 1, tricks: 0, lead: '',
+    }],
+  });
+  await withRenderedView(async ({ render }) => {
+    for (const stage of [event, { ...scored, currentRound: 0 }]) {
+      await render(createElement(PenaltyPanel, {
+        key: stage.revision, busy: false, event: { ...stage, projection: project(stage) }, save: async () => true,
+      }));
+      assert.equal(document.querySelector<HTMLSelectElement>('select[name=round]')!.value, stage === event ? '1' : '2');
+    }
+  });
+});
+
+for (const manual of [false, true]) {
+  test(`叢林盃切到判罰分頁後，最新快照${manual ? '保留手選圈次' : '預選新開的圈次'}`, async t => {
+    let event = finish(jungle(draw(), { type: 'next' }));
+    const refresh = Promise.withResolvers<void>();
+    t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+      if (options?.method === 'PATCH') {
+        assert.equal(url, `/api/events/${event.id}`);
+        event = apply(event, JSON.parse(String(options.body)));
+      } else {
+        assert.equal(url, `/api/admin/events/${event.id}`);
+        if (event.currentRound === 2) await refresh.promise;
+      }
+      return adminResponse(storedWithProjection(event, []), true, null);
+    });
+    await withRenderedView(async ({ render, button }) => {
+      await render(createElement(AdminPanel, { eventId: event.id, onSaved() {} }));
+      event = jungle(event, { type: 'next' });
+      await act(async () => button('判罰調整')!.click());
+      const round = () => document.querySelector<HTMLSelectElement>('select[name=round]')!;
+      assert.ok(button('新增判罰')!.disabled);
+      if (manual) {
+        for (const value of ['2', '1'])
+          await act(async () => {
+            round().value = value;
+            round().dispatchEvent(new window.Event('change', { bubbles: true }));
+          });
+      }
+      await act(async () => refresh.resolve());
+      const expected = manual ? 1 : 2;
+      assert.equal(round().value, String(expected));
+      document.querySelector<HTMLInputElement>('input[name=amount]')!.value = '1';
+      document.querySelector<HTMLInputElement>('input[name=reason]')!.value = '測試扣分';
+      await act(async () => button('新增判罰')!.click());
+      assert.equal(event.penalties!.t1[0].round, expected);
+    });
+  });
 }
 
 test('叢林盃隊伍 BAM 加扣影響名次、收分卡和下一圈，保留單場與間諜算式', async () => {

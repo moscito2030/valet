@@ -105,11 +105,13 @@ export function applyChicagoCommand(
   if (event.participants.length < 2) throw new DomainError('請先設定至少兩對搭檔。');
   if (current && !event.club.finalized.includes(current))
     throw new DomainError('本圈尚未結算。請先收齊並確認，或由裁判核對未完成的桌次。');
-  const maxUnits = event.chicago.maxUnitsPerBoard;
+  const { initialBankroll, maxUnitsPerBoard: maxUnits } = event.chicago;
   const round = current + 1;
   const { rows } = chicagoStandings(event, event.chicago);
   const scores = new Map(rows.map((row) => [row.id, row.score]));
-  const { pairs, bye } = chicagoPairing(rows, event.assignments);
+  // First-round pairings and the bye follow registration order. Stakes always use adjusted scores.
+  const pairingRows = current ? rows : event.participants.map(({ id }) => ({ id, score: initialBankroll }));
+  const { pairs, bye } = chicagoPairing(pairingRows, event.assignments);
   for (const [index, [ns, ew]] of pairs.entries()) {
     const table = index + 1;
     const id = `r${round}t${table}`;

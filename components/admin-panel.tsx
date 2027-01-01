@@ -107,6 +107,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
   const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
+  const [penaltyRefresh, setPenaltyRefresh] = useState<Promise<AdminSnapshot>>();
   useEffect(() => {
     let alive = true;
     setReady(false);
@@ -132,7 +133,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
   const stageRefresh = usePendingSnapshot(load, pendingStage);
   // A reopened editor may already have a newer complete snapshot than an
   // earlier conflict read that is still in flight.
-  const disabled = busy || !!pendingStage;
+  const disabled = busy || !!pendingStage || (section === 'penalty' && !!penaltyRefresh);
   const [boardChange, setBoardChange] = useState<{
     preview: BoardNumberPreview; payload: Record<string, unknown>;
   } | null>(null);
@@ -276,6 +277,14 @@ function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
       setDraft({ ...draft, latestFingerprint: fingerprint });
     }
   }
+  async function reloadSection(tab: string, signal?: AbortSignal) {
+    if (tab !== 'penalty' || event?.teamFormat !== 'jungle') return load(signal);
+    // Only a successful read for this visit can enable writes with the new round.
+    const request = load(signal ?? AbortSignal.timeout(15000));
+    setPenaltyRefresh(request);
+    await request;
+    setPenaltyRefresh(current => current === request ? undefined : current);
+  }
   async function reloadCorrection() {
     setBusy(true);
     setError('');
@@ -377,8 +386,9 @@ function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
             onClick={() => {
               if (k === section) return;
               setBoardChange(null);
+              setPenaltyRefresh(undefined);
               setSection(k);
-              if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
+              if (event.canDirect && !pendingStage) void reloadSection(k).catch(e => setError(e.message));
               setError('');
             }}
           >
@@ -409,7 +419,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
             <button
               disabled={busy}
               onClick={() => {
-                load(AbortSignal.timeout(15000))
+                reloadSection(section, AbortSignal.timeout(15000))
                   .then(() => setError(''))
                   .catch((e) => setError(e.message));
               }}
