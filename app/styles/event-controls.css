@@ -251,6 +251,11 @@ main > .section-collapse[aria-controls='event-dashboard'][aria-expanded='false']
   padding-left: 12px;
   padding-right: 8px;
 }
+@media (max-width: 360px) {
+  .board-results table:has(.side-switch) tr > :nth-child(n) {
+    padding-inline: 3px;
+  }
+}
 .selectable-result {
   cursor: pointer;
 }

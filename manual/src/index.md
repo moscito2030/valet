@@ -12,7 +12,7 @@
 | --- | --- |
 | 辦一場四桌雙人賽 | [快速開始](quick-start.md) |
 | 先建立空賽段，稍後設定名單與賽程 | [建立賽段](events.md) |
-| NS/EW 分開排名、選擇 Mitchell | [設定賽程](movement.md) |
+| 南北/東西分開排名、選擇 Mitchell | [設定賽程](movement.md) |
 | 收分、更正、取消牌、結算 | [裁判操作](director.md) |
 | 用手機登分、確認對手成績 | [賽員指南](players.md) |
 | 看懂 MP、CrossIMP 與 VP | [計分與排名](scoring.md) |

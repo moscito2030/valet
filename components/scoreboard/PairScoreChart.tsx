@@ -146,7 +146,7 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
       }}>
       <p><strong>累積分數</strong><br />{mp ? '依累計所得 MP 與累計滿分計算百分率。' : '逐副累加 IMP。'}未計入判罰、未收分與取消牌。</p>
       <p><strong>K 棒</strong><br />實體表示本副前後的累積分；影線表示全場同方向成績的變動範圍。取消牌保留影線，暫計棒以淡色虛線呈現。</p>
-      <p><strong>全場起伏與分差</strong><br />量柱使用左軸，K 棒使用右軸。全場起伏為每桌 Butler IMP 絕對值加總；不平衡得分取 NS、EW 絕對值平均，取消與人工平均分不計。最大分差為最高與最低 Butler IMP 的差。</p>
+      <p><strong>全場起伏與分差</strong><br />量柱使用左軸，K 棒使用右軸。全場起伏為每桌 Butler IMP 絕對值加總；不平衡得分取南北、東西的絕對值平均，取消與人工平均分不計。最大分差為最高與最低 Butler IMP 的差。</p>
     </div>
   </section>;
 }

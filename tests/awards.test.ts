@@ -17,7 +17,7 @@ test('directional award settings preserve legacy defaults, zero and public proje
   const view=audienceEvent(result.event,result.projection);
   assert.equal(awardPlacesFor(view,'NS'),0);
   assert.equal(awardPlacesFor(view,'EW'),1);
-  assert.match(awardRangeDescription(view),/NS：不給獎；EW：前 1 名/);
+  assert.match(awardRangeDescription(view),/南北：不給獎；東西：前 1 名/);
   assert.equal(result.event.awardPlaces,2);
   assert.equal(event.awardPlacesNS,undefined);
   for(const value of [-1,33,1.5]) assert.equal(mutationSchema.safeParse({...cmd,awardPlacesNS:value}).success,false);

@@ -932,7 +932,7 @@ test('native traveller compares all tables while only directors can edit the mat
   assert.match(published, /deal-explorer/);
   assert.match(published, /分享本牌/);
   assert.match(published, /Datum NS.*NS Datum .*4 桌有效結果/);
-  assert.match(published, /Butler IMP（NS 視角）.*Butler IMP（EW 視角）/);
+  assert.match(published, /Butler IMP（南北視角）.*Butler IMP（東西視角）/);
   assert.equal(published.match(/class="selectable-result"/g)?.length, 2);
   assert.equal(published.match(/class="decimal-score">5</g)?.length, 2);
   const next = render(e, 'boards', 7, { selectedResult });

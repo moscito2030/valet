@@ -484,6 +484,16 @@ table a:focus-visible {
   .player-results table tr > :nth-child(n) {
     padding-inline: 2px;
   }
+  .player-results table:has(.player-points) tr > * {
+    padding-inline: 0.75px;
+  }
+  .player-results table:has(.player-points) th:nth-child(6) {
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .interleaved-round .team-imp-columns {
+    min-width: max-content;
+  }
 }
 
 .movement-session-note {

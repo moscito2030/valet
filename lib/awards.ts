@@ -13,6 +13,6 @@ export function awardPlacesFor(event: AwardEvent, side?: string) {
 export function awardRangeDescription(event: AwardEvent) {
   const label = (n: number) => n === 0 ? '不給獎' : `前 ${n} 名（同分並列）`;
   return hasDirectionalAwards(event)
-    ? `NS：${label(awardPlacesFor(event, 'NS'))}；EW：${label(awardPlacesFor(event, 'EW'))}`
+    ? `南北：${label(awardPlacesFor(event, 'NS'))}；東西：${label(awardPlacesFor(event, 'EW'))}`
     : `給獎範圍：${label(awardPlacesFor(event))}`;
 }

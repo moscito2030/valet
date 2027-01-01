@@ -266,8 +266,8 @@ test('pairs switch rounds from the grid and show standings without a refresh foo
   await expect(page.locator('.round-panel select, .round-strip')).toHaveCount(0);
   await expect(page.locator('.round-pairs-table th')).toHaveText([
     '桌號',
-    '南北 NS',
-    '東西 EW',
+    '南北',
+    '東西',
     '牌號',
     '完成',
   ]);

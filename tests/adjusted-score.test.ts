@@ -216,7 +216,7 @@ test('normalized PGlite round trip, public publication gate and adjusted contrac
     assert.equal('audit' in view, false);
     assert.deepEqual(view.results[key].adjusted, { ns: 'A+', ew: 'A−' });
     const html = renderToStaticMarkup(createElement(Contract, { result: view.results[key] }));
-    assert.match(html, /調整分 NS A\+ \/ EW A−/);
+    assert.match(html, /調整分 南北 A\+ \/ 東西 A−/);
     assert.doesNotMatch(html, /Pass|待收分/);
     assert.match(renderToStaticMarkup(createElement(Contract)), /待收分/);
     const clear = mutationSchema.parse({ ...award(reread.event), award: null });
