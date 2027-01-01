@@ -479,17 +479,43 @@ table a:focus-visible {
   .player-results .opponent-number {
     display: inline;
   }
+  /* Keep Table-10 together and let longer imported table names wrap. */
+  .board-results .table-round > span,
+  .player-results .player-round + small {
+    display: inline-block;
+    width: max-content;
+    max-width: 4.5em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .player-results table:has(.player-points) :is(.contract, .adjusted-contract),
+  .board-results table:has(.side-switch) .contract {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  .player-results table:has(.player-points) .contract small,
+  .board-results table:has(.side-switch) .contract small {
+    display: inline-block;
+    text-wrap: balance;
+  }
+}
+@container team-result-heading (max-width: 340px) {
+  .player-results table:has(.player-points) th:nth-child(6) {
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .player-results .player-round + small {
+    display: block;
+    margin-inline: auto;
+    text-align: center;
+  }
 }
 @container team-result-heading (max-width: 320px) {
   .player-results table tr > :nth-child(n) {
     padding-inline: 2px;
   }
   .player-results table:has(.player-points) tr > * {
-    padding-inline: 0.75px;
-  }
-  .player-results table:has(.player-points) th:nth-child(6) {
-    white-space: normal;
-    text-wrap: balance;
+    padding-inline: 2.5px;
   }
   .interleaved-round .team-imp-columns {
     min-width: max-content;

@@ -561,7 +561,7 @@ export function BoardsView({
                           }}
                         >
                           <td className="table-round">
-                            {a.table}{' '}
+                            <span>{a.table}</span>{' '}
                             <small className="muted">/ R{roundLabel(event, a.round)}</small>
                           </td>
                           <td>
