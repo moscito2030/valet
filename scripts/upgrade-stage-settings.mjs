@@ -1,7 +1,8 @@
 // Node 24. Only this script's explicit --write mode may update PostgreSQL.
 // --file and --out operate on the private valet-rows-1 format, without a driver.
 import { constants, promises as fs } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -211,7 +212,7 @@ export function upgradeExport(source, id) {
 }
 
 async function privateFile(path, data) {
-  const base = '/home/box/valet-backups';
+  const base = join(homedir(), 'valet-backups');
   check(resolve(path) === path && path.startsWith(base + '/'));
   let dir = dirname(path);
   check((await fs.realpath(dir)) === dir);

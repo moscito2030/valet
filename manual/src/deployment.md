@@ -15,7 +15,7 @@ Valet 使用 Next.js，可部署至 Vercel，正式資料使用 Neon PostgreSQL�
 | SESSION_SECRET | 至少 32 字元的隨機字串 |
 | NEXT_PUBLIC_VALET_REVIEW_URL | 已部署的 Valet Review 網址 |
 
-使用 `npm run db:migrate` 安裝資料庫結構。部署前確認 `bridge_storage_switch` 的 `id = 1` 列為 `normalized`。全新的空資料庫可按專案的 `docs/storage-migration.md` 初始化開關。正式與 Preview 使用不同資料庫或分支。環境變數變更後重新部署；改密碼會撤銷相應角色的現有登入，改 SESSION_SECRET 會撤銷所有登入。
+使用 `npm run db:migrate` 安裝資料庫結構。部署前確認 `bridge_storage_switch` 的 `id = 1` 列為 `normalized`。全新的空資料庫可按專案的 `docs/storage-migration.md` 初始化開關。目前 Preview 與正式環境共用同一個資料庫，禁止在 Preview 做寫入測試。環境變數變更後重新部署；改密碼會撤銷相應角色的現有登入，改 SESSION_SECRET 會撤銷所有登入。
 
 正式開賽前，用測試賽事驗證建立、手機送分、對手確認、結算、公開分數及重新開啟後資料仍存在。`/api/health` 僅能證明程式回應，不能代替整個流程驗收。
 
