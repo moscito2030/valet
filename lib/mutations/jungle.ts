@@ -1,10 +1,12 @@
 import { randomInt } from 'node:crypto';
+import { boardRange } from '../board-groups';
 import { jungleRoundBoards } from '../board-navigation';
 import { DomainError } from '../domain-error';
-import { configureJungle, junglePairs, junglePlayer, jungleSeat } from '../domain/jungle';
+import { junglePairs, junglePlayer, jungleSeat, setJungleSchedule, setJungleScoring } from '../domain/jungle';
 import type { JungleCommand, JungleState } from '../jungle';
 import { validJungleLead } from '../jungle-lead';
 import { resultKey, type BridgeEvent, type Result, type ResultInput } from '../model';
+import { importedNumbers } from '../pbn-import';
 import { isCancelled } from '../result-status';
 import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
@@ -141,18 +143,28 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
   }
   const { input, hashes } = command;
   switch (input.type) {
+    case 'schedule':
+      if (cup.players.length) throw new DomainError('已完成分隊，賽程已鎖定。');
+      setJungleSchedule(event, input);
+      context.detail = `${event.rounds} 圈，每圈 ${event.boardsPerRound} 副`;
+      return;
     case 'draw': {
       if (cup.players.length) throw new DomainError('已完成分隊');
-      configureJungle(event, input.settings);
-      const state = event.jungle!;
-      state.players = shuffle([...input.names]).map((name, i) => ({
+      // Deals may be prepared after the draw, but never draw with a partial set.
+      const imported = new Set(importedNumbers(event.boards));
+      if (imported.size && imported.size < event.boards.length) {
+        const missing = event.boards.filter(b => !imported.has(b.number)).map(b => b.number);
+        throw new DomainError(`請先補齊牌型（牌號 ${boardRange(missing)}）再分隊。`);
+      }
+      setJungleScoring(event, input.settings);
+      cup.players = shuffle([...input.names]).map((name, i) => ({
         id: 'p' + (i + 1),
         name,
         team: 't' + (Math.floor(i / 4) + 1),
       }));
-      state.hashes = hashes;
-      for (let i = 0; i < state.players.length; i += 4) {
-        const members = state.players.slice(i, i + 4);
+      cup.hashes = hashes;
+      for (let i = 0; i < cup.players.length; i += 4) {
+        const members = cup.players.slice(i, i + 4);
         const id = members[0].team;
         event.participants.push({
           id,
@@ -162,7 +174,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
             .sort()
             .join('、'),
         });
-        state.spies[id] = members[randomInt(4)].id;
+        cup.spies[id] = members[randomInt(4)].id;
       }
       return;
     }

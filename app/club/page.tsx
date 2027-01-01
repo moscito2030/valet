@@ -727,7 +727,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     : !active ? null
     : data.role === 'input' && !missing ? '待對方確認'
     : data.role === 'input' && !chicago ? '請由南北輸入全部成績，再由東西確認。'
-    : data.role === 'shared' && !teamCard ? '請輸入本圈成績。'
+    : data.role === 'shared' && !teamCard && canReview && !busy && !editor?.failure?.retry ? '請輸入本圈成績。'
     : null;
   const scoreForm = data && draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && (
       <form ref={chicago ? undefined : scoreEditor} inert={busy} id="club-score-editor"

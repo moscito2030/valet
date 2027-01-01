@@ -377,8 +377,8 @@ test('pairs tablet swaps move the recorder, individual links seat only their own
   }
 });
 
-function seated() {
-  const { e, table } = fixture();
+function seated(kind: Kind = 'teams') {
+  const { e, table } = fixture(kind);
   e.assignments[0].seating = { recorderSeat: 'N' };
   return { ...clubView(e, table), v: '1+2' };
 }
@@ -440,6 +440,19 @@ test('version poll, conflict, mandatory readback and stale edit protection', t =
   assert.ok(!ui.find('儲存 Pass'));
 });
 
+test('shared pair card does not prompt for scores during a retry', t => {
+  const ui = browser(t);
+  ui.take().respond(seated('pairs'));
+  ui.row(1).click();
+  ui.click('Pass');
+  ui.save().onerror();
+  assert.match(ui.text(), /連線中斷/);
+  assert.doesNotMatch(ui.text(), /請輸入本圈成績/);
+  ui.click('重試');
+  assert.doesNotMatch(ui.text(), /請輸入本圈成績/);
+  ui.take('POST').respond({ ok: true });
+});
+
 test('network retry uses the original request ID, no duplicate writes or polling after denial', t => {
   const ui = browser(t);
   ui.take().ontimeout();
@@ -451,7 +464,9 @@ test('network retry uses the original request ID, no duplicate writes or polling
   const first = ui.save();
   first.onerror();
   assert.match(ui.text(), /連線中斷/);
+  assert.doesNotMatch(ui.text(), /請輸入本圈成績/);
   ui.click('重試');
+  assert.doesNotMatch(ui.text(), /請輸入本圈成績/);
   const retry = ui.take('POST');
   assert.equal(first.body, retry.body);
   retry.respond({ error: '收分已關閉' }, 403);

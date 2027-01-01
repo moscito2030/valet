@@ -3,10 +3,12 @@ import type { ResultInput } from './model';
 
 const points = z.number().int().min(0).max(10000);
 const percent = z.number().int().min(0).max(100);
-export const jungleSettings = z
+const schedule = {
+  totalRounds: z.number().int().min(1).max(32),
+  boardsPerRound: z.number().int().min(1).max(16),
+};
+export const jungleScoring = z
   .strictObject({
-    totalRounds: z.number().int().min(1).max(32).default(3),
-    boardsPerRound: z.number().int().min(1).max(16).default(6),
     winPoints: points.default(5),
     tiePoints: points.default(2),
     lossPoints: points.default(0),
@@ -20,6 +22,10 @@ export const jungleSettings = z
     (s) => s.winPoints >= s.tiePoints && s.tiePoints >= s.lossPoints,
     '勝分須大於或等於和分，和分須大於或等於負分',
   );
+export const jungleSettings = jungleScoring.safeExtend({
+  totalRounds: schedule.totalRounds.default(3),
+  boardsPerRound: schedule.boardsPerRound.default(6),
+});
 export type JungleSettings = z.infer<typeof jungleSettings>;
 
 export const jungleRoster = z
@@ -34,7 +40,8 @@ export const jungleBoard = z.strictObject({
   board: z.number().int().positive(),
 });
 export const jungleAdminInput = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('draw'), names: jungleRoster, settings: jungleSettings }),
+  z.strictObject({ type: z.literal('schedule'), ...schedule }),
+  z.strictObject({ type: z.literal('draw'), names: jungleRoster, settings: jungleScoring }),
   z.strictObject({ type: z.literal('issue'), playerId }),
   z.strictObject({ type: z.literal('next') }),
   z.strictObject({ type: z.literal('finish') }),

@@ -1401,6 +1401,36 @@ test('an old competition version cannot reset the venue or refresh policy of a n
   });
 });
 
+for (const kind of ['teams', 'pairs'] as const) {
+  for (const candles of kind === 'pairs' ? [true, false] : [false]) {
+    test(`empty ${kind} standings and participant results handle a missing roster (candles=${candles})`, async t => {
+      const event = createEvent({ name: '空名單測試', kind, names: [], date: '2026-12-30', venue: '' });
+      event.showScoreCandles = candles;
+      const tag = publicTag(event.revision);
+      t.mock.method(globalThis, 'fetch', async (url: string) => {
+        if (url === '/api/session') return Response.json({ admin: false, director: false });
+        if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: event.status }] });
+        if (url.includes('/progress?')) return Response.json({ ...eventProgress(event), snapshotTag: `"${tag}"` });
+        assert.ok(url.endsWith('/standings/' + tag));
+        return Response.json(publicSnapshot(event), { headers: { 'X-Valet-Public-Version': publicVersion } });
+      });
+      await withRenderedView(async ({ render, button }) => {
+        history.replaceState(null, '', '?event=' + event.id + '&view=players');
+        await render(createElement(Scoreboard));
+        const empty = () => document.querySelector('.competition-empty h3')?.textContent;
+        const title = kind === 'teams' ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布';
+        assert.equal(empty(), title);
+        await act(async () => button('總排名')!.click());
+        assert.equal(empty(), title);
+        assert.doesNotMatch(document.querySelector('.event-format')!.textContent!, /分組排名/);
+        assert.equal(document.querySelector('.double-winner-tables'), null);
+        await act(async () => button(kind === 'teams' ? '隊伍成績' : '搭檔成績')!.click());
+        assert.equal(empty(), title);
+      });
+    });
+  }
+}
+
 test('standings search finds captains and players without showing the empty state', () => {
   const raw = fixture(),
     event = audienceEvent(raw, project(raw));
@@ -2463,6 +2493,41 @@ test('F7 contract-only double A+ shows both IMP margins from either team', () =>
     const totals = scores.player(id).querySelectorAll('.team-match-summary button:nth-child(2) span');
     assert.deepEqual([...totals].map(node => node.textContent), [own, opponent]);
   }
+});
+
+test('interleaved results display box numbers but open the serial board in either room', async () => {
+  const stage = createEvent({
+    name: '交錯循環測試', kind: 'teams', names: ['甲', '乙', '丙', '丁', '戊'],
+    rounds: 4, boardsPerRound: 8, venue: '', date: '2026-12-30',
+  });
+  const { event } = applyMutation({ event: stage, projection: project(stage), requests: [] },
+    mutationSchema.parse({
+      action: 'movement-plan', plan: 'team-interleaved-5', revision: stage.revision,
+      requestId: randomUUID(), reason: '測試牌號折回',
+    }));
+  const open = event.assignments.find(a => a.room === 'open' && a.boards[0] === 33)!;
+  const closed = event.assignments.find(a => a.room === 'closed' && a.matchId === open.matchId)!;
+  const selected: [number, string][] = [];
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(InterleavedRound, {
+      event: audienceEvent(event), round: open.round, teamId: open.ns,
+      onBoard: (board, id) => selected.push([board, id]),
+    }));
+    const seating = document.querySelector('[aria-label="交錯循環實際入座"]')!;
+    assert.ok(seating.querySelector('td[title="1-8"]'));
+    const detail = [...document.querySelectorAll('section')].find(s =>
+      s.querySelector('h4')?.textContent === [open.ns, open.ew].map(id =>
+        event.participants.find(p => p.id === id)!.name).join(' vs '))!;
+    const rows = [...detail.querySelectorAll<HTMLTableRowElement>('tbody tr')];
+    assert.deepEqual(rows.map(row => row.cells[0].textContent), ['1', '2', '3', '4', '5', '6', '7', '8']);
+    for (const [i, row] of rows.entries()) {
+      for (const button of row.querySelectorAll('button')) {
+        assert.ok(button.getAttribute('aria-label')?.endsWith('桌牌號 ' + (i + 1)));
+      }
+    }
+    for (const button of rows[0].querySelectorAll('button')) button.click();
+    assert.deepEqual(selected, [[33, open.id], [33, closed.id]]);
+  });
 });
 
 test('B5 split contracts show both assigned IMPs in normal and interleaved rounds', () => {

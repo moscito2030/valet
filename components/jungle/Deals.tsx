@@ -9,6 +9,7 @@ import { reportWriteError } from '../admin/write-conflict';
 import { Modal } from '../event-dialogs';
 import { RandomDealsPanel } from '../random-deals-panel';
 import { api, download } from '../scoreboard-shared';
+import { JungleFields, readSchedule } from './Settings';
 
 const tools = ['牌型 PBN', '隨機發牌', '牌型公開'] as const;
 
@@ -37,8 +38,11 @@ export default function Deals({
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editedRevision, setEditedRevision] = useState<number>();
   const stale = !snapshot || snapshot.revision < event.revision;
   const busy = saving || stale;
+  const beforeDraw = !event.jungleCup!.playerCount && !snapshot?.participants.length;
+  const unsaved = beforeDraw && editedRevision !== undefined && editedRevision === snapshot?.revision;
 
   useEffect(() => {
     if (!stale) return;
@@ -59,19 +63,22 @@ export default function Deals({
     setError('');
     const request = beginRequest();
     try {
-      const updated = await api<AdminSnapshot | { revision: number }>(
-        `/api/events/${encodeURIComponent(event.id)}`,
-        {
+      const id = encodeURIComponent(event.id);
+      const revision = snapshot.revision;
+      let updated: AdminSnapshot | { revision: number } | undefined;
+      if (payload.type === 'schedule') {
+        await api(`/api/admin/club/${id}/jungle`, {
+          method: 'POST',
+          body: JSON.stringify({ revision, input: payload }),
+        });
+      } else {
+        updated = await api(`/api/events/${id}`, {
           method: 'PATCH',
-          body: JSON.stringify({
-            ...payload,
-            requestId: crypto.randomUUID(),
-            revision: snapshot.revision,
-          }),
-        },
-      );
+          body: JSON.stringify({ ...payload, requestId: crypto.randomUUID(), revision }),
+        });
+      }
       if (!canApply(request)) return;
-      if ('id' in updated) acceptSnapshot(updated, request);
+      if (updated && 'id' in updated) acceptSnapshot(updated, request);
       else await load();
       await refresh(undefined, true);
       return true;
@@ -86,7 +93,7 @@ export default function Deals({
   }
 
   return (
-    <Modal title="牌局管理" onClose={() => !saving && onClose()}>
+    <Modal title={beforeDraw ? '賽程與牌局管理' : '牌局管理'} onClose={() => !saving && onClose()}>
       {error && (
         <p className="alert error" role="alert">
           {error}
@@ -94,54 +101,83 @@ export default function Deals({
       )}
       {snapshot?.canDirect ? (
         <>
-          <div className="segmented">
-            {tools.map((label) => (
-              <button
-                key={label}
-                className={tool === label ? 'selected' : ''}
-                aria-pressed={tool === label}
-                disabled={saving}
-                onClick={() => {
-                  setError('');
-                  setTool(label);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          {tool === '牌型公開' ? (
-            <PublicationPanel event={snapshot} busy={busy} save={save} />
-          ) : tool === '隨機發牌' ? (
-            <RandomDealsPanel
+          {beforeDraw && (
+            <form
+              className="jungle-schedule"
               key={snapshot.revision}
-              event={snapshot}
-              locked={Object.keys(snapshot.results).length > 0}
-              busy={busy}
-              save={save}
-            />
-          ) : (
-            <ImportPanel
-              event={snapshot}
-              busy={busy}
-              save={save}
-              setError={setError}
-              importType={importType}
-              setImportType={setImportType}
-              importReason={importReason}
-              setImportReason={setImportReason}
-              text={text}
-              setText={setText}
-            />
-          )}
-          {tool === '牌型公開' && snapshot.boards.some((b) => b.deal.N.length) && (
-            <button
-              className="button subtle"
-              onClick={() => download(snapshot.id + '.pbn', exportPbn(snapshot))}
+              onChange={(e) => {
+                const draft = readSchedule(new FormData(e.currentTarget));
+                const changed =
+                  draft.totalRounds !== snapshot.rounds ||
+                  draft.boardsPerRound !== snapshot.boardsPerRound;
+                setEditedRevision(changed ? snapshot.revision : undefined);
+              }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (unsaved)
+                  void save({ type: 'schedule', ...readSchedule(new FormData(e.currentTarget)) });
+              }}
             >
-              下載全部牌型 PBN
-            </button>
+              <JungleFields
+                section="schedule"
+                settings={{ totalRounds: snapshot.rounds, boardsPerRound: snapshot.boardsPerRound }}
+                disabled={busy}
+              />
+              <button className="button subtle" disabled={busy || !unsaved}>
+                儲存賽程
+              </button>
+            </form>
           )}
+          <fieldset className="jungle-deal-tools" disabled={busy || unsaved}>
+            <div className="segmented">
+              {tools.map((label) => (
+                <button
+                  key={label}
+                  className={tool === label ? 'selected' : ''}
+                  aria-pressed={tool === label}
+                  disabled={saving}
+                  onClick={() => {
+                    setError('');
+                    setTool(label);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {tool === '牌型公開' ? (
+              <PublicationPanel event={snapshot} busy={busy} save={save} />
+            ) : tool === '隨機發牌' ? (
+              <RandomDealsPanel
+                key={snapshot.revision}
+                event={snapshot}
+                locked={Object.keys(snapshot.results).length > 0}
+                busy={busy}
+                save={save}
+              />
+            ) : (
+              <ImportPanel
+                event={snapshot}
+                busy={busy}
+                save={save}
+                setError={setError}
+                importType={importType}
+                setImportType={setImportType}
+                importReason={importReason}
+                setImportReason={setImportReason}
+                text={text}
+                setText={setText}
+              />
+            )}
+            {tool === '牌型公開' && snapshot.boards.some((b) => b.deal.N.length) && (
+              <button
+                className="button subtle"
+                onClick={() => download(snapshot.id + '.pbn', exportPbn(snapshot))}
+              >
+                下載全部牌型 PBN
+              </button>
+            )}
+          </fieldset>
         </>
       ) : (
         !error && <p role="status">載入牌局中…</p>

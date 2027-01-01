@@ -33,7 +33,7 @@ const fullVersion = 'v5';
 const chicagoByVersion = publicCache<boolean>(128);
 
 export function adminTag(version: unknown, competition: unknown, director: boolean, chicago = false) {
-  const format = chicago ? `v6.${chicagoSnapshotVersion}` : 'v6';
+  const format = chicago ? `v7.${chicagoSnapshotVersion}` : 'v7';
   // Staff views of Jungle stages use the same redaction as the public snapshot.
   const staff = chicago ? 'staff.' : `staff.${publicVersion}.`;
   return `"${format}.${director ? '' : staff}${version}.${competition ?? version}"`;
@@ -72,7 +72,7 @@ export async function adminVersion(sql: Sql, id: string, director: boolean) {
       LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(row, director);
   // Only pair clubs can be Chicago. On a cold worker let adminResponse check
-  // the loaded stage before accepting a pre-embargo v6 tag.
+  // the loaded stage before accepting a non-Chicago tag.
   const chicago = row.pair_club ? chicagoByVersion(sql, `${id}:${row.version}`) : false;
   if (chicago === undefined) return;
   return adminTag(row.version, row.revision, director, chicago);

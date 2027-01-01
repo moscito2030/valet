@@ -22,6 +22,7 @@ import { eventIndex, type EventIndex } from '../event-index';
 import type { BridgeEvent, InteractiveMutation, StoredEvent } from '../model';
 import { publicPbnResponse } from '../public-pbn';
 import { project, storedWithProjection } from '../scoring';
+import { roundsWithActivity, stagePhase } from '../stage-lifecycle';
 import { applyVersionedMutation, seedResultWrites } from './cell-write';
 import { hasTabletSchema, queueReleaseTablets, queueTabletGuard, tabletsToRelease } from './tablets';
 import { captureSql, commitSql, isConflict } from './batch';
@@ -63,6 +64,23 @@ async function competitionCount(sql: Sql) {
   return Number(rows[0]?.n ?? 0);
 }
 
+// Compact reads omit the audit. Only a seemingly unstarted stage can need the
+// missing history to determine its phase. Keep the score details in the database.
+async function readHistoricalRounds(sql: Sql, stages: { event: BridgeEvent; projection?: EventIndex['projection'] }[]) {
+  const pending = new Map(stages
+    .filter(({ event, projection }) => event.rounds && stagePhase(event, projection) === 'preparing')
+    .map(({ event }) => [event.id, event]));
+  if (!pending.size) return;
+  const rows = await sql`SELECT a.event_id, jsonb_agg(DISTINCT a.round ORDER BY a.round) AS rounds
+    FROM bridge_audit h
+    CROSS JOIN LATERAL jsonb_array_elements(h.document->'changes') AS c(change)
+    JOIN bridge_assignments a ON a.event_id = h.event_id AND a.assignment_id IN
+      (c.change->'before'->>'assignmentId', c.change->'after'->>'assignmentId')
+    WHERE h.event_id IN (SELECT value FROM jsonb_array_elements_text(${JSON.stringify([...pending.keys()])}::jsonb))
+    GROUP BY a.event_id`;
+  for (const row of rows) pending.get(String(row.event_id))!.clearedScoreRounds = row.rounds as number[];
+}
+
 export function createNormalizedRepository(query: Sql) {
   const sql = () => query;
   async function listEvents() {
@@ -83,7 +101,7 @@ export function createNormalizedRepository(query: Sql) {
       sql()`SELECT event_id, participant_id FROM bridge_participants ORDER BY event_id, ordinal`,
       sql()`SELECT event_id, board_number FROM bridge_boards ORDER BY event_id, ordinal`,
     ]);
-    return rows.map((row) => {
+    const stages = rows.map((row) => {
       const settings = row.settings as BridgeEvent;
       const id = String(row.id);
       const event: BridgeEvent = {
@@ -106,11 +124,13 @@ export function createNormalizedRepository(query: Sql) {
         results: {},
         audit: [],
       };
-      return eventIndex({
+      return {
         event,
         projection: { received: Number(row.received), expected: Number(row.expected) },
-      });
+      };
     });
+    await readHistoricalRounds(query, stages);
+    return stages.map(eventIndex);
   }
   async function getCompetition(id: string, history = true): Promise<StoredCompetition> {
     const [saved] = await loadCompetitions(sql(), id, history);
@@ -126,6 +146,7 @@ export function createNormalizedRepository(query: Sql) {
       sql()`SELECT settings->>'organizerId' AS organizer_id FROM bridge_stages
         WHERE competition_id = ${competitionId}`,
       readOrganizerNames(sql(), competitionId),
+      !history && readHistoricalRounds(query, [{ event: stage.stored.event }]),
     ]);
     const organizer = resolveCompetitionOrganizer(assignments.map(row => row.organizer_id), names);
     const stored = stage.stored;
@@ -395,6 +416,11 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
   if (ETag === validator) return new Response(null, { status: 304, headers });
   if (!director && jungle)
     return Response.json({ ...publicSnapshot(stored.event), canDirect: false }, { headers });
+  // Local reads and mutation responses still have the full audit here.
+  if (audit.length && stagePhase(event) === 'preparing') {
+    const rounds = roundsWithActivity(stored.event);
+    if (rounds.size) event.clearedScoreRounds = [...rounds];
+  }
   if (!director) event.assignments = event.assignments.map(a => {
     const { seating, ...table } = a;
     return { ...table, playerNames: publicPlayerNames(event, a) };

@@ -120,7 +120,7 @@ for (const backend of ['local', 'PGlite'])
     const draw = {
       type: 'draw',
       names: jungleNames.slice(0, 8),
-      settings: { totalRounds: 3, boardsPerRound: 2 },
+      settings: {},
     };
     for (const role of ['', 'staff']) {
       assert.equal((await request(admin, id, { role })).status, 403);
@@ -164,6 +164,11 @@ for (const backend of ['local', 'PGlite'])
     ]) assert.equal((await stageAction({ ...info, ...blocked })).status, 403);
     assert.equal((await stageAction({ ...info, correctAccusationBonus: 99 })).status, 400);
     assert.equal(await revision(), updated.revision);
+    const schedule = { type: 'schedule', totalRounds: 3, boardsPerRound: 2 };
+    assert.equal((await direct({ ...schedule, boardsPerRound: 0 })).status, 400);
+    assert.equal((await direct(schedule)).status, 200);
+    assert.equal((await read()).boards.length, 6);
+    assert.equal((await direct(schedule, updated.revision)).status, 409);
     const deals = { action: 'pbn', pbn: exportPbn({ boards: [1, 2, 3, 4, 5, 6].map(makeBoard) }) };
     const release = { action: 'board-publication', item: 'hands', board: 1, published: true };
     assert.equal((await stageAction(deals, 'staff')).status, 403);
@@ -179,6 +184,7 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await request(phone, (await create()).event.id, { token: tokens.p1 })).status, 403);
     assert.equal((await request('club/[id]', id, { token: tokens.p1 })).status, 403);
     assert.equal((await direct(draw)).status, 400);
+    assert.equal((await direct(schedule)).status, 400);
     const face = async (playerId: string) => {
       const response = await request(phone, id, { token: tokens[playerId], query: '?identity' });
       assert.equal(response.status, 200);

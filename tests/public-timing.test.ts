@@ -737,7 +737,7 @@ test('admin ignores unmarked and outdated full BAM projections even after a lega
     const response = await readAdmin(sql, id, old, true);
     assert.equal(response.status, 200);
     const tag = response.headers.get('etag');
-    assert.equal(tag, '"v6.' + old.slice(1));
+    assert.equal(tag, '"v7.' + old.slice(1));
     const body = await response.json();
     assert.equal(body.revision, saved.revision);
     assert.equal(body.projection.matches[0].vpA, legacy.matches[0].bamA);

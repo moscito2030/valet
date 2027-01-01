@@ -12,7 +12,7 @@ import { ScoreSaveButton } from '../score-entry';
 import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
 import { api } from '../scoreboard-shared';
-import { JungleFields, readSettings } from './Settings';
+import { JungleFields, readScoring } from './Settings';
 
 const Deals = dynamic(() => import('./Deals'));
 
@@ -291,7 +291,7 @@ export default function JungleAdmin({
       disabled={busy}
       onClick={() => setManageDeals(true)}
     >
-      牌局管理
+      {playerCount ? '牌局管理' : '賽程與牌局管理'}
     </button>
   );
   const deals = manageDeals && (
@@ -319,7 +319,7 @@ export default function JungleAdmin({
             );
             if (!roster.success) return setError(roster.error.issues[0].message);
             try {
-              void act({ type: 'draw', names: roster.data, settings: readSettings(form) });
+              void act({ type: 'draw', names: roster.data, settings: readScoring(form) });
             } catch (err) {
               setError((err as Error).message);
             }
@@ -329,7 +329,7 @@ export default function JungleAdmin({
             <h3>叢林盃設定</h3>
             {dealsButton}
           </div>
-          <JungleFields settings={settings} />
+          <JungleFields section="scoring" settings={settings} />
           <label className="field">
             報名選手（每行一人）
             <textarea name="names" rows={8} required />

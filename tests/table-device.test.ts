@@ -1231,6 +1231,29 @@ for (const mode of ['table', 'pair'] as const) {
   });
 }
 
+test('shared tablet hides the entry hint while queued, retrying and awaiting score readback', async t => {
+  const { render, save, click, server, card, container, accept, posts } = queuedTablet(t);
+  const hint = () => container.querySelector('.club-entry-hint')?.textContent;
+  await render();
+  assert.equal(hint(), '請輸入本圈成績。');
+  await save(0);
+  assert.match(container.textContent!, /1 筆待送/);
+  assert.equal(hint(), undefined);
+
+  const retry = Promise.withResolvers<Response>();
+  const readback = Promise.withResolvers<Response>();
+  server.save = () => retry.promise;
+  await click('重送');
+  assert.match(container.textContent!, /補送中 · 1 筆待送/);
+  assert.equal(hint(), undefined);
+  server.read = () => readback.promise;
+  await act(async () => retry.resolve(accept(posts.at(-1)!)));
+  assert.doesNotMatch(container.textContent!, /筆待送/);
+  assert.equal(hint(), undefined);
+  await act(async () => readback.resolve(Response.json(card)));
+  assert.equal(hint(), '請輸入本圈成績。');
+});
+
 test('S7 stores before POST, then clears on 200 with the usual one readback and one poll per interval', async t => {
   const { render, click, box, key, server, accept, posts, requests, tick, online, window, notice, button, card, container } = queuedTablet(t);
   const intervals = t.mock.method(globalThis, 'setInterval');
@@ -1272,7 +1295,7 @@ test('S7 stores before POST, then clears on 200 with the usual one readback and 
 
 for (const source of ['initial save', 'replay']) {
   test(`S7/S8 a 200 on ${source} followed by failed readback and polling still allows the next offline score`, async t => {
-    const { first, card, render, click, row, server, accept, save, online, tick, button, posts, box } = queuedTablet(t);
+    const { first, card, render, click, row, server, accept, save, online, tick, button, posts, box, container } = queuedTablet(t);
     first.result = null;
     card.seating!.completed = true;
     await render();
@@ -1289,6 +1312,7 @@ for (const source of ['initial save', 'replay']) {
     await tick();
     assert.equal(box().entries.length, 0);
     assert.equal(button('輸入', row(0))?.disabled, true);
+    assert.doesNotMatch(container.textContent!, /請輸入本圈成績/);
     assert.equal(button('輸入', row(1))?.disabled, false);
     assert.equal(button('確認並鎖定'), undefined);
     server.save = offline;
@@ -1914,7 +1938,7 @@ for (const failure of ['getItem', 'setItem', 'bad JSON'] as const) {
     await save(1);
     assert.equal(pending(), '未確認送達');
     assert.equal(alert(), '連線中斷，請重試');
-    assert.doesNotMatch(container.textContent!, /QuotaExceededError|Storage disabled|SyntaxError|待送/);
+    assert.doesNotMatch(container.textContent!, /QuotaExceededError|Storage disabled|SyntaxError|待送|請輸入本圈成績/);
     await tick();
     assert.equal(posts.length, 1);
     assert.equal(alert(), undefined);
