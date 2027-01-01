@@ -18,6 +18,13 @@ export function checkChicagoCommand(event: BridgeEvent, command: Mutation) {
     case 'club-seats-setup':
     case 'club-seat-fill':
     case 'club-register':
+    case 'club-signup':
+    case 'club-issue':
+    case 'club-registration':
+    case 'registration-limit':
+    case 'desk-add':
+    case 'desk-remove':
+    case 'revoke-pair':
     case 'issue-seats':
     case 'club-seat':
     case 'club-play':

@@ -1,4 +1,5 @@
 import { boardRange } from './board-groups';
+import { activeDeskMembers } from './club-registration';
 import type { BridgeEvent, ClubSeat } from './model';
 import { stageRules } from './stage-lifecycle';
 import { pairNames, splitPairNames } from './table-names';
@@ -45,6 +46,9 @@ export function seatNames(
 }
 
 export function seatPairingProblem(event: Pick<BridgeEvent, 'club' | 'participants'>) {
+  const open = event.club?.openRegistration;
+  const count = open && activeDeskMembers(open).length;
+  if (count) return `配對區還有 ${count} 人尚未配對，請先配對或移出`;
   if (!event.club?.seats || event.club.firstRoundPaired) return null;
   const missing = event.club.seats.filter((seat) => !seatNames(event, seat));
   return missing.length ? `請先填寫位子 ${boardRange(missing.map((s) => s.number))} 的姓名` : null;

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { clubTokenHash } from '@/lib/club-token';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isDirector } from '@/lib/auth';
@@ -26,7 +26,7 @@ const bodySchema = z.object({
 function hash(request: Request) {
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   if (token === 'tablet' && request.headers.has('x-valet-lease')) return token;
-  return /^[a-f0-9]{64}$/.test(token) ? createHash('sha256').update(token).digest('hex') : null;
+  return /^[a-f0-9]{64}$/.test(token) ? clubTokenHash(token) : null;
 }
 // Link claims are GET-only. A POST must carry the lease from a successful
 // read, even when the table has since become vacant or returned to this device.

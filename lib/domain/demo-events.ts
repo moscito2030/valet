@@ -1,10 +1,10 @@
 import { resultKey, StoredEvent } from '../model';
 import { contractScore, project } from '../scoring';
 import { makeBoard } from './board-factory';
-import { createEvent } from './event-factory';
+import { buildEvent } from './base-event';
 export function seedEvents(): StoredEvent[] {
   const names = ['臺北松山', '新竹交大', '臺中青鳥', '臺南南風', '高雄海港', '花蓮山海'];
-  const team = createEvent(
+  const team = buildEvent(
     {
       name: '秋季橋牌邀請賽',
       kind: 'teams',
@@ -17,7 +17,7 @@ export function seedEvents(): StoredEvent[] {
     'autumn-teams',
   );
   team.publicTiming = { vp: 'manual', contract: 'manual', hands: 'manual' };
-  const pairs = createEvent(
+  const pairs = buildEvent(
     {
       name: '週末雙人積分賽',
       kind: 'pairs',

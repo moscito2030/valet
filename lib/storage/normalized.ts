@@ -2,6 +2,7 @@ import { publicPlayerNames } from '../table-names';
 import { chicagoSnapshotVersion, publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
+import { redactedClub } from '../read-models/club-registration';
 import { staffBoards } from '../public-event';
 import { missingStorage } from './switch';
 import type { z } from 'zod';
@@ -194,12 +195,12 @@ export function createNormalizedRepository(query: Sql) {
       if (!director && stored.event.stageArchived) throw archivedWriteError();
       checkJungleSettingsAccess(stored.event, command, director);
       agent?.validate(stored);
-      if (stored.requests.includes(command.requestId)) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       const cap = captureSql();
       const next = applyVersionedMutation(stored, command, true, {
         stage: loaded.stageVersion, tables: loaded.assignmentVersions, tableIdentities: loaded.tableIdentities,
         penalties: loaded.penaltyVersions, participantIdentities: loaded.participantIdentities, scores: loaded.scoreVersions,
       });
+      if (next === stored) return Object.assign(stored, { stageRevision: loaded.stageVersion });
       try {
         queueStage(cap.sql, next, {}, loaded, command, { agent: !!agent, director });
         const release = tabletsToRelease(stored.event, next.event);
@@ -260,7 +261,7 @@ export function createNormalizedRepository(query: Sql) {
     const cap = captureSql();
     cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
     cap.sql`WITH stage AS (
-        SELECT s.id, s.revision, s.table_mode FROM bridge_stages s
+        SELECT s.id, s.revision, s.table_mode, s.settings FROM bridge_stages s
         LEFT JOIN bridge_competitions c ON c.id = s.competition_id
         WHERE s.id = ${id} AND (s.archived OR c.archived) IS NOT TRUE FOR KEY SHARE OF s
       )
@@ -270,7 +271,10 @@ export function createNormalizedRepository(query: Sql) {
         'detail', concat('第 ', coalesce(${round}::text, '?'), ' 圈 · ',
           coalesce(CASE WHEN s.table_mode THEN t.device_label ELSE seat.label END, '桌次未能辨識')))
       FROM stage s
-      JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${tokenHash}
+      JOIN bridge_club_tokens t ON t.event_id = s.id AND (t.token_hash = ${tokenHash} OR
+        (NOT s.table_mode AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(s.settings #> '{club,openRegistration,members}') m
+          WHERE m->>'tokenHash' = ${tokenHash} AND m->>'participantId' = t.device_key)))
       LEFT JOIN LATERAL (
         SELECT concat('第 ', a.table_label, ' 桌') AS label FROM bridge_assignments a
         WHERE NOT s.table_mode AND a.event_id = s.id AND a.round = ${round}::bigint
@@ -421,11 +425,7 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
     const rounds = roundsWithActivity(stored.event);
     if (rounds.size) event.clearedScoreRounds = [...rounds];
   }
-  if (event.club?.seats) {
-    const { tokens, seats, firstRoundPaired, ...club } = event.club;
-    const issued = Object.fromEntries(Object.keys(tokens).map(id => [id, 'issued']));
-    event.club = director ? { ...club, seats, firstRoundPaired, tokens: issued } : { ...club, tokens: {} };
-  }
+  if (event.club) event.club = redactedClub(event.club, director);
   if (!director) event.assignments = event.assignments.map(a => {
     const { seating, ...table } = a;
     return { ...table, playerNames: publicPlayerNames(event, a) };

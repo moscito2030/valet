@@ -176,6 +176,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     gameMode: event.gameMode ?? 'bridge',
     ...(seat && { registration: {
       number: seat.number, nameVersion: seat.nameVersion, names: seatNames(event, seat),
+      ...(event.club?.registrationClosed && { registrationClosed: true }),
     } }),
     ...(event.chicago && !seat && {
       chicago: event.chicago,

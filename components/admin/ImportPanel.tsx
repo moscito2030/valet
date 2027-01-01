@@ -2,6 +2,7 @@ import { displayNumber } from '@/lib/score-format';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { seatPairingProblem } from '@/lib/club-seats';
+import { stageExport } from '@/lib/read-models/club-registration';
 import { ParticipantsSetup } from '../participants-setup';
 
 import { dealSetOptions, displayRange, knockoutSlots } from '@/lib/knockout-display';
@@ -455,9 +456,7 @@ export function ImportPanel({
             onClick={() =>
               download(
                 `${event.id}-backup.json`,
-                JSON.stringify(event.club?.seats ? {
-                  ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined },
-                } : event, null, 2),
+                JSON.stringify(stageExport(event), null, 2),
                 'application/json',
               )
             }
