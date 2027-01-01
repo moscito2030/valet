@@ -1,6 +1,7 @@
 import path from 'node:path';
 import 'server-only';
 import { createDemoRepository } from './storage/demo';
+import { hasTabletSchema, sqlTablets } from './storage/tablets';
 import { createLocalRepository } from './storage/local';
 import { createNeonRepository } from './storage/neon';
 import { readOrganizerNames } from './storage/organizer-names';
@@ -26,6 +27,12 @@ export function normalizedSql() {
 const local = createLocalRepository(
   process.env.VALET_LOCAL_DATA_DIR ?? path.join(process.cwd(), '.data'),
 );
+export async function tabletStore() {
+  const sql = normalizedSql();
+  if (sql) return await hasTabletSchema(sql) ? sqlTablets(sql) : null;
+  return storageMode() === 'local' ? local.tablets : null;
+}
+
 export const readLocalClubStatus = local.readClubStatus;
 const demo = createDemoRepository();
 function repository(): EventRepository {

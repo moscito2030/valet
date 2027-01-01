@@ -12,7 +12,10 @@
   var suitNames = { C: '梅花', D: '方塊', H: '紅心', S: '黑桃', NT: '無將' };
   var vulnerabilities = { None: '雙方無身價', NS: '南北有身價', EW: '東西有身價', All: '雙方有身價' };
   var eventId = readEvent();
-  var token = location.hash.slice(1);
+  var link = location.hash.slice(1).split('.');
+  var token = link[0];
+  var lease = link[1] || tabletDevice.remember();
+  var device = tabletDevice();
   var endpoint = '/api/club/' + encodeURIComponent(eventId);
   var timer, request, view, seating, editor, retry, savedResult;
   var stopped = false;
@@ -107,12 +110,47 @@
     showMessages();
   }
 
+  function retireCard(body, invalidLink) {
+    var pending = body && body.result ? body : retry && retry.body;
+    var line;
+    if (pending && pending.result) {
+      var description = document.createElement('span');
+      describeResult(description, pending.result);
+      var points = description.querySelector('small');
+      if (points) points.textContent = ' · ' + points.textContent;
+      line = view.deviceLabel + ' · 第 ' + (view.roundLabel || pending.round) + ' 圈 · 牌 ' +
+        displayedBoardNumber(pending.result.board) + ' · ' + description.textContent;
+    }
+    busy = false;
+    deny(invalidLink || '已被裁判退掉');
+    function back() { location.replace('/t-legacy.html#retired'); }
+    if (line && !tabletDevice.saveReview(lease, pending.requestId, line)) {
+      // If storage stopped working, don't navigate away from the only copy.
+      var panel = add(root, 'section', 'panel');
+      add(panel, 'strong', '', '以下成績未確認送達，已停止補送。請裁判核對並補登。');
+      add(panel, 'p', '', line);
+      button(panel, '已核對，返回登錄頁', back, false, 'full');
+      return;
+    }
+    if (invalidLink) tabletDevice.watchRetirement(device, lease, back);
+    else back();
+  }
+
   function send(url, body, done) {
     var xhr = new XMLHttpRequest();
     request = xhr;
     function finish(status, data, error) {
       if (request !== xhr) return;
       request = null;
+      if (data.code === 'tablet-revoked') return retireCard(body);
+      if (lease && data.code === 'club-link-invalid') return retireCard(body, data.error);
+      if (data.code === 'table-occupied') {
+        busy = false;
+        deny(data.error);
+        button(root, '重試', function () { location.reload(); }, false, 'primary full');
+        button(root, '返回登錄頁', function () { location.replace('/t-legacy.html'); }, false, 'full');
+        return;
+      }
       if (status === 401 || status === 403 || status === 404 ||
           data.code === 'club-link-invalid' || data.code === 'event-archived') {
         deny(data.error);
@@ -132,6 +170,8 @@
       xhr.open(body ? 'POST' : 'GET', url, true);
       xhr.timeout = 20000;
       xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+      if (device) xhr.setRequestHeader('X-Valet-Device', device);
+      if (lease) xhr.setRequestHeader('X-Valet-Lease', lease);
       if (body) xhr.setRequestHeader('Content-Type', 'application/json');
       xhr.send(body ? JSON.stringify(body) : null);
     } catch (e) {
@@ -150,6 +190,8 @@
       if (readError) {
         if (!view) root.textContent = '';
       } else if (!unchanged) {
+        if (!lease && data.lease) tabletDevice.remember(data.lease);
+        lease = data.lease || lease;
         applyView(data);
       }
       showMessages();
@@ -231,7 +273,7 @@
     var previous = view;
     if (previous && JSON.stringify(previous) === JSON.stringify(next)) return;
     view = next;
-    if (view.status === 'finished') stop();
+    if (view.status === 'finished' && !lease) stop();
     // A retry may acknowledge a previous write that the director has since changed.
     if (savedResult) {
       var saved = board(savedResult.board);
@@ -991,6 +1033,9 @@
     if (editor) {
       renderEditor(panel);
       return;
+    }
+    if (lease && !retry && !busy) {
+      button(root, '裝置 QR', function () { location.replace('/t-legacy.html#qr.' + lease); }, false, 'device-qr');
     }
     if (seating) {
       renderSeats(panel);

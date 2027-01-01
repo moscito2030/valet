@@ -509,6 +509,7 @@ function tabletPage(t: TestContext) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/club?event=howell' });
   const { window } = dom;
   window.confirm = () => true;
+  window.localStorage.setItem('valet:tablet-id', 'd'.repeat(64));
   const globals = { window, document: window.document, location: window.location,
     localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true };
   const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -1334,9 +1335,15 @@ for (const trigger of ['confirmation', 'poll']) {
     const pending = box().entries[0].submission;
     assert.equal(pending.result.tricks, 10);
 
-    t.mock.method(window.Storage.prototype, 'getItem', () => {
-      throw new DOMException('Storage disabled', 'SecurityError');
-    }, { times: 1 });
+    const getItem = window.Storage.prototype.getItem;
+    let failed = false;
+    t.mock.method(window.Storage.prototype, 'getItem', function (this: Storage, key: string) {
+      if (!failed && key.startsWith('valet:club-outbox:')) {
+        failed = true;
+        throw new DOMException('Storage disabled', 'SecurityError');
+      }
+      return getItem.call(this, key);
+    });
     await reload();
     assert.match(row(0).textContent!, /9 墩/);
     if (trigger === 'poll') {

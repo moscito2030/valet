@@ -52,12 +52,15 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     };
     const origin = 'https://valet.test';
     const url = origin + '/api/club/' + id;
-    const headers = { Origin: origin, Host: 'valet.test', Authorization: 'Bearer ' + token };
+    const headers: Record<string, string> = { Origin: origin, Host: 'valet.test', Authorization: 'Bearer ' + token,
+      'X-Valet-Device': randomBytes(32).toString('hex') };
     const ctx = { params: Promise.resolve({ id }) };
     const read = async (): Promise<ClubView & { localRevision?: number }> => {
       const response = await route.GET(new Request(url, { headers }), ctx);
       assert.equal(response.status, 200);
-      return response.json();
+      const view = await response.json();
+      if (view.lease) headers['X-Valet-Lease'] = view.lease;
+      return view;
     };
     const post = async (submission: object) => {
       const response = await route.POST(new Request(url, {

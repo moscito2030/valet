@@ -10,7 +10,7 @@ import {
 import { DomainError } from '../domain-error';
 import { Mutation, Result, resultKey } from '../model';
 import { swissRoundComplete } from '../swiss';
-import { deviceAssignment, tableDevices, validDeviceSchedule } from '../table-device';
+import { clubDevice, deviceAssignment, tableDevices, validDeviceSchedule } from '../table-device';
 import type { MutationContext } from './context';
 import { scoredInput } from './scored-input';
 
@@ -63,9 +63,7 @@ export function applyCollectionCommand(
     }
   } else if (command.action === 'club-play' || command.action === 'club-seat') {
     const club = e.club;
-    const pair = Object.entries(club?.tokens ?? {}).find(
-      ([, hash]) => hash === command.tokenHash,
-    )?.[0];
+    const pair = clubDevice(e, command.tokenHash, command.tablet);
     if (!club?.enabled || !pair) throw new DomainError('連結無效或收分模式未開啟', 403, 'club-link-invalid');
     if (
       e.status !== 'live' ||

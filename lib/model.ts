@@ -757,7 +757,9 @@ export const mutationSchema = z.discriminatedUnion('action', [
     })
     .strict(),
 ]);
-export type Mutation = z.infer<typeof mutationSchema> | JungleCommand;
+// Server-only, after checking the tablet and its current assignment. Never accepted in JSON.
+export type TabletGrant = { hash: string; lease: string; key: string; label: string; size: number };
+export type Mutation = (z.infer<typeof mutationSchema> | JungleCommand) & { tablet?: TabletGrant };
 export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {

@@ -140,7 +140,12 @@ function browser(t: TestContext, randomFallback = false) {
     confirm: () => true,
   });
   if (randomFallback) Object.defineProperty(window, 'crypto', { value: undefined });
-  window.eval(js);
+  window.eval(readFileSync('public/tablet-device.js', 'utf8'));
+  const redirects: string[] = [];
+  window.Function('location', js)({
+    search: window.location.search, hash: window.location.hash,
+    replace: (url: string) => redirects.push(url),
+  });
   function take(method = 'GET', url = endpoint) {
     const req = requests.shift();
     assert.ok(req, 'expected ' + method + ' ' + url + ' in ' + document.body.textContent);
@@ -177,7 +182,7 @@ function browser(t: TestContext, randomFallback = false) {
     return take('POST');
   }
   return {
-    document, window, take, find, click, row, save, requests,
+    document, window, take, find, click, row, save, requests, redirects,
     text: () => document.body.textContent!, tick: () => poll?.(), stopped: () => !poll,
   };
 }
@@ -631,4 +636,49 @@ test('舊版芝加哥收分卡在結算後標出得獎方的彩金', t => {
   assert.doesNotMatch(sides[0].textContent!, /彩金/);
   assert.match(sides[1].textContent!, /東西.*彩金 \+1,000/);
   assert.match(ui.text(), /本圈已結算/);
+});
+
+test('legacy retirement stores the displayed board and score separately from any replay queue', t => {
+  for (const duringPost of [true, false]) {
+    const ui = browser(t);
+    const lease = randomUUID();
+    const view = seated();
+    view.boards[0].displayNumber = 17;
+    ui.take().respond({ ...view, lease, roundLabel: '1-2' });
+    ui.row(17).click();
+    ui.click('Pass');
+    const post = ui.save();
+    assert.equal(post.headers.get('x-valet-lease'), lease);
+    assert.equal(post.json().result.board, 1);
+    const denied = { error: '已被裁判退掉', code: 'tablet-revoked' };
+    if (duringPost) post.respond(denied, 403);
+    else {
+      post.onerror();
+      ui.tick();
+      ui.take('GET', endpoint + '?v=1%2B2').respond(denied, 403);
+    }
+    assert.ok(ui.stopped());
+    assert.deepEqual(ui.redirects, ['/t-legacy.html#retired']);
+    assert.doesNotMatch(ui.text(), /牌 17|Pass/);
+    const storage = ui.window.localStorage;
+    const key = 'valet:tablet-review:' + lease + ':' + post.json().requestId;
+    assert.equal(storage.getItem(key), '第 1 桌 · 開室 · 第 1-2 圈 · 牌 17 · Pass');
+    assert.equal(Object.keys(storage).some(k => k.startsWith('valet:club-outbox:')), false);
+    assert.ok(!ui.find('重試') && !ui.find('儲存 Pass'));
+    ui.tick();
+    assert.equal(ui.requests.length, 0);
+  }
+});
+
+test('legacy retirement keeps the only copy visible if storage has become unavailable', t => {
+  const ui = browser(t);
+  ui.take().respond({ ...seated(), lease: randomUUID() });
+  ui.row(1).click();
+  ui.click('Pass');
+  const post = ui.save();
+  ui.window.Storage.prototype.setItem = () => { throw new Error('storage disabled'); };
+  post.respond({ error: '已被裁判退掉', code: 'tablet-revoked' }, 403);
+  assert.deepEqual(ui.redirects, []);
+  assert.match(ui.text(), /已被裁判退掉.*停止補送.*牌 1 · Pass/s);
+  assert.ok(ui.find('已核對，返回登錄頁'));
 });

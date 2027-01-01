@@ -14,6 +14,7 @@ import { chicagoSnapshotVersion, publicTag } from '../lib/public-version';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import type { EventRepository } from '../lib/storage/repository';
+import { testTabletStore } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
 
 // Exercise the actual handlers with isolated storage and synthetic sessions.
@@ -22,7 +23,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
   let admin: boolean | 'staff' = true;
   const mocks = {
     '../lib/auth': { isAdmin: async () => !!admin, isDirector: async () => admin === true },
-    '../lib/store': { ...repo, normalizedSql: () => sql, competitionRedirect: async () => null },
+    '../lib/store': { ...repo, normalizedSql: () => sql, tabletStore: testTabletStore(repo, sql), competitionRedirect: async () => null },
     '../lib/event-access': { getAccessibleEvent: repo.getEvent },
   };
   const paths = [

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { displayedBoardNumber } from './board-navigation';
 import type { ClubView } from './club-view';
 import { seatSide } from './table-seating';
 import { resultSchema, seats, seatingSubmission, type SeatingSubmission, type Assignment, type Result, type ResultInput } from './model';
@@ -66,9 +67,42 @@ const byBoard = (a: OutboxEntry, b: OutboxEntry) => a.submission.result.board - 
 
 // In table mode pair is the public device key (including the physical room).
 // It stays stable across rounds, including rounds with no assignment.
-export function outboxKey({ id, mode, pair }: Pick<ClubView, 'id' | 'mode' | 'pair'>) {
+const prefix = 'valet:club-outbox:';
+export function outboxKey({ id, mode, pair, lease }: Pick<ClubView, 'id' | 'mode' | 'pair'> & { lease?: string }) {
   if (!publicId.safeParse(id).success || !publicId.safeParse(pair).success) return '';
-  return 'valet:club-outbox:' + JSON.stringify([id, mode, pair]);
+  const scope = [id, mode, pair];
+  // A fresh assignment, even back at the exact same table, must never replay
+  // the old device's work. Pre-migration table queues also stay separate.
+  if (mode === 'table' && lease) scope.push(lease);
+  return prefix + JSON.stringify(scope);
+}
+
+export type RetiredScore = { key: string; table: string; round: string; board: number; result: ResultInput };
+export function retiredScores(lease: string | undefined, revoked: boolean, current?: { key: string; box: ClubOutbox }) {
+  const scores: RetiredScore[] = [];
+  const keys = new Set(current ? [current.key] : []);
+  try {
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith(prefix) && key.endsWith(']')) keys.add(key);
+    }
+  } catch { /* Storage may be blocked after we already queued a score. */ }
+  for (const key of keys) {
+    try {
+      const [, mode, pair, previous] = JSON.parse(key.slice(prefix.length));
+      // With no current assignment, only review queues that had a lease.
+      if (mode !== 'table' || (lease === previous) !== revoked) continue;
+      const box = readOutbox(key) ?? (key === current?.key ? current.box : null);
+      if (!box) continue;
+      const [number, room] = JSON.parse(pair);
+      const table = '第 ' + number + ' 桌' + (room === 'open' ? ' · 開室' : room === 'closed' ? ' · 閉室' : '');
+      for (const { submission, roundLabel, displayNumber } of box.entries)
+        scores.push({ key, table, round: roundLabel, board: displayNumber ?? submission.result.board, result: submission.result });
+      for (const { result, displayNumber, round } of box.replacedScores ?? [])
+        scores.push({ key, table, round: String(round), board: displayNumber ?? result.board, result });
+    } catch { /* Leave an unrecognized queue untouched and check the others. */ }
+  }
+  return scores;
 }
 
 export function readOutbox(key: string): ClubOutbox | null {
@@ -194,7 +228,7 @@ export function queueScore(box: ClubOutbox, view: ClubView, submission: ScoreSub
   if (old?.state === 'pending' || box.entries.some(e => e.submission.requestId === submission.requestId)) return box;
   const entry: OutboxEntry = {
     submission, createdAt: now, state: 'pending', roundLabel: view.roundLabel,
-    displayNumber: view.boards.find(b => b.number === submission.result.board)?.displayNumber,
+    displayNumber: displayedBoardNumber(submission.result.board, view),
     table: String(a.table), room: a.room, ns: a.ns, ew: a.ew,
     // Saving an unchanged result must not count as delivery on the next poll.
     unchangedNsScore: base && sameScore(base, submission.result) ? base.nsScore : undefined,

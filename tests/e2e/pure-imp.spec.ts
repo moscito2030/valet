@@ -1,4 +1,4 @@
-import { addStage, loginLocalDirector } from './stage';
+import { addStage, loginLocalDirector, removeLocalStage } from './stage';
 import { test, expect, type Locator, type Page, type APIRequestContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
@@ -35,6 +35,7 @@ async function openKo(page: Page, id: string) {
   await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
 }
 test.beforeEach(loginLocalDirector);
+test.afterEach(removeLocalStage);
 
 test('director configures a pure IMP final, adds overtime and applies a deciding penalty', async ({
   page,

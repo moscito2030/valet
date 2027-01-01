@@ -14,12 +14,14 @@ import {
   type Mutation,
   type Participant,
   type Result,
+  type TabletGrant,
 } from '../model';
 import { applyCollectionCommand } from '../mutations/collection';
 import type { MutationContext } from '../mutations/context';
 import { redactLogMessage } from '../redact-log';
 import { clubRoundReady, nextScheduledRound } from '../round-workflow';
 import { roundLabel, type InterleavedSize } from '../team-movement';
+import { queueTabletGuard } from './tablets';
 import { captureSql, commitSql, isConflict, queueDataVersion } from './batch';
 import type { Sql } from './neon';
 import { loadStage, queueStage } from './rows';
@@ -29,7 +31,7 @@ import { assertNormalizedMode, missingStorage } from './switch';
 const rankings = publicCache<ReturnType<typeof chicagoClubResults>>(32);
 const rankingVersion = (stage: unknown, table: unknown) => `${chicagoSnapshotVersion}.${stage}.${table}`;
 
-async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false) {
+async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false, tablet?: TabletGrant) {
   const [row] =
     await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled,
       s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version,
@@ -38,7 +40,13 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     FROM bridge_storage_switch sw
     LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id
-    LEFT JOIN bridge_club_tokens t ON t.event_id = s.id AND t.token_hash = ${hash}
+    LEFT JOIN LATERAL (
+      SELECT device_key, movement_size, device_label FROM bridge_club_tokens
+        WHERE event_id = s.id AND token_hash = ${hash}
+      UNION ALL
+      SELECT ${tablet?.key ?? null}::text, ${tablet?.size ?? null}::int, ${tablet?.label ?? null}::text
+        WHERE ${hash === 'tablet' && !!tablet} AND s.table_mode
+    ) t ON true
     LEFT JOIN LATERAL (SELECT assignment_id, version FROM (SELECT assignment_id, ordinal, version, count(*) OVER () AS seats FROM bridge_assignments
       WHERE event_id = s.id AND round = coalesce(${round ?? null}::bigint, s.current_round) AND
         (CASE WHEN s.table_mode THEN device_key = t.device_key ELSE ns = t.device_key OR ew = t.device_key END)
@@ -46,7 +54,7 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     WHERE sw.id = 1`.catch(missingStorage);
   assertNormalizedMode(row);
   if (!row.id || (row.archived && !director)) throw new DomainError('找不到賽事', 404);
-  if (!row.club_enabled || !row.device_key)
+  if (!row.club_enabled || !row.device_key || (tablet && tablet.key !== row.device_key))
     throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
   return {
     size: Number(row.movement_size) as InterleavedSize,
@@ -105,11 +113,12 @@ export async function pollTablet(
   hash: string,
   v: string | null,
   director: boolean,
+  tablet?: TabletGrant,
 ): Promise<{ unchanged: true } | (ClubView & { v: string })> {
   // Only Chicago cards depend on other tables. The version prefix lets an
   // unchanged poll check scalar columns without reading the stage document.
   const withRankings = !v || v.startsWith('c');
-  const head = await tabletHead(sql, id, hash, director, undefined, withRankings);
+  const head = await tabletHead(sql, id, hash, director, undefined, withRankings, tablet);
   if (v === (withRankings ? head.rankingVersion : head.v)) return { unchanged: true };
   const [[stage], people] = await Promise.all([
     sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
@@ -171,9 +180,9 @@ export async function pollTablet(
             AND (ns IN (${assignment.ns}, ${assignment.ew}) OR ew IN (${assignment.ns}, ${assignment.ew}))`
       : [],
   ]);
-  const latest = await tabletHead(sql, id, hash, director, undefined, !!settings.chicago);
+  const latest = await tabletHead(sql, id, hash, director, undefined, !!settings.chicago, tablet);
   if (latest.v !== head.v || (settings.chicago && latest.rankingVersion !== version))
-    return pollTablet(sql, id, hash, v, director);
+    return pollTablet(sql, id, hash, v, director, tablet);
   const event = tabletEvent(settings, rows, scores);
   event.assignments.push(...history.map(row => row.document as Assignment));
   event.boards = boards;
@@ -245,7 +254,7 @@ export async function submitTablet(
   director: boolean,
 ) {
   for (let attempt = 0; attempt < 6; attempt++) {
-    const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined);
+    const head = await tabletHead(sql, id, command.tokenHash, director, command.confirm ? command.round : undefined, false, command.tablet);
     const [[stage], rows, requests] = await Promise.all([
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
       sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
@@ -284,6 +293,7 @@ export async function submitTablet(
       throw new DomainError('這場對局已確認勝負；請先撤回勝負與尚未開打的後續對局，再更正成績');
     const cap = captureSql();
     queueDataVersion(cap.sql, id, director);
+    queueTabletGuard(cap.sql, id, command.tablet);
     const confirmation = event.club!.confirmations[clubConfirmationKey(event, assignment!)];
     if (command.confirm)
       cap.sql`WITH upd AS (UPDATE bridge_assignments SET confirmation = ${JSON.stringify(confirmation)}::jsonb, accepted = true,

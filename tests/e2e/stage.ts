@@ -1,12 +1,28 @@
 import { expect, type Page, type APIRequestContext } from '@playwright/test';
-import { createSmokeStage } from '../../scripts/smoke-stage.mjs';
+import { createSmokeStage, removeSmokeCompetition } from '../../scripts/smoke-stage.mjs';
 
-export async function addStage(request: APIRequestContext, origin: string, stage: object): Promise<string> {
-  const { id } = await createSmokeStage(async (url: string, method = 'GET', data?: object) => {
+// Projects share the isolated local server and its 50-competition limit.
+const teardown = new WeakMap<APIRequestContext, () => Promise<void>>();
+
+export async function addStage(request: APIRequestContext, origin: string, stage: { name: string; [key: string]: unknown }): Promise<string> {
+  const call = async (url: string, method = 'GET', data?: object) => {
     const response = await request.fetch(url, { method, headers: { origin }, data });
     return { status: response.status(), headers: new Headers(response.headers()), body: await response.json() };
-  }, stage);
+  };
+  const { id, competitionId } = await createSmokeStage(call, stage);
+  teardown.set(request, () => removeSmokeCompetition(call, competitionId, stage.name, id));
   return id;
+}
+
+export async function removeLocalStage({ page }: { page: Page }) {
+  const remove = teardown.get(page.request);
+  if (!remove) return;
+  const session = await (await page.request.get('/api/session')).json();
+  expect(session.storage).toBe('local');
+  // A permissions test can finish with a staff session.
+  if (!session.director) await loginLocalDirector({ page });
+  await remove();
+  teardown.delete(page.request);
 }
 
 export async function loginLocalDirector({ page }: { page: Page }) {

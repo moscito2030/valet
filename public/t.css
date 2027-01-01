@@ -1,0 +1,36 @@
+.tablet-entry {
+  min-height: 100vh;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+.tablet-entry [hidden] { display: none; }
+.tablet-entry p { margin: 0; font-size: 16px; }
+.tablet-entry p:not(:empty) { margin-bottom: 16px; }
+#tablet-qr { width: 62vmin; max-width: 464px; border-radius: 12px; border: 1px solid var(--border-default); }
+#tablet-code {
+  margin: 12px 0;
+  font: 600 36px/1.3 "IBM Plex Sans", "Noto Sans TC", sans-serif;
+  letter-spacing: .15em;
+  padding-left: .15em;
+  -webkit-user-select: text;
+}
+#tablet-error { color: var(--danger); }
+#tablet-back:not([hidden]) + #tablet-review { margin-top: 10px; }
+#tablet-review-dialog {
+  width: calc(100% - 30px);
+  margin: auto;
+  color: var(--text-primary);
+}
+#tablet-review-dialog::backdrop { background: var(--action-secondary); opacity: .7; }
+#review-close {
+  width: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 24px;
+  line-height: 1;
+}

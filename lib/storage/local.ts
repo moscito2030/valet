@@ -1,3 +1,4 @@
+import { localTablets, tabletsToRelease, type Tablets } from './tablets';
 import { localClubStatus } from './club-status';
 import { canonical } from '../canonical-json';
 import { createHash } from 'node:crypto';
@@ -33,7 +34,7 @@ import {
   scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
 } from './cell-write';
 import { project } from '../scoring';
-import { tableDevices } from '../table-device';
+import { fixedTables, tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import { archivedWriteError, type EventRepository } from './repository';
 
@@ -123,22 +124,32 @@ function trackVersions(
   return { revision, stage: revision, tables, penalties, tableIdentities };
 }
 
+// Next can load a separate copy of this module for each route in one process.
+const locks = ((globalThis as typeof globalThis & { valetLocalLocks?: Map<string, Promise<void>> })
+  .valetLocalLocks ??= new Map<string, Promise<void>>());
+
 export function createLocalRepository(directory: string): EventRepository & {
+  tablets: Tablets;
   readClubStatus(id: string, validator: string | null, correctionId?: string | null, reviewId?: string | null): Promise<Response>;
 } {
   const file = path.join(directory, 'events.json');
-  let queue = Promise.resolve();
+  const tablets = localTablets(directory, localLock, async (id, key) => {
+    const data = await localRead();
+    const stage = data.filter(isStage).find(s => s.event.id === id);
+    return !!stage && fixedTables(stage.event) && !archived(data, stage.event) &&
+      tableDevices(stage.event).some(table => table.key === key);
+  });
   async function localLock<T>(fn: () => Promise<T>): Promise<T> {
-    const previous = queue;
+    const previous = locks.get(file);
     let release!: () => void;
-    queue = new Promise<void>((r) => {
-      release = r;
-    });
+    const pending = new Promise<void>((r) => { release = r; });
+    locks.set(file, pending);
     await previous;
     try {
       return await fn();
     } finally {
       release();
+      if (locks.get(file) === pending) locks.delete(file);
     }
   }
   async function localRead(): Promise<StoredDocument[]> {
@@ -205,6 +216,7 @@ export function createLocalRepository(directory: string): EventRepository & {
           next,
         ),
       );
+      await tablets.removeStages(new Set([id]));
     });
   }
   async function deleteCompetition(input: CompetitionDeletion) {
@@ -213,6 +225,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const targets = deletionTargets(data, input);
       const ids = new Set(targets.map((t) => t.id));
       await localSave(data.filter((s) => !ids.has(documentKey(s))));
+      await tablets.removeStages(ids);
     });
   }
   async function mutateEvent(id: string, command: InteractiveMutation, director = false): Promise<StoredEvent> {
@@ -221,6 +234,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       const index = data.findIndex((x) => isStage(x) && x.event.id === id);
       if (index < 0) throw new DomainError('找不到賽事', 404);
       const current = data[index] as LocalEvent;
+      if (command.tablet) await tablets.verify(id, command.tablet.hash, command.tablet.lease);
       if (!director && archived(data, current.event)) throw archivedWriteError();
       checkJungleSettingsAccess(current.event, command, director);
       const before = present(current);
@@ -235,6 +249,8 @@ export function createLocalRepository(directory: string): EventRepository & {
       const writeVersions = trackVersions(before.event, next.event, versions, command, changes);
       data[index] = { ...next, resultWrites: scores, writeVersions } as LocalEvent;
       await localSave(data);
+      const release = tabletsToRelease(before.event, next.event);
+      if (release) await tablets.removeStages(new Set([id]), release);
       return Object.assign(present(next), { stageRevision: localStageRevision(next.event) });
     });
   }
@@ -282,6 +298,8 @@ export function createLocalRepository(directory: string): EventRepository & {
         if (input.archived !== undefined)
           assertStageVersions(data.filter(isStage).filter(s => stageCompetitionId(s.event) === id), input.stages);
         await localSave(saveCompetitionRecord(data, next));
+        if (input.stages && !!previous.competition.archived !== !!next.competition.archived)
+          await tablets.removeStages(new Set(input.stages.map(s => s.id)));
       }
       return next;
     });
@@ -301,6 +319,7 @@ export function createLocalRepository(directory: string): EventRepository & {
     });
   }
   return {
+    tablets,
     listEvents,
     listEventIndex,
     async readClubStatus(id, validator, correctionId = null, reviewId = null) {

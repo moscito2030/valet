@@ -10,6 +10,7 @@ import { knockoutSlots } from '@/lib/knockout-display';
 import { roundLabel } from '@/lib/team-movement';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
+import { TabletPanel } from './admin/TabletPanel';
 import { RoundControlPanel } from './admin/RoundControlPanel';
 import { useReviewPublication } from './admin/use-review-publication';
 import type { ClubStatus } from '@/lib/storage/club-status';
@@ -18,7 +19,7 @@ import { enteredBoardCounts } from '@/lib/round-progress';
 import { api, Contract, seatNames, type AdminEvent } from './scoreboard-shared';
 import { SuitSymbol } from './suit-symbol';
 import { clubAccepted, clubConfirmationKey } from '@/lib/club-confirmation';
-import { tableDevices, tableDeviceLabel } from '@/lib/table-device';
+import { fixedTables, tableDevices, tableDeviceLabel } from '@/lib/table-device';
 import { clubRoundReady, roundStartProblem, unsettledRoundsBefore } from '@/lib/round-workflow';
 import { usePendingSnapshot, type Reload } from './admin/use-pending-snapshot';
 import { isWriteConflict, reportWriteError } from './admin/write-conflict';
@@ -227,6 +228,9 @@ export function ClubAdmin({
               : undefined
           }
         />
+      )}
+      {canDirect && fixedTables(event) && (
+        <TabletPanel key={event.id} id={event.id} devices={devices} disabled={busy} />
       )}
       {reviewAssignment && (
         <Modal

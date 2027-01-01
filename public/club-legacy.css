@@ -55,6 +55,7 @@ button:enabled:active, button[aria-pressed="true"] {
   min-height: 50px;
 }
 .full { width: 100%; margin-top: 10px; }
+.device-qr { display: block; margin: 14px auto 0; }
 .row { display: flex; }
 .row > * { flex: 1 1 0%; min-width: 0; }
 .row > * + * { margin-left: 6px; }

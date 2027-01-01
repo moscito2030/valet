@@ -20,6 +20,7 @@ import { createNeonRepository, type Sql } from '../lib/storage/neon';
 import { adminResponse, mutationResponse } from '../lib/storage/normalized';
 import type { EventRepository } from '../lib/storage/repository';
 import { insertTestStage } from './helpers/insert-stage';
+import { testTabletStore } from './helpers/club-route';
 import { createTestDb } from './helpers/sql';
 import { jungleNames } from './helpers/jungle-names';
 
@@ -28,7 +29,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
   for (const [file, exports] of Object.entries({
     '../lib/store': {
       ...repo,
-      normalizedSql: () => sql,
+      normalizedSql: () => sql, tabletStore: testTabletStore(repo, sql),
       storageMode: () => (sql ? 'neon' : 'local'),
       listOrganizerNames: async () => new Map(),
       competitionRedirect: async () => null,

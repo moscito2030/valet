@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Valet · 平板登錄</title>
+    <link rel="stylesheet" href="/theme-colors.css">
+    <link rel="stylesheet" href="/club-legacy.css">
+    <link rel="stylesheet" href="/t.css">
+  </head>
+  <body>
+    <main class="tablet-entry">
+      <p id="tablet-notice" role="status"></p>
+      <img id="tablet-qr" hidden alt="平板派機 QR Code">
+      <strong id="tablet-code" data-selectable></strong>
+      <p id="tablet-error" role="alert"></p>
+      <button id="tablet-back" hidden>返回收分卡</button>
+      <button id="tablet-review" hidden>核對補登成績</button>
+    </main>
+    <dialog id="tablet-review-dialog" class="panel" aria-labelledby="review-heading">
+      <div class="row heading">
+        <h2 id="review-heading">核對補登成績</h2>
+        <button id="review-close" aria-label="關閉">×</button>
+      </div>
+      <ul id="review-list"></ul>
+      <button id="review-clear">已核對，清除舊紀錄</button>
+    </dialog>
+    <script src="/tablet-device.js"></script>
+    <script src="/t-legacy.js"></script>
+  </body>
+</html>

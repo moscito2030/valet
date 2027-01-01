@@ -1,5 +1,8 @@
 'use client';
+import { compatibilityCheck } from '@/lib/legacy-check';
+import tabletDevice from '@/public/tablet-device';
 import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
+import { RetiredTablet, reviewLine, type ReviewLine } from '@/components/retired-tablet';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
 import { isCancelled, isPlayed } from '@/lib/result-status';
@@ -19,7 +22,7 @@ import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
 import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
-import { outboxKey, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
+import { outboxKey, readOutbox, retiredScores, reviewedRecorderSide, sameScore, sameSeats, type OutboxEntry, type ScoreSubmission } from '@/lib/club-outbox';
 import { withReplayLock } from '@/lib/club-replay-lock';
 import { useClubOutbox } from './use-club-outbox';
 import { collectionScoreSide, collectionScoreLabel, collectionScoreText } from '@/lib/collection-score';
@@ -64,7 +67,16 @@ function connectionMessage(error: unknown) {
 class CardReadError extends Error {}
 type CardError = { kind: 'connection' | 'conflict' | 'server'; message: string };
 
-type Scorecard = ClubView & { localRevision?: number };
+type Scorecard = ClubView & { localRevision?: number; lease?: string };
+type Link = { id: string; token: string; device?: string; lease?: string };
+
+function cardHeaders(link: Link) {
+  return {
+    Authorization: 'Bearer ' + link.token,
+    ...(link.device && { 'X-Valet-Device': link.device }),
+    ...(link.lease && { 'X-Valet-Lease': link.lease }),
+  };
+}
 type Submission = ScoreSubmission | {
   requestId: string; round: number; localRevision?: number; confirm: true; reviewVersion: string;
 };
@@ -139,29 +151,36 @@ function passingLocationLabel(location: BoardPassingLocation) {
   return location.kind === 'table' ? `第 ${location.table} 桌` : `中繼${location.relay}`;
 }
 
-// The HTML parser must run this even when the browser cannot parse Next's runtime.
-// Keep it on this page only (the club layout would also cover /club/jungle).
-const compatibilityCheck = `<script>(function(){
-  try {
-    if ('noModule' in document.createElement('script') && 'AbortController' in window &&
-        'fromEntries' in Object && window.Promise && Promise.prototype.finally && window.globalThis) {
-      new Function('var x; x ??= x?.y ?? 0');
-      return;
-    }
-  } catch (e) {}
-  location.replace('/club-legacy.html' + location.search + location.hash);
-})();</script>`;
+
+type Denial = { message: string; occupied?: boolean; scores?: ReviewLine[]; watch?: { device: string; lease: string } };
+
+function returnToEntry() {
+  location.replace('/t#retired');
+}
 
 export default function ClubPage() {
-  const [denied, setDenied] = useState('');
-  if (denied) return <main className="club-page"><div className="alert error" role="alert">{denied}</div></main>;
+  const [denied, setDenied] = useState<Denial>();
+  useEffect(() => {
+    if (denied?.watch) return tabletDevice.watchRetirement(denied.watch.device, denied.watch.lease, returnToEntry);
+  }, [denied]);
+  if (denied) return <main className="club-page">
+    <div className="alert error" role="alert">{denied.message}</div>
+    {!!denied.scores?.length && <section className="panel club-section">
+      <strong>以下成績未確認送達，已停止補送。請裁判核對並補登。</strong>
+      <RetiredTablet scores={denied.scores} onReviewed={returnToEntry} />
+    </section>}
+    {denied.occupied && <div className="button-row">
+      <button className="button primary" onClick={() => location.reload()}>重試</button>
+      <button className="button subtle" onClick={() => location.replace('/t')}>返回登錄頁</button>
+    </div>}
+  </main>;
   return <>
-    <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck }} />
+    <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />
     <ActiveScorecard onDenied={setDenied} />
   </>;
 }
 
-function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) {
+function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   const [data, setData] = useState<Scorecard | null>(null);
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
@@ -188,7 +207,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
   const [confirmationError, setConfirmationError] = useState('');
   const [confirmationRetry, setConfirmationRetry] = useState<ConfirmationRetry | null>(null);
   const confirmationAlert = useRef<HTMLElement>(null);
-  const context = useRef({ id: '', token: '' });
+  const context = useRef<Link>({ id: '', token: '' });
+  const unsaved = useRef<ScoreSubmission | null>(null);
   const submitting = useRef(false);
   const preview = useRef(false);
   const finished = useRef(false);
@@ -225,23 +245,43 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       }
     }
   }
-  function revokeLink(message: unknown) {
+  function revokeLink(message: unknown, code?: string) {
+    const { lease, device } = context.current;
+    const denial: Denial = { message: serverMessage(message) || '連結已失效或收分模式未開啟',
+      occupied: code === 'table-occupied' };
+    if (lease && (code === 'tablet-revoked' || code === 'club-link-invalid')) {
+      const view = latestCard.current;
+      const direct = unsaved.current;
+      // Normally /t can recover the lease's queue. Keep the only copy on
+      // screen if storage failed before or during the last submission.
+      if (view && !readOutbox(outboxKey(view)))
+        denial.scores = retiredScores(lease, true, { key: outboxKey(view), box: outbox.snapshot() }).map(reviewLine);
+      if (direct) {
+        const line = reviewLine({ key: '', table: view?.deviceLabel ?? '本桌',
+          round: view?.roundLabel ?? String(direct.round), board: displayedBoardNumber(direct.result.board, view ?? undefined), result: direct.result });
+        if (!tabletDevice.saveReview(lease, direct.requestId, line.text)) (denial.scores ??= []).push(line);
+      }
+      if (!denial.scores?.length) {
+        if (code === 'tablet-revoked') returnToEntry();
+        else if (device) denial.watch = { device, lease };
+      }
+    }
     // Invalidate pending reads and replay loops immediately. Unmounting
     // drops the editor and timers but keeps the outbox for a valid link.
     context.current = { id: '', token: '' };
     latestCard.current = null;
-    onDenied(serverMessage(message) || '連結已失效或收分模式未開啟');
+    onDenied(denial);
   }
   async function read() {
     const link = context.current;
-    const { id, token } = link;
+    const { id } = link;
     const request = ++requested.current;
     const readbacks = latestCard.current ? new Set(outbox.snapshot().replays.map(r => r.requestId)) : undefined;
     // A teammate can change rooms without changing this table's version.
     const query = version.current && !choosingTeam.current ? `?v=${encodeURIComponent(version.current)}` : '';
-    const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${query}`, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${query}`, { headers: cardHeaders(link), cache: 'no-store' });
     if (context.current !== link) return;
-    if (isAccessDenied(response.status)) return revokeLink(body?.error);
+    if (isAccessDenied(response.status)) return revokeLink(body?.error, body?.code);
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
     if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
     // A late response from before the outage cannot establish reconnection.
@@ -256,6 +296,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       return latestCard.current;
     }
     const view = body as Scorecard;
+    if (view.lease && (!link.lease || !latestCard.current)) {
+      if (!link.lease) tabletDevice.remember(view.lease);
+      link.lease = view.lease;
+    }
     // A conflict reload can see a newer local card than a poll started later.
     // Keep request order for ties and for cards without a comparable revision.
     const previous = applied.current;
@@ -304,14 +348,15 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       });
       return;
     }
-    context.current = { id: new URLSearchParams(location.search).get('event') ?? '', token: location.hash.slice(1) };
+    const [token, lease] = location.hash.slice(1).split('.');
+    context.current = { id: new URLSearchParams(location.search).get('event') ?? '', token, lease: lease || tabletDevice.remember(), device: tabletDevice() };
     const online = () => {
       if (outbox.snapshot().seating) void poll(true);
       else void resend(true);
     };
     window.addEventListener('online', online);
     void poll(true);
-    const timer = setInterval(() => { if (!finished.current) void poll(true); }, 10000);
+    const timer = setInterval(() => { if (!finished.current || context.current.lease) void poll(true); }, 10000);
     return () => {
       context.current = { id: '', token: '' };
       window.removeEventListener('online', online);
@@ -459,10 +504,11 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
       if (!entry || entry.conflict || link !== context.current) return;
       try {
         const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(link.id)}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}` },
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...cardHeaders(link) },
           body: JSON.stringify(entry.submission),
         });
         if (link !== context.current || outbox.snapshot().seating?.submission.requestId !== entry.submission.requestId) return;
+        if (body?.code === 'tablet-revoked') return revokeLink(body.error, body.code);
         if (response.status >= 500 || response.status === 408 || response.status === 429) return;
         if (!response.ok) {
           outbox.rejectSeating(entry.submission.requestId);
@@ -515,16 +561,18 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
     const { confirm } = submission;
     const link = context.current;
     const queued = mode !== 'direct';
+    if (!confirm) unsaved.current = queued ? null : submission;
     const stillQueued = () => outbox.snapshot().entries.some(e => e.submission.requestId === submission.requestId);
     try {
       const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(link.id)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${link.token}` },
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...cardHeaders(link) },
         body: JSON.stringify(submission),
       });
       if (link !== context.current) return;
-      if (response.status === 401 || response.status === 404 ||
+      if (response.ok && !confirm && !queued) unsaved.current = null;
+      if (body?.code === 'tablet-revoked' || response.status === 401 || response.status === 404 ||
           body?.code === 'club-link-invalid' || body?.code === 'event-archived') {
-        revokeLink(body?.error);
+        revokeLink(body?.error, body?.code);
         return;
       }
       if (queued && !confirm) {
@@ -968,6 +1016,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (message: string) => void }) 
         <ChicagoStandings key={data.round} eventId={data.id} rows={card?.standings ?? data.standings} current={data.round} pair={data.pair} />
       </section>}
     </>}
+    {data?.lease && !busy && !editor && !pendingTableScores && !seating && !retry &&
+      <div className="club-footer-links">
+        <button className="button subtle" type="button" onClick={() => location.replace('/t#qr.' + data.lease)}>裝置 QR</button>
+      </div>}
     {data && (!showSeats || chicago) && <nav className="club-footer-links" aria-label="收分參考工具">
       <a href={`/?event=${encodeURIComponent(data.id)}&view=standings`} target="_blank" rel="noopener noreferrer">
         公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
