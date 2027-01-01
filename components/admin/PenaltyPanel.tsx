@@ -22,11 +22,11 @@ export function PenaltyPanel({ busy, event, save }: Props) {
   if (isImpKnockout(event)) return <p>淘汰賽請至「淘汰賽」分頁選擇對局，由裁判調整 IMP 或處理棄權。</p>;
   const locked = busy || !canCorrectScores(event);
   const unit = penaltyUnit(event);
-  const pairMethod = event.kind === 'pairs' ? event.pairMethod ?? 'mp' : undefined;
+  const pairMethod = event.kind === 'pairs' && !event.chicago ? event.pairMethod ?? 'mp' : undefined;
   const participant = event.participants.find(p => p.id === participantId) ?? event.participants[0];
   const draftKey = (id?: string) => canonical([event.id, scoringRulesKey(event), event.pairMethodChangedAfter,
     participantIdentityKey(event.participants.find(p => p.id === id)), id && event.penalties?.[id]]);
-  const round = event.club?.enabled ? event.currentRound : roundProgress(event).round;
+  const round = event.club?.enabled || event.clubEnabled ? event.currentRound : roundProgress(event).round;
   const rows = event.participants.flatMap(({ id, name }) =>
     (event.penalties?.[id] ?? []).map(entry => ({
       ...entry, participantId: id, name: `${participantNumber(id)} ${name}`,
@@ -42,7 +42,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
           action: 'penalty', pairMethod,
           participantId: form.get('participantId'),
           round: Number(form.get('round')),
-          amount: Number(form.get('amount')),
+          amount: Number(form.get('amount')) * (form.get('direction') === 'add' ? -1 : 1),
           reason: form.get('reason'),
         });
       }}>
@@ -64,7 +64,14 @@ export function PenaltyPanel({ busy, event, save }: Props) {
           </select>
         </label>
         <label className="field">
-          扣分（{unit}）
+          調整
+          <select name="direction">
+            <option value="deduct">扣分</option>
+            <option value="add">加分</option>
+          </select>
+        </label>
+        <label className="field">
+          分數（{unit}）
           <input name="amount" type="number" min="0.01" max="10000" step="0.01" required />
         </label>
         <label className="field">
@@ -81,7 +88,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
             <li key={row.id}>
               <span>{penaltyRound(row.round)}</span>
               <span title={row.name}>{row.name}</span>
-              <span className="mono">{formatScore(-row.amount)}</span>
+              <span className="mono">{formatScore(-row.amount, { signed: true })}</span>
               <span title={row.reason}>{row.reason}</span>
               <button className="button subtle" disabled={locked} onClick={() => setSelected({ id: row.id, key: draftKey(row.participantId) })}>撤銷</button>
             </li>
@@ -90,7 +97,7 @@ export function PenaltyPanel({ busy, event, save }: Props) {
       )}
       {target && (
         <Modal title="撤銷判罰" onClose={() => setSelected(null)}>
-          <p>{target.name} · {penaltyRound(target.round)} · {formatScore(-target.amount)} {unit}<br />{target.reason}</p>
+          <p>{target.name} · {penaltyRound(target.round)} · {formatScore(-target.amount, { signed: true })} {unit}<br />{target.reason}</p>
           <form onSubmit={e => {
             e.preventDefault();
             const reason = new FormData(e.currentTarget).get('reason');

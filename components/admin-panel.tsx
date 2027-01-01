@@ -58,6 +58,7 @@ function newCorrectionDraft(key: string, input: ScoreFormState, fingerprint: str
 type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
 type AdminProps = {
   eventId: string;
+  jungle?: React.ReactNode;
   onSaved: (reload?: Promise<void>) => void;
   onSnapshot?: UpdateAudience;
   onAccessLost?: (role?: 'staff') => void;
@@ -83,7 +84,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
   </>;
 }
 
-function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
+function AdminEditor({ eventId, onSaved, resource, jungle }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
   const { load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
@@ -116,6 +117,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         if (!alive) return;
         setReady(true);
         if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
+        if (e.teamFormat === 'jungle') setSection(e.canDirect ? 'jungle' : 'penalty');
         if (e.assignments.length) {
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
@@ -134,8 +136,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const [boardChange, setBoardChange] = useState<{
     preview: BoardNumberPreview; payload: Record<string, unknown>;
   } | null>(null);
-  const reviewPublication = useReviewPublication(event, !!pendingStage);
-  const reviewDialog = useReviewPublicationDialog(event, disabled, save, !!error || !!conflict);
+  const reviewEvent = event?.teamFormat === 'jungle' ? null : event;
+  const reviewPublication = useReviewPublication(reviewEvent, !!pendingStage);
+  const reviewDialog = useReviewPublicationDialog(reviewEvent, disabled, save, !!error || !!conflict);
   const canDirect = event?.canDirect;
   const status = event?.status;
   const [correctionAttempt, setCorrectionAttempt] = useState(0);
@@ -145,7 +148,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const needsFullScores = section === 'knockout' ||
     (!!event?.chicago && (section === 'club' || section === 'chicago-standings'));
   useEffect(() => {
-    if (!canDirect || revision === undefined || status === 'finished') return;
+    if (!canDirect || revision === undefined || status === 'finished' || section === 'jungle') return;
     let controller = new AbortController();
     // A different table's status ETag cannot validate this selection.
     let seenRevision = revision;
@@ -345,25 +348,29 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const consoleOpen = section === 'knockout' && event.canDirect;
   const clubOpen = section === 'club' || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
+  const tabs: [string, string][] = [];
+  if (event.teamFormat === 'jungle') {
+    if (event.canDirect) tabs.push(['jungle', '叢林盃賽務']);
+  } else {
+    tabs.push(['publish', '比賽資訊']);
+    if (event.canDirect) {
+      if (event.teamFormat === 'knockout') tabs.push(['knockout', '淘汰賽']);
+      else {
+        tabs.push(['import', event.chicago ? '參賽名單' : '賽程與牌局管理'], ['club', '圈次與裝置收分']);
+        if (event.chicago) tabs.push(['chicago-standings', '裁判排行榜']);
+      }
+    }
+    tabs.push(['score', '裁判更正成績']);
+  }
+  tabs.push(['penalty', '判罰調整']);
+  if (event.canDirect) tabs.push(['audit', '操作紀錄']);
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
       </div>
       <div className="admin-tabs">
-        {[
-          ['publish', '比賽資訊'],
-          ...(event.canDirect
-            ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
-                ['import', event.chicago ? '參賽名單' : '賽程與牌局管理'],
-                ['club', '圈次與裝置收分'],
-                ...(event.chicago ? [['chicago-standings', '裁判排行榜']] : []),
-              ]
-            : []),
-          ['score', '裁判更正成績'],
-          ...(!event.chicago ? [['penalty', '判罰調整']] : []),
-          ...(event.canDirect ? [['audit', '操作紀錄']] : []),
-        ].map(([k, v]) => (
+        {tabs.map(([k, v]) => (
           <button
             key={k}
             className={section === k ? 'selected' : ''}
@@ -379,7 +386,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           </button>
         ))}
       </div>
-      <div className="admin-content">
+      {/* Keep issued personal links in memory while the director checks penalties or the audit. */}
+      {jungle && event.canDirect && <div hidden={section !== 'jungle'}>{jungle}</div>}
+      <div className="admin-content" hidden={section === 'jungle' && !error}>
         {section === 'import' && event.canDirect && !disabled &&
           boardChange?.preview.confirmation.revision === event.revision && (
           <BoardNumberDialog

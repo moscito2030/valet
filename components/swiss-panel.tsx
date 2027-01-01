@@ -61,7 +61,7 @@ export function SwissPanel({
       <h4>瑞士制</h4>
       {!event.swiss || editing ? (
         <>
-          <p>依未扣判罰的累計 VP 逐圈配對。</p>
+          <p>依未計入判罰的累計 VP 逐圈配對。</p>
           <div className="form-grid">
             <label className="field">
               安排模式

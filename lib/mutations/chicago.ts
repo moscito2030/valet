@@ -5,6 +5,7 @@ import { DomainError } from '../domain-error';
 import type { Assignment, BridgeEvent, Mutation } from '../model';
 import { changesScoring } from '../stage-lifecycle';
 import type { MutationContext } from './context';
+import { setRoundCount } from './schedule';
 
 export function checkChicagoCommand(event: BridgeEvent, command: Mutation) {
   if (!event.chicago) return;
@@ -20,6 +21,8 @@ export function checkChicagoCommand(event: BridgeEvent, command: Mutation) {
     case 'club-finalize':
     case 'results':
     case 'clear-result':
+    case 'penalty':
+    case 'revoke-penalty':
       return;
     case 'settings':
       if (!changesScoring(command) && command.maxBoardNumber === undefined) return;
@@ -92,7 +95,7 @@ export function applyChicagoCommand(
         rules.maxUnitsPerBoard !== before.maxUnitsPerBoard)
     )
       throw new DomainError('已產生對戰，只能切換即時更新排行榜。');
-    event.rounds = totalRounds;
+    setRoundCount(event, totalRounds);
     event.boardsPerRound = boardsPerRound;
     event.chicago = rules;
     context.detail = rules.liveStandings ? '逐副更新裁判排行榜' : '每桌收齊後更新裁判排行榜';
@@ -113,10 +116,11 @@ export function applyChicagoCommand(
     const a = scores.get(ns)!,
       b = scores.get(ew)!;
     const base = chicagoBase(a, b, event.chicago);
-    // Never round an integer balance.
+    // Leave enough precision for fractional adjustments as well as whole chips.
+    const scale = Number.isInteger(a) && Number.isInteger(b) ? 1 : 100;
     if (
       !Number.isSafeInteger(
-        Math.max(Math.abs(a), Math.abs(b)) + base * (1 + maxUnits * event.boardsPerRound),
+        Math.round(Math.max(Math.abs(a), Math.abs(b)) * scale) + base * (1 + maxUnits * event.boardsPerRound) * scale,
       )
     )
       throw new DomainError('本桌底注過大，資產超出可精確計分的範圍。');

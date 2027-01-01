@@ -1,0 +1,363 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { auditDays } from '../components/admin/audit-entries';
+import { chicagoStandings } from '../lib/chicago';
+import {
+  chicagoChips,
+  chicagoHistory,
+  chicagoSettlements,
+  chicagoTrend,
+} from '../lib/chicago-history';
+import { chicagoSchema } from '../lib/chicago-schema';
+import { createEvent } from '../lib/domain/event-factory';
+import { type JungleAdminInput, jungleSettings } from '../lib/jungle';
+import { mutationSchema, type BridgeEvent } from '../lib/model';
+import { canMutate } from '../lib/mutation-permissions';
+import { applyMutation } from '../lib/mutations/apply';
+import { jungleCard } from '../lib/read-models/jungle';
+import { publicSnapshot } from '../lib/read-models/public-event';
+import { project, storedWithProjection, teamStandingsThroughRound } from '../lib/scoring';
+import { adminResponse } from '../lib/storage/normalized';
+
+const stage = { name: '判罰測試', date: '2027-01-01', venue: '', names: ['甲', '乙', '丙', '丁'] };
+const regular = { ...stage, rounds: 2, boardsPerRound: 1 };
+
+function apply(event: BridgeEvent, body: object) {
+  const command = mutationSchema.parse({
+    requestId: randomUUID(),
+    revision: event.revision,
+    reason: '測試原因',
+    ...body,
+  });
+  return applyMutation(storedWithProjection(event, []), command).event;
+}
+
+function adjust(event: BridgeEvent, participantId: string, amount: number, round = 1) {
+  const pairMethod = event.kind === 'pairs' && !event.chicago ? event.pairMethod : undefined;
+  return apply(event, { action: 'penalty', participantId, round, amount, pairMethod });
+}
+
+function revoke(event: BridgeEvent, participantId: string, penaltyId: string) {
+  const pairMethod = event.kind === 'pairs' && !event.chicago ? event.pairMethod : undefined;
+  return apply(event, {
+    action: 'revoke-penalty',
+    participantId,
+    penaltyId,
+    pairMethod,
+    reason: '撤銷原因',
+  });
+}
+
+function audit(event: BridgeEvent) {
+  return [...auditDays(event, event.audit).values()].flat().map((row) => row.headline);
+}
+
+test('加扣與撤銷共用原因限制與裁判和賽務權限', () => {
+  const target = { requestId: randomUUID(), revision: 1, participantId: 't1', reason: ' 測試 ' };
+  for (const body of [
+    { ...target, action: 'penalty', round: 1, amount: 1 },
+    { ...target, action: 'penalty', round: 1, amount: -1 },
+    { ...target, action: 'revoke-penalty', penaltyId: randomUUID() },
+  ]) {
+    const command = mutationSchema.parse(body);
+    assert.equal(command.reason, '測試');
+    assert.equal(canMutate(null, command), false);
+    assert.ok(canMutate('admin', command));
+    assert.ok(canMutate('director', command));
+    for (const reason of [' 測 ', '字'.repeat(201)])
+      assert.equal(mutationSchema.safeParse({ ...body, reason }).success, false);
+  }
+});
+
+for (const options of [
+  { kind: 'pairs', pairMethod: 'mp' },
+  { kind: 'pairs', pairMethod: 'crossimp' },
+  { kind: 'pairs', pairMethod: 'butler' },
+  { kind: 'pairs', gameMode: 'minibridge' },
+  { kind: 'teams', teamMethod: 'imp' },
+  { kind: 'teams', teamMethod: 'bam' },
+  { kind: 'teams', gameMode: 'minibridge' },
+] as const) {
+  test(`${options.kind} ${Object.values(options)[1]} 保留正數扣分、負數加分、逐筆撤銷與稽核`, () => {
+    let event = createEvent({ ...regular, ...options });
+    const id = event.participants[0].id;
+    const initial = project(event);
+    const score = initial.standings[0].score!;
+    event = adjust(event, id, 1.25);
+    const debit = event.penalties![id][0];
+    assert.equal(project(event).standings.at(-1)!.score, score - 1.25);
+    event = adjust(event, id, -2.5);
+    const credit = event.penalties![id][1];
+    assert.deepEqual(event.penalties![id][0], debit);
+    const adjusted = project(event);
+    assert.equal(adjusted.standings[0].id, id);
+    assert.equal(adjusted.standings[0].score, score + 1.25);
+    assert.deepEqual(adjusted.matches, initial.matches);
+    assert.deepEqual(adjusted.pairScores, initial.pairScores);
+    event = revoke(event, id, debit.id);
+    assert.deepEqual(event.penalties![id], [credit]);
+    assert.equal(project(event).standings[0].score, score + 2.5);
+    event = revoke(event, id, credit.id);
+    assert.deepEqual(project(event), initial);
+    assert.deepEqual(
+      event.audit.slice(-4).map((a) => a.action),
+      ['判罰扣分', '判罰加分', '撤銷判罰', '撤銷判罰'],
+    );
+    assert.match(audit(event).at(-1)!, /撤銷.*\+2\.5/);
+    assert.equal(event.audit.at(-1)!.reason, '撤銷原因');
+    assert.throws(() => revoke(event, id, credit.id), /找不到這筆判罰/);
+  });
+}
+
+test('淘汰賽仍只接受對局 IMP 調整', () => {
+  const event = createEvent({ ...stage, kind: 'teams', teamFormat: 'knockout' });
+  for (const amount of [-1, 1]) assert.throws(() => adjust(event, 't1', amount), /對局 IMP 調整/);
+});
+
+test('跨圈加扣相抵仍依圈計入隊伍成績，未公開累計分時不外洩判罰', () => {
+  let event = createEvent({ ...regular, kind: 'teams' });
+  event = adjust(adjust(event, 't1', -1.5), 't1', 1.5, 2);
+  assert.equal(publicSnapshot(event).penalties?.t1, undefined);
+  event = apply(event, {
+    action: 'results',
+    results: event.assignments
+      .filter((a) => a.round === 1)
+      .map((a) => ({
+        assignmentId: a.id,
+        board: 1,
+        level: 0,
+        strain: 'NT',
+        declarer: 'N',
+        doubled: 1,
+        tricks: 0,
+        lead: '',
+      })),
+  });
+  const view = publicSnapshot(event);
+  assert.deepEqual(view.penalties?.t1, [
+    { round: 1, amount: -1.5 },
+    { round: 2, amount: 1.5 },
+  ]);
+  assert.equal(teamStandingsThroughRound(view, 1)[0].score, 11.5);
+  assert.equal(teamStandingsThroughRound(view, 2)[0].score, 10);
+  assert.equal(view.projection.standings[0].penalty, 0);
+});
+
+test('芝加哥依調整後資產配對及進位，既有底注、彩金與逐副損益不變', () => {
+  const next = { action: 'chicago-next' };
+  let event = apply(createEvent({ ...stage, kind: 'pairs', gameMode: 'chicago' }), next);
+  const first = event.assignments;
+  event = adjust(event, 'p4', -4501.01);
+  assert.equal(publicSnapshot(event).projection.standings[0].score, 14251.01);
+  event = apply(event, { action: 'club-finalize', round: 1, force: true });
+  event = adjust(adjust(adjust(event, 'p4', 1), 'p2', 10000), 'p3', 1);
+  const view = publicSnapshot(event);
+  const rows = view.projection.standings;
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.score, r.rank]),
+    [
+      ['p4', 14250.01, 1],
+      ['p1', 9750, 2],
+      ['p3', 9749, 3],
+      ['p2', -250, 4],
+    ],
+  );
+  assert.equal(chicagoChips(rows).get('p4')!.percent, 42.2);
+  assert.deepEqual(chicagoTrend(rows, 10000, 1)[0].values, [10000, 14250.01]);
+  const tables = view.chicagoTables!;
+  const [history] = chicagoHistory(
+    tables,
+    'p4',
+    10000,
+    1,
+    chicagoSettlements(tables, event.chicago!),
+    view.penalties?.p4,
+  );
+  assert.equal(history.close, 14250.01);
+  assert.equal(history.delta, 4250.01);
+  assert.equal(history.played, 0);
+  assert.equal(chicagoStandings(event, event.chicago!).pot, 1000);
+  assert.match(audit(event)[2], /P4 判罰 \+4501\.01 資產/);
+  assert.doesNotMatch(JSON.stringify(view), /測試原因/);
+  event = apply(event, next);
+  assert.deepEqual(event.assignments.slice(0, 2), first);
+  assert.deepEqual(
+    event.assignments.slice(2).map((a) => [a.ns, a.ew, a.base]),
+    [
+      ['p4', 'p1', 350],
+      ['p3', 'p2', 150],
+    ],
+  );
+  const fixed = event.assignments;
+  event = revoke(event, 'p4', event.penalties!.p4[0].id);
+  assert.deepEqual(event.assignments, fixed);
+  assert.equal(project(event).standings.find((r) => r.id === 'p4')!.score, 9399);
+  assert.equal(chicagoStandings(event, event.chicago!).pot, 2000);
+  assert.match(audit(event).at(-1)!, /撤銷 P4.*\+4501\.01 資產/);
+});
+
+test('芝加哥滿貫彩金與輪空的調整分別計入圈後資產', () => {
+  const start = createEvent({
+    ...stage,
+    names: ['甲', '乙', '丙'],
+    kind: 'pairs',
+    gameMode: 'chicago',
+    chicago: { totalRounds: 2, boardsPerRound: 1 },
+  });
+  const opened = apply(start, { action: 'chicago-next' });
+  const played = apply(opened, {
+    action: 'results',
+    results: [
+      {
+        assignmentId: opened.assignments[0].id,
+        board: 1,
+        level: 6,
+        strain: 'H',
+        declarer: 'N',
+        doubled: 1,
+        tricks: 12,
+        lead: '',
+        hcp: { N: 10, E: 10, S: 10, W: 10 },
+      },
+    ],
+  });
+  const settle = { action: 'club-finalize', round: 1, force: true };
+  const baseline = chicagoStandings(apply(played, settle), played.chicago!);
+  const adjusted = adjust(adjust(played, 'p1', -0.25), 'p3', 1.5);
+  assert.deepEqual(chicagoStandings(adjusted, adjusted.chicago!).payouts, {});
+  const settled = apply(adjusted, settle);
+  const { rows, tables, payouts } = chicagoStandings(settled, settled.chicago!);
+  assert.deepEqual(tables, baseline.tables);
+  assert.deepEqual(payouts, { 1: { p1: 500 } });
+  assert.equal(rows[0].score, baseline.rows[0].score + 0.25);
+  assert.equal(rows[2].score, 9998.5);
+  assert.equal(rows[2].roundDeltas[1], -1.5);
+  const view = publicSnapshot(settled);
+  const settlements = chicagoSettlements(tables, settled.chicago!);
+  for (const { id, score } of rows) {
+    const [round] = chicagoHistory(tables, id, 10000, 1, settlements, view.penalties?.[id]);
+    assert.equal(round.close, score);
+  }
+});
+
+test('芝加哥賽前可登記，不能刪掉已有判罰的圈，覆核可撤銷，定案後鎖定', () => {
+  let event = adjust(createEvent({ ...stage, kind: 'pairs', gameMode: 'chicago' }), 'p1', -0.01, 2);
+  assert.equal(project(event).standings[0].score, 10000.01);
+  assert.throws(
+    () =>
+      apply(event, { action: 'chicago-config', chicago: chicagoSchema.parse({ totalRounds: 1 }) }),
+    /仍有判罰/,
+  );
+  event = revoke({ ...event, status: 'review' }, 'p1', event.penalties!.p1[0].id);
+  assert.equal(project(event).standings[0].score, 10000);
+  assert.throws(() => adjust({ ...event, status: 'finished' }, 'p1', -1), /已定案/);
+});
+
+function jungle(event: BridgeEvent, input: JungleAdminInput) {
+  return applyMutation(storedWithProjection(event, []), {
+    action: 'jungle',
+    input,
+    revision: event.revision,
+    reason: '測試',
+    requestId: randomUUID(),
+    hashes:
+      input.type === 'draw'
+        ? Object.fromEntries(input.names.map((_, i) => ['p' + (i + 1), 'test' + i]))
+        : {},
+  }).event;
+}
+
+function draw() {
+  return jungle(createEvent({ ...stage, names: [], kind: 'teams', teamFormat: 'jungle' }), {
+    type: 'draw',
+    names: Array.from({ length: 16 }, (_, i) => '測試員' + i),
+    settings: jungleSettings.parse({ totalRounds: 2, boardsPerRound: 1 }),
+  });
+}
+
+function finish(event: BridgeEvent) {
+  for (const a of event.assignments.filter((a) => a.round === event.currentRound))
+    event = jungle(event, {
+      type: 'score',
+      result: {
+        assignmentId: a.id,
+        board: a.boards[0],
+        level: 0,
+        strain: 'NT',
+        declarer: 'N',
+        doubled: 1,
+        tricks: 0,
+        lead: '',
+      },
+    });
+  return jungle(event, { type: 'finish' });
+}
+
+test('叢林盃隊伍 BAM 加扣影響名次、收分卡和下一圈，保留單場與間諜算式', async () => {
+  let event = jungle(draw(), { type: 'next' });
+  const [a, b] = event.assignments.filter((t) => t.room === 'open');
+  const team = a.ns;
+  const player = event.jungle!.players.find((p) => p.team === team)!;
+  const card = () => jungleCard(event, event.jungle!.hashes[player.id]);
+  event = adjust(event, team, -9.25);
+  const credit = event.penalties![team][0];
+  assert.equal(card().totalBam, undefined);
+  assert.equal(publicSnapshot(event).penalties?.[team], undefined);
+  const staff = await adminResponse(storedWithProjection(event, []), false, null).json();
+  assert.equal(staff.canDirect, false);
+  assert.deepEqual(staff.penalties[team], [credit]);
+  assert.doesNotMatch(JSON.stringify(staff), /"spies"|"hashes"|"votes"|"playerNames"/);
+  event = finish(event);
+  event = adjust(adjust(event, b.ew, -8), a.ew, 3.9);
+  const view = publicSnapshot(event);
+  assert.deepEqual(
+    view.projection.standings.map((r) => [r.id, r.score, r.rank]),
+    [
+      [team, 11.25, 1],
+      [b.ew, 10, 2],
+      [b.ns, 2, 3],
+      [a.ew, -1.9, 4],
+    ],
+  );
+  assert.equal(card().totalBam, 11.25);
+  assert.equal(card().table!.roundBam, 2);
+  assert.match(audit(event).join(' '), /判罰 \+9\.25 BAM/);
+  assert.doesNotMatch(
+    JSON.stringify(view),
+    new RegExp(credit.id + '|測試原因|"spies"|"hashes"|"votes"'),
+  );
+  event = jungle(event, { type: 'next' });
+  assert.deepEqual(
+    event.assignments.filter((a) => a.round === 2 && a.room === 'open').map((a) => [a.ns, a.ew]),
+    [
+      [team, b.ew],
+      [b.ns, a.ew],
+    ],
+  );
+  const fixed = event.assignments;
+  event = finish(event);
+  event = jungle(event, { type: 'open' });
+  event = revoke(event, team, credit.id);
+  assert.deepEqual(event.assignments, fixed);
+  assert.equal(card().totalBam, 4);
+  assert.match(audit(event).at(-1)!, /撤銷.*\+9\.25 BAM/);
+  event = adjust(event, team, -5.75, 2);
+  const spy = event.jungle!.spies[team];
+  const agent = event.jungle!.players.find((p) => p.team === team && p.id !== spy)!;
+  event = jungle(event, { type: 'proxy', playerId: agent.id, target: spy });
+  event = jungle(event, { type: 'reveal', forceReveal: true });
+  const reveal = publicSnapshot(event).jungleCup!.reveal!;
+  assert.equal(reveal.regular.find((p) => p.name === agent.name)!.score, 24.75);
+  assert.equal(reveal.agents.find((p) => p.team === team)!.opponents, 4);
+  assert.throws(() => adjust(event, team, 1), /已定案/);
+  assert.throws(() => revoke(event, team, event.penalties![team][0].id), /已定案/);
+});
+
+test('叢林盃大額扣分使兩隊負分，瑞士配對仍優先避免重戰', () => {
+  let event = finish(jungle(draw(), { type: 'next' }));
+  const [a] = event.assignments;
+  event = adjust(adjust(event, a.ns, 10000), a.ew, 9999);
+  const round = jungle(event, { type: 'next' }).assignments.filter((t) => t.round === 2);
+  assert.ok(round.every((t) => [a.ns, a.ew].includes(t.ns) !== [a.ns, a.ew].includes(t.ew)));
+});

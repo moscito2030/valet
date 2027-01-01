@@ -423,12 +423,12 @@
 }
 .penalty-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 104px 115px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 104px 80px 115px minmax(0, 1fr) auto;
   align-items: end;
   gap: 12px;
 }
 .penalty-form .field { min-width: 0; margin: 0; }
-.penalty-form select { appearance: none; text-overflow: ellipsis; }
+.penalty-form select { text-overflow: ellipsis; cursor: pointer; }
 .penalty-form :is(select, input, button) { height: 44px; }
 .penalty-panel .modal p { overflow-wrap: anywhere; }
 .penalty-list {
@@ -453,12 +453,15 @@
 .penalty-list .mono { text-align: right; }
 .penalty-list .button { padding: 8px 12px; }
 @container (max-width: 650px) {
-  .penalty-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; }
+  .penalty-form { grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1.2fr); gap: 10px; }
   .penalty-form .field:first-child { grid-column: 1 / -1; }
-  .penalty-form .field:nth-child(3) { grid-column: span 2; }
   .penalty-form .field:last-of-type { grid-column: span 2; }
   .penalty-list { column-gap: 6px; font-size: 12px; }
   .penalty-list .button { min-height: 44px; padding: 6px 9px; }
+}
+@container (max-width: 310px) {
+  .penalty-form { grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1.1fr); column-gap: 6px; }
+  .penalty-form :is(select, input) { padding-inline: 6px; }
 }
 .seating-note {
   display: flex;

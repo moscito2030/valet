@@ -35,8 +35,9 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
   const [row] =
     await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled,
       s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version,
-      CASE WHEN ${withRankings}::boolean THEN
-        (SELECT coalesce(max(version), 0) FROM bridge_assignments WHERE event_id = s.id) END AS ranking_version
+      CASE WHEN ${withRankings}::boolean THEN greatest(0,
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
+        (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) END AS ranking_version
     FROM bridge_storage_switch sw
     LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id
@@ -135,7 +136,7 @@ export async function pollTablet(
     else {
       const full = await loadStage(sql, id, false);
       if (!full) throw new DomainError('找不到賽事', 404);
-      version = rankingVersion(full.stageVersion, Math.max(0, ...Object.values(full.assignmentVersions)));
+      version = rankingVersion(full.stageVersion, Math.max(0, ...Object.values(full.assignmentVersions), ...Object.values(full.penaltyVersions)));
       chicagoResults = rankings(sql, id + ':' + version, chicagoClubResults(full.stored.event));
     }
   }

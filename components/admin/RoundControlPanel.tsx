@@ -273,7 +273,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
           <tr>
             <th scope="col">排名</th>
             <th scope="col">{teams ? '隊伍' : '搭檔'}</th>
-            <th scope="col">扣分</th>
+            <th scope="col">判罰</th>
             <th scope="col">{teams ? '累計 VP' : mp ? '總百分比' : '總 IMP'}</th>
           </tr>
         </thead>
@@ -282,7 +282,7 @@ function FinishStandings({ event }: { event: AdminEvent }) {
             <tr key={row.id}>
               <td>{row.group === 'NS' ? '南北 ' : row.group === 'EW' ? '東西 ' : ''}{row.rank}</td>
               <th scope="row">{participantNumber(row.id)} · {row.name}</th>
-              <td><ScoreValue value={row.penalty ?? 0} /></td>
+              <td><ScoreValue value={-(row.penalty ?? 0)} signed={!!row.penalty} /></td>
               <td>
                 {row.provisional && <small>（含暫定）</small>}
                 <ScoreValue value={displayedTeamScore(event, row.id, row.score)} unit={mp ? '%' : ''} />

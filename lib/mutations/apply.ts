@@ -33,7 +33,7 @@ export function applyMutation(
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
   if (stored.event.jungle &&
-    !['jungle', 'jungle-player', 'stage-archive', 'pbn'].includes(command.action) &&
+    !['jungle', 'jungle-player', 'stage-archive', 'pbn', 'penalty', 'revoke-penalty'].includes(command.action) &&
     !jungleInformationChange(command, stored.event.status) &&
     !(command.action === 'board-publication' && (command.item ?? 'hands') === 'hands'))
     throw new DomainError('請使用叢林盃專屬入口', 403);
@@ -43,7 +43,8 @@ export function applyMutation(
     throw new DomainError('賽段版本已更新，請重新載入後再提交。', 409, 'stage-revision');
   // Independent writes can be rebased. Check the form's original revision too
   // so switching away and back cannot revive an old deduction or withdrawal.
-  if ((command.action === 'penalty' || command.action === 'revoke-penalty') && stored.event.kind === 'pairs' &&
+  if ((command.action === 'penalty' || command.action === 'revoke-penalty') &&
+      stored.event.kind === 'pairs' && !stored.event.chicago &&
       (command.pairMethod !== (stored.event.pairMethod ?? 'mp') ||
         clientRevision <= (stored.event.pairMethodChangedAfter ?? 0)))
     throw new DomainError('請重新載入並核對雙人計分方式後，再提交判罰。', 409, 'stage-revision');
@@ -193,7 +194,7 @@ export function applyMutation(
       ruling: '裁判取消/恢復',
       'adjusted-score': command.action === 'adjusted-score' && command.award ? '裁定調整分' : '撤銷調整分',
       'split-contract': '不平衡合約',
-      penalty: '判罰扣分',
+      penalty: command.action === 'penalty' && command.amount < 0 ? '判罰加分' : '判罰扣分',
       'revoke-penalty': '撤銷判罰',
     }[command.action],
     reason: command.reason,

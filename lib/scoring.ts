@@ -508,7 +508,10 @@ export function project(e: ProjectionInput, chicagoDirector = false): Projection
   }
   for (const row of standing) {
     row.penalty = penaltyTotal(e.penalties?.[row.id]);
-    if (row.score !== null) row.score -= row.penalty;
+    if (row.score !== null) {
+      row.score -= row.penalty;
+      if (e.teamFormat === 'jungle') row.score = Number(row.score.toFixed(2));
+    }
   }
   // Only fixed-direction events rank each group independently.
   const grouped = e.kind === 'pairs' && standing.length > 0 && standing.every((s) => s.group);

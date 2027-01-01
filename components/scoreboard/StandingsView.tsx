@@ -131,7 +131,7 @@ export function StandingsView({
           <p>
             {team
               ? 'VP 計入已完成對戰與已結算輪空；同分並列。'
-              : `${finished ? '依定案結果計分' : '依有效結果暫時計分'}，排名包含罰分計算，同分並列。`}
+              : `${finished ? '依定案結果計分' : '依有效結果暫時計分'}，排名包含判罰調整，同分並列。`}
           </p>
         </div>
         <label className="search">
@@ -176,10 +176,10 @@ export function StandingsView({
               </thead>
               <tbody>
                 {rows.map((s) => {
-                  // The public projection already includes the cumulative deduction.
+                  // The public projection already includes the cumulative adjustment.
                   const score = displayedTeamScore(event, s.id, s.score);
-                  const deduction = score !== null && s.penalty ? -s.penalty : null;
-                  const penalty = deduction !== null ? <ScoreValue value={deduction} /> : null;
+                  const adjustment = score !== null && s.penalty ? -s.penalty : null;
+                  const penalty = adjustment !== null ? <ScoreValue value={adjustment} signed /> : null;
                   return (
                     <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
                       <td>
@@ -213,7 +213,7 @@ export function StandingsView({
                             </span>
                             <small>
                               {participantNumber(s.id)}
-                              {team && deduction !== null && `　判罰 ${formatScore(deduction)}`}
+                              {team && adjustment !== null && `　判罰 ${formatScore(adjustment, { signed: true })}`}
                             </small>
                           </span>
                         </button>

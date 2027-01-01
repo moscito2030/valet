@@ -2,6 +2,7 @@ import { junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleState } from '../jungle';
 import { resultKey, type Assignment, type BridgeEvent, type Projection, type Result } from '../model';
 import { isCancelled } from '../result-status';
+import { penaltyTotal } from '../penalties';
 import { rankStandings } from '../scoring';
 import { bamBoardPoints } from '../team-method';
 
@@ -101,6 +102,7 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
   const played = published && table ? [...previous, table] : previous;
   const byes = finalized.length - played.length;
   const total = played.reduce((sum, t) => sum + t.roundBam!, byes * event.byeVp!);
+  const penalty = penaltyTotal(event.penalties?.[player.team]);
   return {
     revision: event.revision,
     name: event.stageName,
@@ -115,7 +117,7 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
     teammates: cup.players.filter((p) => p.team === player.team && p.id !== player.id),
     published,
     ...(published && byes > 0 && { byePoints: event.byeVp }),
-    ...(finalized.length > 0 && { totalBam: total }),
+    ...(finalized.length > 0 && { totalBam: Number((total - penalty).toFixed(2)) }),
     previous,
     table,
   };
@@ -156,7 +158,7 @@ function reveal(cup: JungleState, projection: Projection) {
     if (id !== spy) {
       const bam = totals.get(team)!;
       const bonus = votes[id] === spy ? settings.correctAccusationBonus : 0;
-      regular.push({ ...player, rank: 0, bam, bonus, score: bam + bonus });
+      regular.push({ ...player, rank: 0, bam, bonus, score: Number((bam + bonus).toFixed(2)) });
       continue;
     }
     const count = Object.values(votes).filter((target) => target === id).length;

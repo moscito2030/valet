@@ -17,10 +17,10 @@ import { boardRange } from '../board-groups';
 import type { MutationContext } from './context';
 
 function defaultSwissDescription(mode: SwissConfig['mode']) {
-  return `Swiss · ${mode === 'current' ? '當圈安排' : '隔圈安排'} · 依未扣判罰的累計 VP 配對，不重複對手`;
+  return `Swiss · ${mode === 'current' ? '當圈安排' : '隔圈安排'} · 依未計入判罰的累計 VP 配對，不重複對手`;
 }
 
-function setRoundCount(event: BridgeEvent, rounds: number) {
+export function setRoundCount(event: BridgeEvent, rounds: number) {
   for (const [id, entries] of Object.entries(event.penalties ?? {})) {
     const penalty = entries.find(entry => entry.round > rounds);
     if (penalty)

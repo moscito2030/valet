@@ -755,11 +755,25 @@ export default function Scoreboard() {
                       </button>
                     ))}
                   </div>
+                  {admin && adminOpened && (
+                    <AdminPanel
+                      key={id}
+                      eventId={id}
+                      active={tab === 'admin'}
+                      jungle={jungle && director && <JungleAdmin event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />}
+                      onSnapshot={jungle ? undefined : applyConflictSnapshot}
+                      onAccessLost={leaveAdmin}
+                      onSaved={(reload) => {
+                        const message = '已儲存並重新計分。';
+                        setNotice(message);
+                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
+                          setNotice(message + '重新載入失敗，請手動更新。');
+                        });
+                      }}
+                    />
+                  )}
                   {jungle ? (
-                    tab === 'admin' ? (director && adminOpened
-                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
-                      : <p>叢林盃賽務僅限裁判操作。</p>)
-                    : tab !== 'boards' && <JungleView
+                    tab !== 'admin' && tab !== 'boards' && <JungleView
                         event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
                         setRound={(round) => {
                           setSelectedRound(round);
@@ -774,22 +788,6 @@ export default function Scoreboard() {
                         }}
                       />
                   ) : <>
-                  {admin && adminOpened && (
-                    <AdminPanel
-                      key={id}
-                      eventId={id}
-                      active={tab === 'admin'}
-                      onSnapshot={applyConflictSnapshot}
-                      onAccessLost={leaveAdmin}
-                      onSaved={(reload) => {
-                        const message = '已儲存並重新計分。';
-                        setNotice(message);
-                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
-                          setNotice(message + '重新載入失敗，請手動更新。');
-                        });
-                      }}
-                    />
-                  )}
                   {tab === 'standings' && (
                     <StandingsView
                       event={event}

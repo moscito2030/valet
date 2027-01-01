@@ -24,7 +24,7 @@ export function ChicagoMatches({
   const pairs = event.participants.map(({ id, name }) => ({
     id,
     name,
-    ...chicagoHistory(tables, id, initial, round, settlements)[round - 1],
+    ...chicagoHistory(tables, id, initial, round, settlements, event.penalties?.[id])[round - 1],
   }));
   const byId = new Map(pairs.map((p) => [p.id, p]));
   const bye = pairs.find((p) => !p.table);

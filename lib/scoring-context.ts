@@ -10,12 +10,16 @@ export function pairPenaltyConflict(event: Pick<BridgeEvent, 'pairMethod' | 'pen
 }
 
 type ScoringRules = Pick<BridgeEvent,
-  'kind' | 'gameMode' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' |
+  'kind' | 'gameMode' | 'chicago' | 'pairMethod' | 'trim' | 'neuberg' | 'adjustedSession' |
   'teamMethod' | 'bam' | 'teamFormat' | 'knockout' | 'byeVp'>;
 
 // Compare effective rules including optional settings. Both table
 // scores and deductions depend on these, even before the first result exists.
 export function scoringRulesKey(event: ScoringRules) {
+  if (event.chicago) {
+    const { initialBankroll, baseDivisor, minBet, maxUnitsPerBoard } = event.chicago;
+    return canonical(['chicago', initialBankroll, baseDivisor, minBet, maxUnitsPerBoard]);
+  }
   const rules = event.kind === 'pairs'
     ? [event.pairMethod ?? 'mp', event.trim ?? 'none', !!event.neuberg, event.adjustedSession !== false]
     : [event.teamMethod ?? 'imp', event.teamMethod === 'bam' && (event.bam ?? defaultBam),

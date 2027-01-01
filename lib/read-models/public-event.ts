@@ -216,11 +216,11 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
   const snapshot = event.kind === 'teams'
     ? timedTeamSnapshot(event, original)
     : pairSnapshot(event, projection);
-  // Only expose deductions for rows whose cumulative score is public.
+  // Opposite adjustments can cancel in the total but affect different rounds.
   const { penalties: entries } = event;
   const penalties = entries && Object.fromEntries(
     snapshot.projection.standings
-      .filter(row => row.score !== null && row.penalty)
+      .filter(row => row.score !== null && entries[row.id]?.length)
       .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
   );
   return { ...data, ...snapshot, penalties,

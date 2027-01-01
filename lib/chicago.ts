@@ -1,7 +1,8 @@
 import { chicagoScoringDefaults, type ChicagoRules } from './chicago-schema';
 import { DomainError } from './domain-error';
 import { imps } from './imps';
-import { resultKey, type Assignment, type BridgeEvent, type Result } from './model';
+import { resultKey, type Assignment, type BridgeEvent, type PublicEvent, type Result } from './model';
+import { penaltyTotal } from './penalties';
 import { assertCompleteHcp } from './recorded-hcp';
 import { isPlayed } from './result-status';
 
@@ -10,7 +11,7 @@ export function chicagoBase(
   b: number,
   rules: Pick<ChicagoRules, 'minBet' | 'baseDivisor'>,
 ) {
-  const total = Math.max(a, 0) + Math.max(b, 0);
+  const total = Number((Math.max(a, 0) + Math.max(b, 0)).toFixed(2));
   return Math.ceil(total / rules.baseDivisor / rules.minBet) * rules.minBet;
 }
 
@@ -137,7 +138,7 @@ export function chicagoPot(tables: ChicagoTable[], totalRounds?: number) {
 type ChicagoStage = Pick<
   BridgeEvent,
   'participants' | 'assignments' | 'results' | 'club' | 'currentRound'
-> & {
+> & Pick<PublicEvent, 'penalties'> & {
   rounds?: number;
 };
 
@@ -146,6 +147,7 @@ export function chicagoStandings(event: ChicagoStage, rules: ChicagoRules, direc
     ...p,
     rank: 0,
     score: rules.initialBankroll,
+    penalty: penaltyTotal(event.penalties?.[p.id]),
     secondary: null,
     played: 0,
     total: 0,
@@ -182,5 +184,16 @@ export function chicagoStandings(event: ChicagoStage, rules: ChicagoRules, direc
     }
   }
   for (const [round, ids] of byes) for (const id of ids) byId.get(id)!.roundDeltas[round] = 0;
+  // The total includes all entries immediately. Round history attributes each
+  // one to its selected round, including byes, without changing any table or pot.
+  for (const row of rows) {
+    const entries = event.penalties?.[row.id];
+    if (!entries?.length) continue;
+    row.score = Number((row.score - row.penalty).toFixed(2));
+    for (const { round, amount } of entries) {
+      const delta = row.roundDeltas[round] ?? 0;
+      row.roundDeltas[round] = Number((delta - amount).toFixed(2));
+    }
+  }
   return { rows, tables, ...jackpot };
 }

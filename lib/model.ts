@@ -127,7 +127,8 @@ export type SwissConfig = { mode: 'current' | 'delayed'; publications: SwissPubl
 const publicTimingSchema = z.enum(['manual', 'round', 'board']);
 type PublicTiming = z.infer<typeof publicTimingSchema>;
 
-export const penaltyAmountSchema = z.number().positive().max(10000).multipleOf(0.01);
+// A positive amount is deducted from the total. A negative amount adds points.
+export const penaltyAmountSchema = z.number().min(-10000).max(10000).multipleOf(0.01).refine(n => n !== 0);
 export type Penalty = {
   id: string;
   round: number;

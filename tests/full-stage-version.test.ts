@@ -1312,15 +1312,15 @@ for (const kind of ['local', 'normalized'] as const) {
   });
 }
 
-test('penalties require a scheduled integer round and a positive amount with at most two decimals', () => {
+test('penalties require a scheduled integer round and a signed nonzero amount with at most two decimals', () => {
   const event = fixture();
   const old = { action: 'penalty', participantId: 'p1', amount: 1, reason: '遲到', revision: 1, requestId: randomUUID() };
   assert.equal(mutationSchema.safeParse(old).success, false);
   for (const round of [null, 0, 1.5, '1'])
     assert.equal(mutationSchema.safeParse({ ...old, round }).success, false);
-  for (const amount of [0, -1, 0.001, 1.001, 10000.01])
+  for (const amount of [0, 0.001, -0.001, 1.001, -1.001, 10000.01, -10000.01, '−1', ''])
     assert.equal(mutationSchema.safeParse({ ...old, round: 1, amount }).success, false);
-  for (const amount of [0.01, 0.29, 10000])
+  for (const amount of [0.01, -0.01, 0.29, -0.29, 10000, -10000])
     assert.equal(mutationSchema.safeParse({ ...old, round: 1, amount }).success, true);
   const invalid = mutationSchema.parse({ ...old, pairMethod: 'mp', round: 2 });
   assert.throws(() => applyMutation(storedWithProjection(event, []), invalid), /圈次/);

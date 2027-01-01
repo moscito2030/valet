@@ -105,6 +105,7 @@ export function ChicagoPairResults({
     event.chicago!.initialBankroll,
     waiting ? current - 1 : current,
     chicagoSettlements(tables, event.chicago!),
+    event.penalties?.[person],
   );
   const tableRounds = rounds.filter((r) => r.table);
   const active = rounds[(hovered || selected || rounds.length) - 1];

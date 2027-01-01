@@ -38,7 +38,7 @@ function nextRound(event: BridgeEvent, cup: JungleState) {
   const scores = new Map(standings.map((s) => [s.id, s.score ?? 0]));
   const played = new Set(matches.map((m) => edgeKey(m.a, m.b)));
   // One rematch costs more than every possible score gap combined.
-  const penalty = 1 + ids.length * Math.max(0, ...scores.values());
+  const penalty = 1 + ids.length * (Math.max(...scores.values()) - Math.min(...scores.values()));
   const pairs =
     round === 1
       ? Array.from({ length: ids.length / 2 }, (_, i) => ids.slice(i * 2, i * 2 + 2))

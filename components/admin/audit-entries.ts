@@ -240,15 +240,17 @@ function describe(entry: Audit, location: Locations): Summary {
     case '匯入隊伍賽員名單':
       return director(action, note(), rosterDetail(detail, location, action));
     case '判罰扣分':
+    case '判罰加分':
     case '撤銷判罰': {
-      const match = detail.match(/^([pt]\d+) (.*) · 第 (\d+) 圈 · ([\d.]+ \S+?)(；.*|$)/i);
+      const match = detail.match(/^([pt]\d+) (.*) · 第 (\d+) 圈 · (-?[\d.]+ \S+?)(；.*|$)/i);
       if (!match) return { headline: action, content: detail.replace(/^p\d+\b/, participantNumber), note: reason };
-      const [, id, name, number, amount, extra] = match;
+      const [, id, name, number, stored, extra] = match;
+      const amount = stored.replace(/^-/, '+');
       const who = participantNumber(id);
       const round = location.round(Number(number));
-      const headline = action === '判罰扣分'
-        ? `${round}對 ${who} 判罰 ${amount}`
-        : `撤銷 ${who} ${round}的 ${amount} 判罰`;
+      const headline = action === '撤銷判罰'
+        ? `撤銷 ${who} ${round}的 ${amount} 判罰`
+        : `${round}對 ${who} 判罰 ${amount}`;
       return { headline, content: name + extra, note: reason };
     }
     case '套用賽程編排':

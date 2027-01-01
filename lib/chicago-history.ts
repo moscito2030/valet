@@ -2,7 +2,8 @@ import { seatNames, vulNames } from './board-labels';
 import { chicagoPot, chicagoRound, type ChicagoScoring, type ChicagoTable } from './chicago';
 import { chicagoScoringDefaults } from './chicago-schema';
 import { standardBoardMetadata } from './domain/board-factory';
-import type { Standing } from './model';
+import type { Penalty, Standing } from './model';
+import { penaltyTotal } from './penalties';
 
 export { chicagoRound, type ChicagoBoard, type ChicagoResult, type ChicagoTable } from './chicago';
 
@@ -16,7 +17,7 @@ export function chicagoCandle(open: number, deltas: readonly number[]) {
     low = open,
     close = open;
   for (const delta of deltas) {
-    close += delta;
+    close = Number((close + delta).toFixed(2));
     high = Math.max(high, close);
     low = Math.min(low, close);
   }
@@ -45,6 +46,7 @@ export function chicagoHistory(
   initial: number,
   current: number,
   settlements = chicagoSettlements(tables, chicagoScoringDefaults),
+  penalties: Pick<Penalty, 'round' | 'amount'>[] = [],
 ) {
   const mine = new Map(
     tables.filter((t) => t.ns === pair || t.ew === pair).map((t) => [t.round, t]),
@@ -59,6 +61,7 @@ export function chicagoHistory(
     const deltas = scores.flatMap((score) => (score ? [ns ? score.nsDelta : score.ewDelta] : []));
     if (table) deltas.unshift(-table.base);
     deltas.push(result?.awards[pair] ?? 0);
+    deltas.push(-penaltyTotal(penalties.filter(entry => entry.round === round)));
     const candle = chicagoCandle(balance, deltas);
     balance = candle.close;
     const played = result?.played ?? 0;
@@ -71,7 +74,7 @@ export function chicagoHistory(
       played,
       units,
       ...candle,
-      delta: candle.close - candle.open,
+      delta: Number((candle.close - candle.open).toFixed(2)),
     };
   });
 }
@@ -83,19 +86,20 @@ export function chicagoTrend(rows: Standing[], initial: number, current: number)
   return rows.map((row) => {
     const values = [initial];
     for (let round = 1; round <= current; round++)
-      values.push(values[round - 1] + (row.roundDeltas?.[round] ?? 0));
+      values.push(Number((values[round - 1] + (row.roundDeltas?.[round] ?? 0)).toFixed(2)));
     return { id: row.id, name: row.name, values };
   });
 }
 
-// Assets are safe integers, but their sum and scaled numerators may exceed that range.
+// Scale after conversion so large whole balances do not lose precision.
 export function chicagoChips(rows: Pick<Standing, 'id' | 'score'>[]) {
   const positive = rows.filter((row) => (row.score ?? 0) > 0);
-  const total = positive.reduce((sum, row) => sum + BigInt(row.score!), 0n);
+  const cents = (score: number) => BigInt(score.toFixed(2).replace('.', ''));
+  const total = positive.reduce((sum, row) => sum + cents(row.score!), 0n);
   const max = Math.max(0, ...positive.map((row) => row.score!));
   return new Map(
     positive.map(({ id, score }) => {
-      const tenths = (BigInt(score!) * 1000n + total / 2n) / total;
+      const tenths = (cents(score!) * 1000n + total / 2n) / total;
       return [id, { percent: Number(tenths) / 10, ratio: score! / max }];
     }),
   );
