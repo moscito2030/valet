@@ -8,6 +8,7 @@ export function comparedBoards(completed: number, total: number) {
 export function MatchCard({
   title,
   progress,
+  onOpen,
   children,
   bottom,
   className,
@@ -15,6 +16,7 @@ export function MatchCard({
 }: {
   title: ReactNode;
   progress: ReactNode;
+  onOpen?: () => void;
   children: ReactNode;
   bottom?: ReactNode;
   className?: string;
@@ -23,9 +25,15 @@ export function MatchCard({
 }) {
   return (
     <div className={className ? 'match-card ' + className : 'match-card'} {...attributes}>
-      <div className="match-meta">
-        {title} <span>{progress}</span>
-      </div>
+      {onOpen ? (
+        <button type="button" className="match-meta" aria-haspopup="dialog" onClick={onOpen}>
+          <span>{title}</span> <span>{progress}</span>
+        </button>
+      ) : (
+        <div className="match-meta">
+          {title} <span>{progress}</span>
+        </div>
+      )}
       {children}
       {bottom && <div className="match-bottom">{bottom}</div>}
     </div>

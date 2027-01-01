@@ -324,8 +324,7 @@ small {
   align-items: center;
   gap: 7px;
 }
-.online-indicator i,
-.live-dot {
+.online-indicator i {
   display: inline-block;
   width: 6px;
   height: 6px;

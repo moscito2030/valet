@@ -29,13 +29,13 @@ import { localClubStatus } from '../lib/storage/club-status';
 import { adminResponse } from '../lib/storage/normalized';
 import { withRenderedView } from './helpers/render-view';
 
-const fixture = () =>
+const fixture = (names = ['林甲 / 陳乙', '李丙 / 張丁', '王戊 / 吳己']) =>
   createEvent({
     name: '手洗測試',
     kind: 'pairs',
     gameMode: 'chicago',
     chicago: { baseDivisor: 40 },
-    names: ['林甲 / 陳乙', '李丙 / 張丁', '王戊 / 吳己'],
+    names,
     date: '2026-12-01',
     venue: '',
   });
@@ -46,7 +46,7 @@ function mockScoreboard(
   director = true,
 ) {
   let admin = true;
-  t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
+  return t.mock.method(globalThis, 'fetch', async (url: string, options?: RequestInit) => {
     if (url === '/api/session') {
       if (options?.method === 'DELETE') admin = false;
       return Response.json({ admin, director: admin && director });
@@ -138,9 +138,14 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     requestId: randomUUID(),
     revision: partial.event.revision,
   });
-  mockScoreboard(t, () => ({ event }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const requests = mockScoreboard(t, () => ({ event }));
+  const progressReads = () =>
+    requests.mock.calls.filter((call) => String(call.arguments[0]).includes('/progress?')).length;
   await withRenderedView(async ({ render, button }) => {
     history.replaceState(null, '', '?event=' + event.id);
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
     await render(createElement(Scoreboard));
     assert.equal(document.querySelector('[popovertarget="movement-information"] .stat-detail')!.textContent,
       `每圈 ${event.boardsPerRound} 副`);
@@ -167,9 +172,16 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     );
     const panel = standings()!.closest('.panel')!;
     assert.ok(panel.nextElementSibling?.matches('.panel.chicago-trend'));
-    assert.ok(panel.querySelector('.table-footer'));
+    assert.equal(panel.querySelector('.table-footer, .live-dot'), null);
     assert.doesNotMatch(document.body.textContent!, /即時更新排行榜|逐副更新|各桌收齊後更新/);
-    assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新成績');
+    const refresh = document.querySelector('.event-refresh-button')!;
+    assert.equal(refresh.textContent, '更新');
+    assert.equal(refresh.childElementCount, 0);
+    assert.equal(refresh.hasAttribute('title'), false);
+    await act(async () => t.mock.timers.tick(9999));
+    assert.equal(progressReads(), 1);
+    await act(async () => t.mock.timers.tick(1));
+    assert.equal(progressReads(), 2);
     assert.equal(document.querySelectorAll('.chicago-series').length, 3);
     assert.equal(document.querySelectorAll('.chicago-bar').length, 3);
     const legend = document.querySelectorAll<HTMLButtonElement>('.chicago-legend button');
@@ -254,6 +266,31 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     );
     assert.match(bye.textContent!, /輪空.*王戊.*10,000/);
     assert.equal(bye.querySelector('.chicago-stake'), null);
+    assert.equal(bye.querySelector('button.match-meta'), null);
+    const heading = match.querySelector<HTMLButtonElement>('button.match-meta')!;
+    assert.equal(heading.getAttribute('aria-haspopup'), 'dialog');
+    assert.doesNotMatch(heading.textContent!, /〉/);
+    await act(async () => heading.click());
+    const table = document.querySelector('dialog[open]')!;
+    assert.equal(table.querySelector('h2')!.textContent, '第 1 圈 · 第 1 桌');
+    const [played, ...cancelled] = table.querySelectorAll<HTMLButtonElement>('button.chicago-board');
+    assert.equal(played.querySelector('.chicago-raw-score')!.textContent, '+420');
+    assert.equal(played.querySelector('.chicago-gain')!.textContent, '+2,500');
+    assert.equal(cancelled.length, 3);
+    assert.ok(cancelled.every(row => row.disabled && row.textContent?.includes('取消')));
+    await act(async () => played.click());
+    const detail = table.querySelector('dialog[open]')!;
+    assert.equal(detail.querySelector('h2')!.textContent, '牌 1 · 第 1 圈');
+    assert.deepEqual(chicagoDetailRows(), [
+      [played.querySelector('.contract')!.textContent, '+420'], ['IMP', '+9'], ['點力差 24：16', '+4'],
+      ['我方收益', '+5'], ['500 × (+5)', '+2,500'],
+    ]);
+    assert.equal(button('更正此副'), undefined);
+    await act(async () => detail.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
+    assert.equal(table.querySelector('dialog'), null);
+    assert.ok(table.isConnected);
+    await act(async () => table.querySelector<HTMLButtonElement>('[aria-label="關閉"]')!.click());
+    assert.equal(document.querySelector('dialog'), null);
     await act(async () =>
       document.querySelector<HTMLButtonElement>('[aria-label="下一圈"]')!.click(),
     );
@@ -490,21 +527,29 @@ test('Chicago pairing waits for confirmation and warns about locking scoring on 
   const event = { ...stage, canDirect: true, projection: project(stage) };
   const save = t.mock.fn(async (_payload: Record<string, unknown>) => true);
   await withRenderedView(async ({ render, button }) => {
-    await render(createElement(ClubAdmin, { event, save, reload: async () => event }));
+    let accept = false;
+    const confirm = t.mock.method(window, 'confirm', () => accept);
+    const props = { event, save, reload: async () => event };
     const pair = () => button('產生下一圈（瑞士配對）')!.click();
-    const dialog = () => document.querySelector('dialog[open]');
+    await render(createElement(ClubAdmin, { ...props, disabled: true }));
     await act(pair);
-    assert.equal(save.mock.callCount(), 0);
-    assert.match(dialog()?.textContent ?? '', /計分設定將鎖定/);
-    await act(async () => button('取消')!.click());
-    assert.equal(dialog(), null);
+    assert.equal(confirm.mock.callCount(), 0);
+    await render(createElement(ClubAdmin, props));
+    await act(pair);
+    assert.equal(confirm.mock.calls[0].arguments[0], '產生第 1 圈配對？\n配對後立即開始收分，無法撤回。計分設定將鎖定。');
+    assert.equal(document.querySelector('dialog[open]'), null);
     assert.equal(save.mock.callCount(), 0);
 
+    accept = true;
     await act(pair);
-    await act(async () => button('確認配對')!.click());
-    assert.equal(dialog(), null);
     assert.equal(save.mock.callCount(), 1);
     assert.equal(save.mock.calls[0].arguments[0].action, 'chicago-next');
+
+    const next = { ...event, revision: event.revision + 1, currentRound: 1, club: { ...event.club!, finalized: [1] } };
+    await render(createElement(ClubAdmin, { ...props, event: next }));
+    await act(pair);
+    assert.equal(confirm.mock.calls[2].arguments[0], '產生第 2 圈配對？\n配對後立即開始收分，無法撤回。');
+    assert.equal(save.mock.callCount(), 2);
   });
 });
 
@@ -921,7 +966,7 @@ test('芝加哥收分卡、裁判核對與觀眾明細顯示全額輸贏，資�
       opponent: (id) => id,
     });
   assert.match(matches(hidden), /第 1 桌 · 底注 500.*4 \/ 4 副/);
-  assert.doesNotMatch(matches(hidden), /賽前|暫計|IMP|10,000|7,500|30,000|chicago-stake/);
+  assert.doesNotMatch(matches(hidden), /賽前|暫計|IMP|10,000|7,500|30,000|chicago-stake|chicago-board|aria-haspopup="dialog"/);
   const pending = renderToStaticMarkup(pair(hidden));
   assert.match(pending, /本圈尚未結算/);
   assert.doesNotMatch(pending, /chicago-board|chicago-candles|30,000|7,500/);
@@ -1115,7 +1160,7 @@ test('Chicago plots keep all scheduled positions when results arrive and leave f
 });
 
 test('Chicago match headings multiply the stake by summed HCP-adjusted units', async () => {
-  const event = audienceEvent(fixture());
+  const event = audienceEvent(fixture(['甲', '乙', '丙', '丁']));
   const pass = (south: number) => ({
     level: 0, strain: 'NT', tricks: 0, declarer: 'N', doubled: 1, nsScore: 0,
     hcp: { N: 10, E: 10, S: south, W: 20 - south },
@@ -1124,7 +1169,9 @@ test('Chicago match headings multiply the stake by summed HCP-adjusted units', a
   event.currentRound = 2;
   event.chicagoTables = [
     { ...table, round: 1, base: 800, boards: [pass(13), pass(14)] },
+    { table: 2, ns: 'p3', ew: 'p4', round: 1, base: 500, boards: [pass(10), pass(9)] },
     { ...table, round: 2, base: 550, boards: [pass(9), pass(7)] },
+    { table: 2, ns: 'p3', ew: 'p4', round: 2, base: 400, boards: [pass(8), pass(14)] },
   ];
   await withRenderedView(async ({ render }) => {
     const heading = async (round: number) => {
@@ -1133,6 +1180,15 @@ test('Chicago match headings multiply the stake by summed HCP-adjusted units', a
     };
     assert.equal(await heading(1), '南北 800 × (−7) = −5,600');
     assert.equal(await heading(2), '南北 550 × (+4) = +2,200');
+    await act(async () => document.querySelectorAll<HTMLButtonElement>('button.match-meta')[1].click());
+    assert.equal(document.querySelector('dialog h2')!.textContent, '第 2 圈 · 第 2 桌');
+    const rows = document.querySelectorAll<HTMLButtonElement>('dialog .chicago-board');
+    assert.equal(rows.length, 2);
+    await act(async () => rows[1].click());
+    assert.equal(document.querySelector('dialog dialog h2')!.textContent, '牌 2 · 第 2 圈');
+    assert.deepEqual(chicagoDetailRows().at(-1), ['400 × (−4)', '−1,600']);
+    await heading(1);
+    assert.equal(document.querySelector('dialog'), null);
   });
 });
 

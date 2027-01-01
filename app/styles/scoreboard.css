@@ -389,11 +389,6 @@ table:has(.butler-imp) .team-raw-score {
   justify-content: space-between;
   gap: 10px;
 }
-.live-dot {
-  margin-right: 7px;
-  width: 5px;
-  height: 5px;
-}
 .page-footer {
   display: flex;
   justify-content: space-between;

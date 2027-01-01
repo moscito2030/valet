@@ -149,8 +149,6 @@ function Ballot({
   busy: boolean;
   vote: (id: string) => void;
 }) {
-  const [target, setTarget] = useState<JungleCard['teammates'][number]>();
-  const close = () => setTarget(undefined);
   return (
     <section className="panel club-section jungle-ballot">
       <h2>指認投票</h2>
@@ -163,9 +161,10 @@ function Ballot({
               type="button"
               className={chosen ? 'button primary' : 'button subtle'}
               aria-pressed={chosen}
-              aria-haspopup="dialog"
               disabled={busy || card.vote !== null}
-              onClick={() => setTarget(player)}
+              onClick={() => {
+                if (window.confirm(`確定指認 ${player.name}？\n送出後無法更改。`)) vote(player.id);
+              }}
             >
               {chosen && <Check size={16} aria-hidden="true" />}
               {player.name}
@@ -173,26 +172,6 @@ function Ballot({
           );
         })}
       </div>
-      {target && card.vote === null && (
-        <Modal title={`確定指認 ${target.name}？`} onClose={close}>
-          <p>送出後無法更改。</p>
-          <div className="button-row score-actions">
-            <button className="button subtle" onClick={close}>
-              取消
-            </button>
-            <button
-              className="button primary"
-              disabled={busy}
-              onClick={() => {
-                close();
-                vote(target.id);
-              }}
-            >
-              確認
-            </button>
-          </div>
-        </Modal>
-      )}
     </section>
   );
 }

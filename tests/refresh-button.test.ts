@@ -1,35 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  refreshButtonHint,
-  refreshButtonLabel,
-  refreshButtonMark,
-  standingsRefreshFooter,
-} from '../components/scoreboard/refresh-copy';
+import { refreshButtonLabel } from '../components/scoreboard/refresh-copy';
 import { createRefreshGesture, LONG_PRESS_MS } from '../components/scoreboard/refresh-gesture';
 
 test('refresh copy follows auto-update state', () => {
-  assert.equal(refreshButtonLabel(false, false, false), '手動更新');
+  assert.equal(refreshButtonLabel(false, false, false), '更新');
   assert.equal(refreshButtonLabel(false, true, false), '自動更新');
-  assert.equal(refreshButtonLabel(false, true, true), '手動更新');
-  assert.equal(refreshButtonLabel(false, false, true), '手動更新');
+  assert.equal(refreshButtonLabel(false, true, true), '更新');
+  assert.equal(refreshButtonLabel(false, false, true), '更新');
   assert.equal(refreshButtonLabel(true, true, false), '更新中');
   assert.equal(refreshButtonLabel(true, false, true), '更新中');
-  assert.equal(refreshButtonMark(false, false), 'refresh');
-  assert.equal(refreshButtonMark(true, false), 'live');
-  assert.equal(refreshButtonMark(true, true), 'refresh');
-  assert.equal(refreshButtonMark(false, true), 'refresh');
-  assert.equal(refreshButtonHint(false), '點一下更新成績，長按切換自動更新。');
-  assert.equal(refreshButtonHint(true), '點一下更新成績。此賽事已禁用自動更新。');
-  assert.equal(standingsRefreshFooter('live', false, false), '手動更新');
-  assert.equal(standingsRefreshFooter('live', true, false, 15), '成績每 15 秒自動更新');
-  assert.equal(standingsRefreshFooter('live', false, true), '手動更新');
-  assert.equal(standingsRefreshFooter('live', true, true), '手動更新');
-  assert.equal(standingsRefreshFooter('review', true, false, 30), '成績覆核中 · 如有疑義請向裁判提出更正 · 每 30 秒自動更新');
-  assert.equal(standingsRefreshFooter('review', false, false), '成績覆核中 · 如有疑義請向裁判提出更正 · 手動更新');
-  assert.equal(standingsRefreshFooter('review', true, true, 15), '成績覆核中 · 如有疑義請向裁判提出更正 · 手動更新');
-  assert.equal(standingsRefreshFooter('finished', true, false), '賽段已結束 · 成績已定案');
-  assert.equal(standingsRefreshFooter('finished', false, true), '賽段已結束 · 成績已定案');
 });
 
 function gesture(canToggle = true) {

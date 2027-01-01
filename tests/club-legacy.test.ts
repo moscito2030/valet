@@ -583,13 +583,15 @@ test('cancelled, adjusted, split and locked boards cannot be edited, confirmatio
   cancel.result!.status = 'cancelled';
   adjust.result!.status = 'adjusted';
   adjust.result!.adjusted = { ns: 'A+', ew: 'A−' };
-  split.result!.split = { ns: { ...split.result! }, ew: { ...split.result!, nsScore: 120, tricks: 8 } };
+  split.result!.split = { ns: { ...split.result! }, ew: { ...split.result!, lead: 'S 10', nsScore: 120, tricks: 8 } };
+  view.boards[3].result!.lead = 'Ｓ１０';
   ui.take().respond(view);
   ui.click('有誤，返回更正');
   assert.equal(ui.document.querySelectorAll('button.board').length, 0);
   assert.match(ui.row(1).textContent!, /取消/);
   assert.match(ui.row(2).textContent!, /調整分 南北 A\+ \/ 東西 A−/);
-  assert.match(ui.row(3).textContent!, /不平衡合約.*♠︎T.*\+90−120/);
+  assert.match(ui.row(3).textContent!, /不平衡合約.*♠︎T.*♠︎T.*\+90−120/);
+  assert.match(ui.row(4).textContent!, /♠︎T/);
   assert.match(ui.row(4).textContent!, /已鎖定/);
   ui.click('返回核對', '確認並鎖定');
   ui.take('POST').respond({ code: 'club-review-version', error: '座位已更新' }, 409);

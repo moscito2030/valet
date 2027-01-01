@@ -677,7 +677,7 @@ test('pairs keep directional headers and summaries below names with the shared l
     ['桌號', '南北 NS', '東西 EW', '牌號', '完成'],
   );
   assert.match(view.querySelector('.round-pair-summary')!.textContent!, /^P\d+ \/ 50\.00% \/ #1$/);
-  assert.equal(standings(e).querySelector('.table-footer span')?.textContent, '手動更新');
+  assert.equal(standings(e).querySelector('.table-footer'), null);
   assert.equal(standings(e).querySelector('.penalty'), null);
   e.penalties = { p1: [{ id: 'fine1', round: 1, amount: 1.5, reason: '測試判罰' }] };
   const row = standings(e).querySelector('#standing-p1')!.closest('tr')!;
@@ -1344,15 +1344,16 @@ test('B2 manual hands separate private boards from shared boards still in play',
     const shared = [...grid().querySelectorAll('button')].find((b) =>
       b.textContent?.includes('共用'),
     )!;
+    let accept = false;
+    const confirm = t.mock.method(window, 'confirm', () => accept);
     await act(async () => shared.click());
-    assert.equal(cards(2), 0);
-    await click('取消', document.querySelector('dialog')!);
+    assert.match(confirm.mock.calls[0].arguments[0]!, /共用.*2 還沒打完/);
     assert.equal(cards(2), 0);
     const publish = { action: 'board-publication', board: 2, item: 'hands', published: true };
     assert.throws(() => apply(read(), publish), /洩題/);
     assert.ok(apply(play(read(), 'r1m1'), publish).boards.find((b) => b.number === 2)!.published);
+    accept = true;
     await act(async () => shared.click());
-    await click('確認公開');
     assert.equal(cards(2), 52);
   });
 });

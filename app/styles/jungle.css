@@ -125,10 +125,6 @@
   opacity: 1;
 }
 .jungle-ballot svg { flex: none; }
-.jungle-ballot .modal { max-width: 400px; }
-.jungle-ballot .modal-heading h2 { margin: 0; }
-.jungle-ballot .score-actions { margin-top: 16px; }
-.jungle-ballot .score-actions .button { padding-inline: 16px; }
 .jungle-phone > small.muted { display: block; text-align: center; margin-bottom: 6px; }
 .jungle-boards .jungle-seating { padding: 12px 12px 0; }
 .jungle-phone .jungle-boards .jungle-seating h2 { margin: 0; font-size: 15px; }

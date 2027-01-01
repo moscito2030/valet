@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { amount } from '../chicago-result';
-import { Modal } from '../event-dialogs';
 import type { AdminEvent } from '../scoreboard-shared';
 
 export function ChicagoRounds({
@@ -14,8 +12,6 @@ export function ChicagoRounds({
   save: (input: Record<string, unknown>) => Promise<boolean | undefined>;
   collection: { pending: number; toggle: () => void; finish: () => void };
 }) {
-  const [pairingRevision, setPairingRevision] = useState<number | null>(null);
-  const closeConfirmation = () => setPairingRevision(null);
   const round = event.currentRound ?? 0;
   const open = round > 0 && !event.club?.finalized.includes(round);
   const tables = event.assignments.filter((a) => a.round === round);
@@ -31,8 +27,11 @@ export function ChicagoRounds({
             type="button"
             className="button primary"
             disabled={pairingDisabled}
-            aria-haspopup="dialog"
-            onClick={() => setPairingRevision(event.revision)}
+            onClick={() => {
+              const warning = `產生第 ${round + 1} 圈配對？\n配對後立即開始收分，無法撤回。`;
+              if (!window.confirm(warning + (round === 0 ? '計分設定將鎖定。' : ''))) return;
+              void save({ action: 'chicago-next', reason: '產生瑞士配對並開始收分' });
+            }}
           >
             產生下一圈（瑞士配對）
           </button>
@@ -58,27 +57,6 @@ export function ChicagoRounds({
           </button>
         )}
       </div>
-      {pairingRevision === event.revision && (
-        <Modal title={`產生第 ${round + 1} 圈配對？`} onClose={closeConfirmation}>
-          <p>配對後立即開始收分，無法撤回。{round === 0 && '計分設定將鎖定。'}</p>
-          <div className="button-row">
-            <button type="button" className="button subtle" onClick={closeConfirmation}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="button primary"
-              disabled={pairingDisabled}
-              onClick={() => {
-                closeConfirmation();
-                void save({ action: 'chicago-next', reason: '產生瑞士配對並開始收分' });
-              }}
-            >
-              確認配對
-            </button>
-          </div>
-        </Modal>
-      )}
       {open && collection.pending > 0 && (
         <p className="footnote" role="status">
           尚有 {collection.pending} 桌未收齊或待東西確認。結算後才能配對，提前結束會取消未收的牌。

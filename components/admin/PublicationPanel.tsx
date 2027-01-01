@@ -6,7 +6,6 @@ import { boardRounds, displayedBoardRange } from '@/lib/board-navigation';
 import { knockoutBoardGroups, knockoutSlots } from '@/lib/knockout-display';
 import { roundProgress } from '@/lib/round-progress';
 import { roundLabel } from '@/lib/team-movement';
-import { Modal } from '../event-dialogs';
 import { RoundPicker } from '../round-picker';
 import type { AdminEvent } from '../scoreboard-shared';
 
@@ -203,7 +202,6 @@ function PublicationControls({ busy, event, save, publication, entries, segment 
   publication?: Publication;
   entries: Entry[];
 }) {
-  const [warning, setWarning] = useState<{ label: string; payload: Record<string, unknown> }>();
   const waiting = unfinishedHands(event);
   const schedule = event.knockout ? knockoutBoardGroups(event.knockout, true) : [];
   const columns = items.filter(([item]) => entries.some(entry => entry.item === item));
@@ -245,8 +243,11 @@ function PublicationControls({ busy, event, save, publication, entries, segment 
             published: !selected,
             reason: `牌 ${label} ${selected ? '隱藏' : '公開'}${publication ? itemLabel : '成績與牌型'}`,
           };
-          if (!selected && unfinished.length) setWarning({ label: range(unfinished), payload });
-          else void save(payload);
+          if (!selected && unfinished.length) {
+            const warning = `確定提前公開牌型？\n牌號 ${range(unfinished)} 還沒打完，現在公開會洩題。已下載的牌型無法收回。`;
+            if (!window.confirm(warning)) return;
+            void save({ ...payload, confirmEarly: true });
+          } else void save(payload);
         }}
       >
         {visibleRange(label)} · {state}
@@ -256,18 +257,6 @@ function PublicationControls({ busy, event, save, publication, entries, segment 
 
   return (
     <div className="publication-columns">
-      {warning && (
-        <Modal title="確定提前公開牌型？" onClose={() => setWarning(undefined)}>
-          <p>牌號 {warning.label} 還沒打完，現在公開會洩題。已下載的牌型無法收回。</p>
-          <div className="button-row">
-            <button className="button subtle" onClick={() => setWarning(undefined)}>取消</button>
-            <button className="button primary" disabled={busy} onClick={() => {
-              setWarning(undefined);
-              void save({ ...warning.payload, confirmEarly: true });
-            }}>確認公開</button>
-          </div>
-        </Modal>
-      )}
       {columns.map(([item, name]) => {
         const itemLabel = event.knockout && item === 'vp' ? 'IMP' : name;
         return (

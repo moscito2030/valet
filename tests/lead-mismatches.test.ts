@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AdminPanel } from '../components/admin-panel';
+import { formatCardText } from '../lib/card-text';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { openingLeadMismatches } from '../lib/lead-mismatches';
@@ -61,6 +62,7 @@ test('opening lead accepts either card order, suit glyphs, full-width text, and 
   const { event, board, result, key } = fixture();
   for (const [lead, card] of [
     ['10S', 'ST'], ['S10', 'ST'], ['ST', 'ST'], ['TS', 'ST'],
+    ['S 10', 'ST'], ['１０　Ｓ', 'ST'], ['♠︎ 10', 'ST'], ['10 ♤', 'ST'],
     ['♠10', 'ST'], ['10♠', 'ST'], ['♠T', 'ST'], ['s10', 'ST'],
     ['♠︎10', 'ST'], ['10♠️', 'ST'], ['　ｓ１０ \t', 'ST'], ['　ＴＳ　', 'ST'],
     ['SA', 'SA'], ['♠A', 'SA'], ['Ｋ♡', 'HK'], ['Qh', 'HQ'],
@@ -76,9 +78,15 @@ test('opening lead accepts either card order, suit glyphs, full-width text, and 
   }
 });
 
+test('card text normalizes a ten only when the complete value is a rank or a card', () => {
+  for (const lead of ['S 10', '１０♠', 'Ｓ１０', '10S']) assert.equal(formatCardText(lead), 'ST');
+  for (const text of ['110', 'S 100', '+10', '牌 10']) assert.equal(formatCardText(text), text);
+  assert.equal(formatCardText('10'), 'T');
+});
+
 test('opening lead lists invalid nonblank text as unparsed and preserves the original lead and leader', () => {
   const { event, assignment, result, key } = fixture();
-  for (const lead of ['S1', 'NT', '　Ｘ９　', '♠♥', 'S 10', 'S11']) {
+  for (const lead of ['S1', 'NT', '　Ｘ９　', '♠♥', 'S 1 0', 'S 100', 'S11']) {
     const unparsed = { ...result, lead };
     assert.deepEqual(openingLeadMismatches({ ...event, results: { [key]: unparsed } }), [
       { kind: 'unparsed', assignment, result: unparsed, lead, leader: 'E' },
