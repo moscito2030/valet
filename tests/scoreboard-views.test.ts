@@ -546,7 +546,7 @@ for (const navigation of [
       assert.equal(leader(), '乙搭檔');
       assert.match(document.querySelector('#standing-p1')!.textContent!, /判罰 −1\.00 百分點/);
       // The public endpoint can still be serving the old tag after switching tabs.
-      await click('手動更新');
+      await click('更新');
       assert.equal(leader(), '乙搭檔');
     });
   });
@@ -557,6 +557,7 @@ for (const source of [
   'partial status', 'progress without standings',
 ] as const) {
   test(`a delayed v8 finish-conflict reload cannot undo v9 received via ${source}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
     let current = reviewedPairs();
     const { id } = current.event;
     const gate = Promise.withResolvers<void>();
@@ -630,8 +631,8 @@ for (const source of [
       deduct('p2');
       current.event.competition = { id, revision: 2, name: '新賽事名稱', venue: '', hasStages: true, disableAutoRefresh: true };
       if (source === 'manual refresh' || source === 'progress without standings') {
-        await click('手動更新');
-        assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
+        await click('更新');
+        assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新');
       } else if (source === 'reopening the director panel' || source === 'reopening and leaving again') {
         await click('總排名');
         await click('裁判功能表');
@@ -667,10 +668,19 @@ for (const source of [
         if (source !== 'retry') assert.match(document.body.textContent!, /已重新載入最新資料/);
         await click('總排名');
       }
-      assert.doesNotMatch(document.querySelector('.table-footer')!.textContent!, /· v\d+/);
+      assert.doesNotMatch(document.body.textContent!, /· v\d+/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')!.textContent, '丙搭檔');
       assert.match(document.querySelector('#standing-p2')!.textContent!, /判罰 −1\.00 百分點/);
-      assert.match(document.querySelector('.event-refresh-button')!.getAttribute('title')!, /禁用/);
+      const refresh = document.querySelector<HTMLButtonElement>('.event-refresh-button')!;
+      assert.equal(refresh.hasAttribute('title'), false);
+      await act(async () => t.mock.timers.tick(5000));
+      assert.equal(refresh.disabled, false);
+      await act(async () => {
+        refresh.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+        t.mock.timers.tick(500);
+        refresh.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
+      });
+      assert.equal(refresh.textContent, '更新', 'the competition still blocks automatic updates');
       assert.match(document.body.textContent!, /新賽事名稱/);
       if (source === 'reopening and leaving again')
         assert.match(document.body.textContent!, /已重新載入最新資料/);
@@ -773,8 +783,8 @@ function audienceRefreshFixture() {
       { headers: { ETag: `"${receipt}.${tag}"` } });
   }
   function standings(revision: number, competitionRevision: number) {
-    const updatedAt = new Date(Date.UTC(2026, 11, 1, 0, 0, revision)).toISOString();
-    return Response.json(publicSnapshot({ ...event, revision, updatedAt, competition: info(competitionRevision) }),
+    const participants = event.participants.map(p => ({ ...p, name: `${p.name} ${revision}` }));
+    return Response.json(publicSnapshot({ ...event, revision, participants, competition: info(competitionRevision) }),
       { headers: { 'X-Valet-Public-Version': publicVersion, 'Cache-Control': 'public, immutable' } });
   }
   return { event, info, progress, standings };
@@ -799,6 +809,8 @@ for (const [status, label] of [['review', '成績覆核中'], ['finished', '最�
       const heading = document.querySelector('.league-panel .panel-heading')!;
       assert.ok(heading.querySelector('.search input'));
       assert.equal(heading.querySelector('.badge')?.textContent, status === 'review' ? label : '最終成績');
+      assert.equal(document.querySelector('.table-footer')?.textContent, status === 'review'
+        ? '成績覆核中 · 如有疑義請向裁判提出更正' : '賽段已結束 · 成績已定案');
       await act(async () => toggle.click());
       assert.equal(toggle.getAttribute('aria-expanded'), 'false');
       assert.equal(toggle.textContent, '比賽進度 · ' + label);
@@ -890,7 +902,8 @@ test('a ranking download started before logout cannot replace the public view af
   await withRenderedView(async ({ render, button }) => {
     history.replaceState(null, '', '?event=' + event.id);
     await render(createElement(Scoreboard));
-    await act(async () => button('手動更新')!.click());
+    await act(async () => button('更新')!.click());
+    assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新中');
     assert.equal(reads, 2);
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => button('裁判登出')!.click());
@@ -898,9 +911,9 @@ test('a ranking download started before logout cannot replace the public view af
     assert.equal(reads, 3, 'logout forces an anonymous refresh');
     await act(async () => t.mock.timers.tick(30000));
     await act(async () => gate.resolve(standings(9, 1)));
-    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
-    await act(async () => button('手動更新')!.click());
-    assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:10/);
+    assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 8/);
+    await act(async () => button('更新')!.click());
+    assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 10/);
   });
 });
 
@@ -1119,24 +1132,33 @@ for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'ne
         Object.defineProperty(document, 'visibilityState', { value: 'visible' });
         t.mock.method(document, 'hasFocus', () => true);
         await render(createElement(Scoreboard));
+        const refresh = document.querySelector<HTMLButtonElement>('.event-refresh-button')!;
+        assert.equal(refresh.textContent, '更新');
+        assert.equal(refresh.childElementCount, 0);
+        assert.equal(refresh.hasAttribute('title'), false);
         await act(async () => {
-          button('手動更新')!.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+          refresh.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
           t.mock.timers.tick(500);
-          button('手動更新')!.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
-          button('手動更新')!.click();
+          refresh.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
+          refresh.click();
         });
+        assert.equal(refresh.textContent, '自動更新');
+        assert.equal(refresh.childElementCount, 0);
+        assert.doesNotMatch(document.body.textContent!, /最後更新|每 \d+ 秒自動更新/);
         await act(async () => t.mock.timers.tick(30000));
         assert.equal(reads, 2);
-        await act(async () => button('自動更新')!.click());
+        assert.equal(refresh.textContent, '更新中');
+        await act(async () => refresh.click());
         assert.equal(catalogs, 2);
+        assert.equal(refresh.disabled, true);
         for (const gate of pollFirst ? [poll, manual] : [manual, poll]) await act(async () => gate.resolve());
         const error = document.querySelector('[role=alert]')?.textContent ?? '';
         assert.match(error, denied ? /找不到賽事|無權存取/ : /更新暫時失敗|無法連線/);
         if (denied) assert.equal(document.querySelector('.ranking-table'), null);
-        else assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:08/);
+        else assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 8/);
         await act(async () => button('重新載入')!.click());
         assert.equal(document.querySelector('[role=alert]'), null);
-        assert.match(document.querySelector('.table-footer')!.textContent!, /08:00:10/);
+        assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 10/);
       });
     });
   }
@@ -1537,6 +1559,29 @@ function teamBoardViewProps(raw: StoredEvent['event'], interleaved: boolean) {
   return props;
 }
 
+test('selected tables highlight the held ten for legacy leads and still flag an actual mismatch', () => {
+  const raw = fixture();
+  raw.boards[0] = { ...makeBoard(1), published: true, publishedContract: true };
+  const selectedResult = raw.assignments[0].id;
+  const key = resultKey(selectedResult, 1);
+  raw.results[key] = {
+    assignmentId: selectedResult, board: 1, level: 1, strain: 'NT', declarer: 'W',
+    doubled: 1, tricks: 8, lead: '', nsScore: -120, updatedAt: raw.updatedAt,
+  };
+  const props = { ...boardViewProps(raw), selectedResult };
+  const result = props.event.results[key];
+  const render = () => JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, props)));
+  for (const lead of ['10S', 'S 10', 'Ｓ１０', '10 ♠︎']) {
+    result.lead = lead;
+    const view = render();
+    assert.match(view.querySelector('.opening-lead')?.getAttribute('aria-label') ?? '', /^N ST，/, lead);
+    assert.doesNotMatch(view.textContent!, /與牌型不符/);
+    assert.equal(result.lead, lead);
+  }
+  result.lead = '10D';
+  assert.match(render().querySelector('.error-text')!.textContent!, /DT 與牌型不符/);
+});
+
 test('a previous table selection keeps its round for regular team travellers', () => {
   const raw = createEvent({
     name: '隊制逐副測試', kind: 'teams', names: ['甲隊', '乙隊', '丙隊', '丁隊'],
@@ -1888,11 +1933,10 @@ test('publication starts on a completed round with outstanding flags and retains
   });
 });
 
-test('pair standings use roster directions and display the snapshot time to the second', () => {
+test('pair standings use roster directions without a refresh footer', () => {
   const { event } = reviewedPairs();
   event.status = 'finished';
   event.awardPlaces = 1;
-  event.updatedAt = '2026-10-01T01:02:03.789Z';
   const render = (data: typeof event) => renderToStaticMarkup(createElement(StandingsView, {
     event: audienceEvent(data), query: '', id: data.id, follow: '',
     setPerson: noop, setQuery: noop, setTab: noop, toggleFollow: noop,
@@ -1908,8 +1952,8 @@ test('pair standings use roster directions and display the snapshot time to the 
     assert.equal(html, render(prior));
     assert.deepEqual(project(converted), project(prior));
     assert.equal(html.match(/<table/g)?.length, mode === 'double' ? 2 : 1);
-    assert.equal(html, render({ ...converted, updatedAt: '2026-10-01T01:02:03.000Z' }));
-    assert.notEqual(html, render({ ...converted, updatedAt: '2026-10-01T01:02:04.000Z' }));
+    assert.doesNotMatch(html, /最後更新|手動更新|自動更新|live-dot/);
+    assert.match(html, /賽段已結束 · 成績已定案/);
   }
 });
 

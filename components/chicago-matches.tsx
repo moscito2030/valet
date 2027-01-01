@@ -1,6 +1,8 @@
-import { chicagoHistory, chicagoSettlements } from '@/lib/chicago-history';
+import { useState } from 'react';
+import { chicagoHistory, chicagoSettlements, type ChicagoTable } from '@/lib/chicago-history';
 import type { PublicEvent } from '@/lib/model';
-import { amount, signed, stakeFormula, tone } from './chicago-result';
+import { amount, ChicagoBoardRow, signed, stakeFormula, tone } from './chicago-result';
+import { Modal } from './event-dialogs';
 import { MatchCard, MatchTeam } from './scoreboard/MatchCard';
 
 export function ChicagoMatches({
@@ -12,6 +14,7 @@ export function ChicagoMatches({
   round: number;
   onPair: (id: string) => void;
 }) {
+  const [selected, setSelected] = useState<Pick<ChicagoTable, 'round' | 'table'>>();
   const tables = event.chicagoTables ?? [];
   const matches = tables.filter((t) => t.round === round);
   if (!matches.length) return <p className="empty compact">本圈賽程尚未公布</p>;
@@ -25,6 +28,7 @@ export function ChicagoMatches({
   }));
   const byId = new Map(pairs.map((p) => [p.id, p]));
   const bye = pairs.find((p) => !p.table);
+  const active = matches.find((t) => t.round === selected?.round && t.table === selected.table);
   return (
     <div className="match-grid">
       {matches.map(({ table, base, ns, ew, boards, received, total }) => {
@@ -36,6 +40,7 @@ export function ChicagoMatches({
             key={table}
             className={boards ? undefined : 'chicago-pending'}
             title={`第 ${table} 桌 · 底注 ${amount(base)}`}
+            onOpen={boards ? () => setSelected({ round, table }) : undefined}
             progress={
               !boards ? (
                 `${received} / ${total} 副`
@@ -82,6 +87,27 @@ export function ChicagoMatches({
             score={matches[0].boards && amount(bye.close)}
           />
         </MatchCard>
+      )}
+      {active?.boards && (
+        <Modal title={`第 ${round} 圈 · 第 ${active.table} 桌`} onClose={() => setSelected(undefined)}>
+          <div className="club-pair-round chicago-scorecard">
+            <div className="club-board-list chicago-boards">
+              {active.boards.map((result, index) => (
+                <div key={index} className="club-board-result">
+                  <ChicagoBoardRow
+                    number={index + 1}
+                    round={round}
+                    base={active.base}
+                    ns
+                    result={result}
+                    score={byId.get(active.ns)!.scores[index]}
+                    canScore={false}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

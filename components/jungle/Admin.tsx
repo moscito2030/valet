@@ -73,7 +73,7 @@ function BoardEditor({
   submit: (input: JungleAdminInput) => void;
 }) {
   const { assignmentId, board, saved } = edit;
-  const [mode, setMode] = useState<'score' | 'cancel' | 'cancelled' | 'reenter'>(
+  const [mode, setMode] = useState<'score' | 'cancelled' | 'reenter'>(
     isCancelled(saved) ? 'cancelled' : 'score',
   );
   const [draft, setDraft] = useState(() =>
@@ -92,24 +92,6 @@ function BoardEditor({
     return (
       <Modal title={title} onClose={onClose}>
         <p role="alert">進度已變更，請關閉後重新確認。</p>
-      </Modal>
-    );
-  if (mode === 'cancel')
-    return (
-      <Modal title={title + ' · 取消爭議牌'} onClose={onClose}>
-        <p>開室、閉室一併取消，雙方 BAM 均為 0 分。</p>
-        <div className="button-row score-actions">
-          <button
-            className="button danger"
-            disabled={busy}
-            onClick={() => submit({ type: 'cancel', assignmentId, board })}
-          >
-            確認取消爭議牌
-          </button>
-          <button className="button subtle" disabled={busy} onClick={() => setMode('score')}>
-            返回
-          </button>
-        </div>
       </Modal>
     );
   if (mode === 'cancelled')
@@ -167,7 +149,14 @@ function BoardEditor({
                 : '下一步：開室'}
         />
         {mode === 'score' && (
-          <button className="button danger" disabled={busy} onClick={() => setMode('cancel')}>
+          <button
+            className="button danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm(`${title} · 取消爭議牌\n開室、閉室一併取消，雙方 BAM 均為 0 分。`))
+                submit({ type: 'cancel', assignmentId, board });
+            }}
+          >
             取消爭議牌
           </button>
         )}
@@ -206,10 +195,9 @@ export default function JungleAdmin({
   const [submitted, setSubmitted] = useState<string[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<JunglePlayer>();
-  const [advanceRevision, setAdvanceRevision] = useState<number>();
   const [ballot, setBallot] = useState<
     | { type: 'proxy'; player: JunglePlayer; revision: number }
-    | { type: 'pending' | 'reveal' | 'force'; revision: number }
+    | { type: 'pending'; revision: number }
   >();
   const [scores, setScores] = useState<Scores>();
   const [selectedRound, setRound] = useState<number>();
@@ -351,10 +339,16 @@ export default function JungleAdmin({
   const results = scores?.revision === event.revision ? scores.results : undefined;
   const dialog = voting && results && ballot?.revision === event.revision ? ballot : undefined;
   const proxy = dialog?.type === 'proxy' && dialog.player;
-  const force = dialog?.type === 'force';
   const closeBallot = () => setBallot(undefined);
   const beginProxy = (player: JunglePlayer) =>
     setBallot({ type: 'proxy', player, revision: event.revision });
+  function confirmReveal(forceReveal: boolean) {
+    const title = forceReveal ? '例外強制揭曉' : '揭曉結果';
+    const warning = forceReveal ? `未投票的 ${pending.length} 人視為棄權。` : '';
+    closeBallot();
+    if (window.confirm(`${title}\n已投票 ${voted} / ${playerCount} 人。${warning}揭曉後公開身分與指認，無法更改。`))
+      void act({ type: 'reveal', forceReveal });
+  }
   // Public progress can lag the director's scores by one poll.
   const complete =
     results &&
@@ -367,7 +361,6 @@ export default function JungleAdmin({
     finish: '結束本圈並公開成績',
     open: playing ? '結束本圈並開放指認投票' : '開放指認投票',
   }[advance];
-  const closeAdvance = () => setAdvanceRevision(undefined);
   return (
     <div className="jungle">
       {deals}
@@ -391,7 +384,9 @@ export default function JungleAdmin({
               className="button primary"
               disabled={busy || !results}
               onClick={() =>
-                setBallot({ type: pending.length ? 'pending' : 'reveal', revision: event.revision })
+                pending.length
+                  ? setBallot({ type: 'pending', revision: event.revision })
+                  : confirmReveal(false)
               }
             >
               揭曉結果
@@ -400,31 +395,14 @@ export default function JungleAdmin({
             <button
               className="button primary"
               disabled={busy || (playing && !complete)}
-              onClick={() => setAdvanceRevision(event.revision)}
+              onClick={() => {
+                if (window.confirm(advanceTitle)) void act({ type: advance });
+              }}
             >
               {advanceTitle}
             </button>
           ))}
       </section>
-      {advanceRevision === event.revision && (
-        <Modal title={advanceTitle} onClose={closeAdvance}>
-          <div className="button-row score-actions">
-            <button
-              className="button primary"
-              disabled={busy}
-              onClick={() => {
-                closeAdvance();
-                void act({ type: advance });
-              }}
-            >
-              確認
-            </button>
-            <button className="button subtle" onClick={closeAdvance}>
-              取消
-            </button>
-          </div>
-        </Modal>
-      )}
       {event.assignments.length > 0 && results && (
         <JungleBoards
           event={{ ...event, results }}
@@ -487,7 +465,14 @@ export default function JungleAdmin({
                     <button
                       className="button subtle"
                       disabled={busy}
-                      onClick={() => setSelected(p)}
+                      onClick={() => {
+                        if (!links[p.id]) {
+                          if (!window.confirm(`${p.name}\n重新簽發後，這位選手的舊連結將立即失效。確認重發？`))
+                            return;
+                          void act({ type: 'issue', playerId: p.id });
+                        }
+                        setSelected(p);
+                      }}
                     >
                       {links[p.id] ? '個人連結' : '重發連結'}
                     </button>
@@ -516,22 +501,9 @@ export default function JungleAdmin({
           ))}
         </Modal>
       )}
-      {!finished && selected && (
+      {!finished && selected && links[selected.id] && (
         <Modal title={selected.name} onClose={() => setSelected(undefined)}>
-          {links[selected.id] ? (
-            <PrivateLink link={location.origin + links[selected.id]} />
-          ) : (
-            <>
-              <p>重新簽發後，這位選手的舊連結將立即失效。</p>
-              <button
-                className="button primary"
-                disabled={busy}
-                onClick={() => act({ type: 'issue', playerId: selected.id })}
-              >
-                確認重發
-              </button>
-            </>
-          )}
+          <PrivateLink link={location.origin + links[selected.id]} />
         </Modal>
       )}
       {voting && ballot && !dialog && (
@@ -584,23 +556,8 @@ export default function JungleAdmin({
               </button>
             </div>
           ))}
-          <button className="button subtle" onClick={() => setBallot({ ...dialog, type: 'force' })}>
+          <button className="button subtle" disabled={busy} onClick={() => confirmReveal(true)}>
             例外強制揭曉
-          </button>
-        </Modal>
-      )}
-      {(dialog?.type === 'reveal' || force) && (
-        <Modal title={force ? '例外強制揭曉' : '揭曉結果'} onClose={closeBallot}>
-          <p>
-            已投票 {voted} / {playerCount} 人。{force && `未投票的 ${pending.length} 人視為棄權。`}
-            揭曉後公開身分與指認，無法更改。
-          </p>
-          <button
-            className={force ? 'button danger' : 'button primary'}
-            disabled={busy}
-            onClick={() => act({ type: 'reveal', forceReveal: force })}
-          >
-            {force ? '確認強制揭曉' : '確認揭曉'}
           </button>
         </Modal>
       )}

@@ -247,7 +247,7 @@ test('league round picker starts on the live round and supports the keyboard and
   await expect(trigger).toHaveText('第 19 圈');
 });
 
-test('pairs switch rounds from the grid and keep refresh information free of revisions', async ({
+test('pairs switch rounds from the grid and show standings without a refresh footer or revision', async ({
   page,
 }) => {
   const id = await addStage(page.request, origin, {
@@ -277,7 +277,8 @@ test('pairs switch rounds from the grid and keep refresh information free of rev
   await expect(trigger).toHaveText('第 3 圈');
   await expect(page.getByRole('button', { name: '下一圈' })).toBeDisabled();
   await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
-  await expect(page.locator('.table-footer > span').first()).toHaveText('手動更新');
+  await expect(page.locator('.pair-ranking-table')).toBeVisible();
+  await expect(page.locator('.table-footer')).toHaveCount(0);
   await expect(page.locator('.app-version')).toHaveCount(0);
 });
 

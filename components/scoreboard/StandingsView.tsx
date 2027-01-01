@@ -11,7 +11,6 @@ import type { PublicEvent, Standing } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import { Search, Star, Trophy } from 'lucide-react';
 import { number, Tab } from '../scoreboard-shared';
-import { standingsRefreshFooter } from './refresh-copy';
 
 type Props = {
   event: PublicEvent;
@@ -25,8 +24,6 @@ type Props = {
   setRound?: (slot: number) => void;
   setPlayerRound?: (slot: number) => void;
   toggleFollow: (value: string) => void;
-  autoRefresh?: boolean;
-  autoRefreshDisabled?: boolean;
 };
 
 export function StandingsView({
@@ -41,16 +38,15 @@ export function StandingsView({
   selectedRound,
   setRound,
   setPlayerRound,
-  autoRefresh = false,
-  autoRefreshDisabled = false,
 }: Props) {
+  const reviewNotice = event.status === 'review' && (
+    <div className="table-footer">成績覆核中 · 如有疑義請向裁判提出更正</div>
+  );
   if (event.chicago) return <>
     <section className="panel">
       <ChicagoStandings key={event.id} rows={event.projection.standings} current={event.currentRound ?? 0}
         onPair={id => { setPerson(id); setTab('players'); }} />
-      {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && <div className="table-footer">
-        <span><i className="live-dot" />{standingsRefreshFooter(event.status, true, false, event.audienceRefreshSeconds ?? 10)}</span>
-      </div>}
+      {reviewNotice}
     </section>
     {!!event.currentRound && <ChicagoTrend key={event.id + '-trend'} rows={event.projection.standings}
       initial={event.chicago.initialBankroll} current={event.currentRound} totalRounds={event.rounds} />}
@@ -300,26 +296,8 @@ export function StandingsView({
           </div>
         ))}
       </div>
-      <div className="table-footer">
-        <span>
-          {autoRefresh && !autoRefreshDisabled && event.status !== 'finished' && (
-            <i className="live-dot" />
-          )}
-          {standingsRefreshFooter(
-            event.status,
-            autoRefresh,
-            autoRefreshDisabled,
-            event.audienceRefreshSeconds ?? 30,
-          )}
-        </span>
-        <span>
-          最後更新{' '}
-          {new Date(event.updatedAt).toLocaleString('zh-TW', {
-            timeZone: 'Asia/Taipei',
-            hour12: false,
-          })}
-        </span>
-      </div>
+      {reviewNotice}
+      {finished && <div className="table-footer">賽段已結束 · 成績已定案</div>}
     </section>
   );
 }

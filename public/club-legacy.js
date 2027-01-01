@@ -590,9 +590,12 @@
 
   function normalLead(value) {
     var symbols = { '♠': 'S', '♤': 'S', '♥': 'H', '♡': 'H', '♦': 'D', '♢': 'D', '♣': 'C', '♧': 'C' };
-    return (value || '').trim().toUpperCase().replace(/[\uFE0E\uFE0F]/g, '')
-      .replace(/[♠♤♥♡♦♢♣♧]/g, function (s) { return symbols[s]; })
-      .replace('10', 'T').replace(/^([AKQJT2-9])([SHDC])$/, '$2$1');
+    var text = (value || '').trim().toUpperCase().replace(/[\uFE0E\uFE0F]/g, '')
+      .replace(/[Ａ-Ｚ０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
+      .replace(/[♠♤♥♡♦♢♣♧]/g, function (s) { return symbols[s]; });
+    var card = text.replace('10', 'T').replace(/^(\S)\s+(\S)$/, '$1$2')
+      .replace(/^([AKQJT2-9])([SHDC])$/, '$2$1');
+    return text === '10' || /^[SHDC][AKQJT2-9]$/.test(card) ? card : text;
   }
 
   function suitClass(suit) {

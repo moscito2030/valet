@@ -1,4 +1,6 @@
 import { act, createElement } from 'react';
+import JunglePhone from '../app/club/jungle/page';
+import JungleAdmin from '../components/jungle/Admin';
 import Scoreboard from '../components/scoreboard';
 import { withRenderedView } from './helpers/render-view';
 import { publicTag, publicVersion } from '../lib/public-version';
@@ -10,7 +12,7 @@ import { BoardsView } from '../components/scoreboard/BoardsView';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { createEvent } from '../lib/domain/event-factory';
 import { junglePairs } from '../lib/domain/jungle';
 import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jungle';
@@ -500,6 +502,165 @@ test('only a director can replace a submitted Jungle Cup vote', () => {
   assert.throws(() => submit(a.id, null), /指認已送出，無法更改/);
   assert.equal(event.jungle!.votes[voter.id], b.id);
   assert.equal(publicSnapshot(event).jungleCup!.voted, 1);
+});
+
+test('phone confirms the chosen teammate, sends the displayed revision once and locks the ballot', async (t) => {
+  const start = command(draw(4, jungleSettings.parse({ totalRounds: 1 })), { type: 'next' });
+  const event = command(start, { type: 'open' });
+  const card = jungleCard(event, event.jungle!.hashes.p1);
+  const reply = Promise.withResolvers<Response>();
+  const writes: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (options.method !== 'POST') return Response.json(card);
+    writes.push(JSON.parse(String(options.body)));
+    return reply.promise;
+  });
+  await withRenderedView(async ({ render }) => {
+    Object.defineProperty(document, 'hidden', { value: false });
+    history.replaceState(null, '', '?event=test#' + 'a'.repeat(64));
+    const confirm = t.mock.method(window, 'confirm', () => false);
+    await render(createElement(JunglePhone));
+    const ballot = document.querySelector('.jungle-ballot')!;
+    const [first, second] = ballot.querySelectorAll('button');
+    await act(async () => first.click());
+    assert.equal(confirm.mock.calls[0].arguments[0], `確定指認 ${card.teammates[0].name}？\n送出後無法更改。`);
+    assert.equal(document.querySelector('dialog'), null);
+    assert.deepEqual(writes, []);
+    confirm.mock.mockImplementationOnce(() => true);
+    await act(async () => second.click());
+    const target = card.teammates[1].id;
+    assert.deepEqual(writes, [{ revision: card.revision, input: { type: 'vote', target, previous: null } }]);
+    assert.equal(ballot.querySelectorAll('button:disabled').length, 3);
+    await act(async () => reply.resolve(Response.json({ ...card, revision: card.revision + 1, vote: target })));
+    assert.equal(second.getAttribute('aria-pressed'), 'true');
+    await act(async () => first.click());
+    assert.equal(confirm.mock.callCount(), 2);
+    assert.equal(writes.length, 1);
+  });
+});
+
+function directorControls(t: TestContext) {
+  Object.defineProperty(document, 'hidden', { value: false });
+  const confirm = t.mock.method(window, 'confirm', () => false);
+  const writes: { revision: number; draftRevision?: number; input: JungleAdminInput }[] = [];
+  let event: BridgeEvent;
+  const refresh = t.mock.fn(async () => {});
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      const links = body.input.type === 'issue' ? { [body.input.playerId]: '/club/jungle?event=test' } : {};
+      return Response.json({ links });
+    }
+    const { players, spies, votes } = event.jungle!;
+    return Response.json({
+      revision: event.revision, results: event.results, scoreVersions: {},
+      players, spies, submitted: Object.keys(votes),
+    });
+  });
+  const view = (next: BridgeEvent) => {
+    event = next;
+    return createElement(JungleAdmin, { event: audienceEvent(event), refresh, onAccessLost: noop });
+  };
+  return { view, confirm, writes, refresh };
+}
+
+test('director uses native confirmations to reissue a link and advance, but keeps the private link dialog', async (t) => {
+  const event = draw(8, jungleSettings.parse({ totalRounds: 2, boardsPerRound: 1 }));
+  await withRenderedView(async ({ render, button }) => {
+    const { view, confirm, writes, refresh } = directorControls(t);
+    await render(view(event));
+    const issue = () => act(async () => button('重發連結')!.click());
+    await issue();
+    assert.match(confirm.mock.calls[0].arguments[0] ?? '', /重新簽發後，這位選手的舊連結將立即失效/);
+    assert.equal(document.querySelector('dialog'), null);
+    assert.equal(writes.length, 0);
+    const pending = Promise.withResolvers<void>();
+    refresh.mock.mockImplementationOnce(() => pending.promise);
+    confirm.mock.mockImplementationOnce(() => true);
+    await issue();
+    assert.deepEqual(writes.shift(), { revision: event.revision, input: { type: 'issue', playerId: 'p1' } });
+    assert.ok(document.querySelector('dialog[open] input[readonly]'));
+    await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
+    assert.ok(button('重發連結')!.disabled);
+    assert.ok(button('產生下一圈（瑞士配對）')!.disabled);
+    await act(async () => pending.resolve());
+
+    const first = collect(command(event, { type: 'next' }));
+    const last = collect(command(first, { type: 'next' }));
+    for (const [state, label, type] of [
+      [event, '產生下一圈（瑞士配對）', 'next'],
+      [first, '結束本圈並公開成績', 'finish'],
+      [last, '結束本圈並開放指認投票', 'open'],
+      [command(last, { type: 'finish' }), '開放指認投票', 'open'],
+    ] as const) {
+      await render(view(state));
+      await act(async () => button(label)!.click());
+      assert.equal(confirm.mock.calls.at(-1)!.arguments[0], label);
+      assert.equal(writes.length, 0);
+      confirm.mock.mockImplementationOnce(() => true);
+      await act(async () => button(label)!.click());
+      assert.deepEqual(writes.shift(), { revision: state.revision, input: { type } });
+    }
+  });
+});
+
+test('dismissing a disputed board keeps the entry draft and confirming sends both versions', async (t) => {
+  const event = command(draw(8), { type: 'next' });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, confirm, writes } = directorControls(t);
+    await render(view(event));
+    assert.ok(button('結束本圈並公開成績')!.disabled);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="開室牌 1 登分"]')!.click());
+    await act(async () => button('Pass')!.click());
+    await act(async () => button('取消爭議牌')!.click());
+    assert.equal(confirm.mock.calls[0].arguments[0], '第 1 圈 · 牌 1 · 取消爭議牌\n開室、閉室一併取消，雙方 BAM 均為 0 分。');
+    assert.equal(writes.length, 0);
+    assert.equal(button('Pass')!.getAttribute('aria-checked'), 'true');
+    await render(view({ ...event, revision: event.revision + 1 }));
+    confirm.mock.mockImplementationOnce(() => true);
+    await act(async () => button('取消爭議牌')!.click());
+    assert.deepEqual(writes, [{
+      revision: event.revision + 1, draftRevision: event.revision,
+      input: { type: 'cancel', assignmentId: event.assignments[0].id, board: 1 },
+    }]);
+  });
+});
+
+test('pending ballots require the versioned list and proxy controls before native reveal confirmation', async (t) => {
+  const start = command(draw(4, jungleSettings.parse({ totalRounds: 1 })), { type: 'next' });
+  let event = command(start, { type: 'open' });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, confirm, writes } = directorControls(t);
+    const reveal = () => act(async () => button('揭曉結果')!.click());
+    await render(view(event));
+    await reveal();
+    assert.equal(document.querySelectorAll('dialog[open] .jungle-row button').length, 4);
+    assert.equal(confirm.mock.callCount(), 0);
+    event = command(event, { type: 'proxy', playerId: 'p1', target: 'p2' });
+    await render(view(event));
+    assert.match(document.querySelector('dialog [role="alert"]')!.textContent!, /進度已變更/);
+    assert.equal(button('例外強制揭曉'), undefined);
+    await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
+    await reveal();
+    await act(async () => button('例外強制揭曉')!.click());
+    assert.match(confirm.mock.calls[0].arguments[0] ?? '', /未投票的 3 人視為棄權/);
+    assert.equal(writes.length, 0);
+    await reveal();
+    confirm.mock.mockImplementationOnce(() => true);
+    await act(async () => button('例外強制揭曉')!.click());
+    assert.deepEqual(writes.shift(), { revision: event.revision, input: { type: 'reveal', forceReveal: true } });
+
+    for (const playerId of ['p2', 'p3', 'p4'])
+      event = command(event, { type: 'proxy', playerId, target: 'p1' });
+    await render(view(event));
+    await reveal();
+    assert.equal(confirm.mock.calls.at(-1)!.arguments[0], '揭曉結果\n已投票 4 / 4 人。揭曉後公開身分與指認，無法更改。');
+    assert.equal(writes.length, 0);
+    confirm.mock.mockImplementationOnce(() => true);
+    await reveal();
+    assert.deepEqual(writes, [{ revision: event.revision, input: { type: 'reveal', forceReveal: false } }]);
+  });
 });
 
 test('a complete ballot remains private until the director reveals it', () => {

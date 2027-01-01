@@ -11,7 +11,8 @@ export function normalizeLead(lead: string) {
     .replace(/[\uFE0E\uFE0F]/g, '')
     .replace(/[♠♤♥♡♦♢♣♧]/g, (suit) => suitLetters[suit])
     .replace('10', 'T')
-    .trim();
+    .trim()
+    .replace(/^(\S)\s+(\S)$/, '$1$2');
   const suitFirst = card.replace(/^([AKQJT2-9])([SHDC])$/, '$2$1');
   return /^[SHDC][AKQJT2-9]$/.test(suitFirst) ? suitFirst : undefined;
 }

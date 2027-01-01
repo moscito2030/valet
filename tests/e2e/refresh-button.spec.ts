@@ -33,7 +33,7 @@ async function openViewer(page: Page, id: string) {
   // Clear cookies then go, re-login is in beforeEach of the same page — use storageState-less request is already done.
   await context.clearCookies();
   await page.goto(`/?event=${id}&view=standings`);
-  await expect(page.getByRole('button', { name: '手動更新', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '更新', exact: true })).toBeVisible();
 }
 
 test('click refreshes, long-press toggles auto-update without a trailing refresh, and a competition disable blocks the toggle', async ({
@@ -45,11 +45,11 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
     if (request.url().includes('/progress') && request.method() === 'GET') progressCalls++;
   });
   await openViewer(page, id);
-  const button = page.getByRole('button', { name: /^(手動更新|自動更新)$/ });
-  await expect(button).toHaveText('手動更新');
-  await expect(button.locator('svg.lucide-refresh-cw')).toHaveCount(1);
-  await expect(button.locator('.event-refresh-live')).toHaveCount(0);
-  await expect(page.locator('.table-footer')).toContainText('手動更新');
+  const button = page.getByRole('button', { name: /^(更新|自動更新)$/ });
+  await expect(button).toHaveText('更新');
+  await expect(button.locator('*')).toHaveCount(0);
+  await expect(button).not.toHaveAttribute('title');
+  await expect(page.locator('.table-footer')).toHaveCount(0);
   const afterLoad = progressCalls;
 
   await button.dispatchEvent('pointerdown', { button: 0 });
@@ -57,9 +57,8 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
   await button.dispatchEvent('pointerup', { button: 0 });
   await button.dispatchEvent('click');
   await expect(button).toHaveText('自動更新');
-  await expect(button.locator('.event-refresh-live')).toHaveCount(1);
-  await expect(button.locator('svg')).toHaveCount(0);
-  await expect(page.getByText(/每 30 秒自動更新/)).toBeVisible();
+  await expect(button.locator('*')).toHaveCount(0);
+  await expect(page.locator('.table-footer')).toHaveCount(0);
   await expect.poll(() => progressCalls).toBe(afterLoad);
 
   const selected = await page.evaluate(() => document.getSelection()?.toString() ?? '');
@@ -69,7 +68,7 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
   await button.click();
   await expect.poll(() => progressCalls).toBeGreaterThan(afterLoad);
 
-  // The director disables auto-update, so the viewer button shows 手動更新.
+  // The director disables auto-update, so the viewer button shows 更新.
   const login = await page.request.post('/api/session', {
     headers: { origin },
     data: { password: 'local-e2e-director-2026' },
@@ -90,18 +89,17 @@ test('click refreshes, long-press toggles auto-update without a trailing refresh
   expect(patch.ok(), await patch.text()).toBeTruthy();
 
   await openViewer(page, id);
-  const disabled = page.getByRole('button', { name: /^(手動更新|自動更新)$/ });
-  await expect(disabled).toHaveText('手動更新');
-  await expect(disabled.locator('svg.lucide-refresh-cw')).toHaveCount(1);
-  await expect(disabled.locator('.event-refresh-live')).toHaveCount(0);
+  const disabled = page.getByRole('button', { name: /^(更新|自動更新)$/ });
+  await expect(disabled).toHaveText('更新');
+  await expect(disabled.locator('*')).toHaveCount(0);
+  await expect(disabled).not.toHaveAttribute('title');
   const before = progressCalls;
   await disabled.dispatchEvent('pointerdown', { button: 0 });
   await page.waitForTimeout(600);
   await disabled.dispatchEvent('pointerup', { button: 0 });
   await disabled.dispatchEvent('click');
-  await expect(disabled).toHaveText('手動更新');
-  await expect(page.locator('.table-footer')).toContainText('手動更新');
-  await expect(page.locator('.table-footer')).not.toContainText('自動更新');
+  await expect(disabled).toHaveText('更新');
+  await expect(page.locator('.table-footer')).toHaveCount(0);
   await expect.poll(() => progressCalls).toBe(before);
   await page.waitForTimeout(800);
   await disabled.click();

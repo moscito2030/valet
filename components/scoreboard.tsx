@@ -23,7 +23,6 @@ import {
   Flag,
   LayoutDashboard,
   LoaderCircle,
-  RefreshCw,
   Settings2,
   Spade,
   Trophy,
@@ -112,7 +111,7 @@ export default function Scoreboard() {
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true),
-    [refreshing, setRefreshing] = useState(false),
+    [manualRefreshing, setManualRefreshing] = useState(false),
     [admin, setAdmin] = useState(false),
     [configured, setConfigured] = useState(false),
     [mode, setMode] = useState('demo');
@@ -139,7 +138,7 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+  const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
   const jungle = event?.jungleCup;
@@ -299,17 +298,17 @@ export default function Scoreboard() {
     }).catch(error => setError(error.message));
   }, [clearSession, id, refreshEvent, refreshList]);
   async function refresh() {
-    setRefreshing(true);
+    setManualRefreshing(true);
     try {
       await refreshEvent(undefined, true, refreshList);
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setRefreshing(false);
+      setManualRefreshing(false);
     }
   }
   async function manualRefresh() {
-    if (refreshing || Date.now() < manualRefreshUntil.current) return;
+    if (manualRefreshing || Date.now() < manualRefreshUntil.current) return;
     manualRefreshUntil.current = Date.now() + 5000;
     setRefreshCooldown(true);
     await refresh();
@@ -542,15 +541,14 @@ export default function Scoreboard() {
                     <div className="event-refresh-controls">
                       {event.chicago ? (
                         <button type="button" className="button subtle event-refresh-button"
-                          disabled={refreshing || refreshCooldown} onClick={manualRefresh}>
-                          <RefreshCw size={16} aria-hidden />
-                          {refreshing ? '更新中' : '更新成績'}
+                          disabled={manualRefreshing || refreshCooldown} onClick={manualRefresh}>
+                          {fetching ? '更新中' : '更新'}
                         </button>
                       ) : <RefreshButton
                         autoRefresh={autoRefresh}
                         autoRefreshDisabled={autoRefreshDisabled}
-                        disabled={refreshing || refreshCooldown}
-                        refreshing={refreshing}
+                        disabled={manualRefreshing || refreshCooldown}
+                        refreshing={fetching}
                         onRefresh={manualRefresh}
                         onToggleAuto={() => setAutoRefresh(!autoRefresh)}
                       />}
@@ -805,8 +803,6 @@ export default function Scoreboard() {
                       setRound={setSelectedRound}
                       setPlayerRound={setPlayerRound}
                       toggleFollow={toggleFollow}
-                      autoRefresh={autoRefresh}
-                      autoRefreshDisabled={autoRefreshDisabled}
                     />
                   )}
                   {!knockout && tab === 'rounds' && (

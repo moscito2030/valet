@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { normalizeLead } from '@/lib/lead-mismatches';
 import { isPlayed } from '@/lib/result-status';
 import { DiscussionProvider } from '../board-discussion-context';
 import { DecimalScore, PairScoreValue } from '../score-value';
@@ -212,7 +213,8 @@ export function BoardsView({
           })
       : [];
   const blackout = !!jungle && !traveller.some(a => boardResults[resultKey(a.id, selectedBoard.number)]);
-  const activeResult = boardResults[resultKey(selectedResult, selectedBoard?.number ?? 0)];
+  const result = boardResults[resultKey(selectedResult, selectedBoard?.number ?? 0)];
+  const activeResult = result?.lead ? { ...result, lead: normalizeLead(result.lead) ?? result.lead } : result;
   const activeNames = event ? tableNames(event.kind, event.participants, activeAssignment) : {};
   function selectTableLabel(a: Assignment, label = '') {
     const title = `選取第 ${a.table} 桌${label}`;
