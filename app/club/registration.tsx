@@ -1,5 +1,5 @@
 import { Copy } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ClubSeatNames } from '@/components/club-seat-names';
 import { api } from '@/components/scoreboard-shared';
 import { isAccessDenied } from '@/lib/access-response';
@@ -217,17 +217,17 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
       </main>
     ) : !view && warning ? (
       <main className="club-page">{warning}</main>
+    ) : typeof view === 'object' && view.status === 'desk' ? (
+      <PairingDesk view={view} warning={warning} {...actions} />
     ) : typeof view === 'object' && view.status !== 'pair' ? (
       <main className="club-page club-seating">
         <header className="club-page-heading">
-          <h1>{view.status === 'desk' ? '配對區' : '自由報名'}</h1>
+          <h1>自由報名</h1>
           <p className="club-event-name">{view.stageName}</p>
         </header>
         {warning}
         {view.status === 'open' ? (
           <SignupForm {...actions} />
-        ) : view.status === 'desk' ? (
-          <PairingDesk view={view} {...actions} />
         ) : (
           <h2 role="status">{view.status === 'full' ? '已額滿' : '已截止報名'}</h2>
         )}
@@ -309,18 +309,54 @@ function SignupForm({ busy, submit }: FormActions) {
   );
 }
 
-function PairingDesk({ view, busy, submit }: FormActions & { view: Desk }) {
+function PairingDesk({
+  view,
+  warning,
+  busy,
+  submit,
+}: FormActions & { view: Desk; warning: ReactNode }) {
   const { member, members, registrationClosed: closed } = view;
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (closed) setEditing(false);
   }, [closed]);
-  const choice = members.find((m) => m.id === member.wantedMemberId);
   const others = members.filter((m) => m.id !== member.id);
-  const cancel = () => void submit({ action: 'cancel-pick' });
   return (
-    <section className="seating-panel registration-desk">
-      {editing && !closed ? (
+    <main className="club-page">
+      <header className="club-page-heading">
+        <span className="eyebrow">配對區</span>
+        <div className="registration-row">
+          <div>
+            <h1>{member.name}</h1>
+            <p className="club-event-name">{view.stageName}</p>
+          </div>
+          {!editing && !closed && (
+            <div className="button-row registration-actions">
+              <button
+                className="button subtle"
+                type="button"
+                disabled={busy}
+                onClick={() => setEditing(true)}
+              >
+                更改姓名
+              </button>
+              <button
+                className="button subtle"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm('確定退出配對區？原連結會立即失效。'))
+                    void submit({ action: 'withdraw-single' });
+                }}
+              >
+                退出配對區
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+      {warning}
+      {editing && !closed && (
         <form
           key={member.version}
           onSubmit={async (e) => {
@@ -347,77 +383,31 @@ function PairingDesk({ view, busy, submit }: FormActions & { view: Desk }) {
             </button>
           </div>
         </form>
-      ) : (
-        <div className="registration-row">
-          <strong>{member.name}</strong>
-          {!closed && (
-            <div className="button-row registration-actions">
-              <button
-                className="button subtle"
-                type="button"
-                disabled={busy}
-                onClick={() => setEditing(true)}
-              >
-                更改姓名
-              </button>
-              <button
-                className="button subtle"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  if (window.confirm('確定退出配對區？原連結會立即失效。'))
-                    void submit({ action: 'withdraw-single' });
-                }}
-              >
-                退出配對區
-              </button>
-            </div>
-          )}
-        </div>
       )}
-      {closed && <p role="status">已截止報名</p>}
-      {member.lastNotice === 'partner_matched' && (
-        <div className="registration-row registration-highlight" role="status">
-          <span>對方已配對</span>
-          {!closed && (
-            <button className="button subtle" disabled={busy} onClick={cancel}>
-              知道了
-            </button>
-          )}
-        </div>
-      )}
-      <div className="registration-members">
+      <div className="button-row registration-members" role="group" aria-label="搭檔">
         {others.map((m) => {
-          const chosen = m.id === choice?.id;
+          const chosen = m.id === member.wantedMemberId;
           return (
-            <div
+            <button
               key={m.id}
-              className={
-                'registration-row registration-member' +
-                (chosen || m.wantsMe ? ' registration-highlight' : '')
+              type="button"
+              className={chosen ? 'button primary' : 'button subtle'}
+              aria-pressed={chosen}
+              aria-description={m.wantsMe ? '已選你' : undefined}
+              data-incoming={m.wantsMe || undefined}
+              disabled={busy || closed}
+              onClick={() =>
+                void submit(
+                  chosen ? { action: 'cancel-pick' } : { action: 'pick', wantedMemberId: m.id },
+                )
               }
             >
-              <span>
-                {chosen ? '等待 ' + m.name + ' 接受' : m.wantsMe ? m.name + ' 想跟你搭檔' : m.name}
-              </span>
-              {!closed && (
-                <button
-                  type="button"
-                  className={m.wantsMe ? 'button primary' : 'button subtle'}
-                  disabled={busy}
-                  onClick={
-                    chosen ? cancel : () => void submit({ action: 'pick', wantedMemberId: m.id })
-                  }
-                >
-                  {chosen ? '取消選擇' : m.wantsMe ? '接受' : '選為搭檔'}
-                </button>
-              )}
-            </div>
+              {m.name}
+            </button>
           );
         })}
-        {!others.length && !closed && <p className="footnote">等待其他選手加入</p>}
       </div>
-    </section>
+    </main>
   );
 }
 

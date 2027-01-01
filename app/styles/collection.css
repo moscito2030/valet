@@ -586,11 +586,28 @@
 .registration-member input[type="checkbox"] { flex: none; width: 18px; height: 18px; accent-color: var(--action-primary); }
 .registration-form .registration-choices { margin-bottom: 18px; }
 .registration-form .registration-choices button, .registration-form .field { font-size: 15px; }
-.registration-desk > .registration-row > strong { font-size: 20px; }
-.registration-members { margin-top: 20px; border-top: 1px solid var(--border-default); }
-.registration-highlight { background: var(--surface-soft); padding-inline: 10px; font-weight: 600; }
-.registration-desk .footnote, .registration-desk > [role="status"] { margin-top: 16px; }
-.club-page .registration-actions .button, .registration-desk .registration-member .button {
+.registration-members { margin-top: 16px; }
+.registration-members .button {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 99px;
+  font-size: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.registration-members .button[data-incoming] {
+  border-color: var(--action-primary);
+  box-shadow: inset 0 0 0 1px var(--action-primary);
+}
+@media (hover: none) {
+  .registration-members {
+    --action-primary-hover: var(--action-primary);
+    --surface-control-hover: var(--surface-bg);
+  }
+}
+.club-page .registration-actions .button {
   font-size: 14px;
   padding-inline: 10px;
 }
