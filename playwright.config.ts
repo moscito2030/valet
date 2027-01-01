@@ -5,11 +5,10 @@ const baselines = process.platform === 'win32' ? 'baselines' : 'baselines/{platf
 
 export default defineConfig({
   testDir: './tests/visual',
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  workers: Number(process.env.PLAYWRIGHT_WORKERS ?? 4),
   snapshotPathTemplate: `{testDir}/${baselines}/{projectName}/{arg}{ext}`,
   use: {
-    baseURL: 'http://127.0.0.1:3107',
     locale: 'zh-TW',
     timezoneId: 'Asia/Taipei',
     colorScheme: 'light',
@@ -22,8 +21,9 @@ export default defineConfig({
     { name: 'desktop', use: { viewport: { width: 1440, height: 1000 } } },
   ],
   webServer: {
-    command: 'node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3107',
-    url: 'http://127.0.0.1:3107/design-preview',
+    // Demo data is read-only. Each test has its own browser context and routes.
+    command: 'node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 0',
+    wait: { stdout: /Local:\s+(?<PLAYWRIGHT_TEST_BASE_URL>http:\/\/127\.0\.0\.1:\d+)\s/ },
     reuseExistingServer: false,
     timeout: 120000,
     env: { NEXT_DIST_DIR: '.next-visual', STORAGE_MODE: 'demo', DATABASE_URL: '' },

@@ -1,18 +1,17 @@
-import { test, expect, type Locator, type Page, type Request } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { seatNames, vulNames } from '../../lib/board-labels';
 import { exportPbn } from '../../lib/imports';
 import { openingLeadMismatches } from '../../lib/lead-mismatches';
 import { predealContract, predealNames, predeals } from '../helpers/jungle-predeal';
-import { addStage, disableHotReload, loginLocalDirector } from './stage';
+import { test, origin, addStage, disableHotReload, loginLocalDirector } from './stage';
 import { jungleNames } from '../helpers/jungle-names';
 import type { PublicEvent } from '../../lib/model';
 import type { JungleCard } from '../../lib/read-models/jungle';
 
 test.use({ trace: 'off', video: 'off', screenshot: 'off', actionTimeout: 15000 });
 test.beforeEach(loginLocalDirector);
-const origin = 'http://127.0.0.1:3117';
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 async function openAdmin(page: Page) {
   await button(page, '登入身分：裁判').click();
@@ -318,12 +317,14 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
     const headers = { origin, Authorization: 'Bearer ' + link.split('#')[1] };
     const serverFace = async () => (await page.request.get(url + '?identity', { headers })).json();
     const card = page.locator('.jungle-card');
-    const hold = async (role: string, phone = page) => {
+    const hold = async (role: string, phone = page, seen?: Promise<unknown>) => {
       const card = phone.locator('.jungle-card');
       await card.hover();
       await phone.mouse.down();
       await expect(card).toHaveAccessibleName(role);
       await expect(card.locator('.jungle-face[data-active="true"]')).toHaveCSS('opacity', '1');
+      // CSS opacity can reach 1 before the painted-frame callback records the reveal.
+      if (seen) await seen;
       await phone.mouse.up();
       await expect(card.locator('.jungle-face.spy')).toHaveCSS('opacity', '0');
     };
@@ -346,12 +347,14 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
             };
           }),
       );
-      await hold('間諜');
+      await hold('間諜', page, seen);
       delayed = await seen;
     } else {
-      const seen = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.ok());
-      await hold('間諜');
-      await seen;
+      const seen = page.waitForResponse((r) =>
+        r.url().endsWith(url) && r.request().method() === 'PATCH' &&
+        r.request().postDataJSON().type === 'seen' && r.ok(),
+      );
+      await hold('間諜', page, seen);
       let failNext = true;
       await page.context().route('**/jungle', (route) => {
         const req = route.request();
@@ -368,13 +371,20 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
       await tab.goto(link);
       await expect(tab.locator('.jungle-card')).toBeVisible();
     }
-    const failed = !delayed && page.waitForResponse((r) => r.status() === 503);
-    const box = (await card.boundingBox())!;
+    // The storage event cancels any active press in the second tab. Its own
+    // failed PATCH proves the tab has handled the swipe before we press again.
+    const failedDestroy = (phone: Page) => phone.waitForResponse((r) =>
+      r.url().endsWith(url) && r.request().method() === 'PATCH' &&
+      r.request().postDataJSON().type === 'destroy' && r.status() === 503,
+    );
+    const failed = delayed ? [] : [failedDestroy(page)];
+    if (tab) failed.push(failedDestroy(tab));
     await card.hover();
+    const box = (await card.boundingBox())!;
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 100, box.y + box.height / 2);
     await page.mouse.up();
-    if (failed) await failed;
+    await Promise.all(failed);
     if (delayed || offline) await page.reload();
     else await page.waitForResponse((r) => r.url().endsWith(url) && r.status() === 304);
     if (delayed) {

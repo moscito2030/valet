@@ -15,7 +15,7 @@
 2. `npx playwright install chromium`
 3. `npm run test:visual`
 
-Playwright 在 `127.0.0.1:3107` 啟動本機示範站。流程測試 `npm run test:knockout` 也使用 `.next-visual` 建置目錄，請分開執行。只用示範或模擬資料，截圖案例使用固定日期。
+Playwright 在 `127.0.0.1` 的空閒連接埠啟動唯讀示範站。預設 4 個 workers 共用此站，每個測試各有獨立的瀏覽器環境及模擬回應。可用 `PLAYWRIGHT_WORKERS` 或 `npm run test:visual -- --workers=2` 調整。流程測試 `npm run test:knockout` 也使用 `.next-visual` 建置目錄，請分開執行。只用示範或模擬資料，截圖案例使用固定日期。
 
 測試使用 Chromium 的 390 × 844 手機與 1440 × 1000 桌面視窗，未涵蓋 iPhone Safari 實機。五種主題各檢查橫向溢出、出牌鍵盤花色、整頁及「分數明細」彈窗。整頁截圖包含捲動範圍，高度可能超過視窗。字型樣式表在頁面啟用後才加入，截圖前須等兩份樣式表及 `document.fonts.ready`。
 

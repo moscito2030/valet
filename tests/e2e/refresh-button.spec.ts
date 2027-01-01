@@ -1,8 +1,6 @@
-import { addStage } from './stage';
-import { test, expect, type Page } from '@playwright/test';
+import { test, origin, addStage } from './stage';
+import { expect, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-
-const origin = 'http://127.0.0.1:3117';
 
 test.beforeEach(async ({ page }) => {
   await page.route('https://**/*', (route) => route.abort());
