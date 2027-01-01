@@ -765,6 +765,11 @@ for (const kind of ['teams', 'pairs'] as const) {
       await checkRows();
       const title = page.locator('.league-panel > .panel-heading h3');
       await expect(title).toBeVisible({ visible: width > 560 });
+      if (!team) {
+        await expect(table.locator('.penalty-col')).toHaveText('調整');
+        await expect(table.locator('.penalty-col')).toBeVisible({ visible: width > 560 });
+        await expect(table.locator('td.penalty:visible')).toHaveCount(width > 560 ? names.length : 0);
+      }
       const [left, right] = await search.evaluate((el) => {
         const parent = el.parentElement!;
         const style = getComputedStyle(parent);

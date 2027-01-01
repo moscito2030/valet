@@ -3,7 +3,7 @@ import { boardRange } from '@/lib/board-groups';
 import { formatDateField, taipeiDateTime } from '@/lib/date-range';
 import { seats, type Audit } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { displayNumber } from '@/lib/score-format';
+import { displayNumber, signed } from '@/lib/score-format';
 import { tableDeviceLabel, tableDevices } from '@/lib/table-device';
 import { interleavedSize, roundLabel } from '@/lib/team-movement';
 import { methodNames, type AdminEvent } from '../scoreboard-shared';
@@ -242,10 +242,10 @@ function describe(entry: Audit, location: Locations): Summary {
     case '判罰扣分':
     case '判罰加分':
     case '撤銷判罰': {
-      const match = detail.match(/^([pt]\d+) (.*) · 第 (\d+) 圈 · (-?[\d.]+ \S+?)(；.*|$)/i);
+      const match = detail.match(/^([pt]\d+) (.*) · 第 (\d+) 圈 · (-?\d+(?:\.\d+)?) (\S+?)(；.*|$)/i);
       if (!match) return { headline: action, content: detail.replace(/^p\d+\b/, participantNumber), note: reason };
-      const [, id, name, number, stored, extra] = match;
-      const amount = stored.replace(/^-/, '+');
+      const [, id, name, number, stored, unit, extra] = match;
+      const amount = `${signed(-Number(stored))} ${unit}`;
       const who = participantNumber(id);
       const round = location.round(Number(number));
       const headline = action === '撤銷判罰'

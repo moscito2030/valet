@@ -6,6 +6,7 @@ import { AdminPanel } from '../components/admin-panel';
 import { auditDays } from '../components/admin/audit-entries';
 import { PenaltyPanel } from '../components/admin/PenaltyPanel';
 import Scoreboard from '../components/scoreboard';
+import { StandingsView } from '../components/scoreboard/StandingsView';
 import { chicagoStandings } from '../lib/chicago';
 import {
   chicagoChips,
@@ -15,7 +16,7 @@ import {
 } from '../lib/chicago-history';
 import { chicagoSchema } from '../lib/chicago-schema';
 import { createEvent } from '../lib/domain/event-factory';
-import { type JungleAdminInput, jungleSettings } from '../lib/jungle';
+import { type JungleAdminInput, jungleScoring } from '../lib/jungle';
 import { mutationSchema, type BridgeEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { applyMutation } from '../lib/mutations/apply';
@@ -41,9 +42,9 @@ function apply(event: BridgeEvent, body: object) {
   return applyMutation(storedWithProjection(event, []), command).event;
 }
 
-function adjust(event: BridgeEvent, participantId: string, amount: number, round = 1) {
+function adjust(event: BridgeEvent, participantId: string, amount: number, round = 1, reason = '測試原因') {
   const pairMethod = event.kind === 'pairs' && !event.chicago ? event.pairMethod : undefined;
-  return apply(event, { action: 'penalty', participantId, round, amount, pairMethod });
+  return apply(event, { action: 'penalty', participantId, round, amount, pairMethod, reason });
 }
 
 function revoke(event: BridgeEvent, participantId: string, penaltyId: string) {
@@ -112,7 +113,12 @@ for (const options of [
       event.audit.slice(-4).map((a) => a.action),
       ['判罰扣分', '判罰加分', '撤銷判罰', '撤銷判罰'],
     );
-    assert.match(audit(event).at(-1)!, /撤銷.*\+2\.5/);
+    const [deduct, add, undoDeduct, undoAdd] = audit(event).slice(-4);
+    assert.match(deduct, /判罰 −1\.25 /);
+    assert.match(add, /判罰 \+2\.5 /);
+    assert.match(undoDeduct, /撤銷.*−1\.25 /);
+    assert.match(undoAdd, /撤銷.*\+2\.5 /);
+    assert.match(event.audit.at(-1)!.detail!, / · -2\.5 /);
     assert.equal(event.audit.at(-1)!.reason, '撤銷原因');
     assert.throws(() => revoke(event, id, credit.id), /找不到這筆判罰/);
   });
@@ -122,6 +128,58 @@ test('淘汰賽仍只接受對局 IMP 調整', () => {
   const event = createEvent({ ...stage, kind: 'teams', teamFormat: 'knockout' });
   for (const amount of [-1, 1]) assert.throws(() => adjust(event, 't1', amount), /對局 IMP 調整/);
 });
+
+for (const pairMethod of ['mp', 'crossimp', 'butler'] as const) {
+  test(`${pairMethod} 總分明細依公開圈次列本對有效調整，淨額為零仍保留明細與合計`, async () => {
+    let event = createEvent({ ...regular, kind: 'pairs', pairMethod });
+    event = apply(event, {
+      action: 'results',
+      results: event.assignments.map(a => ({
+        assignmentId: a.id, board: a.boards[0], level: 0, strain: 'NT',
+        declarer: 'N', doubled: 1, tricks: 0, lead: '',
+      })),
+    });
+    event = adjust(event, 'p1', 1.5, 1, '逾時');
+    event = adjust(event, 'p1', -1, 1, '複核補分');
+    event = adjust(event, 'p1', -0.5, 2, '第二圈補分');
+    event = adjust(event, 'p2', 3, 1, '其他搭檔');
+    event = adjust(event, 'p1', 8, 1, '登錄錯誤');
+    const removed = event.penalties!.p1.at(-1)!;
+    event = revoke(event, 'p1', removed.id);
+    event.boards[0].published = true;
+    event.boards[1].published = false;
+    const partial = publicSnapshot(event);
+    assert.deepEqual(partial.penalties?.p1, [
+      { round: 1, amount: 1.5, reason: '逾時' },
+      { round: 1, amount: -1, reason: '複核補分' },
+      { round: 2, amount: -0.5 },
+    ]);
+    assert.doesNotMatch(JSON.stringify(partial), /第二圈補分|登錄錯誤|撤銷原因/);
+    assert.ok(!('deal' in partial.boards[1]));
+    event.boards[1].published = true;
+    event.club = { enabled: true, mode: 'pair', tokens: {}, confirmations: {}, finalized: [1] };
+    assert.deepEqual(publicSnapshot(event).penalties, partial.penalties);
+    const unit = pairMethod === 'mp' ? '百分點' : 'IMP';
+    await withRenderedView(async ({ render }) => {
+      const show = () => render(createElement(StandingsView, {
+        event: publicSnapshot(event), id: event.id, follow: '', query: '',
+        setPerson() {}, setQuery() {}, setTab() {}, toggleFollow() {},
+      }));
+      await show();
+      assert.equal(document.querySelector('.penalty-col')?.textContent, '調整');
+      assert.doesNotMatch(document.querySelector('#standing-p1')!.textContent!, /第 2 圈|其他搭檔/);
+      assert.equal(document.querySelector('#standing-p3')!.childElementCount, 1);
+      event.club!.finalized.push(2);
+      await show();
+      assert.deepEqual([...document.querySelectorAll('#standing-p1 > div')].slice(1).map(row => row.textContent), [
+        `第 1 圈　−1.50 ${unit} · 逾時`,
+        `第 1 圈　+1.00 ${unit} · 複核補分`,
+        `第 2 圈　+0.50 ${unit} · 第二圈補分`,
+        `調整合計 0.00 ${unit}`,
+      ]);
+    });
+  });
+}
 
 test('跨圈加扣相抵仍依圈計入隊伍成績，未公開累計分時不外洩判罰', () => {
   let event = createEvent({ ...regular, kind: 'teams' });
@@ -163,7 +221,9 @@ test('芝加哥首圈照名單配對、底注採調整後資產，第二圈依�
       ['p3', 'p4', 250],
     ],
   );
-  assert.deepEqual(revoke(opened, 'p1', opened.penalties!.p1[0].id).assignments, opened.assignments);
+  const revoked = revoke(opened, 'p1', opened.penalties!.p1[0].id);
+  assert.deepEqual(revoked.assignments, opened.assignments);
+  assert.match(audit(revoked).at(-1)!, /撤銷 P1 第 1 圈的 −4000 資產 判罰/);
   const settled = apply(opened, { action: 'club-finalize', round: 1, force: true });
   assert.deepEqual(
     apply(settled, next).assignments.slice(2).map(({ ns, ew, base }) => [ns, ew, base]),
@@ -305,10 +365,13 @@ function jungle(event: BridgeEvent, input: JungleAdminInput) {
 }
 
 function draw() {
-  return jungle(createEvent({ ...stage, names: [], kind: 'teams', teamFormat: 'jungle' }), {
+  const event = createEvent({
+    ...stage, names: [], kind: 'teams', teamFormat: 'jungle', jungle: { totalRounds: 2, boardsPerRound: 1 },
+  });
+  return jungle(event, {
     type: 'draw',
     names: Array.from({ length: 16 }, (_, i) => '測試員' + i),
-    settings: jungleSettings.parse({ totalRounds: 2, boardsPerRound: 1 }),
+    settings: jungleScoring.parse({}),
   });
 }
 
@@ -534,11 +597,16 @@ for (const format of ['一般賽制', '芝加哥', '叢林盃']) {
           const click = (label: string) => act(async () => button(label)!.click());
           await render(createElement(Scoreboard));
           await click(director ? '裁判功能表' : '賽務功能表');
+          if (event.jungle && !director) {
+            const tabs = document.querySelectorAll('.admin-tabs button');
+            assert.equal(tabs.length, 1);
+            assert.equal(tabs[0].textContent, '判罰調整');
+          }
           if (director) {
             if (!event.jungle) await click('圈次與裝置收分');
             if (event.chicago || event.jungle) {
+              t.mock.method(window, 'confirm', () => true);
               await click('產生下一圈');
-              await click(event.chicago ? '確認配對' : '確認');
             } else await click('開始第 2 圈');
           }
           await click('判罰調整');
@@ -600,6 +668,7 @@ test('叢林盃隊伍 BAM 加扣影響名次、收分卡和下一圈，保留單
   assert.equal(card().totalBam, 11.25);
   assert.equal(card().table!.roundBam, 2);
   assert.match(audit(event).join(' '), /判罰 \+9\.25 BAM/);
+  assert.match(audit(event).at(-1)!, /判罰 −3\.9 BAM/);
   assert.doesNotMatch(
     JSON.stringify(view),
     new RegExp(credit.id + '|測試原因|"spies"|"hashes"|"votes"'),

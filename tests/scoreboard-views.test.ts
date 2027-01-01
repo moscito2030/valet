@@ -525,7 +525,7 @@ for (const navigation of [
         assert.equal(alert(), '');
         assert.equal(reloads, navigation === 'log out during reload' ? 1 : 0);
         assert.equal(leader(), '甲搭檔');
-        assert.equal(document.querySelector('.ranking-table #standing-p1')?.textContent?.includes('判罰 −1.00 百分點'), false);
+        assert.equal(document.querySelector('.ranking-table #standing-p1')?.textContent?.includes('調整合計 −1.00 百分點'), false);
         return;
       }
       if (navigation !== 'stay in admin') await click('總排名');
@@ -544,7 +544,7 @@ for (const navigation of [
       }
       assert.deepEqual(writes, [7], 'reloading must never replay the finish request');
       assert.equal(leader(), '乙搭檔');
-      assert.match(document.querySelector('#standing-p1')!.textContent!, /判罰 −1\.00 百分點/);
+      assert.match(document.querySelector('#standing-p1')!.textContent!, /調整合計 −1\.00 百分點/);
       // The public endpoint can still be serving the old tag after switching tabs.
       await click('更新');
       assert.equal(leader(), '乙搭檔');
@@ -670,7 +670,7 @@ for (const source of [
       }
       assert.doesNotMatch(document.body.textContent!, /· v\d+/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')!.textContent, '丙搭檔');
-      assert.match(document.querySelector('#standing-p2')!.textContent!, /判罰 −1\.00 百分點/);
+      assert.match(document.querySelector('#standing-p2')!.textContent!, /調整合計 −1\.00 百分點/);
       const refresh = document.querySelector<HTMLButtonElement>('.event-refresh-button')!;
       assert.equal(refresh.hasAttribute('title'), false);
       await act(async () => t.mock.timers.tick(5000));
@@ -732,7 +732,7 @@ for (const [denial, source] of [[401, 'read'], [403, 'save'], [404, 'read'], ['s
       else archived.event.competition = { id: event.id, revision: 3, name: '已封存', venue: '', hasStages: true, archived: true };
       await act(async () => gate.resolve(adminResponse(archived, true, null)));
       await click('總排名');
-      assert.doesNotMatch(document.body.textContent!, /已封存|判罰 −1\.00 百分點/);
+      assert.doesNotMatch(document.body.textContent!, /已封存|調整合計 −1\.00 百分點/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')?.textContent, '甲搭檔');
     });
   });
@@ -2053,6 +2053,7 @@ test('finish-review button submits a valid audited command without a score corre
     await act(async () => finish.click());
     assert.equal(updated.event.status, 'review');
     assert.equal(document.querySelectorAll('dialog[open] tbody tr').length, raw.participants.length);
+    assert.equal(document.querySelector('dialog[open] .finish-standings .penalty-col')?.textContent, '調整');
     assert.match(document.querySelector('dialog[open]')!.textContent!, /累計 VP/);
     await act(async () => button('確認定案')!.click());
   });
@@ -2950,8 +2951,8 @@ test('audit summarizes creation, pairings, settings, settlements and rulings wit
     ['圈次結算', '裁判核對待處理桌次後強制結算', '第 4 圈結算並發布（強制確認並取消未收牌）', '裁判強制結算第 4 圈'],
     ['圈次結算', '補結算已確認圈次', '第 4 圈結算並發布', '裁判補結算第 4 圈'],
     ['圈次結算', '全桌核對無誤', '第 4 圈結算並發布', '裁判結算第 4 圈'],
-    ['判罰扣分', '延誤', 'p2 測試甲 · 第 2 圈 · 3 IMP', '第 2 圈對 P2 判罰 3 IMP'],
-    ['撤銷判罰', '複核 p2', 'P2 測試甲 · 第 2 圈 · 3 IMP', '撤銷 P2 第 2 圈的 3 IMP 判罰'],
+    ['判罰扣分', '延誤', 'p2 測試甲 · 第 2 圈 · 3 IMP', '第 2 圈對 P2 判罰 −3 IMP'],
+    ['撤銷判罰', '複核 p2', 'P2 測試甲 · 第 2 圈 · 3 IMP', '撤銷 P2 第 2 圈的 −3 IMP 判罰'],
     ['匯入入座名單', '複核名單', event.assignments[0].id + ': {} → {}', '裁判匯入入座名單'],
     ['淘汰對局棄權/退賽', '測試退賽', 'r1m2t3 退賽', '裁判登記 第1輪 第2場 T3 退賽'],
     ['匯入各圈時間區間', '匯入圈次時間', '', '裁判匯入各圈時間區間'],
@@ -3027,7 +3028,7 @@ test('audit does not attribute shared staff writes or handwritten explanations t
     await render(createElement(AuditPanel, { event: stage.raw }));
     assert.deepEqual(auditText('strong').map(s => s!.slice(6)), [
       '提交 第1圈 第1桌 · 開室 · 牌 1', '更正 第1圈 第1桌 · 開室',
-      '第 1 圈對 T1 判罰 1 VP', '撤銷 T1 第 1 圈的 1 VP 判罰',
+      '第 1 圈對 T1 判罰 −1 VP', '撤銷 T1 第 1 圈的 −1 VP 判罰',
     ]);
     assert.deepEqual(auditText('.audit-note:last-child'), ['裁判請我核對。', '超時', '查明原因']);
   });

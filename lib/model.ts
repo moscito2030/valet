@@ -822,7 +822,7 @@ export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRo
   jungleCup?: ReturnType<typeof import('./read-models/jungle').publicJungle>;
   chicagoTables?: import('./chicago-history').ChicagoTable[];
   hasStarted?: boolean;
-  penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
+  penalties?: Record<string, (Pick<Penalty, 'round' | 'amount'> & { reason?: string })[]>;
   clubEnabled?: boolean;
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club
   // entries. Values are counts only; contracts stay in `results`.

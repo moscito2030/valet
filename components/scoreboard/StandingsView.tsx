@@ -8,6 +8,7 @@ import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
 import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
+import { penaltyRound, penaltyUnit } from '@/lib/penalties';
 import { participantNumber } from '@/lib/participant-number';
 import { Search, Star, Trophy } from 'lucide-react';
 import { number, Tab } from '../scoreboard-shared';
@@ -88,7 +89,8 @@ export function StandingsView({
   const team = event.kind === 'teams';
   if (!event.participants.length)
     return <EmptyCompetition title={team ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'} />;
-  const hasPairPenalty = !team && event.projection.standings.some((s) => s.penalty);
+  const hasPairPenalty = !team && event.projection.standings.some((s) => event.penalties?.[s.id]?.length);
+  const unit = penaltyUnit(event);
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
     ? event.projection.standings.filter((s) => {
@@ -161,7 +163,7 @@ export function StandingsView({
                     {team ? '隊伍' : '搭檔'}
                   </th>
                   {!team && <th className="pair-progress">完成/安排牌數</th>}
-                  {hasPairPenalty && <th className="penalty-col">判罰</th>}
+                  {hasPairPenalty && <th className="penalty-col">調整</th>}
                   <th className="score-col">
                     {event.kind === 'teams'
                       ? '累計 VP'
@@ -178,8 +180,9 @@ export function StandingsView({
                 {rows.map((s) => {
                   // The public projection already includes the cumulative adjustment.
                   const score = displayedTeamScore(event, s.id, s.score);
-                  const adjustment = score !== null && s.penalty ? -s.penalty : null;
-                  const penalty = adjustment !== null ? <ScoreValue value={adjustment} signed /> : null;
+                  const entries = !team && score !== null ? event.penalties?.[s.id] : undefined;
+                  const adjustment = score !== null && (s.penalty || entries?.length) ? -(s.penalty ?? 0) : null;
+                  const penalty = adjustment !== null ? <ScoreValue value={adjustment} signed={adjustment !== 0} /> : null;
                   return (
                     <tr key={s.id} className={follow === `${id}:${s.id}` ? 'followed' : ''}>
                       <td>
@@ -268,9 +271,14 @@ export function StandingsView({
                                 {b.awarded ? '已計入' : '待收齊'}）
                               </div>
                             ))}
+                          {entries?.map(({ round, amount, reason }, index) => reason !== undefined && (
+                            <div key={index}>
+                              {penaltyRound(round)}　<ScoreValue value={-amount} signed /> {unit} · {reason}
+                            </div>
+                          ))}
                           {penalty && (
                             <div>
-                              判罰 {penalty} {team ? 'VP' : pairMethod === 'mp' ? '百分點' : 'IMP'}
+                              {team ? '判罰' : '調整合計'} {penalty} {unit}
                             </div>
                           )}
                         </div>

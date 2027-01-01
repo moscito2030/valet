@@ -1,4 +1,4 @@
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import JunglePhone from '../app/club/jungle/page';
 import JungleAdmin from '../components/jungle/Admin';
 import Scoreboard from '../components/scoreboard';
@@ -603,9 +603,15 @@ function directorControls(t: TestContext) {
       players, spies, submitted: Object.keys(votes),
     });
   });
+  function Controls() {
+    const [busy, setBusy] = useState(false);
+    return createElement(JungleAdmin, {
+      event: audienceEvent(event), refresh, onAccessLost: noop, busy, setBusy, onSaved: noop,
+    });
+  }
   const view = (next: BridgeEvent) => {
     event = next;
-    return createElement(JungleAdmin, { event: audienceEvent(event), refresh, onAccessLost: noop });
+    return createElement(Controls);
   };
   return { view, confirm, writes, refresh };
 }

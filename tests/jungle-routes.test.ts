@@ -90,13 +90,14 @@ test('叢林盃收分卡新增和撤銷判罰後，舊 If-None-Match 都要讀�
   const request = routes(t, repo, db.sql);
   const { event } = await insertTestStage(repo, createEvent({
     name: '判罰輪詢測試', kind: 'teams', teamFormat: 'jungle', names: [], date: '2027-01-01', venue: '',
+    jungle: { boardsPerRound: 1 },
   }));
   const { id } = event;
   const admin = async (input: object) => request('admin/club/[id]/jungle', id, {
     role: 'director', data: { revision: (await repo.getEvent(id)).event.revision, input },
   });
   // A single team's automatic bye publishes 2 BAM without any board writes.
-  const draw = await admin({ type: 'draw', names: ['甲', '乙', '丙', '丁'], settings: { boardsPerRound: 1 } });
+  const draw = await admin({ type: 'draw', names: ['甲', '乙', '丙', '丁'], settings: {} });
   const token = (await draw.json()).links.p1.split('#')[1];
   assert.equal((await admin({ type: 'next' })).status, 200);
   const poll = (revision?: number) => request('club/[id]/jungle', id, {

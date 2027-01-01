@@ -130,8 +130,12 @@
 }
 .ranking-table .player-detail-popover {
   text-align: left;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 560px) {
+  :is(.pair-ranking-table, .finish-standings) :is(.penalty-col, .penalty) {
+    display: none;
+  }
   .league-panel > .panel-heading > div {
     display: none;
   }
