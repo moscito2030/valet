@@ -130,6 +130,10 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
   await expect(page.locator('.knockout-card .match-bottom')).toContainText('加賽 1');
   await page.getByRole('button', { name: /分節明細/ }).click();
   await expect(page.locator('dialog tbody th')).toHaveText(['第 1 節', '加賽 1', '罰分']);
+  await expect(page.locator('dialog tr').filter({ hasText: '罰分' }).locator('td')).toHaveText([
+    '−20.00',
+    '0.00',
+  ]);
   await expect(page.locator('dialog tfoot td')).toHaveCount(2);
   await page.keyboard.press('Escape');
   await expect(page.locator('main')).not.toContainText(/\bVP\b/);
@@ -143,10 +147,9 @@ test('director configures a pure IMP final, adds overtime and applies a deciding
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   ).toBeTruthy();
   await page.getByLabel('選擇成績圈次').selectOption(String(extra.round));
-  await page.locator('.match-context-trigger').click();
-  await expect(
-    page.locator('#player-preround-summary tr').filter({ hasText: '調整' }).locator('td'),
-  ).toHaveText(['−20', '0']);
+  await expect(page.locator('.player-round-context')).toHaveText('第 1 桌 · 對手 Beta');
+  await expect(page.locator('.player-round-context button, .team-match-summary button')).toHaveCount(0);
+  await expect(page.locator('.team-imp-labels > span')).toHaveText(['T1', 'T2']);
   await page.screenshot({ path: info.outputPath('pure-imp-player.png'), fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -573,11 +576,78 @@ test('IMP segment scores align with carryover and totals in public and director 
   }
   await update({ action: 'knockout-decide', matchId: 'r1m1' });
   await update({ action: 'knockout-release', matchId: 'r1m1', published: true });
-  await page.goto(`/?event=${id}&view=players&person=t1`);
-  await page.locator('.match-context-trigger').click();
+  await openAdmin(page, id);
+  await page.getByRole('button', { name: '暫不公開', exact: true }).click();
+  await page.locator('.admin-tabs').getByRole('button', { name: '淘汰賽', exact: true }).click();
+  await page.getByRole('button', { name: /分節明細/ }).click();
   const net = page.locator('.knockout-match-summary td:nth-child(2) .score-value');
   await expect(net).toHaveText(['+9', '0', '+1.5', '+10.50']);
   await expectAlignedScores(net);
+  await page.goto(`/?event=${id}&view=players&person=t1&round=1`);
+  await expect(page.locator('.player-round-context')).toHaveText('第 1 桌 · 對手 乙隊');
+  await expect(page.locator('.team-imp-labels > span')).toHaveText(['T1', 'T2']);
+  await expect(page.locator('.team-match-summary')).not.toContainText('帶分');
+});
+
+test('team scorecard labels both IMP columns and leaves Butler in statistics', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    name: '隊伍成績測試',
+    kind: 'teams',
+    date: '2026-10-28',
+    venue: '',
+    rounds: 2,
+    boardsPerRound: 2,
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'],
+  });
+  const { assignments } = await get(page.request, id);
+  await mutate(page.request, id, {
+    action: 'results',
+    results: assignments.flatMap((a) =>
+      a.boards.map((b) => result(a.id, b, a.room === 'open' && b % 2 === 1)),
+    ),
+  });
+  await mutate(page.request, id, {
+    action: 'board-publication', board: 3, item: 'contract', published: true,
+  });
+  await page.goto(`/?event=${id}&view=players&person=t1&round=1`);
+  const card = page.locator('.team-player-results');
+  const context = page.locator('.player-round-context');
+  const labels = card.locator('.team-imp-labels > span');
+  const first = card.locator('tbody tr').first().locator('.team-imp-columns > span');
+  const summary = card.locator('.team-match-summary');
+  await expect(context).toHaveText('第 1 桌 · 對手 丁隊');
+  await expect(context.locator('button, a, [popover]')).toHaveCount(0);
+  await expect(card.locator(':scope > thead th:not(:last-child)')).toHaveText([
+    '牌號', '開室', '閉室',
+  ]);
+  await expect(labels).toHaveText(['T1', 'T4']);
+  await expect(first).toHaveText(['9', '—']);
+  const font = (el: Element) => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily];
+  expect(await labels.first().evaluate(font)).toEqual(await card.locator('th').first().evaluate(font));
+  const [size, family] = await first.locator('.decimal-score').evaluate(font);
+  const totalSize = page.viewportSize()!.width === 390 ? size : '15px';
+  const totals = summary.locator('.mono > span');
+  await expect(totals).toHaveText(['9', '0', '16.00', '4.00']);
+  for (const value of await totals.all()) {
+    expect(await value.evaluate(font)).toEqual([totalSize, family]);
+  }
+  for (const target of [summary.getByText('IMP 合計'), summary.locator('.mono').first()]) {
+    await expect(target).not.toHaveCSS('cursor', 'pointer');
+    await target.click();
+    await expect(page.locator(':popover-open, dialog[open]')).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: '選擇參賽者' }).click();
+  await page.locator('.participant-options').getByText('丁隊').click();
+  await expect(context).toHaveText('第 1 桌 · 對手 甲隊');
+  await expect(labels).toHaveText(['T4', 'T1']);
+  await expect(first).toHaveText(['—', '9']);
+  await page.getByLabel('選擇成績圈次').selectOption('2');
+  await expect(context).toHaveText('第 2 桌 · 對手 乙隊');
+  await expect(labels).toHaveText(['T4', 'T2']);
+  await expect(first).toHaveText(['—', '9']);
+  await page.locator('.team-butler-title-link').click();
+  await expect(page.getByRole('dialog', { name: '個人/搭檔 Butler 統計' })).toBeVisible();
+  await expect(page.locator('.team-butler-roster strong')).toHaveText('丁隊');
 });
 
 test('BAM board VP aligns integers, tenths and hundredths in both views', async ({ page }) => {

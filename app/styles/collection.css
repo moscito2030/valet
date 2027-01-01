@@ -86,7 +86,6 @@
 
 /* Keep result rows at one readable size; contract annotations stay smaller. */
 .player-results tbody tr > td:nth-child(n),
-.player-results .knockout-match-summary tfoot td,
 .player-results tbody .text-button,
 .player-results tbody .contract-link,
 .player-results tbody .player-round,
