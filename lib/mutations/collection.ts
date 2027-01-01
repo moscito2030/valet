@@ -1,3 +1,4 @@
+import { issueSeat } from './club-seats';
 import { seatTable } from '../table-seating';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { knockoutRoundReady } from '../knockout';
@@ -25,7 +26,9 @@ export function applyCollectionCommand(
   const { event: e, at, changes } = context;
   let detail: string | undefined;
   if (command.action === 'club-config') {
-    if ((command.enabled || command.tokenHash) && (!e.participants.length || (!e.chicago && !e.assignments.length))) throw new DomainError('請先完成參賽名單與賽程編排，再啟用收分或簽發連結');
+    if (e.club?.seats && (!command.enabled || command.mode === 'table'))
+      throw new DomainError('位子 QR 碼使用搭檔收分');
+    if (!e.club?.seats && (command.enabled || command.tokenHash) && (!e.participants.length || (!e.chicago && !e.assignments.length))) throw new DomainError('請先完成參賽名單與賽程編排，再啟用收分或簽發連結');
     const mode = command.mode ?? e.club?.mode ?? 'pair';
     if (e.kind !== 'pairs' && mode !== 'table') throw new DomainError('隊制賽請使用大賽收分模式');
     if (mode === 'table' && !validDeviceSchedule(e))
@@ -46,9 +49,12 @@ export function applyCollectionCommand(
     e.club.enabled = command.enabled;
     if (command.participantId) {
       if (mode !== 'pair') throw new DomainError('大賽模式請簽發桌次連結');
-      if (!e.participants.some((p) => p.id === command.participantId) || !command.tokenHash)
-        throw new DomainError('搭檔或連結無效');
-      e.club.tokens[command.participantId] = command.tokenHash;
+      if (!command.tokenHash) throw new DomainError('搭檔或連結無效');
+      if (e.club.seats) issueSeat(e, command.participantId, command.tokenHash);
+      else {
+        if (!e.participants.some(p => p.id === command.participantId)) throw new DomainError('搭檔或連結無效');
+        e.club.tokens[command.participantId] = command.tokenHash;
+      }
       detail = '重新簽發 ' + command.participantId + ' 輸入連結；舊連結失效';
     }
     if (command.deviceKey) {

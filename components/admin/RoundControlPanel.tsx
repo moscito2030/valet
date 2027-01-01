@@ -86,7 +86,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
       </div>
       {showDescription && <p className="round-workflow-description">
         {showChicagoRounds
-          ? !round ? '第一圈依報名順序配對，開始後鎖定計分設定。' : receipts
+          ? !round ? `第一圈依${event.club?.seats ? '位號' : '報名'}順序配對，開始後鎖定計分設定。` : receipts
           : event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
           ? '成績已定案，不再接受更正。'
           : reviewing

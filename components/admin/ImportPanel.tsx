@@ -1,6 +1,7 @@
 import { displayNumber } from '@/lib/score-format';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
+import { seatPairingProblem } from '@/lib/club-seats';
 import { ParticipantsSetup } from '../participants-setup';
 
 import { dealSetOptions, displayRange, knockoutSlots } from '@/lib/knockout-display';
@@ -56,7 +57,9 @@ export function ImportPanel({
   const [additions, setAdditions] = useState<ReturnType<typeof lineupRosterAdditions>>([]);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState('');
-  const { canImportMovement, canCorrect } = stageRules(event);
+  const { canImportMovement: canImport, canCorrect } = stageRules(event);
+  const canImportMovement = canImport && !seatPairingProblem(event);
+  const movementBlocked = importType === 'movement' && !canImportMovement;
   const sets = event.knockout ? dealSetOptions(event.knockout) : [];
   const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
   const pbnOpen = !event.knockout || importType === 'pbn';
@@ -73,7 +76,7 @@ export function ImportPanel({
   }
 
   function previewImport() {
-    if (!event) return;
+    if (movementBlocked) return;
     setError('');
     setPreview('');
     try {
@@ -128,6 +131,7 @@ export function ImportPanel({
   }
 
   async function submitImport() {
+    if (movementBlocked) return;
     setConfirming(false);
     try {
       const payload =
@@ -186,7 +190,7 @@ export function ImportPanel({
   if (event.teamFormat === 'knockout' && !event.knockout) return event.canDirect ? <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} /> : null;
   const schedule = (
     <>
-      {event.canDirect && <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} />}
+      {event.canDirect && !event.club?.seats && <ParticipantsSetup key={event.revision} event={event} busy={busy} save={save} />}
       {event.kind === 'teams' && event.teamFormat !== 'knockout' && !event.swiss && !event.assignments.length && event.participants.length > 0 && (
         <p className="footnote">請選擇瑞士制或循環賽。排好賽程後，若要換賽制，請另建賽段。</p>
       )}
@@ -315,12 +319,12 @@ export function ImportPanel({
         </label>
         {importType === 'pbn' && <PbnImportReview review={pbn} disabled={busy} />}
         <div className="button-row">
-          <button className="button subtle" onClick={previewImport}>
+          <button className="button subtle" disabled={movementBlocked} onClick={previewImport}>
             驗證並預覽
           </button>
           <button
             className="button primary"
-            disabled={busy || (importType === 'movement' && !canImportMovement) || (importType === 'pbn' ? !pbn.payload : !preview)}
+            disabled={busy || movementBlocked || (importType === 'pbn' ? !pbn.payload : !preview)}
             onClick={() => additions.length ? setConfirming(true) : void submitImport()}
           >
             {busy ? '匯入中…' : '確認匯入'}
@@ -451,7 +455,9 @@ export function ImportPanel({
             onClick={() =>
               download(
                 `${event.id}-backup.json`,
-                JSON.stringify(event, null, 2),
+                JSON.stringify(event.club?.seats ? {
+                  ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined },
+                } : event, null, 2),
                 'application/json',
               )
             }

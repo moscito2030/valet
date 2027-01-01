@@ -60,6 +60,22 @@
 .club-link-card { display: flex; flex-direction: column; align-items: center; gap: 12px; border: 1px solid var(--line); padding: 16px; border-radius: 8px; }
 .club-link-card img { max-width: 100%; height: auto; }
 .club-link-card input { width: 100%; min-width: 0; }
+.club-seat-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(314px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+@media print {
+  /* Print the cards in document flow, outside the scoreboard's fixed navigation and panels. */
+  html:has(.club-seat-cards) { background: white; color: black; }
+  body:has(.club-seat-cards) :has(.club-seat-cards) { display: contents !important; }
+  body:has(.club-seat-cards) :not(:has(.club-seat-cards), .club-seat-cards, .club-seat-cards *) {
+    display: none !important;
+  }
+  .club-seat-cards { margin: 0; color: black; }
+  .club-seat-cards .club-link-card { break-inside: avoid; }
+}
 .club-progress-list { margin: 16px 0 24px; }
 .club-progress-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; border-bottom: 1px solid var(--line); }
 .club-progress-row:has(> .club-progress-action) { padding-block: 18px; }

@@ -136,6 +136,13 @@ export type Penalty = {
   reason: string;
 };
 
+export type ClubSeat = {
+  number: number;
+  participantId: string;
+  nameVersion: number;
+  issueVersion: number;
+};
+
 export type BridgeEvent = {
   publicTiming?: { vp: PublicTiming; contract: PublicTiming; hands: PublicTiming };
   stageArchived?: boolean;
@@ -146,6 +153,8 @@ export type BridgeEvent = {
   venueOverride?: string;
   competition?: CompetitionInfo;
   club?: {
+    seats?: ClubSeat[];
+    firstRoundPaired?: boolean;
     enabled: boolean;
     mode?: 'pair' | 'table';
     tokens: Record<string, string>;
@@ -215,10 +224,16 @@ export const bamSchema = z
     loss: z.number().min(0).max(10000).multipleOf(0.01),
   })
   .strict();
+export function seatCountProblem(count: number, chicago: boolean, double: boolean) {
+  const min = chicago ? 2 : double ? 6 : 4;
+  return Number.isInteger(count) && count >= min && count <= 80 ? null : `請填 ${min} 到 80 對`;
+}
+
 export const createSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
     kind: z.enum(['teams', 'pairs']),
+    seatCount: z.number().optional(),
     gameMode: z.enum(['bridge', 'minibridge', 'chicago']).optional(),
     chicago: chicagoSchema.optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
@@ -243,6 +258,12 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.seatCount !== undefined) {
+      const problem = v.kind !== 'pairs' || v.names.length || v.rounds || v.boardsPerRound || v.movementPlan
+        ? '請在空白雙人賽段設定位子數'
+        : seatCountProblem(v.seatCount, v.gameMode === 'chicago', v.rankingMode === 'double');
+      if (problem) ctx.addIssue({ code: 'custom', path: ['seatCount'], message: problem });
+    }
     if (v.teamFormat === 'jungle') {
       if (v.names.length || v.rounds || v.boardsPerRound || v.bam || v.teamMethod === 'imp' || v.gameMode === 'minibridge')
         ctx.addIssue({ code: 'custom', message: '叢林盃使用獨立設定，請於後台分隊' });
@@ -321,14 +342,41 @@ export const seatingSubmission = z.strictObject({
 });
 export type SeatingSubmission = z.infer<typeof seatingSubmission>;
 
-const chicagoCommand = {
+const seatNameFields = z.tuple([z.string().trim(), z.string().trim()]);
+export const registrationSubmission = z.strictObject({
+  requestId: z.string().uuid(),
+  nameVersion: z.number().int().nonnegative(),
+  names: seatNameFields,
+});
+
+const stageCommand = {
   requestId: z.string().uuid(),
   revision: z.number().int().positive(),
   reason: z.string().trim().min(2).max(200),
 };
 export const mutationSchema = z.discriminatedUnion('action', [
-  z.strictObject({ ...chicagoCommand, action: z.literal('chicago-config'), chicago: chicagoSchema }),
-  z.strictObject({ ...chicagoCommand, action: z.literal('chicago-next') }),
+  z.strictObject({
+    ...stageCommand, action: z.literal('club-seats-setup'), seatCount: z.number(),
+    rankingMode: z.enum(['single', 'double']).optional(),
+  }),
+  z.strictObject({
+    ...stageCommand, action: z.literal('club-seat-fill'),
+    participantId: z.string().min(1), names: seatNameFields,
+  }),
+  z.strictObject({
+    ...stageCommand, action: z.literal('issue-seats'),
+    cards: z.array(z.strictObject({
+      participantId: z.string().min(1), tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+    })).min(1).max(80),
+  }),
+  registrationSubmission.extend({
+    action: z.literal('club-register'),
+    reason: stageCommand.reason,
+    revision: z.number().int().nonnegative(),
+    tokenHash: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.strictObject({ ...stageCommand, action: z.literal('chicago-config'), chicago: chicagoSchema }),
+  z.strictObject({ ...stageCommand, action: z.literal('chicago-next') }),
   z.object({
     action: z.literal('adjusted-score'),
     revision: z.number().int().min(1),

@@ -70,8 +70,9 @@ export function queueStage(
   const event = stored.event;
   const before = prior?.stored.event;
   const settings = stageSettings(event);
-  // Seating and individual Jungle Cup submissions were checked against this snapshot.
-  const clientRevision = command?.action === 'club-seat' || command?.action === 'jungle-player' ? before?.revision : command?.revision;
+  // These submissions carry their own version and were checked against this snapshot.
+  const clientRevision = command?.action === 'club-seat' || command?.action === 'club-register' ||
+    command?.action === 'jungle-player' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {

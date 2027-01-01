@@ -510,6 +510,28 @@ test('readback distinguishes a lost receipt from a subsequent correction', t => 
   assert.match(ui.row(1).textContent!, /Pass/);
 });
 
+for (const gameMode of ['bridge', 'minibridge', 'chicago'] as const)
+  test(`舊版 ${gameMode} 未登錄位子只提示一次，同卡輪詢到已登錄後恢復等待畫面`, t => {
+    const event = createEvent({
+      name: '位子測試', kind: 'pairs', gameMode, venue: '', date: '2026-12-29', names: [], seatCount: 4,
+    }, id);
+    const ui = browser(t);
+    const hint = '請用手機掃描位子卡登錄姓名，或請裁判代填';
+    ui.take().respond({ ...clubView(event, 'p1'), v: '1' });
+    assert.equal(ui.document.querySelector('#messages .notice')?.textContent, hint);
+    assert.equal(ui.document.querySelector('#card')!.childElementCount, 0);
+    ui.tick();
+    ui.take('GET', endpoint + '?v=1').respond({ unchanged: true });
+    assert.equal(ui.text().trim(), hint);
+    assert.equal(ui.document.querySelector('button, input, form'), null);
+    event.participants.push({ id: 'p1', name: '測試甲 / 測試乙', players: '' });
+    ui.tick();
+    ui.take('GET', endpoint + '?v=1').respond(clubView(event, 'p1'));
+    assert.equal(ui.document.querySelector('#messages')!.textContent, '');
+    assert.match(ui.text(), /測試甲 \/ 測試乙 · 尚未開始/);
+    assert.equal(ui.document.querySelector('button, input, form'), null);
+  });
+
 test('waiting and inactive views do not permit scoring and stop polling only when finished', t => {
   const ui = browser(t);
   const view = { ...seated(), v: '', assignment: null, boards: [] };

@@ -2,6 +2,7 @@
 import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
 import { ChicagoFields, readChicagoConfig } from './chicago-settings';
+import { seatCountProblem } from '@/lib/club-seats';
 import { JungleFields, readSettings } from './jungle/Settings';
 import type { Kind } from '@/lib/model';
 import { Info, X } from 'lucide-react';
@@ -77,6 +78,8 @@ export function CreateStageDialog({
   const [method, setMethod] = useState('mp');
   const [rankingMode, setRankingMode] = useState<'single' | 'double'>('single');
   const [gameMode, setGameMode] = useState<'bridge' | 'minibridge' | 'chicago'>('bridge');
+  const [seatCount, setSeatCount] = useState('');
+  const pairs = gameMode === 'chicago' || kind === 'pairs';
   async function submit(ev: React.FormEvent<HTMLFormElement>) {
     ev.preventDefault();
     const form = new FormData(ev.currentTarget);
@@ -85,8 +88,14 @@ export function CreateStageDialog({
     try {
       const chicago = gameMode === 'chicago' ? readChicagoConfig(form) : null;
       if (chicago && !chicago.success) return setError(chicago.error.issues[0].message);
+      const count = pairs && seatCount ? Number(seatCount) : undefined;
+      if (count !== undefined) {
+        const problem = seatCountProblem(count, !!chicago, !chicago && rankingMode === 'double');
+        if (problem) return setError(problem);
+      }
       const stage = {
         gameMode,
+        seatCount: count,
         ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
           kind: kind === 'jungle' ? 'teams' : kind,
           ...(kind === 'jungle' ? { teamFormat: 'jungle', jungle: readSettings(form) } : {}),
@@ -260,11 +269,23 @@ export function CreateStageDialog({
           </select>
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
-        <p className="footnote">
+        {pairs && (
+          <label className="field">
+            俱樂部收分 · 位子數（選填）
+            <input
+              type="number"
+              min={gameMode === 'chicago' ? 2 : rankingMode === 'double' ? 6 : 4}
+              max={80}
+              value={seatCount}
+              onChange={e => setSeatCount(e.target.value)}
+            />
+          </label>
+        )}
+        {(!pairs || !seatCount) && <p className="footnote">
           {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。'
             : kind === 'jungle' ? '建立後至裁判後台輸入名單、分隊並簽發個人收分連結。'
             : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}
-        </p>
+        </p>}
         {error && (
           <p className="error-text" role="alert">
             {directionLabels(error)}

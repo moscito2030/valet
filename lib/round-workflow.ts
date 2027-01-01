@@ -1,3 +1,4 @@
+import { seatPairingProblem } from './club-seats';
 import { knockoutExemptAssignments } from './knockout-status';
 import type { BridgeEvent } from './model';
 import { roundsWithActivity } from './stage-lifecycle';
@@ -26,6 +27,10 @@ export function previousScheduledRound(event: RoundEvent, current: number) {
 }
 
 export function roundStartProblem(event: RoundEvent, round: number): string | null {
+  if (round === 1) {
+    const problem = seatPairingProblem(event);
+    if (problem) return problem;
+  }
   if (round < 1 || round > event.rounds) return '沒有下一圈。';
   if (!event.assignments.some((a) => a.round === round)) return '請先安排這一圈的賽程。';
   if (!knockoutRoundReady(event, round)) return '這一圈仍有對戰雙方未確定，請先確認前一輪勝負。';

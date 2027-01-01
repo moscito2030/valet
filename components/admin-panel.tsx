@@ -11,6 +11,9 @@ import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
 import { BoardNumberDialog } from './admin/BoardNumberDialog';
+import { canSetupSeats } from '@/lib/club-seats';
+import { ClubSeats } from './admin/ClubSeats';
+import { ClubSeatCards } from './admin/ClubSeatCards';
 import { AuditPanel } from './admin/AuditPanel';
 import { directionLabels } from './admin/direction-labels';
 import { InformationPanel } from './admin/InformationPanel';
@@ -371,6 +374,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
   const consoleOpen = section === 'knockout' && event.canDirect;
   const clubOpen = section === 'club' || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
+  const editingSeats = event.canDirect && event.club?.seats && canSetupSeats(event);
   const tabs: [string, string][] = [];
   if (event.teamFormat === 'jungle') {
     if (event.canDirect) tabs.push(['jungle', '叢林盃賽務']);
@@ -380,6 +384,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
       if (event.teamFormat === 'knockout') tabs.push(['knockout', '淘汰賽']);
       else {
         tabs.push(['import', event.chicago ? '參賽名單' : '賽程與牌局管理'], ['club', '圈次與裝置收分']);
+        if (event.club?.seats) tabs.push(['seat-cards', '位子 QR 碼']);
         if (event.chicago) tabs.push(['chicago-standings', '裁判排行榜']);
       }
     }
@@ -450,6 +455,9 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
           </div>
         )}
         {!clubOpen && stageRefresh}
+        {section === 'seat-cards' && event.canDirect && event.club?.seats && (
+          <ClubSeatCards key={event.id} event={event} disabled={disabled} reload={load} writeFailed={writeFailed} />
+        )}
         {section === 'chicago-standings' && event.canDirect && event.chicago && (
           <ChicagoStandings
             rows={event.projection.standings}
@@ -527,7 +535,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             </ClubAdmin>
           </>
         )}
-        {!event.rounds && event.teamFormat !== 'knockout' && (
+        {!event.rounds && !event.club?.seats && event.teamFormat !== 'knockout' && (
           <p className="footnote">
             待設定賽程：請至「賽程與牌局管理」選擇賽程編排，設定圈數與每圈牌數後再開始收分。
           </p>
@@ -555,7 +563,10 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             setReason={(reason) => setDraft(current => ({ ...current, reason }))}
           />
         )}
-        {section === 'import' && event.chicago && event.canDirect && (
+        {section === 'import' && editingSeats && (
+          <ClubSeats key={event.id} event={event} busy={disabled} save={save} error={error || conflict?.message} />
+        )}
+        {section === 'import' && event.chicago && event.canDirect && !editingSeats && (
           event.assignments.length || Object.keys(event.club?.tokens ?? {}).length
             ? <p>已鎖定參賽名單。可至「比賽資訊」修改搭檔名稱。</p>
             : <ParticipantsSetup key={formKey} event={event} busy={disabled} save={save} />
@@ -578,7 +589,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
           />
         )}
         {section === 'publish' && (
-          <InformationPanel key={formKey} busy={disabled} event={event} save={save} />
+          <InformationPanel key={editingSeats ? event.id : formKey} busy={disabled} event={event} save={save} />
         )}
         {(section === 'import' || (consoleOpen && tool === 'publication')) && (
           <ArchivePanel busy={disabled} event={event} save={save} />

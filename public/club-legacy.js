@@ -75,10 +75,15 @@
     node.setAttribute('aria-pressed', selected ? 'true' : 'false');
   }
 
+  function needsRegistration() {
+    return view && view.registration && !view.registration.names;
+  }
+
   function showMessages() {
     messages.textContent = '';
     var confirmButton = document.getElementById('confirm');
     if (confirmButton) confirmButton.disabled = busy || !!readError || !!retry;
+    if (needsRegistration()) add(messages, 'div', 'notice', '請用手機掃描位子卡登錄姓名，或請裁判代填');
     if (notice) add(messages, 'div', 'notice', notice);
     if (writeError) {
       var warning = add(messages, 'div', 'error', writeError);
@@ -1031,6 +1036,7 @@
   function render() {
     root.textContent = '';
     showMessages();
+    if (needsRegistration()) return;
     add(root, 'h1', '', view.name);
     var panel = add(root, 'section', editor ? 'panel editor' : seating ? 'seating' : 'panel');
     var header = add(panel, 'div', 'row heading');

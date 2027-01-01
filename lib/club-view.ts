@@ -1,3 +1,4 @@
+import { seatNames } from './club-seats';
 import { chicagoStandings } from './chicago';
 import { rankStandings } from './scoring';
 import { seatSide, seatingOptions } from './table-seating';
@@ -75,6 +76,10 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
 }, scoreVersions: Record<string, number> = {}, tableIdentities: Record<string, number> = {}) {
   const round = event.currentRound ?? 0;
   const tableMode = event.club?.mode === 'table';
+  const seat = event.kind === 'pairs' && event.club?.enabled && !tableMode &&
+    !event.club.firstRoundPaired && !round && event.status === 'live' &&
+    !event.assignments.some(a => a.round === 1)
+    ? event.club.seats?.find(s => s.participantId === pair) : undefined;
   const assignment = tableMode
     ? device ? device.assignment : deviceAssignment(event, pair, round)
     : event.assignments.find((a) => a.round === round && (a.ns === pair || a.ew === pair));
@@ -169,13 +174,16 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
-    ...(event.chicago && {
+    ...(seat && { registration: {
+      number: seat.number, nameVersion: seat.nameVersion, names: seatNames(event, seat),
+    } }),
+    ...(event.chicago && !seat && {
       chicago: event.chicago,
       ...(device?.chicagoResults ?? chicagoClubResults(event)),
     }),
     name: event.stageName,
     pair,
-    pairName: event.participants.find((p) => p.id === pair)?.name ?? pair,
+    pairName: event.participants.find((p) => p.id === pair)?.name ?? (seat ? '' : pair),
     round,
     ...(slot && segment && {
       segmentLabel: segmentLabel(slot, segment.match),

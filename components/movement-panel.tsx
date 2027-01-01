@@ -6,6 +6,7 @@ import { importedNumbers } from '@/lib/pbn-import';
 import { displayedBoardRange } from '@/lib/board-navigation';
 
 import { stageRules } from '@/lib/stage-lifecycle';
+import { seatPairingProblem } from '@/lib/club-seats';
 import { useState } from 'react';
 import type { BridgeEvent } from '@/lib/model';
 import { defaultInterleavedGroups, roundLabel, type InterleavedGroups } from '@/lib/team-movement';
@@ -63,7 +64,8 @@ export function MovementPanel({
     groups: InterleavedGroups;
   } | null>(null);
   const draft = { ...event, rounds, boardsPerRound, byeVp };
-  const options = movementOptions(draft);
+  const registrationProblem = seatPairingProblem(event);
+  const options = registrationProblem ? [] : movementOptions(draft);
   const switchable =
     event.kind === 'pairs' &&
     (['mitchell', 'mitchell-relay'].includes(choice) || choice.startsWith('acbl-APPENDIX-T'));
@@ -131,7 +133,7 @@ export function MovementPanel({
   const rules = stageRules(event);
   const locked = !rules.canReplaceMovement;
   async function applyPlan() {
-    if (!plan || locked) return;
+    if (!plan || locked || registrationProblem) return;
     setConfirming(false);
     if (await save({
       action: 'movement-plan',
@@ -153,6 +155,7 @@ export function MovementPanel({
         {event.participants.length} {event.kind === 'teams' ? '隊' : '對'} ·{' '}
         {event.rounds ? `目前 ${event.rounds} 圈，每圈 ${event.boardsPerRound} 牌` : '待設定賽程'}
       </p>
+      {registrationProblem && <p role="status" className="footnote">{registrationProblem}</p>}
       {locked && (
         <p className="footnote">
           {rules.canImportMovement
@@ -202,7 +205,7 @@ export function MovementPanel({
         適用的編排方式
         <select
           value={choice}
-          disabled={locked}
+          disabled={locked || !!registrationProblem}
           onChange={(e) => {
             setChoice(e.target.value);
             setPhantom(undefined);
