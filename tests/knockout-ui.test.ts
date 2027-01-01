@@ -674,7 +674,7 @@ test('pairs keep directional headers and summaries below names with the shared l
   assert.ok(view.querySelector('.round-picker-grid [aria-current] [aria-label="進行中"]'));
   assert.deepEqual(
     [...view.querySelectorAll('th')].map((th) => th.textContent),
-    ['桌號', '南北 NS', '東西 EW', '牌號', '完成'],
+    ['桌號', '南北', '東西', '牌號', '完成'],
   );
   assert.match(view.querySelector('.round-pair-summary')!.textContent!, /^P\d+ \/ 50\.00% \/ #1$/);
   assert.equal(standings(e).querySelector('.table-footer'), null);

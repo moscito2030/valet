@@ -184,8 +184,8 @@ export function RoundsView({
             <thead>
               <tr>
                 <th>桌號</th>
-                <th>南北 NS</th>
-                <th>東西 EW</th>
+                <th>南北</th>
+                <th>東西</th>
                 <th>牌號</th>
                 <th>完成</th>
               </tr>

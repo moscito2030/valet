@@ -1729,7 +1729,7 @@ test('team board comparison shows artificial awards in seat order without raw sc
       })));
       const rows = [...doc.querySelectorAll('.board-results tbody tr')];
       const row = rows.find((candidate) => candidate.textContent?.includes('調整分'))!;
-      const labels = ['調整分 NS A+ / EW A−', '調整分 NS A− / EW A+'];
+      const labels = ['調整分 南北 A+ / 東西 A−', '調整分 南北 A− / 東西 A+'];
       assert.deepEqual([...row.querySelectorAll('td[role="button"]')].map((cell) => cell.firstElementChild?.textContent),
         awayPerspective ? labels : labels.toReversed());
       assert.deepEqual([...row.querySelectorAll('.team-raw-score')].map((cell) => cell.textContent), ['—', '—']);
@@ -1787,7 +1787,7 @@ test('team board Butler brackets use the datum in each displayed score’s direc
           const bracket = brackets[column] || 0;
           assert.equal(cell.firstChild!.textContent, signed(score));
           assert.equal(hint.textContent, `(${signed(bracket)})`);
-          assert.equal(hint.getAttribute('title'), `Butler IMP（${direction.toUpperCase()} 視角）`);
+          assert.equal(hint.getAttribute('title'), direction === 'ns' ? 'Butler IMP（南北視角）' : 'Butler IMP（東西視角）');
           const difference = score - datums[direction].datum!;
           // The IMP scale awards zero for differences below 20 points.
           assert.equal(Math.sign(bracket), Math.abs(difference) < 20 ? 0 : Math.sign(difference));
@@ -1812,12 +1812,16 @@ test('pairs board traveller keeps its directional headings and raw score', () =>
       doubled: 1, tricks: 8, lead: '', nsScore: -120, updatedAt: raw.updatedAt,
     };
   }
-  const doc = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(raw))));
-  assert.equal(doc.querySelector('.board-results h3')!.textContent, '單副成績表');
-  assert.deepEqual([...doc.querySelectorAll('.board-results th')].map((cell) => cell.textContent),
-    ['桌/圈', 'NS / EW', '合約', 'NS 分', 'NS MP%']);
-  assert.match(doc.querySelector('.board-results tbody')!.textContent!, /1NT 西 \+1−120/);
-  assert.equal(doc.querySelector('.board-results .footnote'), null);
+  for (const [travellerSide, label, other, score] of [['ns', '南北', '東西', '−120'], ['ew', '東西', '南北', '+120']] as const) {
+    const doc = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...boardViewProps(raw), travellerSide })));
+    assert.equal(doc.querySelector('.board-results h3')!.textContent, '單副成績表');
+    assert.deepEqual([...doc.querySelectorAll('.board-results th')].map((cell) => cell.textContent),
+      ['桌/圈', '南北／東西', '合約', `${label}分`, `${label} MP%`]);
+    assert.equal(doc.querySelector('.side-switch')!.getAttribute('aria-label'), `目前${label}，切換為${other}`);
+    assert.ok(doc.querySelector('.board-results tbody')!.textContent!.includes('1NT 西 +1' + score));
+    assert.ok(doc.querySelector('.board-average')!.textContent!.includes(travellerSide.toUpperCase()));
+    assert.equal(doc.querySelector('.board-results .footnote'), null);
+  }
 });
 
 test('public board detail cannot share, preview or display a preloaded hand before full pairing', () => {
@@ -2584,11 +2588,13 @@ test('B5 split contracts show both assigned IMPs in normal and interleaved round
     contracts: { ns: play(open.id, 1, 1), ew: play(open.id, 1) } });
   for (const item of ['contract', 'vp']) change({ action: 'board-publication', item, board: 1, published: true });
   const { event } = teamBoardViewProps(scores.raw, true);
-  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(scores.raw))));
+  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...boardViewProps(scores.raw), selectedResult: open.id })));
+  assert.match(board.querySelector('.board-split-result')!.textContent!, /南北獲判：.*東西獲判：/);
   assert.equal(board.querySelector('.board-average sup')?.textContent, '*');
   assert.match(board.querySelector('.board-information .player-detail-popover')!.textContent!, /NS Datum .*EW Datum .*2 桌有效結果/);
   for (const [id, own, opponent] of [[open.ns, '+3', '−9'], [open.ew, '−9', '+3']]) {
     const player = scores.player(id);
+    assert.match(player.querySelector('.datum-popover')!.textContent!, /南北：.*東西：/);
     const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
       event, round: 1, teamId: id, onBoard: noop,
     })));
@@ -2630,9 +2636,10 @@ test('B8 Butler player datums use board trimming for both seats', () => {
   change({ action: 'board-publication', item: 'hands', board: 1, published: true });
   const event = audienceEvent(scores.raw);
   assert.equal(event.projection.pairScores[resultKey(a.id, 1)].datum, 90);
-  for (const [id, datum] of [[a.ns, '+90'], [a.ew, '−90']]) {
+  for (const [id, side, datum] of [[a.ns, '南北', '+90'], [a.ew, '東西', '−90']]) {
     const player = scores.player(id);
-    assert.ok(player.querySelector('[id$="-average"]')?.textContent?.includes(datum));
+    assert.equal(player.querySelector('tbody td:nth-child(3)')?.textContent, side);
+    assert.ok(player.querySelector('[id$="-average"]')?.textContent?.includes(`${side} Datum ${datum}`));
     assert.equal(player.querySelector('.player-points .score-value')?.getAttribute('aria-label'), '+0');
   }
 });
@@ -2725,6 +2732,31 @@ test('F10 disabling collection omits a stale mode after a background reload', as
     assert.ok(!('mode' in writes[0]));
     assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.getAttribute('disabled'), '');
     assert.equal(document.querySelector<HTMLSelectElement>('dialog select')?.value, 'table');
+  });
+});
+
+test('public descriptions translate directions without rewriting saved text or movement codes', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  event.participants.forEach(p => { p.group = event.assignments.some(a => a.ns === p.id) ? 'NS' : 'EW'; });
+  const references = '名單請下載 NS.csv、EW.csv。\nEW-R0505.ROV · NEWS · PENS · NS2';
+  const note = 'NS 固定，EW 每圈往下一桌。名單前半為 NS 組、後半為 EW 組。\nNS-EW 每兩圈交換。' + references;
+  const url = 'https://example.invalid/NS?group=EW';
+  event.movementDescription = note;
+  event.awardDescription = 'NS/EW 各一份，詳見 ' + url;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/api/session') return Response.json({ admin: false, director: false });
+    if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: event.status }] });
+    if (url.includes('/progress?')) return progress(8, 1);
+    return standings(8, 1);
+  });
+  await withRenderedView(async ({ render }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    await render(createElement(Scoreboard));
+    assert.match(document.querySelector('.event-format')!.textContent!, /南北\/東西分組排名/);
+    assert.equal(document.querySelector('#movement-information .description-text')!.textContent,
+      '南北固定，東西每圈往下一桌。名單前半為南北組、後半為東西組。\n南北-東西每兩圈交換。' + references);
+    assert.equal(document.querySelector('#award-information .description-text')!.textContent, '南北/東西各一份，詳見 ' + url);
+    assert.equal(audienceEvent(event).movementDescription, note);
   });
 });
 

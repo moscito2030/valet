@@ -419,7 +419,7 @@ export function PlayersView({
                       <div id={averageId} popover="auto" className="player-detail-popover datum-popover">
                         <strong>牌號 {displayBoardNumber(b)} · Datum</strong>
                         {(['ns', 'ew'] as const).map((side) => <div key={side}>
-                          {side === 'ns' ? '南北 NS' : '東西 EW'}：<span className="mono">{datums[side].datum === null ? '—' : signed(datums[side].datum)}</span>
+                          {side === 'ns' ? '南北' : '東西'}：<span className="mono">{datums[side].datum === null ? '—' : signed(datums[side].datum)}</span>
                         </div>)}
                         <small className="muted">{datums.valid} 桌有效結果</small>
                       </div>
@@ -584,6 +584,7 @@ export function PlayersView({
               {playerRows.map(({ a, b, shaded }) => {
                 const r = event.results[resultKey(a.id, b)],
                   ns = a.ns === (person || event.participants[0].id),
+                  direction = ns ? '南北' : '東西',
                   mp = event.projection.pairScores[resultKey(a.id, b)],
                   value = mp ? (ns ? mp.ns : mp.ew) : null;
                 const scores = event.assignments
@@ -627,9 +628,7 @@ export function PlayersView({
                         ? a.room === 'open'
                           ? '公開'
                           : '關閉'
-                        : ns
-                          ? 'NS'
-                          : 'EW'}
+                        : direction}
                     </td>
                     {event.kind !== 'teams' && (
                       <td>
@@ -661,7 +660,7 @@ export function PlayersView({
                         popover="auto"
                         className="player-detail-popover"
                       >
-                        牌號 {displayBoardNumber(b)} · {ns ? 'NS' : 'EW'} Datum{' '}
+                        牌號 {displayBoardNumber(b)} · {direction} Datum{' '}
                         {datum === null ? '—' : signed(datum)}（
                         {scores.length} 桌有效結果）
                       </div>

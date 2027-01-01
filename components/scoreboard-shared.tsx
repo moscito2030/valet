@@ -1,6 +1,6 @@
 'use client';
 import { adjustedLabel } from '@/lib/adjusted-score';
-import { seatNames, type sideNames } from '@/lib/board-labels';
+import { seatNames, sideNames } from '@/lib/board-labels';
 import { formatCardText } from '@/lib/card-text';
 import { stageVenue } from '@/lib/competitions';
 import { normalizeLead } from '@/lib/lead-mismatches';
@@ -123,7 +123,7 @@ export function OpeningLead({ lead }: { lead?: string }) {
 type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'status' | 'adjusted'> & {
   split?: Result['split'] | boolean;
 };
-export function Contract({ result, labels }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
+export function Contract({ result, labels = sideNames }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
   const adjustment = adjustedLabel(result, labels);
   if (adjustment) return <span className="adjusted-contract">{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;

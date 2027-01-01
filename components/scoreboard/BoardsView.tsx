@@ -153,7 +153,7 @@ export function BoardsView({
   const displayBoardNumber = (n: number) => displayedBoardNumber(n, event ?? undefined);
   const butlerHint = (r: Result | undefined, side: 'ns' | 'ew') =>
     isPlayed(r) && boardDatums[side].datum !== null ? (
-      <span className="muted butler-imp" title={`Butler IMP（${side.toUpperCase()} 視角）`}>
+      <span className="muted butler-imp" title={`Butler IMP（${side === 'ns' ? '南北' : '東西'}視角）`}>
         (
         {signed(
           imps(
@@ -166,6 +166,7 @@ export function BoardsView({
   const scoreSide = event?.kind === 'pairs' ? travellerSide : 'ns';
   const sideSign = scoreSide === 'ns' ? 1 : -1;
   const sideLabel = scoreSide.toUpperCase();
+  const direction = scoreSide === 'ns' ? '南北' : '東西';
   const traveller =
     event && selectedBoard
       ? event.assignments
@@ -297,7 +298,7 @@ export function BoardsView({
               <p className="footnote">下方牌局保留原始紀錄；判罰後各方分別依下列合約計分。</p>
               {(['ns', 'ew'] as const).map((side) => (
                 <p key={side}>
-                  {side.toUpperCase()} 獲判：
+                  {side === 'ns' ? '南北' : '東西'}獲判：
                   <Contract result={awardedResult(activeResult, side)} /> ·{' '}
                   <span className="mono">
                     {signed(awardedResult(activeResult, side)!.nsScore * (side === 'ns' ? 1 : -1))}
@@ -508,21 +509,21 @@ export function BoardsView({
                       <button
                         type="button"
                         className="traveller-sort side-switch"
-                        aria-label={`目前 ${sideLabel}，切換為 ${travellerSide === 'ns' ? 'EW' : 'NS'}`}
+                        aria-label={`目前${direction}，切換為${travellerSide === 'ns' ? '東西' : '南北'}`}
                         onClick={() => setTravellerSide(travellerSide === 'ns' ? 'ew' : 'ns')}
                       >
                         <span className={travellerSide === 'ns' ? 'side-active' : 'side-muted'}>
-                          NS
-                        </span>{' '}
-                        /{' '}
+                          南北
+                        </span>
+                        ／
                         <span className={travellerSide === 'ew' ? 'side-active' : 'side-muted'}>
-                          EW
+                          東西
                         </span>
                       </button>
                     </th>
                     <th>合約</th>
-                    {sortHeading('score', `${sideLabel} 分`)}
-                    {sortHeading('points', `${sideLabel} ${pairMethod === 'mp' ? 'MP%' : 'IMP'}`)}
+                    {sortHeading('score', `${direction}分`)}
+                    {sortHeading('points', `${direction} ${pairMethod === 'mp' ? 'MP%' : 'IMP'}`)}
                   </tr>
                 </thead>
                 <tbody>
@@ -560,7 +561,7 @@ export function BoardsView({
                           }}
                         >
                           <td className="table-round">
-                            {a.table}{' '}
+                            <span>{a.table}</span>{' '}
                             <small className="muted">/ R{roundLabel(event, a.round)}</small>
                           </td>
                           <td>
