@@ -26,6 +26,8 @@ import { jungleNames } from './helpers/jungle-names';
 
 function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
   let role = '';
+  // requireAdmin captures this test's mocked session.
+  t.after(() => { delete require.cache[require.resolve('../lib/http')]; });
   for (const [file, exports] of Object.entries({
     '../lib/store': {
       ...repo,
@@ -54,6 +56,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
       method?: string;
       origin?: string;
       query?: string;
+      ifNoneMatch?: string;
     } = {},
   ) => {
     role = options.role ?? '';
@@ -70,6 +73,7 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
           host: 'valet.test',
           origin: options.origin ?? 'https://valet.test',
           ...(token && { authorization: 'Bearer ' + token }),
+          ...(options.ifNoneMatch && { 'If-None-Match': options.ifNoneMatch }),
         },
         method,
         body: JSON.stringify(data),
@@ -78,6 +82,58 @@ function routes(t: TestContext, repo: EventRepository, sql: Sql | null) {
     )) as Response;
   };
 }
+
+test('叢林盃收分卡新增和撤銷判罰後，舊 If-None-Match 都要讀回最新累積 BAM', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNeonRepository(db.sql);
+  const request = routes(t, repo, db.sql);
+  const { event } = await insertTestStage(repo, createEvent({
+    name: '判罰輪詢測試', kind: 'teams', teamFormat: 'jungle', names: [], date: '2027-01-01', venue: '',
+    jungle: { boardsPerRound: 1 },
+  }));
+  const { id } = event;
+  const admin = async (input: object) => request('admin/club/[id]/jungle', id, {
+    role: 'director', data: { revision: (await repo.getEvent(id)).event.revision, input },
+  });
+  // A single team's automatic bye publishes 2 BAM without any board writes.
+  const draw = await admin({ type: 'draw', names: ['甲', '乙', '丙', '丁'], settings: {} });
+  const token = (await draw.json()).links.p1.split('#')[1];
+  assert.equal((await admin({ type: 'next' })).status, 200);
+  const poll = (revision?: number) => request('club/[id]/jungle', id, {
+    token, ifNoneMatch: revision ? `"${revision}"` : undefined,
+  });
+  const before: JungleCard = await (await poll()).json();
+  assert.equal(before.totalBam, 2);
+  assert.equal((await poll(before.revision)).status, 304);
+  const penaltyId = randomUUID();
+  const credit = await repo.mutateEvent(id, {
+    action: 'penalty', requestId: penaltyId, revision: before.revision, participantId: 't1',
+    round: 1, amount: -1.25, reason: '補計分數',
+  });
+  assert.equal(credit.stageRevision, before.revision);
+  const added = await poll(before.revision);
+  assert.equal(added.status, 200);
+  const adjusted: JungleCard = await added.json();
+  assert.equal(adjusted.revision, credit.event.revision);
+  assert.equal(adjusted.totalBam, 3.25);
+  assert.equal((await poll(adjusted.revision)).status, 304);
+  // Bring the stage revision up to date before testing a penalty-only revocation.
+  assert.equal((await admin({ type: 'issue', playerId: 'p2' })).status, 200);
+  const beforeRevoke: JungleCard = await (await poll()).json();
+  assert.equal(beforeRevoke.totalBam, 3.25);
+  const removal = await repo.mutateEvent(id, {
+    action: 'revoke-penalty', requestId: randomUUID(), revision: beforeRevoke.revision,
+    participantId: 't1', penaltyId, reason: '撤銷補計',
+  });
+  assert.equal(removal.stageRevision, beforeRevoke.revision);
+  const revoked = await poll(beforeRevoke.revision);
+  assert.equal(revoked.status, 200);
+  const restored: JungleCard = await revoked.json();
+  assert.equal(restored.revision, removal.event.revision);
+  assert.equal(restored.totalBam, 2);
+  assert.equal((await poll(restored.revision)).status, 304);
+});
 
 for (const backend of ['local', 'PGlite'])
   test(backend + ' Jungle Cup routes isolate credentials, votes, seats and snapshots', async (t) => {

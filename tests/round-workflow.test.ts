@@ -1830,7 +1830,7 @@ test('a tab refresh shows the new leader before finishing and a background reloa
     assert.match(leader()!, /丙丁/);
     assert.equal(dialog()!.querySelectorAll('tbody tr').length, 4);
     const penalized = [...dialog()!.querySelectorAll('tbody tr')].find(row => row.textContent?.includes('甲乙'))!;
-    assert.equal(penalized.querySelectorAll('td')[1].textContent, '3.00');
+    assert.equal(penalized.querySelectorAll('td')[1].textContent, '−3.00');
     s.apply({ action: 'penalty', pairMethod: 'mp', round: 1, participantId: 'p2', amount: 4 });
     await poll();
     assert.equal(button('確認定案'), undefined);
@@ -1963,14 +1963,27 @@ test('a failed conflict reload reports the failure and allows manual retry', asy
 test('F3 the staff penalty form submits the displayed pair method', async t => {
   const s = setup();
   s.apply({ action: 'settings', status: 'live', pairMethod: 'butler' });
-  await withReviewAdmin(t, s, false, async ({ click, container, writes }) => {
+  await withReviewAdmin(t, s, false, async ({ click, container, writes, dialog }) => {
     await click('判罰調整');
-    assert.match(container.textContent!, /扣分（IMP）/);
+    assert.match(container.textContent!, /分數（IMP）/);
     container.querySelector<HTMLInputElement>('input[name=amount]')!.value = '3';
     container.querySelector<HTMLInputElement>('input[name=reason]')!.value = '遲到扣分';
     await click('新增判罰');
     assert.equal(writes[0]?.pairMethod, 'butler');
     assert.equal(s.state.event.penalties!.p1[0].amount, 3);
+    container.querySelector<HTMLSelectElement>('select[name=direction]')!.value = 'add';
+    container.querySelector<HTMLInputElement>('input[name=amount]')!.value = '4.75';
+    container.querySelector<HTMLInputElement>('input[name=reason]')!.value = '補計加分';
+    await click('新增判罰');
+    assert.equal(writes[1].amount, -4.75);
+    const list = container.querySelector('.penalty-list')!;
+    assert.match(list.textContent!, /−3\.00.*\+4\.75/);
+    await click('撤銷', list.lastElementChild!);
+    assert.match(dialog()!.textContent!, /\+4\.75 IMP/);
+    dialog()!.querySelector('input')!.value = '重複登記';
+    await click('確認撤銷');
+    assert.equal(writes[2].penaltyId, writes[1].requestId);
+    assert.deepEqual(s.state.event.penalties!.p1.map(entry => entry.amount), [3]);
   });
 });
 

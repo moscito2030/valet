@@ -5,6 +5,7 @@ import { DomainError } from '../domain-error';
 import type { Assignment, BridgeEvent, Mutation } from '../model';
 import { changesScoring } from '../stage-lifecycle';
 import type { MutationContext } from './context';
+import { setRoundCount } from './schedule';
 
 export function checkChicagoCommand(event: BridgeEvent, command: Mutation) {
   if (!event.chicago) return;
@@ -20,6 +21,8 @@ export function checkChicagoCommand(event: BridgeEvent, command: Mutation) {
     case 'club-finalize':
     case 'results':
     case 'clear-result':
+    case 'penalty':
+    case 'revoke-penalty':
       return;
     case 'settings':
       if (!changesScoring(command) && command.maxBoardNumber === undefined) return;
@@ -92,7 +95,7 @@ export function applyChicagoCommand(
         rules.maxUnitsPerBoard !== before.maxUnitsPerBoard)
     )
       throw new DomainError('已產生對戰，只能切換即時更新排行榜。');
-    event.rounds = totalRounds;
+    setRoundCount(event, totalRounds);
     event.boardsPerRound = boardsPerRound;
     event.chicago = rules;
     context.detail = rules.liveStandings ? '逐副更新裁判排行榜' : '每桌收齊後更新裁判排行榜';
@@ -102,21 +105,24 @@ export function applyChicagoCommand(
   if (event.participants.length < 2) throw new DomainError('請先設定至少兩對搭檔。');
   if (current && !event.club.finalized.includes(current))
     throw new DomainError('本圈尚未結算。請先收齊並確認，或由裁判核對未完成的桌次。');
-  const maxUnits = event.chicago.maxUnitsPerBoard;
+  const { initialBankroll, maxUnitsPerBoard: maxUnits } = event.chicago;
   const round = current + 1;
   const { rows } = chicagoStandings(event, event.chicago);
   const scores = new Map(rows.map((row) => [row.id, row.score]));
-  const { pairs, bye } = chicagoPairing(rows, event.assignments);
+  // First-round pairings and the bye follow registration order. Stakes always use adjusted scores.
+  const pairingRows = current ? rows : event.participants.map(({ id }) => ({ id, score: initialBankroll }));
+  const { pairs, bye } = chicagoPairing(pairingRows, event.assignments);
   for (const [index, [ns, ew]] of pairs.entries()) {
     const table = index + 1;
     const id = `r${round}t${table}`;
     const a = scores.get(ns)!,
       b = scores.get(ew)!;
     const base = chicagoBase(a, b, event.chicago);
-    // Never round an integer balance.
+    // Leave enough precision for fractional adjustments as well as whole chips.
+    const scale = Number.isInteger(a) && Number.isInteger(b) ? 1 : 100;
     if (
       !Number.isSafeInteger(
-        Math.max(Math.abs(a), Math.abs(b)) + base * (1 + maxUnits * event.boardsPerRound),
+        Math.round(Math.max(Math.abs(a), Math.abs(b)) * scale) + base * (1 + maxUnits * event.boardsPerRound) * scale,
       )
     )
       throw new DomainError('本桌底注過大，資產超出可精確計分的範圍。');

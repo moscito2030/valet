@@ -7,6 +7,7 @@ import { scoringBoardKey, scoringRulesKey, tableIdentityKey } from '@/lib/scorin
 import { emptyScoreForm, scoreFormFromResult, type ScoreFormState } from '@/lib/contract-choice';
 import { resultKey } from '@/lib/model';
 import type { ClubStatus } from '@/lib/storage/club-status';
+import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
 import { BoardNumberDialog } from './admin/BoardNumberDialog';
@@ -26,6 +27,8 @@ import { ParticipantsSetup } from './participants-setup';
 import { ChicagoStandings } from './chicago-standings';
 import { ClubAdmin } from './club-admin';
 import { AdminEvent, api } from './scoreboard-shared';
+
+const JungleAdmin = dynamic(() => import('./jungle/Admin'));
 
 type CorrectionDraft = {
   key: string;
@@ -58,6 +61,8 @@ function newCorrectionDraft(key: string, input: ScoreFormState, fingerprint: str
 type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
 type AdminProps = {
   eventId: string;
+  progress?: Pick<ClubStatus, 'currentRound' | 'revision'>;
+  jungle?: Pick<React.ComponentProps<typeof JungleAdmin>, 'event' | 'refresh' | 'onAccessLost'>;
   onSaved: (reload?: Promise<void>) => void;
   onSnapshot?: UpdateAudience;
   onAccessLost?: (role?: 'staff') => void;
@@ -83,7 +88,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
   </>;
 }
 
-function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
+function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
   const { load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
@@ -105,7 +110,8 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const [conflicts, setConflicts] = useState(0);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [clubStatus, setClubStatus] = useState<ClubStatus | null>(null);
-  const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision'> | null>(null);
+  const [required, setRequired] = useState<Pick<ClubStatus, 'stageRevision' | 'revision' | 'currentRound'> | null>(null);
+  const [penaltyRefresh, setPenaltyRefresh] = useState<Promise<void>>();
   useEffect(() => {
     let alive = true;
     setReady(false);
@@ -116,6 +122,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         if (!alive) return;
         setReady(true);
         if (e.canDirect && e.teamFormat === 'knockout') setSection('knockout');
+        if (e.teamFormat === 'jungle') setSection(e.canDirect ? 'jungle' : 'penalty');
         if (e.assignments.length) {
           setAssignment(e.assignments[0].id);
           setBoard(e.assignments[0].boards[0]);
@@ -127,15 +134,23 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const revision = event?.revision;
   const stageRevision = event?.stageRevision ?? revision;
   const pendingStage = required && event && !coversSnapshot(event, required) ? required : null;
-  const stageRefresh = usePendingSnapshot(load, pendingStage);
+  // The dashboard and status poll can both lead the full read. Rounds can
+  // be withdrawn, so the newest revision determines the default.
+  const latestProgress = pendingStage && (!progress || pendingStage.revision > progress.revision)
+    ? pendingStage : progress;
+  const pendingRound = section === 'penalty' && event && latestProgress &&
+    latestProgress.revision > event.revision && latestProgress.currentRound !== event.currentRound
+    ? latestProgress : null;
+  const stageRefresh = usePendingSnapshot(load, pendingStage ?? (penaltyRefresh ? null : pendingRound));
   // A reopened editor may already have a newer complete snapshot than an
   // earlier conflict read that is still in flight.
-  const disabled = busy || !!pendingStage;
+  const disabled = busy || !!pendingStage || (section === 'penalty' && !!(penaltyRefresh || pendingRound));
   const [boardChange, setBoardChange] = useState<{
     preview: BoardNumberPreview; payload: Record<string, unknown>;
   } | null>(null);
-  const reviewPublication = useReviewPublication(event, !!pendingStage);
-  const reviewDialog = useReviewPublicationDialog(event, disabled, save, !!error || !!conflict);
+  const reviewEvent = event?.teamFormat === 'jungle' ? null : event;
+  const reviewPublication = useReviewPublication(reviewEvent, !!pendingStage);
+  const reviewDialog = useReviewPublicationDialog(reviewEvent, disabled, save, !!error || !!conflict);
   const canDirect = event?.canDirect;
   const status = event?.status;
   const [correctionAttempt, setCorrectionAttempt] = useState(0);
@@ -145,7 +160,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const needsFullScores = section === 'knockout' ||
     (!!event?.chicago && (section === 'club' || section === 'chicago-standings'));
   useEffect(() => {
-    if (!canDirect || revision === undefined || status === 'finished') return;
+    if (!canDirect || revision === undefined || status === 'finished' || section === 'jungle') return;
     let controller = new AbortController();
     // A different table's status ETag cannot validate this selection.
     let seenRevision = revision;
@@ -182,7 +197,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
         setRequired(current => {
           if (current && current.revision >= next.revision) return current;
           if (!needsFullScores && sameContext && (!current || current.revision <= revision!)) return current;
-          return { stageRevision: next.stageRevision, revision: next.revision };
+          return { stageRevision: next.stageRevision, revision: next.revision, currentRound: next.currentRound };
         });
         seenRevision = next.revision;
       } catch (e) {
@@ -273,6 +288,17 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       setDraft({ ...draft, latestFingerprint: fingerprint });
     }
   }
+  // A read started on tab entry can predate an in-flight save. Only the
+  // latest refresh can enable penalties, including after a failed read.
+  function refreshSnapshot() {
+    const request = load(AbortSignal.timeout(15000)).then(() => {});
+    setPenaltyRefresh(request);
+    request.then(
+      () => setPenaltyRefresh(current => current === request ? undefined : current),
+      e => setError(e.message),
+    );
+    return request;
+  }
   async function reloadCorrection() {
     setBusy(true);
     setError('');
@@ -335,7 +361,7 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
       acceptSnapshot(updated, request);
       onSaved();
     } else {
-      onSaved(load().then(() => {}));
+      onSaved(refreshSnapshot());
     }
     return true;
   }
@@ -345,33 +371,41 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
   const consoleOpen = section === 'knockout' && event.canDirect;
   const clubOpen = section === 'club' || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
+  const tabs: [string, string][] = [];
+  if (event.teamFormat === 'jungle') {
+    if (event.canDirect) tabs.push(['jungle', '叢林盃賽務']);
+  } else {
+    tabs.push(['publish', '比賽資訊']);
+    if (event.canDirect) {
+      if (event.teamFormat === 'knockout') tabs.push(['knockout', '淘汰賽']);
+      else {
+        tabs.push(['import', event.chicago ? '參賽名單' : '賽程與牌局管理'], ['club', '圈次與裝置收分']);
+        if (event.chicago) tabs.push(['chicago-standings', '裁判排行榜']);
+      }
+    }
+    tabs.push(['score', '裁判更正成績']);
+  }
+  tabs.push(['penalty', '判罰調整']);
+  if (event.canDirect) tabs.push(['audit', '操作紀錄']);
   return (
     <section className="panel admin-panel" data-revision={correction?.revision ?? event.revision}>
       <div className="panel-heading admin-panel-heading">
         <h3>{event.canDirect ? '裁判後台' : '賽務後台'}</h3>
       </div>
       <div className="admin-tabs">
-        {[
-          ['publish', '比賽資訊'],
-          ...(event.canDirect
-            ? event.teamFormat === 'knockout' ? [['knockout', '淘汰賽']] : [
-                ['import', event.chicago ? '參賽名單' : '賽程與牌局管理'],
-                ['club', '圈次與裝置收分'],
-                ...(event.chicago ? [['chicago-standings', '裁判排行榜']] : []),
-              ]
-            : []),
-          ['score', '裁判更正成績'],
-          ...(!event.chicago ? [['penalty', '判罰調整']] : []),
-          ...(event.canDirect ? [['audit', '操作紀錄']] : []),
-        ].map(([k, v]) => (
+        {tabs.map(([k, v]) => (
           <button
             key={k}
             className={section === k ? 'selected' : ''}
             onClick={() => {
               if (k === section) return;
               setBoardChange(null);
+              setPenaltyRefresh(undefined);
               setSection(k);
-              if (event.canDirect && !pendingStage) void load().catch(e => setError(e.message));
+              if (!pendingStage) {
+                if (k === 'penalty') void refreshSnapshot();
+                else if (event.canDirect) void load().catch(e => setError(e.message));
+              }
               setError('');
             }}
           >
@@ -379,7 +413,13 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           </button>
         ))}
       </div>
-      <div className="admin-content">
+      {/* Keep issued personal links in memory while the director checks penalties or the audit. */}
+      {jungle && event.canDirect && (
+        <div hidden={section !== 'jungle'}>
+          <JungleAdmin {...jungle} busy={busy} setBusy={setBusy} onSaved={refreshSnapshot} />
+        </div>
+      )}
+      <div className="admin-content" hidden={section === 'jungle' && !error}>
         {section === 'import' && event.canDirect && !disabled &&
           boardChange?.preview.confirmation.revision === event.revision && (
           <BoardNumberDialog
@@ -400,9 +440,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
             <button
               disabled={busy}
               onClick={() => {
-                load(AbortSignal.timeout(15000))
-                  .then(() => setError(''))
-                  .catch((e) => setError(e.message));
+                setError('');
+                if (section === 'penalty') void refreshSnapshot();
+                else void load(AbortSignal.timeout(15000)).catch(e => setError(e.message));
               }}
             >
               重新載入
@@ -544,7 +584,9 @@ function AdminEditor({ eventId, onSaved, resource }: AdminProps & {
           <ArchivePanel busy={disabled} event={event} save={save} />
         )}
         {consoleOpen && <KnockoutPanel key={event.knockout ? conflicts : formKey} event={event} busy={disabled} save={save} error={error || conflict?.message} />}
-        {section === 'penalty' && <PenaltyPanel key={conflicts} busy={disabled} event={event} save={save} />}
+        {section === 'penalty' && (
+          <PenaltyPanel key={conflicts} busy={disabled} event={event} progressRound={pendingRound?.currentRound} save={save} />
+        )}
         {section === 'audit' && event.canDirect && <AuditPanel key={event.id} event={event} />}
       </div>
     </section>

@@ -1,5 +1,5 @@
 // Shared by stored projections, HTTP validators, immutable URLs and browser storage.
-export const publicVersion = 'v16';
+export const publicVersion = 'v17';
 // Recalculate Chicago snapshots with opening contributions and slam payouts.
 export const chicagoSnapshotVersion = 'c4';
 export function publicTag(stage: unknown, competition: unknown = stage, chicagoRevision?: unknown) {

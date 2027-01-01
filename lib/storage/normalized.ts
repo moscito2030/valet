@@ -415,7 +415,7 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
   const headers = { ETag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie' };
   if (ETag === validator) return new Response(null, { status: 304, headers });
   if (!director && jungle)
-    return Response.json({ ...publicSnapshot(stored.event), canDirect: false }, { headers });
+    return Response.json({ ...publicSnapshot(stored.event), penalties: event.penalties, canDirect: false }, { headers });
   // Local reads and mutation responses still have the full audit here.
   if (audit.length && stagePhase(event) === 'preparing') {
     const rounds = roundsWithActivity(stored.event);

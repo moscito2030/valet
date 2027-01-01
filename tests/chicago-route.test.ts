@@ -186,6 +186,26 @@ for (const backend of ['local', 'PGlite'])
     await patch({ ...advance, revision: before }, 409);
     await patch(advance, 400);
     await patch({ action: 'chicago-config', chicago: { ...config, minBet: 100 } }, 400);
+    const oldCard = await card(other);
+    const credit = {
+      action: 'penalty',
+      participantId: 'p1',
+      round: 1,
+      amount: -100.25,
+      reason: '補計資產',
+      revision: await revision(),
+      requestId: randomUUID(),
+    };
+    await read(await api.events.PATCH(request('PATCH', credit), context), 401);
+    api.admin('staff');
+    await read(await api.events.PATCH(request('PATCH', credit), context));
+    const adjusted = await card(other, oldCard.v);
+    assert.equal(adjusted.standings?.find((row) => row.id === 'p1')?.score, 9850.25);
+    assert.doesNotMatch(JSON.stringify(adjusted), /補計資產/);
+    assert.equal(balance(await snapshot(), 'p1').score, 9850.25);
+    await patch({ action: 'revoke-penalty', participantId: 'p1', penaltyId: credit.requestId });
+    const restored = await card(other, adjusted.v);
+    assert.equal(restored.standings?.find((row) => row.id === 'p1')?.score, 9750);
     const first = await card(ns);
     const second = await card(other);
     const rest = await card(bye);

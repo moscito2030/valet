@@ -216,12 +216,18 @@ export function publicSnapshot(event: BridgeEvent, projection?: Projection) {
   const snapshot = event.kind === 'teams'
     ? timedTeamSnapshot(event, original)
     : pairSnapshot(event, projection);
-  // Only expose deductions for rows whose cumulative score is public.
+  // Opposite adjustments can cancel in the total but affect different rounds.
   const { penalties: entries } = event;
   const penalties = entries && Object.fromEntries(
     snapshot.projection.standings
-      .filter(row => row.score !== null && row.penalty)
-      .map(row => [row.id, entries[row.id].map(({ round, amount }) => ({ round, amount }))]),
+      .filter(row => row.score !== null && entries[row.id]?.length)
+      .map(row => [row.id, entries[row.id].map(({ round, amount, reason }) => {
+        // A pair's starting score is public even before its round results are released.
+        const showReason = event.kind === 'pairs' && !event.chicago && event.assignments.some(a =>
+          a.round === round && (a.ns === row.id || a.ew === row.id) &&
+          a.boards.some(n => snapshot.projection.pairScores[resultKey(a.id, n)]));
+        return showReason ? { round, amount, reason } : { round, amount };
+      })]),
   );
   return { ...data, ...snapshot, penalties,
     ...(event.jungle && { jungleCup: publicJungle(original, snapshot.projection) }) };

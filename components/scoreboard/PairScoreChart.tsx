@@ -127,7 +127,7 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
       </div>
       <div className="pair-chart-footer">
         <div className="pair-chart-legend"><span><i className="gain" />上升</span><span><i className="loss" />下降</span><span><i className="flat" />持平/取消</span></div>
-        <span>未扣罰分</span>
+        <span>未計入判罰</span>
       </div>
 
     </>}
@@ -144,7 +144,7 @@ export function PairScoreChart({ event, person, hoveredBoard = null }: { event: 
         popup.style.left = left + 'px';
         popup.style.top = top + 'px';
       }}>
-      <p><strong>累積分數</strong><br />{mp ? '依累計所得 MP 與累計滿分計算百分率。' : '逐副累加 IMP。'}未扣罰分；未收分與取消牌不計入。</p>
+      <p><strong>累積分數</strong><br />{mp ? '依累計所得 MP 與累計滿分計算百分率。' : '逐副累加 IMP。'}未計入判罰、未收分與取消牌。</p>
       <p><strong>K 棒</strong><br />實體表示本副前後的累積分；影線表示全場同方向成績的變動範圍。取消牌保留影線，暫計棒以淡色虛線呈現。</p>
       <p><strong>全場起伏與分差</strong><br />量柱使用左軸，K 棒使用右軸。全場起伏為每桌 Butler IMP 絕對值加總；不平衡得分取 NS、EW 絕對值平均，取消與人工平均分不計。最大分差為最高與最低 Butler IMP 的差。</p>
     </div>

@@ -682,7 +682,7 @@ test('pairs keep directional headers and summaries below names with the shared l
   e.penalties = { p1: [{ id: 'fine1', round: 1, amount: 1.5, reason: '測試判罰' }] };
   const row = standings(e).querySelector('#standing-p1')!.closest('tr')!;
   assert.equal(row.querySelector('.penalty')!.textContent, '−1.50');
-  assert.match(row.querySelector('#standing-p1')!.textContent!, /判罰 −1\.50 百分點/);
+  assert.match(row.querySelector('#standing-p1')!.textContent!, /調整合計 −1\.50 百分點/);
   assert.equal(row.querySelector('.big-score .score-value')?.getAttribute('aria-label'), '48.50 %');
   e.penalties.p1 = [];
   assert.equal(standings(e).querySelector('.penalty'), null);

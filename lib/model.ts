@@ -127,7 +127,8 @@ export type SwissConfig = { mode: 'current' | 'delayed'; publications: SwissPubl
 const publicTimingSchema = z.enum(['manual', 'round', 'board']);
 type PublicTiming = z.infer<typeof publicTimingSchema>;
 
-export const penaltyAmountSchema = z.number().positive().max(10000).multipleOf(0.01);
+// A positive amount is deducted from the total. A negative amount adds points.
+export const penaltyAmountSchema = z.number().min(-10000).max(10000).multipleOf(0.01).refine(n => n !== 0);
 export type Penalty = {
   id: string;
   round: number;
@@ -821,7 +822,7 @@ export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRo
   jungleCup?: ReturnType<typeof import('./read-models/jungle').publicJungle>;
   chicagoTables?: import('./chicago-history').ChicagoTable[];
   hasStarted?: boolean;
-  penalties?: Record<string, Pick<Penalty, 'round' | 'amount'>[]>;
+  penalties?: Record<string, (Pick<Penalty, 'round' | 'amount'> & { reason?: string })[]>;
   clubEnabled?: boolean;
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club
   // entries. Values are counts only; contracts stay in `results`.

@@ -47,7 +47,6 @@ import { usePrivatePreview } from './scoreboard/use-private-preview';
 import { SessionControl } from './session-control';
 
 const JungleView = dynamic(() => import('./jungle/Scoreboard'));
-const JungleAdmin = dynamic(() => import('./jungle/Admin'));
 const AdminPanel = dynamic(() => import('./admin-panel').then((module) => module.AdminPanel));
 const BoardsView = dynamic(() => import('./scoreboard/BoardsView').then((module) => module.BoardsView));
 
@@ -138,7 +137,7 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+  const { event, progressRevision, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
   const jungle = event?.jungleCup;
@@ -755,11 +754,26 @@ export default function Scoreboard() {
                       </button>
                     ))}
                   </div>
+                  {admin && adminOpened && (
+                    <AdminPanel
+                      key={id}
+                      eventId={id}
+                      active={tab === 'admin'}
+                      progress={{ currentRound: progressRound, revision: progressRevision }}
+                      jungle={jungle && director ? { event, refresh: refreshEvent, onAccessLost: leaveAdmin } : undefined}
+                      onSnapshot={jungle ? undefined : applyConflictSnapshot}
+                      onAccessLost={leaveAdmin}
+                      onSaved={(reload) => {
+                        const message = '已儲存並重新計分。';
+                        setNotice(message);
+                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
+                          setNotice(message + '重新載入失敗，請手動更新。');
+                        });
+                      }}
+                    />
+                  )}
                   {jungle ? (
-                    tab === 'admin' ? (director && adminOpened
-                      ? <JungleAdmin key={id} event={event} refresh={refreshEvent} onAccessLost={leaveAdmin} />
-                      : <p>叢林盃賽務僅限裁判操作。</p>)
-                    : tab !== 'boards' && <JungleView
+                    tab !== 'admin' && tab !== 'boards' && <JungleView
                         event={event} tab={tab} round={scoreboardRound(event, selectedRound)}
                         setRound={(round) => {
                           setSelectedRound(round);
@@ -774,22 +788,6 @@ export default function Scoreboard() {
                         }}
                       />
                   ) : <>
-                  {admin && adminOpened && (
-                    <AdminPanel
-                      key={id}
-                      eventId={id}
-                      active={tab === 'admin'}
-                      onSnapshot={applyConflictSnapshot}
-                      onAccessLost={leaveAdmin}
-                      onSaved={(reload) => {
-                        const message = '已儲存並重新計分。';
-                        setNotice(message);
-                        void Promise.all([reload, refreshEvent(undefined, true), refreshList()]).catch(() => {
-                          setNotice(message + '重新載入失敗，請手動更新。');
-                        });
-                      }}
-                    />
-                  )}
                   {tab === 'standings' && (
                     <StandingsView
                       event={event}

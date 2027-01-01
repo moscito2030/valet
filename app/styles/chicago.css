@@ -49,7 +49,7 @@ body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display
 @container (max-width: 740px) {
   .chicago-standings .rank-col { width: 10%; }
   .chicago-standings .pair-ranking-table th:nth-child(2) { width: auto; }
-  .chicago-standings .score-col { width: 21%; }
+  .chicago-standings .score-col { width: max(21%, 96px); }
   .chicago-standings .chicago-share { width: 16%; }
   .chicago-standings tr > :last-child { width: 20%; padding-right: 10px; }
   .chicago-ranking .rank-col { width: 17%; }
