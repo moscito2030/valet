@@ -19,6 +19,7 @@ import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
+import { PairActions, useRegistration } from './registration';
 import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
@@ -193,6 +194,7 @@ export default function ClubPage() {
 
 function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   const [data, setData] = useState<Scorecard | null>(null);
+  const signup = useRegistration(!!data?.round, message => onDenied({ message }));
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
   const { entries, discarded, replays, replacedScores, seating, seatingDiscarded } = outbox.box;
@@ -323,6 +325,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     version.current = body.v ?? '';
     // Reject a stale review even before React renders the poll response.
     latestReviewVersion.current = view.reviewVersion;
+    if (view.registration?.registrationClosed) setEditingNames(undefined);
     if (!view.registration || view.registration.names) autoFollow.current(view);
     finished.current = view.status === 'finished';
     latestCard.current = view;
@@ -350,6 +353,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     }
   }
   useEffect(() => {
+    if (!signup.ready) return;
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).get('preview') === 'minibridge') {
       preview.current = true;
       void import('@/lib/mini-club-preview').then(({miniClubPreview}) => {
@@ -374,7 +378,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       window.removeEventListener('online', online);
       clearInterval(timer);
     };
-  }, []);
+  }, [signup.ready]);
   useLayoutEffect(() => {
     // Reconcile before showing new rows beside an old form. Wait for the POST
     // because a poll can see this tablet's own write before the response.
@@ -508,7 +512,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   async function register(names: [string, string]) {
     const link = context.current;
     const registration = data?.registration;
-    if (submitting.current || !link.token || !registration ||
+    if (submitting.current || !link.token || !registration || registration.registrationClosed ||
         latestCard.current?.registration?.nameVersion !== registration.nameVersion) return;
     submitting.current = true;
     setBusy(true);
@@ -812,18 +816,20 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       </div>}
     </section>;
   const registration = data?.registration;
-  if (registration && (!registration.names || editingNames === registration.nameVersion)) {
+  if (signup.screen) return signup.screen;
+  if (registration && (!registration.names || (!registration.registrationClosed && editingNames === registration.nameVersion))) {
     return <main className="club-page club-seating">
       <header className="club-page-heading">
         <h1>位子 {registration.number}</h1>
         <p className="club-event-name">{data.name}</p>
       </header>
       {error && <div className="alert error" role="alert">{error.message}</div>}
+      {registration.registrationClosed ? <h2 role="status">已截止報名</h2> :
       <ClubSeatNames key={registration.nameVersion} names={registration.names} busy={busy}
         player onSave={register} onCancel={registration.names ? () => {
           setError(null);
           setEditingNames(undefined);
-        } : undefined} />
+        } : undefined} />}
     </main>;
   }
   return <main data-game-mode={chicago ? data.gameMode : undefined} className={showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
@@ -844,6 +850,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         </>}
       </div>}
     </header>
+    {signup.warning}
     {!!replaced.length && data?.assignment && (
       <section className="alert club-substitution" role="alert">
         <strong>已換牌 · 舊牌離線成績未補送</strong>
@@ -948,7 +955,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         : teamCard ? 'panel club-section club-team-card' : data.mode === 'pair' ? 'club-section club-pair-round'
         : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
         {!card && changeSeating}
-        {registration && <button type="button" className="button subtle club-change-seating" disabled={busy}
+        {registration?.registrationClosed && <p role="status">已截止報名</p>}
+        {registration && !registration.registrationClosed && <button type="button" className="button subtle club-change-seating" disabled={busy}
           onClick={() => { setError(null); setEditingNames(registration.nameVersion); }}>更改姓名</button>}
         {card ? <ChicagoCardHeader view={data} card={card} pending={pendingCount > 0} /> : (
           <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
@@ -1061,6 +1069,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           {confirmation}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
+      {data.mode === 'pair' && <PairActions
+        registration={signup} busy={busy}
+        onRename={() => { version.current = ''; void poll(); }}
+      />}
       {chicago && scoreForm && board ? (
         <Modal title={`牌 ${displayBoardNumber(board.number)} · ${seatNames[board.dealer]}發牌 · ${vulNames[board.vulnerability]}`}
           onClose={() => setDraft(null)}>

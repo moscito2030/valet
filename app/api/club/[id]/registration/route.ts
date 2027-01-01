@@ -49,9 +49,12 @@ export async function GET(request: Request, { params }: Context) {
   try {
     const { id } = await params;
     const { tokenHash, cookieHash } = credentials(request, id);
-    const view = playerRegistration(await snapshot(id), tokenHash, cookieHash);
-    const unchanged = new URL(request.url).searchParams.get('v') === view.v;
-    return NextResponse.json(unchanged ? { unchanged: true } : view, { headers });
+    // A shared legacy tablet follows just the scanned link, never a phone's identity.
+    const legacy = request.headers.get('X-Valet-Club-Entry') === 'legacy';
+    const view = playerRegistration(await snapshot(id), tokenHash, legacy ? undefined : cookieHash);
+    if (new URL(request.url).searchParams.get('v') === view.v)
+      return NextResponse.json({ unchanged: true }, { headers });
+    return NextResponse.json(legacy ? { status: view.status, v: view.v } : view, { headers });
   } catch (error) {
     return errorResponse(error);
   }
@@ -67,6 +70,19 @@ export async function POST(request: Request, { params }: Context) {
     // Ordinary polls never return a token, even when the cookie matches.
     if (resume.safeParse(body).success) {
       const event = await snapshot(id);
+      // Public, personal and ordinary card links use the same opaque URL format.
+      // On initial navigation, resolve direct links without reading or returning
+      // the browser's cookie. The scorecard endpoint still authorizes the card.
+      if (
+        request.headers.get('X-Valet-Club-Entry') === '1' &&
+        event.club?.openRegistration?.publicTokenHash !== tokenHash
+      ) {
+        if (event.club?.openRegistration)
+          return NextResponse.json(playerRegistration(event, tokenHash), { headers });
+        if (!event.club?.enabled || !Object.values(event.club.tokens).includes(tokenHash))
+          invalidClubLink();
+        return NextResponse.json({ status: 'card' }, { headers });
+      }
       if (openRegistration(event).publicTokenHash !== tokenHash) invalidClubLink();
       const identity = registrationIdentity(event, cookieHash);
       const restored =

@@ -45,9 +45,9 @@ export function seatNames(
   return first && second ? [first, second] : null;
 }
 
-export function seatPairingProblem(event: Pick<BridgeEvent, 'club' | 'participants'>) {
+export function seatPairingProblem(event: Pick<BridgeEvent, 'club' | 'participants'>, deskCount?: number) {
   const open = event.club?.openRegistration;
-  const count = open && activeDeskMembers(open).length;
+  const count = deskCount ?? (open && activeDeskMembers(open).length);
   if (count) return `配對區還有 ${count} 人尚未配對，請先配對或移出`;
   if (!event.club?.seats || event.club.firstRoundPaired) return null;
   const missing = event.club.seats.filter((seat) => !seatNames(event, seat));

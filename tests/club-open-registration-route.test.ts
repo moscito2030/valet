@@ -84,6 +84,11 @@ async function setup(t: TestContext, backend: string) {
     };
     const poll = async (token: string, cookie?: string, v?: string, status = 200) =>
       read(await api.registration.GET(request('GET', undefined, token, cookie, v), route), status);
+    const legacy = async (token: string, cookie?: string, v?: string) => {
+      const scan = request('GET', undefined, token, cookie, v);
+      scan.headers.set('X-Valet-Club-Entry', 'legacy');
+      return read(await api.registration.GET(scan, route));
+    };
     const post = (token: string, input: object, cookie?: string) =>
       api.registration.POST(
         request('POST', { requestId: randomUUID(), ...input }, token, cookie),
@@ -96,6 +101,13 @@ async function setup(t: TestContext, backend: string) {
         await api.registration.POST(request('POST', { action: 'resume' }, qr, cookie), route),
         status,
       );
+    const enter = async (token: string, cookie?: string, status = 200) => {
+      const scan = request('POST', { action: 'resume' }, token, cookie);
+      scan.headers.set('X-Valet-Club-Entry', '1');
+      const response = await api.registration.POST(scan, route);
+      assert.equal(response.headers.has('set-cookie'), false);
+      return read(response, status);
+    };
     const join = async (qr: string, input: object) => {
       const response = await post(qr, input);
       const view = await read(response);
@@ -125,9 +137,11 @@ async function setup(t: TestContext, backend: string) {
       list,
       patch,
       poll,
+      legacy,
       post,
       act,
       resume,
+      enter,
       join,
       card,
       submit,
@@ -171,6 +185,11 @@ for (const backend of ['local', 'PGlite']) {
     const b = await s.join(qr, single('乙'));
     const first = await s.poll(a.token);
     assert.equal(first.member.name, '甲');
+    assert.deepEqual(await s.enter(a.token, b.cookie), first);
+    assert.deepEqual(await s.legacy(a.token), { status: 'desk', v: first.v });
+    assert.deepEqual(await s.legacy(a.token, undefined, first.v), { unchanged: true });
+    assert.ok((await s.enter(qr, b.cookie)).memberToken === b.token);
+    await s.resume(a.token, b.cookie, 403);
     assert.deepEqual(
       first.members.map((m: { name: string }) => m.name),
       ['甲', '乙'],
@@ -186,6 +205,10 @@ for (const backend of ['local', 'PGlite']) {
     assert.equal(p.view.status, 'pair');
     assert.equal((await s.card(p.token)).pair, p.view.participantId);
     assert.equal((await s.poll(p.token)).pairName, '丙 / 丁');
+    assert.deepEqual(await s.enter(p.token, a.cookie), await s.poll(p.token));
+    // An old tablet only follows the link itself, even if the phone has a pair cookie.
+    assert.deepEqual(await s.legacy(p.token), { status: 'pair', v: p.view.v });
+    assert.deepEqual(await s.legacy(qr, p.cookie), { status: 'open', v: (await s.poll(qr)).v });
     const race = await Promise.all([s.post(qr, single('戊')), s.post(qr, single('己'))]);
     assert.deepEqual(race.map((r) => r.status).sort(), [200, 409]);
     const last = await read(race.find((r) => r.status === 200)!);
@@ -246,6 +269,7 @@ for (const backend of ['local', 'PGlite']) {
     assert.equal((await s.admin(issue)).publicToken, undefined);
     await s.poll(qr, a.cookie, first.v, 403);
     await s.resume(qr, a.cookie, 403);
+    await s.enter(qr, a.cookie, 403);
     await s.act(qr, single('新'), 403);
     assert.ok((await s.resume(fresh.publicToken, b.cookie)).memberToken === b.token);
     const stored = await s.state();
@@ -257,6 +281,7 @@ for (const backend of ['local', 'PGlite']) {
     const generic = await s.patch(close(true));
     assert.ok(!JSON.stringify([generic, current, stored.audit]).includes(clubTokenHash(a.token)));
     assert.equal(generic.club.openRegistration, undefined);
+    assert.equal(generic.club.hasOpenRegistration, true);
     assert.equal(generic.club.registrationClosed, true);
     assert.equal((await s.poll(fresh.publicToken)).status, 'closed');
     assert.equal((await s.poll(fresh.publicToken, b.cookie)).member.id, 'm2');
@@ -455,6 +480,8 @@ for (const backend of ['local', 'PGlite']) {
     const tokens: string[] = (await s.admin({ action: 'issue-seats' })).cards.map(
       (c: { path: string }) => c.path.split('#')[1],
     );
+    assert.deepEqual(await s.enter(tokens[0]), { status: 'card' });
+    await s.enter('0'.repeat(64), undefined, 403);
     const register = async (i: number, names: string[], status = 200) => {
       const { nameVersion } = (await s.card(tokens[i])).registration;
       return s.submit(tokens[i], { nameVersion, names }, status);

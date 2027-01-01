@@ -26,6 +26,8 @@ export function redactedClub(club: NonNullable<BridgeEvent['club']>, director: b
       ? Object.fromEntries(Object.keys(club.tokens).map((id) => [id, 'issued']))
       : {},
     ...(director && {
+      // Only directors need to know when to load the separate registration roster.
+      ...(club.openRegistration && { hasOpenRegistration: true }),
       seats: club.seats,
       firstRoundPaired: club.firstRoundPaired,
       registrationClosed: club.registrationClosed,

@@ -16,10 +16,12 @@ import { RoundPicker } from './round-picker';
 import { Modal } from './event-dialogs';
 
 export function MovementPanel({
+  deskCount,
   event,
   busy,
   save,
 }: {
+  deskCount?: number;
   event: Pick<
     BridgeEvent,
     | 'swiss'
@@ -64,7 +66,7 @@ export function MovementPanel({
     groups: InterleavedGroups;
   } | null>(null);
   const draft = { ...event, rounds, boardsPerRound, byeVp };
-  const registrationProblem = seatPairingProblem(event);
+  const registrationProblem = seatPairingProblem(event, deskCount);
   const options = registrationProblem ? [] : movementOptions(draft);
   const switchable =
     event.kind === 'pairs' &&

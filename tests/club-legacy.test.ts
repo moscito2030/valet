@@ -63,7 +63,7 @@ test('the SSR detector only replaces incompatible browsers and keeps the entire 
   }
 });
 
-test('modern /club markup hydrates in place with just the normal card request', async t => {
+test('modern /club markup hydrates in place and resolves opaque QR codes before scoring', async t => {
   const dom = new JSDOM('<div id="root">' + markup + '</div>', { url: origin + '/club?event=' + id + '#' + token });
   const { window } = dom;
   const globals = { window, document: window.document, location: window.location,
@@ -76,7 +76,8 @@ test('modern /club markup hydrates in place with just the normal card request', 
       else Reflect.deleteProperty(globalThis, key);
     });
   }
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(seated()));
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string) =>
+    Response.json(url.endsWith('/registration') ? { status: 'card' } : seated()));
   const warnings = t.mock.method(console, 'error', () => {});
   const container = window.document.getElementById('root')!;
   const initial = container.querySelector('main');
@@ -90,7 +91,9 @@ test('modern /club markup hydrates in place with just the normal card request', 
     assert.match(container.textContent!, /更改入座/);
     assert.deepEqual(errors, []);
     assert.deepEqual(warnings.mock.calls.map(call => call.arguments), []);
-    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [endpoint]);
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
+      endpoint + '/registration', endpoint,
+    ]);
   } finally {
     await act(async () => root?.unmount());
     window.close();
@@ -508,6 +511,32 @@ test('readback distinguishes a lost receipt from a subsequent correction', t => 
   assert.match(ui.text(), /請核對最新收分卡/);
   assert.doesNotMatch(ui.text(), /成績已儲存/);
   assert.match(ui.row(1).textContent!, /Pass/);
+});
+
+test('舊版在首次查詢報名前剛配成搭檔，立即用原連結讀收分卡', t => {
+  const ui = browser(t);
+  ui.take().respond({ code: 'club-link-invalid' }, 403);
+  const check = ui.take('GET', endpoint + '/registration');
+  assert.equal(check.headers.get('X-Valet-Club-Entry'), 'legacy');
+  check.respond({ status: 'pair', v: '3.p1' });
+  ui.take().respond(seated('pairs'));
+  assert.equal(ui.document.querySelector('#messages')!.textContent, '');
+  assert.ok(ui.row(1));
+});
+
+test('舊版只輪詢報名狀態，提示不重複，連結撤銷即停止', t => {
+  const ui = browser(t);
+  ui.take().respond({ code: 'club-link-invalid' }, 403);
+  ui.take('GET', endpoint + '/registration').respond({ status: 'desk', v: '2.m1' });
+  const hint = '請用手機掃碼報名，或請裁判代辦';
+  assert.equal(ui.text().trim(), hint);
+  ui.tick();
+  ui.take('GET', endpoint + '/registration?v=2.m1').respond({ unchanged: true });
+  assert.equal(ui.text().trim(), hint);
+  ui.tick();
+  ui.take('GET', endpoint + '/registration?v=2.m1').respond({ code: 'club-link-invalid' }, 403);
+  assert.ok(ui.stopped());
+  assert.doesNotMatch(ui.text(), /請用手機掃碼報名/);
 });
 
 for (const gameMode of ['bridge', 'minibridge', 'chicago'] as const)
