@@ -6,7 +6,7 @@ import { displayedTeamScore } from '@/lib/scoring';
 import { ScoreValue } from '../score-value';
 import { KnockoutView } from '../knockout-view';
 import { EmptyCompetition } from '../competition-widgets';
-import { awardPlacesFor } from '@/lib/awards';
+import { awardPlacesFor, hasDirectionalAwards } from '@/lib/awards';
 import type { PublicEvent, Standing } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
 import { Search, Star, Trophy } from 'lucide-react';
@@ -90,7 +90,8 @@ export function StandingsView({
     });
   }
   const team = event.kind === 'teams';
-  if (team && !event.participants.length) return <EmptyCompetition title="參賽隊伍尚未公布" />;
+  if (!event.participants.length)
+    return <EmptyCompetition title={team ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'} />;
   const hasPairPenalty = !team && event.projection.standings.some((s) => s.penalty);
   const pairMethod = event?.pairMethod ?? 'mp';
   const visibleStandings = event
@@ -106,10 +107,7 @@ export function StandingsView({
       })
     : [];
 
-  const doubleWinner =
-    event.kind === 'pairs' &&
-    event.participants.length > 0 &&
-    event.participants.every((p) => p.group);
+  const doubleWinner = hasDirectionalAwards(event);
   function rankLabel(row: (typeof event.projection.standings)[number]) {
     const tied = event.projection.standings.filter(
       (s) => s.rank === row.rank && (!doubleWinner || s.group === row.group),

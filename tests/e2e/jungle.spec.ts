@@ -1196,6 +1196,36 @@ test('match links select the round’s first shared board and director can still
   await expect(rows.first().locator('td')).toHaveText(['1', /[+]120/, /[+]90/, '5']);
 });
 
+test('director saves the Jungle schedule before generating deals and drawing teams', async ({ page }) => {
+  const id = await addStage(page.request, origin, {
+    name: '備牌測試 ' + randomUUID(), kind: 'teams', teamFormat: 'jungle',
+    names: [], venue: '', date: '2026-12-28',
+  });
+  await page.goto('/?event=' + id);
+  await openAdmin(page);
+  const names = Array.from({ length: 8 }, (_, i) => '測試選手' + (i + 1));
+  await page.locator('textarea[name=names]').fill(names.join('\n'));
+  await button(page, '賽程與牌局管理').click();
+  await button(page, '隨機發牌').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('每圈副數').fill('12');
+  await expect(button(page, '產生隨機牌局')).toBeDisabled();
+  await button(page, '儲存賽程').click();
+  await expect(dialog).toContainText('共 36 副');
+  await button(page, '產生隨機牌局').click();
+  await expect(dialog).toContainText('已產生 36 副牌');
+  await button(page, '確認套用到本賽段').click();
+  await expect(button(page, '牌型 PBN')).toBeEnabled();
+  await button(page, '關閉').click();
+  await button(page, '隨機分 4 人隊並暗抽間諜').click();
+  await expect(page.getByText('分隊完成')).toBeVisible();
+  await page.reload();
+  await openAdmin(page);
+  await button(page, '牌局管理').click();
+  await expect(dialog.getByLabel('每圈副數')).toHaveCount(0);
+  await expect(dialog).toContainText('已匯入 1-36');
+});
+
 test('a random redeal expires open director and phone drafts for the same board', async ({ page, browser }) => {
   const id = await addStage(page.request, origin, {
     name: '換牌草稿測試 ' + randomUUID(),
@@ -1211,7 +1241,7 @@ test('a random redeal expires open director and phone drafts for the same board'
   await page.routeWebSocket('**/_next/webpack-hmr**', () => {});
   await page.goto('/?event=' + id);
   await openAdmin(page);
-  await button(page, '牌局管理').click();
+  await button(page, '賽程與牌局管理').click();
   await page.getByLabel('或貼上內容').fill(exportPbn({ boards: [predeals[0]] }));
   await button(page, '驗證並預覽').click();
   await button(page, '確認匯入').click();
@@ -1295,10 +1325,11 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
     expect(res.ok()).toBe(true);
     return res.json();
   }
+  await direct({ type: 'schedule', totalRounds: 1, boardsPerRound: 2 });
   const { links } = await direct({
     type: 'draw',
     names: jungleNames.slice(0, 8),
-    settings: { totalRounds: 1, boardsPerRound: 2 },
+    settings: {},
   });
   await direct({ type: 'next' });
   const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();

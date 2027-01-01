@@ -59,6 +59,10 @@
 .jungle-link img { max-width: 100%; height: auto; }
 .jungle-fields { gap: 12px; }
 .jungle-fields .field { min-width: 0; margin: 0; }
+.jungle-schedule { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 16px; }
+.jungle-schedule .jungle-fields { flex: 1; min-width: 0; }
+.jungle-schedule .button { flex: none; }
+.jungle-deal-tools { min-width: 0; margin: 0; padding: 0; border: 0; }
 .jungle-phone {
   max-width: 544px;
   padding: 12px 12px 32px;

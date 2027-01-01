@@ -4,7 +4,7 @@ import { SuitSymbol } from './suit-symbol';
 import { teamScoringLabel } from '@/lib/team-method';
 import { followedParticipant, followStorageKey } from '@/lib/followed-participant';
 import { resultsSelection } from '@/lib/scoreboard-link';
-import { awardRangeDescription } from '@/lib/awards';
+import { awardRangeDescription, hasDirectionalAwards } from '@/lib/awards';
 
 import { dateRangeLabel } from '@/lib/date-range';
 import { isImpKnockout, knockoutExemptAssignments } from '@/lib/knockout-status';
@@ -535,7 +535,7 @@ export default function Scoreboard() {
                           {event.gameMode === 'minibridge' && '迷你橋牌 · 無身價 · '}
                           {event.chicago ? '芝加哥 · 俱樂部收分' : event.kind === 'teams'
                             ? teamScoringLabel(event)
-                            : `${methodNames[pairMethod]} · ${event.participants.every((p) => p.group) ? dashboardText('NS/EW 分組排名') : '合併排名'} · ${event.trim === 'one' ? '各去一筆' : event.trim === 'ten-percent' ? '各去 10%' : '不去頭尾'}`}
+                            : `${methodNames[pairMethod]} · ${hasDirectionalAwards(event) ? '南北/東西 分組排名' : '合併排名'} · ${event.trim === 'one' ? '各去一筆' : event.trim === 'ten-percent' ? '各去 10%' : '不去頭尾'}`}
                         </span>
                       </div>
                     </div>
@@ -822,12 +822,11 @@ export default function Scoreboard() {
                     />
                   )}
                   {tab === 'boards' && knockout && !selectedBoard && <EmptyCompetition title="牌局尚未編排" />}
-                  {tab === 'players' && knockout && !event.participants.length && (
+                  {tab === 'players' && (!event.participants.length ? (
                     <EmptyCompetition
                       title={event.kind === 'teams' ? '參賽隊伍尚未公布' : '參賽搭檔尚未公布'}
                     />
-                  )}
-                  {tab === 'players' && (!knockout || event.participants.length > 0) && (
+                  ) : (
                     <PlayersView
                       showContractButler={showContractButler}
                       setShowContractButler={setShowContractButler}
@@ -844,7 +843,7 @@ export default function Scoreboard() {
                       setTab={setTab}
                       setTravellerSide={setTravellerSide}
                     />
-                  )}
+                  ))}
                   </>}
                   {tab === 'boards' && selectedBoard && (
                     <BoardsView

@@ -1,6 +1,6 @@
 import { isPlayed } from '@/lib/result-status';
 import { TeamImpColumns, teamImpSides } from './team-imp-columns';
-import { displayedBoardRange } from '@/lib/board-navigation';
+import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
@@ -89,6 +89,7 @@ export function InterleavedRound({
                   </thead>
                   <tbody>
                     {open.boards.map((board) => {
+                      const displayNumber = displayedBoardNumber(board, event);
                       const x = event.results[resultKey(open.id, board)],
                         y = event.results[resultKey(closed.id, board)];
                       const cancelled = [x, y].some(
@@ -101,7 +102,7 @@ export function InterleavedRound({
                       const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (
                         <tr key={board}>
-                          <td>{board}</td>
+                          <td>{displayNumber}</td>
                           {[own, other].map((a, index) => {
                             const r = awardedResult(
                               event.results[resultKey(a.id, board)],
@@ -111,7 +112,7 @@ export function InterleavedRound({
                               <td key={a.id}>
                                 <button
                                   className="contract-link"
-                                  aria-label={`查看第 ${roundLabel(event, a.round)} 圈 ${a.table} 桌牌號 ${board}`}
+                                  aria-label={`查看第 ${roundLabel(event, a.round)} 圈 ${a.table} 桌牌號 ${displayNumber}`}
                                   title="查看牌局" onClick={() => onBoard(board, a.id)}
                                 >
                                   <Contract result={r} />

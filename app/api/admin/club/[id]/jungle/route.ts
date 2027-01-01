@@ -21,6 +21,7 @@ const body = z.strictObject({
     ),
 });
 const reasons = {
+  schedule: '儲存叢林盃賽程',
   draw: '分隊與簽發個人連結',
   issue: '重發個人連結',
   next: '產生下一圈',

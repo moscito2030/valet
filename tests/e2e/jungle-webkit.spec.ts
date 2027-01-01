@@ -28,9 +28,12 @@ async function revealedCup(page: Page, names: string[]) {
     expect(response.ok()).toBe(true);
   }
   await direct({
+    type: 'schedule', totalRounds: 1, boardsPerRound: 2,
+  });
+  await direct({
     type: 'draw',
     names,
-    settings: { totalRounds: 1, boardsPerRound: 2 },
+    settings: {},
   });
   await direct({ type: 'next' });
   const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();

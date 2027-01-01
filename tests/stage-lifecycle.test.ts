@@ -10,7 +10,7 @@ import { planMovementImport } from '../lib/movement-import';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { project } from '../lib/scoring';
 import { stagePhase, stageRules, stageStatusLabel } from '../lib/stage-lifecycle';
-import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
+import { adminResponse, createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { tableDeviceKey } from '../lib/table-device';
 import { insertTestStage } from './helpers/insert-stage';
@@ -156,6 +156,47 @@ test('revoking a cross-round adjustment keeps both rounds locked but lets tablet
     revision: card.boards[0].scoreVersion, result: result(first.id, board),
   }, false);
   assert.equal((await repo.getEvent(event.id)).event.results[resultKey(first.id, board)].status, 'played');
+});
+
+test('audit-only score changes lock both interleaved rounds in compact reads without rewriting the stage', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const cycle = apply(fixture('teams', 3), { ...plan, plan: 'team-interleaved-3', rounds: 4 });
+  const first = cycle.assignments.find(a => a.round === 1)!;
+  const edit = { action: 'adjusted-score', assignmentId: first.id, board: first.boards[0] };
+  const awarded = apply(cycle, { ...edit, award: { ns: 'A+', ew: 'A−' } });
+  const legacy = apply(awarded, { ...edit, award: null });
+  delete legacy.clearedScoreRounds;
+  assert.deepEqual(legacy.results, {});
+  assert.equal(stagePhase(legacy), 'playing');
+  assert.equal(stagePhase({ ...legacy, audit: [] }), 'preparing');
+  const local = { event: legacy, projection: project(legacy), requests: [] };
+  const { id } = legacy;
+  await insertTestStage(repo, legacy);
+  const unchanged = fixture('teams', 3);
+  await insertTestStage(repo, unchanged);
+  const before = await repo.getEvent(id);
+  const previous = `"v6.${before.event.revision}.${before.event.competition!.revision}"`;
+  const response = await readAdmin(db.sql, id, previous, true);
+  assert.equal(response.status, 200);
+  for (const admin of [
+    await adminResponse(local, true, null).json(),
+    await response.json(),
+    await (await readAdmin(db.sql, id, null, false)).json(),
+  ]) {
+    assert.ok(!('audit' in admin));
+    assert.deepEqual(admin.clearedScoreRounds, [1, 2]);
+    assert.deepEqual(stageRules(admin), stageRules(legacy));
+    for (const round of [1, 2])
+      assert.throws(() => planMovementImport(admin, move(legacy, round, true).csv), /已開始/);
+    assert.doesNotThrow(() => planMovementImport(admin, move(legacy, 3, true).csv));
+  }
+  const index = await repo.listEventIndex();
+  assert.equal(index.find(s => s.event.id === id)!.event.phase, 'playing');
+  assert.equal(index.find(s => s.event.id === unchanged.id)!.event.phase, 'preparing');
+  assert.equal(legacy.clearedScoreRounds, undefined);
+  assert.deepEqual((await repo.getEvent(id)).event, before.event);
 });
 
 test('enabling table collection after revoking an interleaved award also starts at round one', () => {

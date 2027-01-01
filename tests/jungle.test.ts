@@ -13,7 +13,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { createEvent } from '../lib/domain/event-factory';
 import { junglePairs } from '../lib/domain/jungle';
-import { jungleRoster, jungleSettings, type JungleAdminInput } from '../lib/jungle';
+import { jungleAdminInput, jungleRoster, jungleScoring, jungleSettings, type JungleAdminInput } from '../lib/jungle';
+import { generateDealerBoards } from '../lib/dealer-source';
+import { importedNumbers } from '../lib/pbn-import';
 import { createSchema, mutationSchema, resultKey, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
@@ -49,10 +51,11 @@ function command(event: BridgeEvent, input: JungleAdminInput) {
   }).event;
 }
 function draw(n: number, settings = jungleSettings.parse({})) {
-  return command(createEvent({ ...base, names: [] }), {
+  const { totalRounds, boardsPerRound, ...scoring } = settings;
+  return command(createEvent({ ...base, names: [], jungle: { totalRounds, boardsPerRound } }), {
     type: 'draw',
     names: jungleNames.slice(0, n),
-    settings,
+    settings: scoring,
   });
 }
 function complete(event: BridgeEvent) {
@@ -203,6 +206,48 @@ test('3 × 6 shared deals, Swiss avoids rematches, all partnerships and continuo
   }
 });
 
+test('saving a Jungle schedule resizes the deal inventory before dealing and drawing teams', async () => {
+  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8), settings: jungleScoring.parse({ tiePoints: 3 }) } as const;
+  assert.equal(jungleAdminInput.safeParse({ ...drawTeams, settings: { boardsPerRound: 6 } }).success, false);
+  const schedule = { type: 'schedule', totalRounds: 3, boardsPerRound: 12 } as const;
+  for (const totalRounds of [1, 3]) {
+    let e = command(createEvent({ ...base, names: [] }), { ...schedule, totalRounds });
+    const count = totalRounds * 12;
+    const reload = publicSnapshot(e);
+    assert.equal(reload.jungleCup!.settings.totalRounds, totalRounds);
+    assert.equal(reload.jungleCup!.settings.boardsPerRound, 12);
+    assert.equal(reload.jungleCup!.playerCount, 0);
+    assert.equal(e.byeVp, 24);
+    const boards = await generateDealerBoards(reload.boards, '');
+    assert.equal(boards.length, count);
+    e = applyMutation(storedWithProjection(e, []), {
+      action: 'pbn', pbn: exportPbn({ boards }), revision: e.revision, requestId: randomUUID(), reason: '測試',
+    }).event;
+    const drawn = command(e, drawTeams);
+    assert.deepEqual(drawn.boards, e.boards);
+    assert.equal(importedNumbers(drawn.boards).length, count);
+    assert.equal(drawn.byeVp, 36);
+    assert.equal(command(drawn, { type: 'next' }).assignments[0].boards.length, 12);
+    assert.throws(() => command(drawn, { ...schedule, boardsPerRound: 6 }), /已完成分隊/);
+  }
+});
+
+test('expanding a prepared Jungle schedule retains deals and requires the missing boards before drawing', () => {
+  let e = createEvent({ ...base, names: [] });
+  const prepare = (boards: BridgeEvent['boards']) => applyMutation(storedWithProjection(e, []), {
+    action: 'pbn', pbn: exportPbn({ boards: boards.map(b => makeBoard(b.number)) }),
+    revision: e.revision, requestId: randomUUID(), reason: '測試',
+  }).event;
+  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8), settings: jungleScoring.parse({}) } as const;
+  e = prepare(e.boards);
+  const prepared = e.boards;
+  e = command(e, { type: 'schedule', totalRounds: 3, boardsPerRound: 12 });
+  assert.deepEqual(e.boards.slice(0, 18), prepared);
+  assert.throws(() => command(e, drawTeams), /補齊牌型.*19-36/);
+  e = prepare(e.boards.slice(18));
+  assert.equal(importedNumbers(command(e, drawTeams).boards).length, 36);
+});
+
 test('native PBN preflight and publication cannot override the round blackout', () => {
   let e = createEvent({ ...base, names: [] });
   const apply = (payload: object) => applyMutation(storedWithProjection(e, []), mutationSchema.parse({
@@ -217,9 +262,9 @@ test('native PBN preflight and publication cannot override the round blackout', 
   e = apply({ action: 'pbn', pbn });
   const drawTeams = { type: 'draw', names: jungleNames.slice(0, 16) } as const;
   assert.throws(() => command(e, {
-    ...drawTeams, settings: jungleSettings.parse({ totalRounds: 2 }),
+    type: 'schedule', totalRounds: 2, boardsPerRound: 6,
   }), /移除已匯入/);
-  e = command(e, { ...drawTeams, settings: jungleSettings.parse({}) });
+  e = command(e, { ...drawTeams, settings: jungleScoring.parse({}) });
   assert.equal(exportPbn(e), pbn);
   assert.throws(() => apply({ ...release, confirmEarly: true }), /結算後/);
   e = collect(command(e, { type: 'next' }));
