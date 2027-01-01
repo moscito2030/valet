@@ -288,17 +288,13 @@ export function CreateStageDialog({
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
         {pairs && <>
-          <div className="field">
-            俱樂部收分 · 登錄方式
-            <div className="segmented registration-choices" role="group" aria-label="登錄方式">
-              {([['manual', '裁判輸入名單'], ['seat', '位子 QR'], ['open', '自由報名＋配對區']] as const).map(([value, label]) => (
-                <button key={value} type="button" aria-pressed={registration === value}
-                  className={registration === value ? 'selected' : ''} onClick={() => setRegistration(value)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <label className="field">俱樂部收分 · 登錄方式
+            <select value={registration} onChange={e => setRegistration(e.target.value as typeof registration)}>
+              <option value="manual">裁判輸入名單</option>
+              <option value="seat">位子 QR</option>
+              <option value="open">自由報名＋配對區</option>
+            </select>
+          </label>
           {registration === 'seat' && <label className="field">
             位子數
             <input name="seatCount" type="number" required

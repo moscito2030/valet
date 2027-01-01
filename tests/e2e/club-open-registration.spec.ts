@@ -179,18 +179,27 @@ test('建立三種登錄方式，首次簽發、列印、重整與重發', async
   await dialog.getByLabel('賽事名稱').fill('週末橋牌俱樂部');
   await button(dialog, '建立賽事').click();
   await button(page, '新增賽段').click();
-  await expect(button(dialog, '自由報名＋配對區')).toHaveCount(0);
+  const registration = dialog.getByRole('combobox', { name: '俱樂部收分 · 登錄方式' });
+  await expect(registration).toHaveCount(0);
   await button(dialog, '叢林盃').click();
-  await expect(button(dialog, '自由報名＋配對區')).toHaveCount(0);
+  await expect(registration).toHaveCount(0);
   await button(dialog, '雙人賽').click();
-  await expect(button(dialog, '裁判輸入名單')).toHaveAttribute('aria-pressed', 'true');
-  await button(dialog, '位子 QR').click();
+  await expect(registration).toHaveValue('manual');
+  await expect(registration.locator('option')).toHaveText([
+    '裁判輸入名單',
+    '位子 QR',
+    '自由報名＋配對區',
+  ]);
+  await expect(field(dialog, '位子數')).toHaveCount(0);
+  await expect(field(dialog, '最大搭檔數')).toHaveCount(0);
+  await registration.selectOption('seat');
   await field(dialog, '位子數').fill('6');
-  await button(dialog, '自由報名＋配對區').click();
+  await registration.selectOption('open');
   await expect(field(dialog, '位子數')).toHaveCount(0);
   await expect(field(dialog, '最大搭檔數')).toHaveValue('20');
   for (const mode of ['minibridge', 'chicago', 'bridge']) {
     await dialog.getByLabel('橋牌模式').selectOption(mode);
+    await expect(registration).toHaveValue('open');
     await expect(field(dialog, '最大搭檔數')).toBeVisible();
   }
   await field(dialog, '新賽段名稱').fill('週六下午場');

@@ -152,7 +152,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await dialog.getByLabel('橋牌模式').selectOption('chicago');
   await dialog.getByLabel('每圈副數').fill('1');
   await dialog.getByLabel('新賽段名稱').fill('芝加哥測試場');
-  await button(dialog, '位子 QR').click();
+  await dialog.getByRole('combobox', { name: '俱樂部收分 · 登錄方式' }).selectOption('seat');
   await dialog.getByLabel('位子數').fill('4');
   await dialog.getByLabel('位子數').blur();
   await checkThemes(page);

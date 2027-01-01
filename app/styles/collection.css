@@ -553,10 +553,6 @@
 .registration-choices button { flex: auto; min-height: 44px; padding-inline: 5px; font-size: 14px; color: var(--text-primary); }
 .registration-choices button.selected { box-shadow: inset 0 0 0 1px var(--action-primary); color: var(--action-primary); }
 .field input:is([name="maxPairs"], [name="seatCount"]) { font-size: 16px; }
-@media (max-width: 420px) {
-  .modal .registration-choices { flex-wrap: wrap; }
-  .modal .registration-choices button:last-child { flex-basis: 100%; }
-}
 .registration-qr { display: grid; justify-items: start; gap: 14px; }
 .registration-qr .club-seat-cards, .registration-qr .field {
   width: min(100%, 350px); margin: 0; min-width: 0;
