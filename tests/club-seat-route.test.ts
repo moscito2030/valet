@@ -40,6 +40,16 @@ const fill = { action: 'club-seat-fill', participantId: 'p2', names: ['測試丙
 const next = { action: 'chicago-next' };
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
+function checkUnregisteredCard(view: Card, tokens: string[], otherNames: string[]) {
+  assert.equal(view.registration?.names, null);
+  assert.equal(view.standings, undefined);
+  assert.equal(view.names, null);
+  assert.deepEqual(view.boards, []);
+  const payload = JSON.stringify(view);
+  assert.ok(otherNames.every((name) => !payload.includes(name)));
+  assert.ok(tokens.every((token) => !payload.includes(token) && !payload.includes(hash(token))));
+}
+
 async function seatRoutes(t: TestContext, backend: string, event: ReturnType<typeof createEvent>) {
   const db = backend === 'PGlite' ? await createTestDb() : null;
   let repo: EventRepository;
@@ -103,6 +113,7 @@ for (const backend of ['local', 'PGlite']) {
         const body = register(await card(token), ['測試甲' + n, '測試乙' + n]);
         await read(await submit(token, body));
       }
+      checkUnregisteredCard(await card(tokens[7]), tokens, ['測試甲', '測試乙']);
 
       api.as('director');
       const movement = {
@@ -246,7 +257,7 @@ for (const backend of ['local', 'PGlite']) {
       saved.participants.map((p) => p.id),
       ['p1', 'p3'],
     );
-    assert.ok(!JSON.stringify(await card(second)).includes(names[0]));
+    checkUnregisteredCard(await card(second), tokens, [...names, ...thirdWrite.names]);
     await read(await submit(first, firstWrite));
     assert.equal((await state()).revision, saved.revision);
     await read(await submit(first, body), 409);

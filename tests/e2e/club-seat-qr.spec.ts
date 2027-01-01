@@ -69,6 +69,18 @@ async function apply(page: Page, label: string) {
   expect(response.status()).toBe(200);
 }
 
+async function pairChicago(page: Page, round: number) {
+  const [dialog] = await Promise.all([
+    page.waitForEvent('dialog').then(async (dialog) => {
+      await dialog.accept();
+      return dialog;
+    }),
+    apply(page, pair),
+  ]);
+  expect(dialog.type()).toBe('confirm');
+  expect(dialog.message()).toContain(`產生第 ${round} 圈配對？`);
+}
+
 async function cards(page: Page, count: number) {
   await button(page, '位子 QR 碼').click();
   await page.getByLabel('手機可連線的網站網址').fill(origin);
@@ -233,8 +245,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await fillSeat(page, 2);
   await fillSeat(page, 3);
   await button(page, rounds).click();
-  await button(page, pair).click();
-  await apply(page, '確認配對');
+  await pairChicago(page, 1);
   await first.reload();
   await expect(button(first, '入座完成')).toBeVisible();
   await expect(button(first, '更改姓名')).toHaveCount(0);
@@ -253,10 +264,40 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await button(second, '確認並鎖定').click();
   await expect(second.getByText('本圈已結算')).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await button(page, pair).click();
-  await apply(page, '確認配對');
+  await pairChicago(page, 2);
   await first.reload();
   await expect(first.locator('.seating-panel')).toContainText('第 2 圈');
+});
+
+test('舊裝置自動分流後只提示登錄，裁判代填後同一張位子卡可入座收分', async ({ page, browser }) => {
+  const id = await addStage(page.request, origin, {
+    ...sample, name: '舊版位子測試', gameMode: 'chicago', seatCount: 2,
+    chicago: { boardsPerRound: 1, totalRounds: 2 },
+  });
+  await admin(page, id);
+  const [url] = await cards(page, 2);
+  const legacy = await browser.newPage();
+  await legacy.addInitScript(() => { Reflect.deleteProperty(HTMLScriptElement.prototype, 'noModule'); });
+  await scan(legacy, url);
+  await expect(legacy.locator('#messages .notice')).toHaveText('請用手機掃描位子卡登錄姓名，或請裁判代填');
+  expect(new URL(legacy.url()).pathname).toBe('/club-legacy.html');
+  await expect(legacy.locator('button, input, form, .panel')).toHaveCount(0);
+  await button(page, '參賽名單').click();
+  await fillSeat(page, 1);
+  await fillSeat(page, 2);
+  await legacy.reload();
+  await expect(legacy.locator('#card')).toContainText('測試甲1 / 測試乙1');
+  await expect(legacy.locator('#messages')).toBeEmpty();
+  await expect(legacy.locator('button, input, form')).toHaveCount(0);
+  await button(page, rounds).click();
+  await pairChicago(page, 1);
+  await scan(legacy, url);
+  await button(legacy, '入座完成').click();
+  await legacy.locator('button.board').click();
+  for (const seat of ['北', '東', '南', '西']) await legacy.getByLabel(seat + '家大牌點').fill('10');
+  await button(legacy, 'Pass').click();
+  await button(legacy, '儲存 Pass').click();
+  await expect(legacy.locator('.board')).toContainText('已收分');
 });
 
 for (const mini of [false, true]) {

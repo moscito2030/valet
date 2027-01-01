@@ -2,7 +2,6 @@ import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import type { ClubSeat } from '@/lib/model';
-import { Modal } from '../event-dialogs';
 import { api, type AdminEvent } from '../scoreboard-shared';
 import type { Reload } from './use-pending-snapshot';
 import { isWriteConflict } from './write-conflict';
@@ -32,7 +31,6 @@ export function ClubSeatCards({
   const [base, setBase] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState<{ seat: ClubSeat; revision: number }>();
   const [cards, setCards] = useState<Record<number, Printed>>({});
   const [retry, setRetry] = useState<Issued[]>([]);
   const [refresh, setRefresh] = useState(false);
@@ -84,7 +82,6 @@ export function ClubSeatCards({
 
   async function issue(participantId?: string) {
     if (!ready) return;
-    setSelected(undefined);
     let origin: string;
     try {
       const url = new URL(base);
@@ -189,30 +186,15 @@ export function ClubSeatCards({
               type="button"
               className="button subtle"
               disabled={busy}
-              onClick={() => setSelected({ seat, revision: event.revision })}
+              onClick={() => {
+                if (window.confirm(`重新簽發位子 ${seat.number}，將使舊連結失效。`))
+                  void issue(seat.participantId);
+              }}
             >
               位子 {seat.number} · 重發連結
             </button>
           ))}
         </div>
-      )}
-      {selected?.revision === event.revision && (
-        <Modal title={`位子 ${selected.seat.number}`} onClose={() => setSelected(undefined)}>
-          <p>重新簽發位子 {selected.seat.number}，將使舊連結失效。</p>
-          <div className="button-row">
-            <button type="button" className="button subtle" onClick={() => setSelected(undefined)}>
-              取消
-            </button>
-            <button
-              type="button"
-              className="button danger"
-              disabled={!ready}
-              onClick={() => void issue(selected.seat.participantId)}
-            >
-              確認重發
-            </button>
-          </div>
-        </Modal>
       )}
       {ready && printable.length > 0 && (
         <div className="club-seat-cards">
