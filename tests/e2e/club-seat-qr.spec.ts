@@ -157,8 +157,8 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   page,
   browser,
 }) => {
-  const first = await browser.newPage();
-  const second = await browser.newPage();
+  await using first = await browser.newPage();
+  await using second = await browser.newPage();
   await page.goto('/');
   await button(page, '建立賽事').click();
   const dialog = page.getByRole('dialog');
@@ -276,7 +276,7 @@ test('舊裝置自動分流後只提示登錄，裁判代填後同一張位子�
   });
   await admin(page, id);
   const [url] = await cards(page, 2);
-  const legacy = await browser.newPage();
+  await using legacy = await browser.newPage();
   await legacy.addInitScript(() => { Reflect.deleteProperty(HTMLScriptElement.prototype, 'noModule'); });
   await scan(legacy, url);
   await expect(legacy.locator('#messages .notice')).toHaveText('請用手機掃描位子卡登錄姓名，或請裁判代填');
@@ -320,7 +320,7 @@ for (const mini of [false, true]) {
         await expect(page.getByRole('dialog')).toHaveCount(0);
       }
       const urls = await cards(page, count);
-      const player = await browser.newPage();
+      await using player = await browser.newPage();
       await scan(player, urls[0]);
       await names(player, '測試甲', '測試乙');
       await expect(button(player, '更改姓名')).toBeVisible();
@@ -403,7 +403,7 @@ test('double winner uses the selected ranking and keeps seat seven when only sea
   await apply(page, '確認套用賽程編排');
   await button(page, rounds).click();
   await apply(page, '開始第 1 圈');
-  const player = await browser.newPage();
+  await using player = await browser.newPage();
   await scan(player, urls[6]);
   await expect(player.locator('.seating-panel')).toContainText('測試甲7');
   await scan(player, urls[3]);
@@ -432,7 +432,7 @@ test('A manual roster still issues a single existing scorecard without seat regi
   await button(page, 'P1 測試甲/測試乙').click();
   const link = page.getByLabel('專屬連結');
   await expect(link).toBeVisible();
-  const player = await browser.newPage();
+  await using player = await browser.newPage();
   await scan(player, await link.inputValue());
   await expect(player.getByText('等待裁判指定目前圈數。')).toBeVisible();
   await expect(button(player, '更改姓名')).toHaveCount(0);
