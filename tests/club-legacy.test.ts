@@ -63,7 +63,7 @@ test('the SSR detector only replaces incompatible browsers and keeps the entire 
   }
 });
 
-test('modern /club markup hydrates in place and resolves opaque QR codes before scoring', async t => {
+test('modern /club markup hydrates in place with just the normal card request', async t => {
   const dom = new JSDOM('<div id="root">' + markup + '</div>', { url: origin + '/club?event=' + id + '#' + token });
   const { window } = dom;
   const globals = { window, document: window.document, location: window.location,
@@ -76,8 +76,7 @@ test('modern /club markup hydrates in place and resolves opaque QR codes before 
       else Reflect.deleteProperty(globalThis, key);
     });
   }
-  const fetch = t.mock.method(globalThis, 'fetch', async (url: string) =>
-    Response.json(url.endsWith('/registration') ? { status: 'card' } : seated()));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(seated()));
   const warnings = t.mock.method(console, 'error', () => {});
   const container = window.document.getElementById('root')!;
   const initial = container.querySelector('main');
@@ -91,9 +90,7 @@ test('modern /club markup hydrates in place and resolves opaque QR codes before 
     assert.match(container.textContent!, /更改入座/);
     assert.deepEqual(errors, []);
     assert.deepEqual(warnings.mock.calls.map(call => call.arguments), []);
-    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [
-      endpoint + '/registration', endpoint,
-    ]);
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [endpoint]);
   } finally {
     await act(async () => root?.unmount());
     window.close();

@@ -88,6 +88,7 @@ export function playerRegistration(event: RegistrationStage, hash: string, cooki
       status: 'pair',
       participantId: id,
       pairName: name,
+      nameVersion: registration.nameVersions?.[id] ?? 0,
       v: `${event.revision}.${id}`,
     } as const;
   }

@@ -9,6 +9,7 @@ import { seatNameProblem, seatPairName } from '../club-seats';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, ClubDeskMember, ClubOpenRegistration, Mutation } from '../model';
 import { stageRules } from '../stage-lifecycle';
+import { requireRemovablePair } from './club-seats';
 import type { MutationContext } from './context';
 
 type Signup = Extract<Mutation, { action: 'club-signup' }>;
@@ -19,7 +20,9 @@ type Control = Extract<
       | 'club-registration'
       | 'registration-limit'
       | 'desk-add'
+      | 'desk-rename'
       | 'desk-remove'
+      | 'remove-pair'
       | 'revoke-pair'
       | 'club-issue';
   }
@@ -130,10 +133,25 @@ function deskMember(registration: ClubOpenRegistration, id: string) {
   return registration.members.find((m) => m.id === id && !m.participantId);
 }
 
+function renameMember(member: ClubDeskMember, name: string) {
+  member.name = singleName(name);
+  member.version++;
+  return '配對區改名 ' + member.id;
+}
+
 function removeMember(registration: ClubOpenRegistration, id: string) {
   if (!deskMember(registration, id)) throw new DomainError('對方已配對或移出配對區', 409);
   registration.members = registration.members.filter((m) => m.id !== id);
   notifyOthers(registration, [id]);
+}
+
+function removePair(event: BridgeEvent, registration: ClubOpenRegistration, id: string) {
+  requireRemovablePair(event, id);
+  event.participants = event.participants.filter((p) => p.id !== id);
+  delete event.club!.tokens[id];
+  delete registration.nameVersions?.[id];
+  registration.members = registration.members.filter((m) => m.participantId !== id);
+  updateGroups(event);
 }
 
 function match(
@@ -171,7 +189,10 @@ export function registrationRestored(event: BridgeEvent, command: Signup) {
   if (command.input.action !== 'register-single' && command.input.action !== 'register-pair')
     return false;
   if (openRegistration(event).publicTokenHash !== command.tokenHash) invalidClubLink();
-  return !!registrationIdentity(event, command.cookieHash);
+  return !!(
+    registrationIdentity(event, command.cookieHash) ||
+    registrationIdentity(event, command.newTokenHash)
+  );
 }
 
 function signup(event: BridgeEvent, command: Signup) {
@@ -193,20 +214,20 @@ function signup(event: BridgeEvent, command: Signup) {
   if (input.action === 'rename-pair' || input.action === 'withdraw-pair') {
     if (identity?.kind !== 'pair') throw new DomainError('尚未配成搭檔', 409);
     const { pair } = identity;
-    const linked = registration.members.filter((m) => m.participantId === pair.id);
     if (input.action === 'rename-pair') {
+      if (input.nameVersion !== (registration.nameVersions?.[pair.id] ?? 0))
+        throw new DomainError('姓名已變更，請重新核對', 409);
       pair.name = checkedPairName(event, input.names, pair.id);
+      (registration.nameVersions ??= {})[pair.id] = event.revision + 1;
+      const linked = registration.members.filter((m) => m.participantId === pair.id);
       linked.forEach((member, i) => {
         member.name = input.names[i];
         member.version++;
       });
       return '搭檔改名 ' + pair.id;
     }
-    event.participants = event.participants.filter((p) => p.id !== pair.id);
-    delete event.club!.tokens[pair.id];
-    delete event.penalties?.[pair.id];
-    registration.members = registration.members.filter((m) => m.participantId !== pair.id);
-    updateGroups(event);
+    if (event.penalties?.[pair.id]?.length) throw new DomainError('已有裁判調整分，請洽裁判', 409);
+    removePair(event, registration, pair.id);
     return '取消搭檔報名 ' + pair.id;
   }
 
@@ -216,9 +237,7 @@ function signup(event: BridgeEvent, command: Signup) {
     throw new DomainError('配對狀態已變更，請重新核對', 409, 'member-version');
   switch (input.action) {
     case 'rename-single':
-      member.name = singleName(input.name);
-      member.version++;
-      return '配對區改名 ' + member.id;
+      return renameMember(member, input.name);
     case 'withdraw-single':
       removeMember(registration, member.id);
       return '退出配對區 ' + member.id;
@@ -280,9 +299,19 @@ function control(event: BridgeEvent, command: Control) {
     case 'desk-add':
       requireSpace(event, registration);
       return '代加單人 ' + addMember(registration, command.name);
+    case 'desk-rename': {
+      const member = deskMember(registration, command.memberId);
+      if (!member) throw new DomainError('對方已配對或移出配對區', 409);
+      return renameMember(member, command.name);
+    }
     case 'desk-remove':
       removeMember(registration, command.memberId);
       return '移出配對區 ' + command.memberId;
+    case 'remove-pair':
+      if (!event.participants.some((p) => p.id === command.pair))
+        throw new DomainError('找不到搭檔');
+      removePair(event, registration, command.pair);
+      return '移除搭檔 ' + command.pair;
     case 'club-issue': {
       const { input } = command;
       if (input.action === 'register-pair') {

@@ -949,17 +949,12 @@ function scoreTablet(t: TestContext) {
     read: (): Response | Promise<Response> => Response.json(card),
     save: (_post: ScorePost, _options: RequestInit): Response | Promise<Response> => { throw new TypeError('Failed to fetch'); },
   };
-  const requests = t.mock.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
+  const requests = t.mock.method(globalThis, 'fetch', async (_url: RequestInfo | URL, options?: RequestInit) => {
     if (options?.method !== 'POST') return server.read();
     const post: ScorePost = JSON.parse(options.body as string);
     posts.push(post);
     return server.save(post, options);
   });
-  // The score outbox only counts requests to the card, not initial QR resolution.
-  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, options?: RequestInit) =>
-    String(url).endsWith('/registration')
-      ? Response.json({ status: 'card' })
-      : requests(url, options));
   const editor = () => page.container.querySelector('#club-score-editor');
   const preview = () => editor()?.querySelector('.button.primary')?.textContent;
   const pending = () => editor()?.querySelector('.alert[role="status"]')?.textContent;
@@ -1176,7 +1171,6 @@ for (const mode of ['table', 'pair'] as const) {
     const statuses: number[] = [];
     let drop: 'request' | 'response' | null = 'request';
     t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
-      if (url.endsWith('/registration')) return Response.json({ status: 'card' });
       const request = new Request(new URL(url, 'https://valet.test'), options);
       request.headers.set('Host', 'valet.test');
       request.headers.set('Origin', 'https://valet.test');

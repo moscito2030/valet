@@ -101,10 +101,13 @@ async function setup(t: TestContext, backend: string) {
         await api.registration.POST(request('POST', { action: 'resume' }, qr, cookie), route),
         status,
       );
-    const enter = async (token: string, cookie?: string, status = 200) => {
-      const scan = request('POST', { action: 'resume' }, token, cookie);
+    const scanLink = (token: string, cookie?: string, pending?: object) => {
+      const scan = request('POST', { action: 'resume', pending }, token, cookie);
       scan.headers.set('X-Valet-Club-Entry', '1');
-      const response = await api.registration.POST(scan, route);
+      return api.registration.POST(scan, route);
+    };
+    const enter = async (token: string, cookie?: string, status = 200) => {
+      const response = await scanLink(token, cookie);
       assert.equal(response.headers.has('set-cookie'), false);
       return read(response, status);
     };
@@ -141,6 +144,7 @@ async function setup(t: TestContext, backend: string) {
       post,
       act,
       resume,
+      scanLink,
       enter,
       join,
       card,
@@ -240,7 +244,11 @@ for (const backend of ['local', 'PGlite']) {
     await s.poll(last.memberToken, undefined, undefined, 403);
     assert.equal((await s.poll(a.token)).member.lastNotice, 'partner_matched');
     assert.equal((await s.poll(qr)).status, 'open');
-    await s.act(p.token, { action: 'rename-pair', names: ['小丙', '小丁'] });
+    await s.act(p.token, {
+      action: 'rename-pair',
+      nameVersion: p.view.nameVersion,
+      names: ['小丙', '小丁'],
+    });
     assert.equal((await s.card(p.token)).pairName, '小丙 / 小丁');
     const out = await s.post(p.token, { action: 'withdraw-pair' }, p.cookie);
     assert.equal((await read(out)).status, 'withdrawn');
@@ -297,6 +305,106 @@ for (const backend of ['local', 'PGlite']) {
     assert.equal((await s.act(a.token, pick('m2'))).member.wantedMemberId, 'm2');
   });
 
+  test(`${backend}: a lost signup response is recoverable only with the original phone's secret`, async (t) => {
+    const { create } = await setup(t, backend);
+    const s = await create({ clubOpenRegistrationMaxPairs: 2 });
+    const qr = s.created.publicToken;
+    for (const input of [single('甲'), pair('乙', '丙')]) {
+      const pending = { requestId: randomUUID(), recoveryKey: randomUUID() };
+      const body = { ...input, ...pending };
+      const first = await s.act(qr, body);
+      const token = first.memberToken ?? first.pairToken;
+      const revision = (await s.state()).revision;
+      const guess = { ...pending, recoveryKey: randomUUID() };
+      await s.act(qr, { ...input, ...guess }, 409);
+      const stranger = await s.scanLink(qr, undefined, guess);
+      assert.ok(['open', 'full'].includes((await read(stranger)).status));
+      assert.equal(stranger.headers.has('set-cookie'), false);
+      const retry = await s.post(qr, body);
+      const replayed = await read(retry);
+      assert.ok((replayed.memberToken ?? replayed.pairToken) === token);
+      assert.ok(retry.headers.get('set-cookie')?.includes('=' + token + ';'));
+      const restored = await s.scanLink(qr, undefined, pending);
+      assert.equal((await read(restored)).status, first.status);
+      const cookie = restored.headers.get('set-cookie')!.split(';')[0];
+      assert.ok(cookie.endsWith('=' + token));
+      assert.equal((await s.poll(qr, cookie)).status, first.status);
+      const stored = await s.state();
+      assert.equal(stored.revision, revision);
+      assert.ok(!JSON.stringify(stored).includes(pending.recoveryKey));
+      assert.ok(!JSON.stringify(stored).includes(token));
+      if (first.status === 'pair') {
+        await s.admin(close(true));
+        const fresh = (await s.admin(qrIssue)).publicToken;
+        await s.act(qr, body, 403);
+        await read(await s.scanLink(qr, undefined, pending), 403);
+        assert.equal((await read(await s.scanLink(fresh, undefined, pending))).status, 'pair');
+        await s.admin({ action: 'issue', pair: first.participantId });
+        await s.act(fresh, body, 409);
+        assert.equal((await read(await s.scanLink(fresh, cookie, pending))).status, 'closed');
+        await s.card(token, 403);
+      }
+    }
+    assert.equal((await s.list()).openRegistration.members.length, 1);
+    assert.equal((await s.state()).participants.length, 1);
+  });
+
+  test(`${backend}: after closure a director can correct a picker's name and remove a pair only after clearing adjustments`, async (t) => {
+    const { api, create } = await setup(t, backend);
+    const s = await create({ clubOpenRegistrationMaxPairs: 4, gameMode: 'chicago' });
+    const qr = s.created.publicToken;
+    const a = await s.join(qr, single('甲'));
+    const b = await s.join(qr, single('乙'));
+    const c = await s.join(qr, single('丙'));
+    const d = await s.join(qr, single('丁'));
+    await s.act(a.token, pick('m2'));
+    const paired = await s.act(b.token, pick('m1'));
+    const picked = await s.act(c.token, pick('m4'));
+    const adjustment = { action: 'penalty', participantId: 'p1', round: 1, amount: -50 };
+    await s.patch(adjustment);
+    const denial = await s.act(a.token, { action: 'withdraw-pair' }, 409);
+    assert.equal(denial.error, '已有裁判調整分，請洽裁判');
+    await s.admin(close(true));
+    const rename = { action: 'desk-rename', memberId: 'm3', name: ' 小丙 ' };
+    const remove = { action: 'remove-pair', pair: 'p1' };
+    api.as('staff');
+    for (const command of [rename, remove]) {
+      await s.patch(command, 403);
+      await s.admin(command, 403);
+    }
+    api.as('director');
+    await s.admin({ ...rename, name: '甲／乙' }, 400);
+    await s.admin({ ...rename, memberId: 'm1' }, 409);
+    await s.patch(rename);
+    const current = await s.resume(qr, c.cookie);
+    assert.ok(current.memberToken === c.token);
+    assert.deepEqual(current.member, {
+      ...picked.member,
+      name: '小丙',
+      version: picked.member.version + 1,
+    });
+    assert.ok(
+      (await s.poll(d.token)).members.some(
+        (m: { name: string; wantsMe: boolean }) => m.name === '小丙' && m.wantsMe,
+      ),
+    );
+    assert.match((await s.patch(remove, 400)).error, /請先處理原有資料/);
+    const [penalty] = (await s.state()).penalties!.p1;
+    assert.equal(penalty.amount, -50);
+    await s.patch({ action: 'revoke-penalty', participantId: 'p1', penaltyId: penalty.id });
+    await s.admin(remove);
+    for (const token of [a.token, b.token, paired.pairToken]) await s.card(token, 403);
+    assert.equal((await s.resume(qr, a.cookie)).status, 'closed');
+    assert.equal((await s.list()).openRegistration.occupiedPairs, 1);
+    assert.equal((await s.state()).participants.length, 0);
+    await s.admin({ action: 'desk-pair', memberIds: ['m3', 'm4'] });
+    assert.equal((await s.card(c.token)).pairName, '小丙 / 丁');
+    await s.admin(pair('戊', '己'));
+    await s.patch(next);
+    await s.patch(remove, 409);
+    assert.equal((await s.state()).participants.length, 2);
+  });
+
   test(`${backend}: concurrent picks, two scoring phones, director pairing, closure and revocation`, async (t) => {
     const { api, create } = await setup(t, backend);
     const s = await create({ gameMode: 'chicago', chicago: { boardsPerRound: 1, totalRounds: 2 } });
@@ -344,7 +452,7 @@ for (const backend of ['local', 'PGlite']) {
     for (const token of [a.token, b.token, shared]) {
       assert.equal((await s.card(token)).pair, 'p1');
       await s.act(token, { action: 'withdraw-pair' }, 409);
-      await s.act(token, { action: 'rename-pair', names: ['甲', '乙'] }, 409);
+      await s.act(token, { action: 'rename-pair', nameVersion: 0, names: ['甲', '乙'] }, 409);
     }
     await s.admin({ action: 'desk-remove', memberId: 'm3' });
     await s.poll(c.token, undefined, undefined, 403);
@@ -423,6 +531,13 @@ for (const backend of ['local', 'PGlite']) {
     assert.equal((await s.resume(qr, a.cookie)).status, 'closed');
     const fresh = replacement.path.split('#')[1];
     assert.equal((await s.card(fresh)).pair, 'p1');
+    const entered = await s.scanLink(fresh, a.cookie);
+    assert.equal((await read(entered)).participantId, 'p1');
+    const newCookie = entered.headers.get('set-cookie')!.split(';')[0];
+    assert.ok(newCookie.endsWith('=' + fresh));
+    assert.ok((await s.resume(qr, newCookie)).pairToken === fresh);
+    await s.enter(a.token, newCookie, 403);
+    assert.equal((await s.resume(qr, b.cookie)).status, 'closed');
     await s.admin({ action: 'revoke-pair', pair: 'p2' });
     await s.card(d.token, 403);
     await s.card(paired.pairToken, 403);
@@ -446,8 +561,17 @@ for (const backend of ['local', 'PGlite']) {
     const b = await s.join(qr, single('乙'));
     await s.act(a.token, pick('m2'));
     const { pairToken } = await s.act(b.token, pick('m1'));
-    await s.act(a.token, { action: 'rename-pair', names: ['測試乙', '測試甲'] });
+    const rename = { action: 'rename-pair', nameVersion: (await s.poll(a.token)).nameVersion };
+    await s.act(a.token, { ...rename, names: ['測試乙', '測試甲'] });
+    const conflict = await s.act(b.token, { ...rename, names: ['乙', '小甲'] }, 409);
+    assert.equal(conflict.error, '姓名已變更，請重新核對');
     assert.equal((await s.card(b.token)).pairName, '測試乙 / 測試甲');
+    const edited = await s.poll(b.token);
+    assert.ok(edited.nameVersion > rename.nameVersion);
+    await s.act(b.token, { action: 'rename-pair', names: ['乙', '甲'] }, 400);
+    await s.patch({ action: 'pair-name', participantId: 'p1', name: '小乙 / 小甲' });
+    await s.act(b.token, { ...rename, nameVersion: edited.nameVersion, names: ['乙', '甲'] }, 409);
+    assert.equal((await s.poll(pairToken)).pairName, '小乙 / 小甲');
     await s.join(qr, pair('丙', '丁'));
     const publicView = await read(await api.events.GET(request('GET'), s.route));
     assert.equal(publicView.participants.length, 2);

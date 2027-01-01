@@ -52,7 +52,9 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'club-registration':
     case 'registration-limit':
     case 'desk-add':
+    case 'desk-rename':
     case 'desk-remove':
+    case 'remove-pair':
     case 'revoke-pair':
       return applyRegistrationCommand(context, command);
     case 'club-seats-setup':

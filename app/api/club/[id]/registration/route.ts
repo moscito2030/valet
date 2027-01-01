@@ -12,11 +12,29 @@ import { getEvent, mutateEvent, normalizedSql } from '@/lib/store';
 export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ id: string }> };
 const headers = { 'Cache-Control': 'private, no-store' };
-const submission = z.looseObject({ requestId: z.string().uuid() });
-const resume = z.strictObject({ action: z.literal('resume') });
+const proof = z.strictObject({ requestId: z.string().uuid(), recoveryKey: z.string().uuid() });
+const submission = proof.partial({ recoveryKey: true }).loose();
+const resume = z.strictObject({ action: z.literal('resume'), pending: proof.optional() });
+
+// The receipt alone is not a credential. Bind the phone's secret to this stage
+// and request so it cannot be used to choose (or reissue) a particular card.
+function signupToken(id: string, { requestId, recoveryKey }: z.infer<typeof proof>) {
+  const token = clubTokenHash(`signup:${id}:${requestId}:${recoveryKey}`);
+  return { token, hash: clubTokenHash(token) };
+}
 
 function cookieName(id: string) {
   return 'valet_club_reg_' + Buffer.from(id).toString('base64url');
+}
+
+function remember(response: NextResponse, request: Request, id: string, token: string) {
+  response.cookies.set(cookieName(id), token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: !!process.env.VERCEL || new URL(request.url).protocol === 'https:',
+    path: '/api/club/' + encodeURIComponent(id) + '/registration',
+    maxAge: token ? 30 * 24 * 3600 : 0,
+  });
 }
 
 function credentials(request: Request, id: string) {
@@ -31,6 +49,7 @@ function credentials(request: Request, id: string) {
     ?.slice(prefix.length);
   const valid = cookie && /^[a-f0-9]{64}$/.test(cookie) ? cookie : undefined;
   return {
+    token,
     tokenHash: clubTokenHash(token),
     cookie: valid,
     cookieHash: valid && clubTokenHash(valid),
@@ -64,38 +83,51 @@ export async function POST(request: Request, { params }: Context) {
   try {
     checkOrigin(request);
     const { id } = await params;
-    const { tokenHash, cookieHash, cookie } = credentials(request, id);
+    const { token, tokenHash, cookieHash, cookie } = credentials(request, id);
     const body = await readJson(request);
     // Only an explicit same-origin QR scan can recover a phone's existing credential.
     // Ordinary polls never return a token, even when the cookie matches.
-    if (resume.safeParse(body).success) {
+    const scan = resume.safeParse(body);
+    if (scan.success) {
       const event = await snapshot(id);
-      // Public, personal and ordinary card links use the same opaque URL format.
-      // On initial navigation, resolve direct links without reading or returning
-      // the browser's cookie. The scorecard endpoint still authorizes the card.
       if (
         request.headers.get('X-Valet-Club-Entry') === '1' &&
         event.club?.openRegistration?.publicTokenHash !== tokenHash
       ) {
-        if (event.club?.openRegistration)
-          return NextResponse.json(playerRegistration(event, tokenHash), { headers });
+        if (event.club?.openRegistration) {
+          const view = playerRegistration(event, tokenHash);
+          const response = NextResponse.json(view, { headers });
+          if (view.status === 'pair' && !registrationIdentity(event, cookieHash))
+            remember(response, request, id, token);
+          return response;
+        }
         if (!event.club?.enabled || !Object.values(event.club.tokens).includes(tokenHash))
           invalidClubLink();
         return NextResponse.json({ status: 'card' }, { headers });
       }
       if (openRegistration(event).publicTokenHash !== tokenHash) invalidClubLink();
-      const identity = registrationIdentity(event, cookieHash);
+      const known = registrationIdentity(event, cookieHash);
+      const pending = !known && scan.data.pending ? signupToken(id, scan.data.pending) : undefined;
+      const identity = known ?? registrationIdentity(event, pending?.hash);
+      const credential = pending?.token ?? cookie;
       const restored =
-        identity && (identity.member ? { memberToken: cookie } : { pairToken: cookie });
-      return NextResponse.json(
-        { ...playerRegistration(event, tokenHash, cookieHash), ...restored },
+        identity && (identity.member ? { memberToken: credential } : { pairToken: credential });
+      const response = NextResponse.json(
+        { ...playerRegistration(event, tokenHash, pending?.hash ?? cookieHash), ...restored },
         { headers },
       );
+      if (identity && pending) remember(response, request, id, pending.token);
+      return response;
     }
-    const { requestId, ...payload } = submission.parse(body);
+    const { requestId, recoveryKey, ...payload } = submission.parse(body);
     const input = playerRegistrationSchema.parse(payload);
     const joining = input.action === 'register-single' || input.action === 'register-pair';
-    const issued = joining || input.action === 'pick' ? issueClubToken() : undefined;
+    const issued =
+      joining && recoveryKey
+        ? signupToken(id, { requestId, recoveryKey })
+        : joining || input.action === 'pick'
+          ? issueClubToken()
+          : undefined;
     const { event } = await mutateEvent(id, {
       action: 'club-signup',
       requestId,
@@ -107,10 +139,10 @@ export async function POST(request: Request, { params }: Context) {
       newTokenHash: issued?.hash,
     });
     const withdrawing = input.action === 'withdraw-single' || input.action === 'withdraw-pair';
+    if (joining && openRegistration(event).publicTokenHash !== tokenHash) invalidClubLink();
     const identity = issued && registrationIdentity(event, issued.hash);
     if (joining && !identity) {
       // Restored phone or repeated requestId. Never hand out a token that was not committed.
-      if (openRegistration(event).publicTokenHash !== tokenHash) invalidClubLink();
       if (!registrationIdentity(event, cookieHash))
         throw new DomainError('此報名已送出，請重掃報名 QR 或洽裁判', 409);
       return NextResponse.json(playerRegistration(event, tokenHash, cookieHash), { headers });
@@ -122,20 +154,12 @@ export async function POST(request: Request, { params }: Context) {
       {
         ...view,
         ...(identity &&
-          (identity.kind === 'desk'
-            ? { memberToken: issued!.token }
-            : { pairToken: issued!.token })),
+          (identity.member ? { memberToken: issued!.token } : { pairToken: issued!.token })),
       },
       { headers },
     );
     if (joining || (withdrawing && (!cookieHash || !registrationIdentity(event, cookieHash)))) {
-      response.cookies.set(cookieName(id), joining ? issued!.token : '', {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: !!process.env.VERCEL || new URL(request.url).protocol === 'https:',
-        path: '/api/club/' + encodeURIComponent(id) + '/registration',
-        maxAge: joining ? 30 * 24 * 3600 : 0,
-      });
+      remember(response, request, id, joining ? issued!.token : '');
     }
     return response;
   } catch (error) {

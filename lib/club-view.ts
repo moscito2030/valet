@@ -174,6 +174,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
     kind: event.kind,
     maxBoardNumber: event.maxBoardNumber,
     gameMode: event.gameMode ?? 'bridge',
+    ...(event.club?.openRegistration && { hasOpenRegistration: true }),
     ...(seat && { registration: {
       number: seat.number, nameVersion: seat.nameVersion, names: seatNames(event, seat),
       ...(event.club?.registrationClosed && { registrationClosed: true }),

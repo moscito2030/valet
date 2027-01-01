@@ -13,11 +13,19 @@ type View = PlayerRegistration & { pairToken?: string; memberToken?: string };
 type Reply = View | { unchanged: true } | { status: 'withdrawn' } | { status: 'card' };
 type Desk = Extract<PlayerRegistration, { status: 'desk' }>;
 type FormActions = { busy: boolean; submit: (action: Signup) => Promise<boolean> };
-type Link = { url: string; token: string; public: boolean };
+type Link = { url: string; token: string; public: boolean; pendingKey: string };
+type Pending = { requestId: string; recoveryKey: string };
+
+function pendingSignup(link: Link): Pending | undefined {
+  const saved = localStorage.getItem(link.pendingKey);
+  if (saved) return JSON.parse(saved);
+}
 
 function request(
   link: Link,
-  body?: { action: 'resume' } | (Signup & { requestId: string }),
+  body?:
+    | { action: 'resume'; pending?: Pending }
+    | (Signup & { requestId: string; recoveryKey?: string }),
   version?: string,
 ) {
   return api<Reply>(link.url + (version ? '?v=' + encodeURIComponent(version) : ''), {
@@ -33,7 +41,7 @@ function request(
 }
 
 export function useRegistration(playing: boolean, deny: (message: string) => void) {
-  const [view, setView] = useState<PlayerRegistration | 'card' | 'withdrawn'>();
+  const [view, setView] = useState<PlayerRegistration | 'card' | 'withdrawn' | undefined>('card');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [connection, setConnection] = useState('');
@@ -69,12 +77,13 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
       current.token = token;
       window.history.replaceState(null, '', '#' + token);
     } else if (current.public && (state.status === 'desk' || state.status === 'pair')) {
-      // A concurrent tab registered first. GET and replayed writes never return the credential.
+      // Another tab registered first. Only a same-origin resume can read its cookie.
       const restored = await request(current, { action: 'resume' });
       await apply(restored, seq);
       return;
     }
     current.public = state.status !== 'desk' && state.status !== 'pair';
+    if (!current.public && (token || !version.current)) localStorage.removeItem(current.pendingKey);
     version.current = state.v;
     setView(state);
   }
@@ -84,28 +93,31 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     if (!current || writing.current) return;
     const seq = ++generation.current;
     try {
-      const reply = version.current
-        ? await request(current, undefined, full ? '' : version.current)
-        : await request(current, { action: 'resume' });
+      const pending = !version.current || current.public ? pendingSignup(current) : undefined;
+      const reply =
+        !version.current || pending
+          ? await request(current, { action: 'resume', pending })
+          : await request(current, undefined, full ? '' : version.current);
       await apply(reply, seq);
     } catch (e) {
       if (seq === generation.current) fail(e);
     }
   }
 
-  useEffect(() => {
-    const token = location.hash.slice(1);
-    const id = new URLSearchParams(location.search).get('event');
-    if (!id || !/^[a-f0-9]{64}$/.test(token)) {
-      setView('card');
-      return;
-    }
+  function enter(id: string, token: string, hasCard = false) {
+    if (link.current) return false;
     link.current = {
       url: '/api/club/' + encodeURIComponent(id) + '/registration',
       token,
       public: false,
+      pendingKey: 'valet:club-signup:' + id,
     };
+    if (!hasCard) setView(undefined);
     void refresh();
+    return true;
+  }
+
+  useEffect(() => {
     return () => {
       generation.current++;
       link.current = null;
@@ -141,15 +153,33 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     const payload = view.status === 'desk' ? { ...input, version: view.member.version } : input;
     const key = JSON.stringify(payload);
     if (retry.current?.key !== key) retry.current = { key, requestId: crypto.randomUUID() };
+    const joining = input.action === 'register-single' || input.action === 'register-pair';
     try {
-      const result = await request(current, { ...payload, requestId: retry.current.requestId });
+      let pending: Pending | undefined;
+      if (joining) {
+        // Save before sending. A fresh scan can recover a committed write even
+        // if the response, including its HttpOnly cookie, never reached us.
+        pending = pendingSignup(current);
+        if (!pending) {
+          pending = { requestId: retry.current.requestId, recoveryKey: crypto.randomUUID() };
+          localStorage.setItem(current.pendingKey, JSON.stringify(pending));
+        }
+      }
+      const result = await request(current, {
+        ...payload,
+        requestId: pending?.requestId ?? retry.current.requestId,
+        recoveryKey: pending?.recoveryKey,
+      });
       await apply(result, seq);
       retry.current = null;
       return true;
     } catch (e) {
       if (seq !== generation.current) return false;
       const status = (e as { status?: number }).status;
-      if (status && status < 500) retry.current = null;
+      if (status && status < 500) {
+        retry.current = null;
+        if (joining) localStorage.removeItem(current.pendingKey);
+      }
       if (status === 409) {
         writing.current = false;
         await refresh(true);
@@ -204,7 +234,7 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
       </main>
     ) : null;
   const pair = !playing && typeof view === 'object' && view.status === 'pair' ? view : null;
-  return { ready, screen, pair, warning, actions };
+  return { enter, ready, screen, pair, warning, actions };
 }
 
 function SignupForm({ busy, submit }: FormActions) {
@@ -414,11 +444,13 @@ export function PairActions({
       <ClubSeatNames
         player
         busy={disabled}
-        key={pair.pairName}
+        key={pair.nameVersion}
         names={[names[0] ?? '', names[1] ?? '']}
         onCancel={() => setEditing(false)}
         onSave={async (names) => {
-          if (await actions.submit({ action: 'rename-pair', names })) {
+          if (
+            await actions.submit({ action: 'rename-pair', names, nameVersion: pair.nameVersion })
+          ) {
             setEditing(false);
             onRename();
           }

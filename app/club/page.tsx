@@ -295,6 +295,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     const query = version.current && !choosingTeam.current ? `?v=${encodeURIComponent(version.current)}` : '';
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${query}`, { headers: cardHeaders(link), cache: 'no-store' });
     if (context.current !== link) return;
+    // Only a first, unclaimed link can be a public QR or an unpaired phone.
+    // A tablet must keep its lease and follow the normal retirement flow.
+    if (response.status === 403 && body?.code === 'club-link-invalid' && !link.lease &&
+        !latestCard.current && signup.enter(id, link.token)) return;
     if (isAccessDenied(response.status)) return revokeLink(body?.error, body?.code);
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
     if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
@@ -310,6 +314,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       return latestCard.current;
     }
     const view = body as Scorecard;
+    if (view.hasOpenRegistration && !latestCard.current) signup.enter(id, link.token, true);
     if (view.lease && (!link.lease || !latestCard.current)) {
       if (!link.lease) tabletDevice.remember(view.lease);
       link.lease = view.lease;
@@ -839,7 +844,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       <h1>{teamCard && !showSeats ? data.name : showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
         data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
           target="_blank" rel="noopener noreferrer" title={chicago ? '查看搭檔成績（另開分頁）' : '查看個別成績（另開分頁）'}>
-          <PairDisplayName name={data.pairName} />
+          <PairDisplayName name={signup.pair?.pairName ?? data.pairName} />
         </a> : '裝置收分'
       )}</h1>
       {(!teamCard || showSeats) && <div className="club-heading-meta">

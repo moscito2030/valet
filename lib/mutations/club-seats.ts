@@ -17,6 +17,12 @@ function orderRoster(event: BridgeEvent, seats: ClubSeat[]) {
   });
 }
 
+export function requireRemovablePair(event: BridgeEvent, participantId: string) {
+  const pair = event.participants.find((p) => p.id === participantId);
+  if (pair?.players || pair?.captain || event.penalties?.[participantId]?.length)
+    throw new DomainError('移除的搭檔已有賽員或判罰資料，請先處理原有資料');
+}
+
 export function setupClubSeats(event: BridgeEvent, count: number) {
   if (!canSetupSeats(event)) throw new DomainError('無法變更位子數');
   const problem = seatCountProblem(count, !!event.chicago, event.rankingMode === 'double');
@@ -31,9 +37,7 @@ export function setupClubSeats(event: BridgeEvent, count: number) {
   const previous = club.seats ?? [];
   const removed = previous.slice(count);
   for (const { participantId } of removed) {
-    const pair = event.participants.find((p) => p.id === participantId);
-    if (pair?.players || pair?.captain || event.penalties?.[participantId]?.length)
-      throw new DomainError('移除的搭檔已有賽員或判罰資料，請先處理原有資料');
+    requireRemovablePair(event, participantId);
     delete club.tokens[participantId];
   }
   club.enabled = true;

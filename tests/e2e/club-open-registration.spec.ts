@@ -1,4 +1,5 @@
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import { test, origin, addStage, loginLocalDirector, removeLocalStage } from './stage';
 
@@ -212,6 +213,7 @@ test('建立三種登錄方式，首次簽發、列印、重整與重發', async
   await expect(page.locator('.club-seat-cards img')).toBeVisible();
   await expect(page.locator('.admin-tabs')).toBeHidden();
   await expect(field(page, '公開報名連結')).toBeHidden();
+  await shot(page, '02b-admin-print');
   await page.emulateMedia({ media: 'screen' });
   const id = new URL(first).searchParams.get('event')!;
   await admin(page, id);
@@ -357,6 +359,16 @@ test('已有同伴、同卡分享、額滿與截止仍可重掃，撤銷和重�
   expect(renewed !== shared).toBe(true);
   await scan(other, renewed);
   await expect(button(other, '分享連結')).toBeVisible();
+  const remembered = owner.waitForResponse(
+    (r) => r.url().endsWith('/registration') && r.request().method() === 'POST' && r.ok(),
+  );
+  await scan(owner, renewed);
+  await remembered;
+  await scan(owner, url);
+  await expect(button(owner, '分享連結')).toBeVisible();
+  expect(owner.url() === renewed).toBe(true);
+  await scan(owner, shared);
+  await expect(owner.locator('main').getByRole('alert')).toContainText('連結已失效');
   await button(page.getByRole('dialog'), '關閉').click();
   await button(page, '重新開放報名').click();
   await expect(button(other, '取消報名')).toBeVisible({ timeout });
@@ -365,6 +377,88 @@ test('已有同伴、同卡分享、額滿與截止仍可重掃，撤銷和重�
   await waitFor(other, '已取消報名');
   await scan(visitor, url);
   await expect(field(visitor, '你的姓名')).toBeVisible();
+});
+
+test('報名寫入後遺失回應與 Cookie，重試或重掃都能回到原身分', async ({ page, browser }) => {
+  const url = await create(page);
+  for (const together of [false, true]) {
+    await using player = await phone(browser);
+    await scan(player, url);
+    await field(player, '你的姓名').fill(together ? '測試乙' : '測試甲');
+    if (together) await field(player, '同伴姓名').fill('測試丙');
+    else await button(player, '還沒有同伴').click();
+    await player.route('**/registration', async (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST' || !request.postDataJSON().action.startsWith('register-'))
+        return route.continue();
+      const saved = await route.fetch();
+      expect(saved.ok()).toBe(true);
+      await player.context().clearCookies();
+      await route.abort('failed');
+    });
+    await button(player, together ? '送出報名' : '加入配對區').click();
+    await expect(button(player, '重試')).toBeVisible();
+    if (together) {
+      await player.goto('about:blank');
+      await scan(player, url);
+    } else await button(player, '重試').click();
+    const control = button(player, together ? '分享連結' : '退出配對區');
+    await expect(control).toBeVisible({ timeout });
+    const restored = player.url();
+    expect(restored !== url).toBe(true);
+    expect(
+      await player.evaluate(() =>
+        Object.keys(localStorage).some((key) => key.startsWith('valet:club-signup:')),
+      ),
+    ).toBe(false);
+    await scan(player, url);
+    await expect(control).toBeVisible();
+    expect(player.url() === restored).toBe(true);
+  }
+  await button(page, schedule).click();
+  await syncRoster(page);
+  await waitFor(page, '已配對 1 對 · 配對區 1 人 · 上限 8 對');
+});
+
+test('兩支手機同時改名會重載最新姓名，有判罰的搭檔不能自行取消', async ({ page, browser }) => {
+  const url = await create(page, chicago);
+  await using a = await phone(browser);
+  await using b = await phone(browser);
+  await join(a, url, '甲', '乙');
+  await scan(b, a.url());
+  // Keep B on the version it opened, as if both saves fell between polls.
+  await b.route('**/registration?v=*', (route) => route.fulfill({ json: { unchanged: true } }));
+  await button(b, '更改姓名').click();
+  await field(b, '姓名 2').fill('乙乙');
+  await button(a, '更改姓名').click();
+  await names(a, '甲甲', '乙');
+  await expect(a.locator('h1')).toContainText('甲甲');
+  await button(b, '儲存搭檔名稱').click();
+  await waitFor(b, '姓名已變更，請重新核對');
+  await expect(field(b, '姓名 1')).toHaveValue('甲甲');
+  await expect(field(b, '姓名 2')).toHaveValue('乙');
+  await names(b, '甲甲', '乙乙');
+  await expect(b.locator('h1')).toContainText('乙乙');
+  const id = new URL(url).searchParams.get('event');
+  const { revision } = await (await page.request.get('/api/admin/club/' + id)).json();
+  const penalty = await page.request.patch('/api/events/' + id, {
+    headers: { origin },
+    data: {
+      action: 'penalty',
+      requestId: randomUUID(),
+      revision,
+      participantId: 'p1',
+      round: 1,
+      amount: 4000,
+      reason: '測試調整',
+    },
+  });
+  expect(penalty.ok()).toBe(true);
+  confirm(b);
+  await button(b, '取消報名').click();
+  await waitFor(b, '已有裁判調整分，請洽裁判');
+  await expect(button(b, '分享連結')).toBeVisible();
+  await expect(b.locator('h1')).toContainText('甲甲');
 });
 
 test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士首圈', async ({ page, browser }) => {
@@ -412,6 +506,35 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   }
   await scan(c, url);
   await waitFor(c, '已截止報名');
+  const original = page.viewportSize()!;
+  const dialog = page.getByRole('dialog');
+  await page.setViewportSize({ width: 360, height: 844 });
+  await button(
+    page.locator('.registration-member').filter({ hasText: '陳小明' }),
+    '更正姓名',
+  ).click();
+  await field(dialog, '選手姓名').fill('陳小文');
+  await themes(page);
+  await shot(page, '03b-admin-rename-360');
+  await button(dialog, '儲存姓名').click();
+  await expect(dialog).toHaveCount(0);
+  await waitFor(a, '陳小文');
+  await waitFor(a, '等待 吳小芸 接受');
+  await waitFor(b, '陳小文 想跟你搭檔');
+  await page.setViewportSize({ width: 320, height: 844 });
+  const oldPair = button(page, 'P1 周大成 / 林小華');
+  await oldPair.click();
+  await themes(page);
+  await shot(page, '03c-admin-remove-320');
+  page.once('dialog', (d) => d.dismiss());
+  await button(dialog, '移除搭檔').click();
+  await expect(dialog).toBeVisible();
+  confirm(page);
+  await button(dialog, '移除搭檔').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(oldPair).toHaveCount(0);
+  await waitFor(page, '已配對 0 對 · 配對區 4 人 · 上限 6 對');
+  await page.setViewportSize(original);
   await button(page, '配成一對').click();
   await expect(field(page, '專屬連結')).toBeVisible();
   await button(page.getByRole('dialog'), '關閉').click();
@@ -438,10 +561,10 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   confirm(c);
   await button(c, '退出配對區').click();
   await waitFor(c, '已取消報名');
-  await expect(page.getByRole('checkbox', { name: '陳小明' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '陳小文' })).toBeVisible();
   await syncRoster(page);
   await addSingle(page, '周大成');
-  await page.getByRole('checkbox', { name: '陳小明' }).check();
+  await page.getByRole('checkbox', { name: '陳小文' }).check();
   await page.getByRole('checkbox', { name: '周大成' }).check();
   await button(page, '配成一對').click();
   await expect(button(a, '分享連結')).toBeVisible({ timeout });

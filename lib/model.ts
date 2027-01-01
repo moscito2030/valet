@@ -159,6 +159,7 @@ export type ClubOpenRegistration = {
   issueVersion: number;
   nextMemberSeq: number;
   members: ClubDeskMember[];
+  nameVersions?: Record<string, number>;
 };
 
 export type BridgeEvent = {
@@ -390,14 +391,17 @@ export const playerRegistrationSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('cancel-pick'), version: memberVersion }),
   z.strictObject({ action: z.literal('rename-single'), name: singleName, version: memberVersion }),
   z.strictObject({ action: z.literal('withdraw-single'), version: memberVersion }),
-  z.strictObject({ action: z.literal('rename-pair'), names: seatNameFields }),
+  z.strictObject({ action: z.literal('rename-pair'), names: seatNameFields,
+    nameVersion: registrationSubmission.shape.nameVersion }),
   z.strictObject({ action: z.literal('withdraw-pair') }),
 ]);
 export const registrationControls = [
   z.strictObject({ action: z.literal('club-registration'), registrationClosed: z.boolean() }),
   z.strictObject({ action: z.literal('registration-limit'), maxPairs }),
   z.strictObject({ action: z.literal('desk-add'), name: singleName }),
+  z.strictObject({ action: z.literal('desk-rename'), memberId, name: singleName }),
   z.strictObject({ action: z.literal('desk-remove'), memberId }),
+  z.strictObject({ action: z.literal('remove-pair'), pair: z.string().min(1) }),
   z.strictObject({ action: z.literal('revoke-pair'), pair: z.string().min(1) }),
 ] as const;
 export const registrationIssues = z.discriminatedUnion('action', [

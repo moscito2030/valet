@@ -579,6 +579,8 @@
 .registration-roster .registration-row:has(h4) { margin: 16px 0 8px; }
 .registration-roster .club-pair-links { margin-block: 8px; }
 .registration-roster .mono { font-size: 14px; }
+.registration-roster .registration-actions { margin-top: 8px; }
+.registration-roster .registration-actions .button { font-size: 12px; padding-inline: 8px; }
 .registration-add { margin-bottom: 8px; }
 .registration-add .field { flex: 1 1 116px; min-width: 0; }
 .registration-add input { min-height: 44px; }
@@ -598,6 +600,8 @@
 }
 .club-page > .registration-actions .button { flex: auto; }
 @media (max-width: 359px) {
+  .registration-roster .registration-actions .button { flex: auto; }
+  .registration-roster .registration-actions .button:first-child { flex-basis: 100%; }
   .club-page > .registration-actions .button { padding-inline: 6px; gap: 4px; font-size: 13px; }
 }
 .club-page > .registration-actions + .panel { margin-top: 16px; }

@@ -107,7 +107,9 @@ test('open registration is exclusive to empty pair stages, validates limits and 
         close(true),
         limit(2),
         add('甲'),
+        { action: 'desk-rename', memberId: 'm1', name: '乙' },
         remove('m1'),
+        { action: 'remove-pair', pair: 'p1' },
         { action: 'revoke-pair', pair: 'p1' },
       ]) {
         const command = mutationSchema.parse({ ...meta(event), ...input });
@@ -200,7 +202,7 @@ test('one choice, changing, cancelling, stale version, contested match and clear
   assert.throws(() => s.signup(a, { action: 'withdraw-single' }), conflict);
   assert.throws(() => s.pair('m3', 'm2'), conflict);
   assert.equal(s.event.participants.length, 1);
-  s.signup(a, { action: 'rename-pair', names: [' 測試乙 ', ' 測試甲 '] });
+  s.signup(a, { action: 'rename-pair', nameVersion: 0, names: [' 測試乙 ', ' 測試甲 '] });
   assert.equal(s.event.participants[0].name, '測試乙 / 測試甲');
   s.signup(b, { action: 'withdraw-pair' });
   assert.equal(s.event.participants.length, 0);
@@ -227,7 +229,7 @@ test('capacity rounds up, blocks new names, permits matches and frees places on 
   assert.throws(() => s.admin(add('辛')), conflict);
   assert.throws(() => s.admin(limit(3)), conflict);
   s.signup(c, { action: 'rename-single', name: ' 單人 ' });
-  s.signup(pair, { action: 'rename-pair', names: ['搭檔甲', '搭檔乙'] });
+  s.signup(pair, { action: 'rename-pair', nameVersion: 0, names: ['搭檔甲', '搭檔乙'] });
   assert.equal(s.event.participants[0].name, '搭檔甲 / 搭檔乙');
   assert.equal(s.registration.members[2].name, '單人');
   s.pick(a, 'm3');
@@ -247,6 +249,24 @@ test('capacity rounds up, blocks new names, permits matches and frees places on 
   s.admin(limit(5));
   s.direct('壬', '癸');
   assert.equal(new Set(s.event.participants.map((p) => p.id)).size, 3);
+});
+
+test('a Chicago adjustment survives cancellation attempts and still determines the first stake', () => {
+  const s = stage('chicago');
+  s.direct('甲', '乙');
+  const card = s.direct('丙', '丁');
+  s.admin({ action: 'penalty', participantId: 'p2', round: 1, amount: 4000 });
+  const before = s.event.revision;
+  assert.throws(() => s.signup(card, { action: 'withdraw-pair' }), {
+    message: '已有裁判調整分，請洽裁判',
+    status: 409,
+  });
+  assert.throws(() => s.admin({ action: 'remove-pair', pair: 'p2' }), /請先處理原有資料/);
+  assert.equal(s.event.revision, before);
+  assert.equal(s.event.penalties?.p2[0].amount, 4000);
+  assert.equal(s.read(card).status, 'pair');
+  s.admin(next);
+  assert.equal(s.event.assignments[0].base, 200);
 });
 
 for (const mode of ['bridge', 'minibridge', 'chicago'] as const)
@@ -282,8 +302,13 @@ for (const mode of ['bridge', 'minibridge', 'chicago'] as const)
     assert.equal(s.event.club?.firstRoundPaired, true);
     assert.throws(() => s.admin(close(false)), conflict);
     assert.throws(() => s.admin(add('壬')), conflict);
+    assert.throws(() => s.admin({ action: 'remove-pair', pair: 'p1' }), conflict);
+    assert.throws(() => s.admin({ action: 'desk-rename', memberId: 'm1', name: '壬' }), conflict);
     assert.throws(() => s.signup(key, { action: 'withdraw-pair' }), conflict);
-    assert.throws(() => s.signup(member, { action: 'rename-pair', names: ['庚', '壬'] }), conflict);
+    assert.throws(
+      () => s.signup(member, { action: 'rename-pair', nameVersion: 0, names: ['庚', '壬'] }),
+      conflict,
+    );
     assert.throws(() => s.single('癸'), conflict);
     assert.equal(s.read(s.qr).status, 'closed');
     s.admin({ action: 'pair-name', participantId: 'p1', name: '測試甲 / 測試乙' });

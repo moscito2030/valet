@@ -90,6 +90,36 @@ async function review(page: Page) {
   return dialog;
 }
 
+test('a reissued single-table link still follows retirement after a reload', async ({ page, browser }) => {
+  const { id, configure, link } = await setupStage(page);
+  await using tablet = await browser.newPage();
+  await tablet.route('https://**/*', route => route.abort());
+  let probes = 0;
+  tablet.on('request', request => {
+    if (request.url().includes('/registration')) probes++;
+  });
+  try {
+    await tablet.goto(origin + link);
+  } catch {
+    throw new Error('無法開啟本機桌次連結');
+  }
+  await tablet.getByRole('button', { name: /北家.*指定為輸入者/ }).click({ timeout: 30000 });
+  await tablet.getByRole('button', { name: '入座完成' }).click();
+  await expect(tablet.getByRole('button', { name: '輸入牌 1' })).toBeVisible();
+  const endpoint = '/api/admin/club/' + id + '/tablets';
+  const [{ key, code }] = (await (await page.request.get(endpoint)).json()).tablets;
+  await configure({ action: 'issue-table', deviceKey: key });
+  await tablet.reload();
+  await expect(tablet.locator('main').getByRole('alert')).toContainText('連結已失效');
+  const released = await page.request.post(endpoint, {
+    headers: { origin }, data: { action: 'release', key, code },
+  });
+  expect(released.ok()).toBe(true);
+  await expect(tablet.getByText('已被裁判退掉')).toBeVisible({ timeout: 20000 });
+  expect(await tablet.locator('#tablet-code').innerText() === code).toBe(true);
+  expect(probes).toBe(0);
+});
+
 test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
   test.setTimeout(180000);
   await phone.setViewportSize({ width: 390, height: 844 });

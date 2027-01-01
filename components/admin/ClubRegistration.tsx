@@ -200,6 +200,7 @@ export function RegistrationRoster({
   const selected = checked.filter((id) => members.some((m) => m.id === id));
   const [edit, setEdit] = useState('');
   const pair = event.participants.find((p) => p.id === edit);
+  const member = members.find((m) => m.id === edit);
   const [adding, setAdding] = useState(false);
   const [card, setCard] = useState<{ path: string; id: string }>();
   const full = occupiedPairs >= maxPairs;
@@ -337,6 +338,15 @@ export function RegistrationRoster({
                 type="button"
                 className="button subtle"
                 disabled={busy}
+                aria-haspopup="dialog"
+                onClick={() => setEdit(m.id)}
+              >
+                更正姓名
+              </button>
+              <button
+                type="button"
+                className="button subtle"
+                disabled={busy}
                 onClick={() => {
                   if (window.confirm('確定將「' + m.name + '」移出配對區？'))
                     void save({ action: 'desk-remove', memberId: m.id, reason: '移出配對區' });
@@ -346,6 +356,46 @@ export function RegistrationRoster({
               </button>
             </div>
           ))}
+          {member && (
+            <Modal title="更正姓名" onClose={close}>
+              <form
+                key={member.name}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const name = String(new FormData(e.currentTarget).get('name')).trim();
+                  if (
+                    name &&
+                    (await save({
+                      action: 'desk-rename',
+                      memberId: member.id,
+                      name,
+                      reason: '更正配對區姓名',
+                    }))
+                  )
+                    close();
+                }}
+              >
+                <label className="field">
+                  選手姓名
+                  <input
+                    name="name"
+                    defaultValue={member.name}
+                    maxLength={56}
+                    required
+                    disabled={busy}
+                  />
+                </label>
+                {error && (
+                  <p className="error-text" role="alert">
+                    {error}
+                  </p>
+                )}
+                <button className="button primary" disabled={busy}>
+                  儲存姓名
+                </button>
+              </form>
+            </Modal>
+          )}
           {problem && event.chicago && (
             <p className="footnote" role="status">
               {problem}
@@ -416,7 +466,7 @@ export function RegistrationRoster({
               return saved;
             }}
           />
-          <div className="button-row">
+          <div className="button-row registration-actions">
             <button
               type="button"
               className="button subtle"
@@ -447,6 +497,24 @@ export function RegistrationRoster({
                 }}
               >
                 撤銷搭檔卡
+              </button>
+            )}
+            {!locked && (
+              <button
+                type="button"
+                className="button danger"
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    window.confirm(
+                      `確定從參賽名單移除「${pair.name}」？收分卡與兩人的原連結都會失效。`,
+                    ) &&
+                    (await save({ action: 'remove-pair', pair: pair.id, reason: '移除搭檔' }))
+                  )
+                    close();
+                }}
+              >
+                移除搭檔
               </button>
             )}
           </div>

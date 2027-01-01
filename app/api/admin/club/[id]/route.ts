@@ -79,7 +79,9 @@ export async function POST(request: Request, { params }: Context) {
       input.action === 'club-registration' ||
       input.action === 'registration-limit' ||
       input.action === 'desk-add' ||
+      input.action === 'desk-rename' ||
       input.action === 'desk-remove' ||
+      input.action === 'remove-pair' ||
       input.action === 'revoke-pair'
     ) {
       const { event } = await mutateEvent(
