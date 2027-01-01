@@ -96,6 +96,9 @@ test('the director publishes full Swiss pairings only and cannot replace a round
     await act(async () => { button('確認公布以上對戰')!.click(); });
     assert.equal(writes.length, 1);
     assert.equal((writes[0] as { partial: boolean }).partial, false);
+    await show(applyMutation(configured, command(writes[0], configured.event.revision)).event);
+    await act(async () => { button('配對公布紀錄')!.click(); });
+    assert.equal(document.querySelector('dialog[open] p.mono')?.textContent, '第 1 圈 · A vs B；C vs D；E vs F');
     await show(createEvent({ ...base, kind: 'teams', rounds: 2, boardsPerRound: 1 }));
     assert.equal(button('設定瑞士制'), undefined);
   });

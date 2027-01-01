@@ -276,7 +276,7 @@ export function SwissPanel({
                 <Modal title="配對公布紀錄" onClose={() => setHistoryOpen(false)}>
                   {event.swiss.publications.map((p, i) => (
                     <p className="mono" key={i}>
-                      第 {p.round} 圈 · 依據第 {p.sourceRound} 圈 ·{' '}
+                      第 {p.round} 圈 · {p.sourceRound > 0 && `依據第 ${p.sourceRound} 圈 · `}
                       {p.pairs.map(([a, b]) => `${name(a)} vs ${name(b)}`).join('；')}
                       {p.bye ? `；${name(p.bye)} 輪空` : ''}
                     </p>

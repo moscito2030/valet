@@ -201,10 +201,12 @@ test('delayed Swiss can publish first two rounds before scores and uses round N-
   s.apply({ action: 'swiss-publish', round: 1, partial: false });
   s.apply({ action: 'swiss-publish', round: 2, partial: false });
   assert.equal(s.e.swiss!.publications[1].sourceRound, 0);
-  assert.equal(s.e.audit.at(-1)!.detail, '第 2 圈公布 4 場；依據第 0 圈及之前成績，剩餘 0 隊待配對');
+  assert.equal(s.e.audit.at(-1)!.detail, '第 2 圈公布 4 場；剩餘 0 隊待配對');
   assert.throws(() => swissPreview(s.e, 3, false), /未收齊/);
   fill(s.e, 1);
   assert.equal(swissPreview(s.e, 3, false).sourceRound, 1);
+  s.apply({ action: 'swiss-publish', round: 3, partial: false });
+  assert.equal(s.e.audit.at(-1)!.detail, '第 3 圈公布 4 場；依據第 1 圈及之前成績，剩餘 0 隊待配對');
 });
 test('partial publication excludes unresolved teams, retains legal completion, never infers byes', () => {
   const s = setup(8, 'current');
