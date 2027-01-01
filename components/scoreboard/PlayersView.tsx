@@ -19,8 +19,6 @@ import { PairScoreChart } from './PairScoreChart';
 import { ParticipantPicker, positionDetail } from './PlayerDetail';
 
 type Props = {
-  showContractButler?: boolean;
-  setShowContractButler?: (show: boolean) => void;
   event: PublicEvent;
   person: string;
   playerRound: number;
@@ -35,8 +33,6 @@ type Props = {
   setTravellerSide: React.Dispatch<React.SetStateAction<'ns' | 'ew'>>;
 };
 export function PlayersView({
-  showContractButler = false,
-  setShowContractButler,
   event,
   person,
   playerRound,
@@ -126,7 +122,7 @@ export function PlayersView({
         split,
         awarded,
         datums,
-        butlers: calculateButlers(),
+        butlers: event.teamMethod === 'bam' ? calculateButlers() : [],
         opponentButlers: event.teamMethod === 'bam' ? calculateButlers(true) : [],
       };
     });
@@ -227,19 +223,12 @@ export function PlayersView({
     <section className="panel player-results" aria-label={event.kind === 'teams' ? '隊伍個別成績' : '搭檔個別成績'}>
       {event.kind === 'pairs' && <div className="panel-heading pair-results-mobile-heading"><h3>搭檔個別成績</h3><div className="player-result-filters pairs-result-filters">{participantPicker('participant-options-mobile')}</div></div>}
       {event.kind === 'teams' && <div className="panel-heading team-results-heading">
-        <div className="team-result-intro">
-          <div>
-            <div className="team-result-title-row">
-              <h3>{event.kind === 'teams' ? '隊伍' : '搭檔'}個別成績</h3>
-              {event.kind === 'teams' && <span className="team-result-title-action"><span className="muted" aria-hidden="true">·</span><TeamButlerPopover event={event} teamId={playerId} inline /></span>}
-            </div>
-          </div>
-          {event.kind === 'teams' && !event.teamMovement && (
-            <button type="button" className="butler-display-toggle" role="switch" aria-checked={showContractButler} onClick={() => setShowContractButler?.(!showContractButler)}>
-              <span className="butler-toggle-track" aria-hidden="true"><span /></span>
-              顯示單副 Butler
-            </button>
-          )}
+        <div className="team-result-title-row">
+          <h3>隊伍個別成績</h3>
+          <span className="team-result-title-action">
+            <span className="muted" aria-hidden="true">·</span>
+            <TeamButlerPopover event={event} teamId={playerId} inline />
+          </span>
         </div>
         <div
           className={`player-result-filters${event.kind === 'teams' ? '' : ' pairs-result-filters'}`}
@@ -311,7 +300,7 @@ export function PlayersView({
               </tr>
             </thead>
             <tbody>
-              {teamPlayerRows.map(({ a, b, closed, sides, awarded, butlers, datums }) => {
+              {teamPlayerRows.map(({ a, b, closed, sides, awarded, datums }) => {
                 const averageId = `team-board-average-${a.id}-${b}`;
                 const openBoard = (assignment?: Assignment) => {
                   setSelectedResult(assignment?.id ?? '');
@@ -336,7 +325,6 @@ export function PlayersView({
                         isPlayed(result) && assignment
                           ? result.nsScore * (assignment.ns === playerId ? 1 : -1)
                           : null;
-                      const butler = butlers[index];
                       return (
                         <td key={index}>
                           <button
@@ -352,15 +340,6 @@ export function PlayersView({
                                   ? '—'
                                   : signed(ownScore)}
                               </span>
-                              {showContractButler && butler !== null && (
-                                <span
-                                  className="muted butler-imp"
-                                  title="Butler IMP（我方視角）"
-                                  aria-label={`Butler IMP ${signed(butler)}`}
-                                >
-                                  ({signed(butler)})
-                                </span>
-                              )}
                             </small>
                           </button>
                         </td>

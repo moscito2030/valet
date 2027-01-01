@@ -606,11 +606,14 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
       a.boards.map((b) => result(a.id, b, a.room === 'open' && b % 2 === 1)),
     ),
   });
-  await mutate(page.request, id, {
-    action: 'board-publication', board: 3, item: 'contract', published: true,
-  });
+  for (const board of [3, 4]) {
+    await mutate(page.request, id, {
+      action: 'board-publication', board, item: 'contract', published: true,
+    });
+  }
   await page.goto(`/?event=${id}&view=players&person=t1&round=1`);
   const card = page.locator('.team-player-results');
+  await expect(page.locator('.player-results [role="switch"], .team-player-results .butler-imp')).toHaveCount(0);
   const context = page.locator('.player-round-context');
   const labels = card.locator('.team-imp-labels > span');
   const first = card.locator('tbody tr').first().locator('.team-imp-columns > span');
@@ -646,8 +649,23 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   await expect(labels).toHaveText(['T4', 'T2']);
   await expect(first).toHaveText(['—', '9']);
   await page.locator('.team-butler-title-link').click();
-  await expect(page.getByRole('dialog', { name: '個人/搭檔 Butler 統計' })).toBeVisible();
+  const dialog = page.getByRole('dialog', { name: 'Butler 統計', exact: true });
+  await expect(dialog).toBeVisible();
   await expect(page.locator('.team-butler-roster strong')).toHaveText('丁隊');
+  const tabs = dialog.getByRole('group', { name: '統計類型' });
+  await expect(tabs.getByRole('button')).toHaveText(['個人', '搭檔', '單副']);
+  await tabs.getByRole('button', { name: '單副' }).click();
+  await expect(dialog.locator('thead th')).toHaveText(['牌號', '開室', '閉室']);
+  const rows = dialog.locator('tbody tr');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first().locator('td')).toHaveText(['1', '−5', '−5']);
+  await expect(rows.last().locator('td')).toHaveText(['4', '0', '0']);
+  const background = (el: Element) => getComputedStyle(el).backgroundColor;
+  expect(await rows.first().evaluate(background)).toBe(await rows.nth(1).evaluate(background));
+  expect(await rows.first().evaluate(background)).not.toBe(await rows.nth(2).evaluate(background));
+  expect(await dialog.locator('.team-butler-scroll').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('combobox', { name: '查看隊伍' }).selectOption('t1');
+  await expect(rows.first().locator('td')).toHaveText(['1', '+5', '+5']);
 });
 
 test('BAM board VP aligns integers, tenths and hundredths in both views', async ({ page }) => {

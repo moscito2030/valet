@@ -4,26 +4,87 @@ import { displayNumber } from '@/lib/score-format';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BarChart3, X } from 'lucide-react';
-import type { BridgeEvent } from '@/lib/model';
+import { displayedBoardNumber } from '@/lib/board-navigation';
+import { resultKey, type PublicEvent } from '@/lib/model';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { ScoreValue } from './score-value';
 import { teamButlerStats } from '@/lib/team-butler';
 
 type Props = {
-  event: Pick<BridgeEvent, 'teamMovement' | 'kind' | 'rounds' | 'assignments' | 'results' | 'participants'>;
+  event: PublicEvent;
   teamId: string;
   inline?: boolean;
 };
+
+function TeamButlerBoards({
+  event,
+  teamId,
+  stats,
+}: {
+  event: PublicEvent;
+  teamId: string;
+  stats: ReturnType<typeof teamButlerStats>;
+}) {
+  // Start with the schedule so boards without a valid comparison still have a row.
+  const tables = event.assignments.filter((a) => a.ns === teamId || a.ew === teamId);
+  const rounds = stats.rounds
+    .map((round) => {
+      const scores = new Map<number, { open?: number; closed?: number }>();
+      for (const a of tables) {
+        if (a.round !== round || a.room === 'pairs') continue;
+        const imps = stats.boardImps[a.ns === teamId ? 'ns' : 'ew'];
+        for (const board of a.boards) {
+          const row = scores.get(board) ?? {};
+          row[a.room] = imps.get(resultKey(a.id, board));
+          scores.set(board, row);
+        }
+      }
+      return { round, scores };
+    })
+    .filter(({ scores }) => scores.size);
+  if (!rounds.length) return null;
+
+  return (
+    <div className="team-butler-scroll" tabIndex={0} role="region" aria-label="單副 Butler IMP">
+      <table className="team-butler-boards">
+        <thead>
+          <tr>
+            <th scope="col">牌號</th>
+            <th scope="col">開室</th>
+            <th scope="col">閉室</th>
+          </tr>
+        </thead>
+        {rounds.map(({ round, scores }, index) => (
+          <tbody key={round} aria-label={`第 ${roundLabel(event, round)} 圈`}>
+            {[...scores].sort(([a], [b]) => a - b).map(([board, row]) => (
+              <tr key={board} className={index % 2 === 1 ? 'even-round' : undefined}>
+                <td>{displayedBoardNumber(board, event)}</td>
+                {(['open', 'closed'] as const).map((room) => (
+                  <td key={room} className="muted butler-imp">
+                    <ScoreValue value={row[room]} signed={(row[room] ?? 0) > 0} decimals={0} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        ))}
+      </table>
+    </div>
+  );
+}
+
 export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
   const id = useId();
   const [mounted, setMounted] = useState(false);
-  const [mode, setMode] = useState<'individual' | 'pairs'>('individual');
+  const [mode, setMode] = useState<'individual' | 'pairs' | 'boards'>('individual');
   const [team, setTeam] = useState(teamId);
   useEffect(() => setMounted(true), []);
   const stats = useMemo(() => teamButlerStats(event), [event]);
-  const rows = stats[mode].filter((r) => !team || r.teamId === team);
+  const boards = mode === 'boards';
+  const rows = boards ? [] : stats[mode].filter((r) => !team || r.teamId === team);
   const pairs = mode === 'pairs';
-  const selectedTeam = event.participants.find((participant) => participant.id === team);
+  const selectedId = boards && !team ? teamId : team;
+  const selectedTeam = event.participants.find((participant) => participant.id === selectedId);
   return (
     <>
       <button
@@ -33,7 +94,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
         onClick={() => setTeam(teamId)}
       >
         {!inline && <BarChart3 size={16} />}
-        {inline ? <><span className="team-butler-title-prefix">選手、搭檔 Butler </span>統計</> : 'Butler 統計'}
+        {inline ? <><span className="team-butler-title-prefix">Butler </span>統計</> : 'Butler 統計'}
       </button>
       {mounted &&
         createPortal(
@@ -45,10 +106,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
             className="team-butler-popover"
           >
             <header className="team-butler-heading">
-              <div>
-                <h3 id={`${id}-title`}>個人/搭檔 Butler 統計</h3>
-                <p>Individual/Pair Butler Score</p>
-              </div>
+              <h3 id={`${id}-title`}>Butler 統計</h3>
               <button
                 type="button"
                 className="icon-button"
@@ -61,17 +119,20 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
             </header>
             <div className="team-butler-controls">
               <div className="team-butler-tabs" role="group" aria-label="統計類型">
-                <button type="button" aria-pressed={!pairs} onClick={() => setMode('individual')}>
-                  個人 Individual
+                <button type="button" aria-pressed={mode === 'individual'} onClick={() => setMode('individual')}>
+                  個人
                 </button>
                 <button type="button" aria-pressed={pairs} onClick={() => setMode('pairs')}>
-                  搭檔 Pair
+                  搭檔
+                </button>
+                <button type="button" aria-pressed={boards} onClick={() => setMode('boards')}>
+                  單副
                 </button>
               </div>
               <label className="participant-picker">
                 查看隊伍
-                <select className="participant-picker-trigger" value={team} onChange={(e) => setTeam(e.target.value)}>
-                  <option value="">全場隊伍</option>
+                <select className="participant-picker-trigger" value={selectedId} onChange={(e) => setTeam(e.target.value)}>
+                  {!boards && <option value="">全場隊伍</option>}
                   {event.participants.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -91,16 +152,18 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
               {stats.rounds.length
                 ? `已納入第 ${stats.rounds.map(r => roundLabel(event, r)).join('、')} 圈 · 共 ${stats.rounds.length} 圈`
                 : '尚無已完成圈次'}
-              <span>排名以全場計算，同分並列；預設依每牌 IMP 排序。</span>
+              {!boards && <span>排名以全場計算，同分並列；預設依每牌 IMP 排序。</span>}
             </p>
-            {rows.length ? (
+            {boards ? (
+              <TeamButlerBoards event={event} teamId={selectedId} stats={stats} />
+            ) : rows.length ? (
               <div
                 className="team-butler-scroll"
                 tabIndex={0}
                 role="region"
                 aria-label="Butler 統計表，可左右捲動"
               >
-                <table>
+                <table className="team-butler-rankings">
                   <thead>
                     <tr>
                       <th className="butler-player" scope="col">{pairs ? '賽員 1' : '賽員'}</th>
@@ -161,7 +224,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
                   : '待整圈各桌收齊成績後，才會納入統計。'}
               </p>
             )}
-            <footer className="team-butler-notes">
+            {!boards && <footer className="team-butler-notes">
               <p>
                 {isInterleaved(event.assignments) ? '交錯循環須等同牌所有安排圈次收齊，再跨圈比較。' : '只統計整圈各桌已收齊的成績。'}取消牌與無其他桌可比較的牌不納入有效牌數。姓名依各桌實際上場名單；同隊相同姓名合併，搭檔交換座位仍視為同一組。
               </p>
@@ -181,7 +244,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
                 可得最高序分。取消牌不參與比較；不平衡合約依各方獲判分計算，不直接採隊伍對戰
                 IMP。
               </p>
-            </footer>
+            </footer>}
           </div>,
           document.body,
         )}
