@@ -944,10 +944,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
               )}
             </p>
           ) : null}
-          {teamCard && <div className="club-board-meta">
-            <span>{data.boards.length - missing} / {data.boards.length} 副</span>
-            <span>{scoreTitle}</span>
-          </div>}
+          {teamCard && <div className="club-board-meta">{scoreTitle}</div>}
           <div className={card ? 'club-board-list chicago-boards' : 'club-board-list'}>{data.boards.map((b, index) => {
             const entry = entries.find(e => e.submission.result.board === b.number);
             const pending = entry?.state === 'pending' ? entry.submission.result : null;

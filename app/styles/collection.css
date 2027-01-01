@@ -235,7 +235,7 @@
 .club-team-card .club-seat-label[data-ours="true"] { color: var(--action-secondary); }
 .club-team-card .club-matchup strong { font-size: 14px; font-weight: 600; max-width: none; }
 .club-team-card .club-matchup strong + strong { font-size: 12px; font-weight: 400; }
-.club-board-meta { display: flex; justify-content: space-between; font-size: 12px; padding: 0 2px; }
+.club-board-meta { text-align: right; font-size: 12px; padding: 0 2px; }
 .club-team-card .club-board-list { gap: 0; margin: 0; }
 .club-team-card .club-board-result { padding: 0; border: 0; border-radius: 0; gap: 0 4px; }
 .club-team-card .club-board-result + .club-board-result,

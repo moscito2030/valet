@@ -238,6 +238,7 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   await handle(seat);
   let card = await read();
   assert.match(ui.text(), /第 1 桌 · 開室/);
+  assert.equal(ui.document.querySelector('.meta')!.textContent, '南北原始分');
   const ids = new Set([seat.json().requestId]);
   async function storeResult(expected: ResultInput) {
     const xhr = ui.save();
@@ -358,6 +359,7 @@ test('pairs tablet swaps move the recorder, individual links seat only their own
     const card = get();
     phone.take().respond(card);
     assert.equal(phone.row(1).tagName, side === 'ns' ? 'BUTTON' : 'DIV');
+    assert.doesNotMatch(phone.text(), /\d+\s*\/\s*\d+\s*副/);
     assert.ok(!phone.find('確認並鎖定'));
     const result = { ...resultSchema.parse({
       assignmentId: a.id, board: 1, level: 1, strain: 'NT', doubled: 1, declarer: 'W', tricks: 7,
@@ -565,7 +567,7 @@ test('display numbers, extreme deltas, changing levels, clearing a lead, and Eas
   view.boards[1].displayNumber = 18;
   view.assignment!.boards[0] = 33;
   ui.take().respond(view);
-  assert.match(ui.text(), /南北原始分東西原始分/);
+  assert.equal(ui.document.querySelector('.meta')!.textContent, '南北原始分東西原始分');
   ui.row(1).click();
   ui.click('1 階', '梅花', '西', '更超的結果', '+6');
   assert.ok(!ui.find('+7'));
@@ -668,7 +670,7 @@ test('MiniBridge limits contracts and Chicago requires 40 HCP even on Pass', t =
   const card = seated();
   chicago.take().respond({ ...card, assignment: { ...card.assignment, base: 250 }, gameMode: 'chicago', pot: 1000 });
   assert.match(chicago.text(), /底注 250 · 彩池 1,000/);
-  assert.doesNotMatch(chicago.text(), /彩金/);
+  assert.doesNotMatch(chicago.text(), /彩金|\d+\s*\/\s*\d+\s*副/);
   chicago.row(1).click();
   chicago.click('Pass');
   for (const seat of ['北', '東', '南', '西']) input(chicago, seat, 9);

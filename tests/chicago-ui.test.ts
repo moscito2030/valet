@@ -645,11 +645,8 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     const boards = () =>
       Array.from(document.querySelectorAll<HTMLButtonElement>('.chicago-boards .chicago-board'));
     const card = document.querySelector('.chicago-scorecard')!;
-    assert.match(
-      card.querySelector('.chicago-heading')!.textContent!,
-      /第 1 圈 · 第 1 桌.*底注 500.*彩池 1,000/,
-    );
-    assert.equal(card.querySelector('.chicago-progress')!.textContent, '0 / 4 副');
+    const heading = card.querySelector('.chicago-heading')!.textContent!;
+    assert.match(heading, /^第 1 圈 · 第 1 桌\s*底注 500\s*彩池 1,000$/);
     assert.deepEqual(
       Array.from(card.querySelectorAll('.chicago-matchup > div'), (side) => side.textContent),
       ['南北 · 我方林甲 / 陳乙', '東西李丙 / 張丁'],
@@ -692,7 +689,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.match(boards()[0].textContent!, /牌 1Pass原始分0損益−1,500/);
     assert.equal(boards()[0].querySelector('svg'), null);
     assert.equal(boards()[0].getAttribute('aria-haspopup'), 'dialog');
-    assert.equal(card.querySelector('.chicago-progress')!.textContent, '1 / 4 副');
+    assert.equal(card.querySelector('.chicago-heading')!.textContent, heading);
     assert.equal(card.querySelector('.chicago-total, .chicago-subtotal'), null);
     assert.equal(card.querySelectorAll('.is-empty svg').length, 3);
     assert.equal(button('更正'), undefined);
@@ -1006,7 +1003,8 @@ test('芝加哥收分卡、裁判核對與觀眾明細顯示全額輸贏，資�
   await withRenderedView(async ({ render, button }) => {
     history.replaceState(null, '', '/club?event=test#fixture');
     await render(createElement(ClubPage));
-    assert.equal(document.querySelector('.chicago-progress, .chicago-board svg'), null);
+    assert.doesNotMatch(document.querySelector('.chicago-scorecard')!.textContent!, /\d+\s*\/\s*\d+\s*副/);
+    assert.equal(document.querySelector('.chicago-board svg'), null);
     assert.equal(document.querySelector('.chicago-total')!.textContent, '總計 +29,500');
     const rows = Array.from(document.querySelectorAll<HTMLButtonElement>('button.chicago-board'));
     assert.deepEqual(
