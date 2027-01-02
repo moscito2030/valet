@@ -233,6 +233,7 @@ export function ImportPanel({
           目標牌組
           <select
             value={dealSetId}
+            disabled={busy}
             onChange={(e) => {
               setTarget?.(e.target.value);
               changeText('');
@@ -256,6 +257,7 @@ export function ImportPanel({
           匯入類型
           <select
             value={importType}
+            disabled={busy}
             onChange={(e) => {
               setImportType(e.target.value);
               changeText('');
@@ -284,6 +286,7 @@ export function ImportPanel({
           <input
             key={importType}
             type="file"
+            disabled={busy}
             accept={importType === 'pbn' ? '.pbn' : '.csv'}
             onChange={async (e) => {
               const input = e.target;
@@ -311,6 +314,7 @@ export function ImportPanel({
           或貼上內容
           <textarea
             rows={importType === 'pbn' ? 5 : 8}
+            disabled={busy}
             value={text}
             onChange={(e) => changeText(e.target.value)}
             placeholder={importType === 'team-setup' ? undefined :
@@ -333,12 +337,13 @@ export function ImportPanel({
           <input
             maxLength={200}
             value={importReason}
+            disabled={busy}
             onChange={(e) => setImportReason(e.target.value)}
           />
         </label>
         {importType === 'pbn' && <PbnImportReview review={pbn} disabled={busy} />}
         <div className="button-row">
-          <button className="button subtle" disabled={movementBlocked} onClick={previewImport}>
+          <button className="button subtle" disabled={busy || movementBlocked} onClick={previewImport}>
             驗證並預覽
           </button>
           <button
@@ -393,13 +398,6 @@ export function ImportPanel({
           key={`deals-${event.id}-${event.revision}-${dealSetId}`}
           dealSetId={dealSetId}
           event={event}
-          locked={
-            dealSetId
-              ? Object.values(event.results).some((r) =>
-                  event.knockout?.dealSets[dealSetId].includes(r.board),
-                )
-              : Object.keys(event.results).length > 0
-          }
           busy={busy}
           save={save}
         />

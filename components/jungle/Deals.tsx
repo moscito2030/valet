@@ -66,7 +66,6 @@ export default function Deals({
         <RandomDealsPanel
           key={'random-' + event.revision}
           event={event}
-          locked={Object.keys(event.results).length > 0}
           busy={disabled}
           save={save}
         />

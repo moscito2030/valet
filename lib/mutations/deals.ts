@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { unfinishedHands } from '../board-in-play';
 import { publicationGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
@@ -7,6 +8,12 @@ import { dealKey } from '../deal-identity';
 import { planPbnImport } from '../pbn-import';
 import type { Mutation } from '../model';
 import type { MutationContext } from './context';
+
+export class PbnConfirmationRequired extends DomainError {
+  constructor(public preview: { revision: number; scoredBoards: number[]; scoredConfirmation: string }) {
+    super(`${boardRange(preview.scoredBoards)} 已有成績，確定更換牌型？`, 409, 'pbn-scored-confirmation-required');
+  }
+}
 
 export function applyDealsCommand(
   context: MutationContext,
@@ -56,15 +63,18 @@ export function applyDealsCommand(
     } catch (error) {
       throw new DomainError((error as Error).message);
     }
-    const { added, replaced, unchanged, changes, conflicts, mismatches, nonstandardFields } = preview;
+    const {
+      added, replaced, unchanged, changes, conflicts, mismatches, nonstandardFields,
+      scoredBoards, unscoredReplacements,
+    } = preview;
     if (conflicts.length) throw new DomainError(conflicts.join('；'));
     if (e.knockout) {
       const retired = new Set(e.audit.flatMap(a => a.replacements?.map(r => dealKey(r.before.deal)) ?? []));
       if ([...changes.values()].some(b => retired.has(dealKey(b.deal))))
         throw new DomainError('已因洩題換下的牌型不可再次匯入');
     }
-    if (replaced.length && command.confirmOverwrite !== true)
-      throw new DomainError(`請先確認替換已匯入的牌號：${boardRange(replaced)}`);
+    if (unscoredReplacements.length && command.confirmOverwrite !== true)
+      throw new DomainError(`請先確認替換已匯入的牌號：${boardRange(unscoredReplacements)}`);
     if (preview.sharedChanges.length && !command.confirmShared)
       throw new DomainError('請另行確認共用牌會同步變更：' + preview.sharedChanges.join('、'));
     if (mismatches.length) {
@@ -73,13 +83,25 @@ export function applyDealsCommand(
         throw new DomainError(`PBN ${nonstandardFields}與牌盒標準不符，僅特殊賽制可由裁判確認後匯入。${list}`);
       detail = `特殊賽制：裁判已確認採用 PBN 的非標準${nonstandardFields}。${list}`;
     }
+    if (scoredBoards.length) {
+      // A stage write also checks this full revision under the storage lock.
+      // Bind consent to the file and set, even when the visible numbers match.
+      const scoredConfirmation = createHash('sha256').update(JSON.stringify([
+        e.id, e.revision, command.dealSetId, command.pbn, scoredBoards,
+      ])).digest('hex');
+      if (command.confirmScored !== true || command.scoredConfirmation !== scoredConfirmation)
+        throw new PbnConfirmationRequired({ revision: e.revision, scoredBoards, scoredConfirmation });
+    } else if (command.confirmScored || command.scoredConfirmation) {
+      throw new DomainError('匯入內容已變更，請重新驗證並預覽。', 409);
+    }
     // Merge into the existing slots, never reorder by file or regroup a subset.
     e.boards = e.boards.map(board => changes.get(board.number) ?? board);
-    if (e.knockout || added.length !== e.boards.length) {
+    if (e.knockout || added.length !== e.boards.length || scoredBoards.length) {
       detail = [
-        e.knockout && changes.size && `牌組 ${command.dealSetId} 匯入未打牌號：${boardRange([...changes.keys()])}；保留已收分牌局`,
+        e.knockout && changes.size && `牌組 ${command.dealSetId} 匯入牌號：${boardRange([...added, ...replaced])}`,
         !e.knockout && added.length && `新增牌號：${boardRange(added)}`,
-        replaced.length && `裁判已確認替換牌號：${boardRange(replaced)}`,
+        unscoredReplacements.length && `裁判已確認替換牌號：${boardRange(unscoredReplacements)}`,
+        scoredBoards.length && `裁判已確認更換牌型並保留成績：${boardRange(scoredBoards)}`,
         preview.sharedChanges.length && '確認同步變更共用牌：' + preview.sharedChanges.join('、'),
         unchanged.length && `保留相同牌號：${boardRange(unchanged)}`,
         detail,

@@ -24,15 +24,15 @@ export function GeneratedDealPreview({ boards }: { boards: Board[] }) {
   );
 }
 
-export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
-  event: AdminEvent; dealSetId?: string; locked: boolean; busy: boolean;
+export function RandomDealsPanel({ event, busy, save, dealSetId }: {
+  event: AdminEvent; dealSetId?: string; busy: boolean;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 }) {
   const ids = dealSetId && event.knockout?.dealSets[dealSetId];
   const boards = ids ? ids.map(n => event.boards.find(b => b.number === n)!) : event.boards;
   const review = usePbnImport(event, dealSetId);
   const count = review.preview?.boards.length ?? 0;
-  const cannotApply = locked || busy || count !== boards.length;
+  const cannotApply = busy || count !== boards.length;
   const [source, setSource] = useState('');
   const [working, setWorking] = useState(false);
   const [message, setMessage] = useState('');
@@ -46,7 +46,7 @@ export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
     <p>預設完全隨機發牌，共 {boards.length} 副；可填入 Deal Source 指定條件。</p>
     <div className="field">
       <div className="scoring-label"><label htmlFor={sourceId}>Deal Source（選填）</label><button type="button" className="scoring-info-button" aria-label="Deal Source 語法與範例" popoverTarget={helpId}><Info size={16} /></button></div>
-      <textarea id={sourceId} rows={6} maxLength={16000} disabled={working} value={source}
+      <textarea id={sourceId} rows={6} maxLength={16000} disabled={busy || working} value={source}
       placeholder={'condition shape(north, any 4333 + any 4432 + any 5332)\n  and hcp(north) >= 15 and hcp(north) <= 17'}
       onChange={e => { setSource(e.target.value); review.reset(); setMessage(''); }} />
     </div>
@@ -54,7 +54,7 @@ export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
       <div className="scoring-help-heading"><strong>語法與範例</strong><button type="button" className="scoring-info-button" aria-label="關閉語法說明" popoverTarget={helpId} popoverTargetAction="hide"><X size={16} /></button></div>
       <p className="footnote">支援 condition、predeal、generate、produce、dealer、vulnerable、pointcount、變數、四則運算、比較、and/or/not、?:、hcp、花色長度、shape（any、x、+/-）、hascard、controls、losers 與大牌張數。</p>
       <p className="footnote">輸出固定為 PBN，action printpbn 可以省略；也接受 action printall 或 action printoneline。尚未支援 tricks、cccc、quality、altcount 及統計 action，輸入不支援語法會顯示錯誤。預設依牌盒牌號決定發牌者與身價，dealer/vulnerable 可覆寫。迷你橋牌一律無身價。</p>
-      <button type="button" className="button subtle" disabled={working} popoverTarget={helpId} popoverTargetAction="hide" onClick={() => { setSource('predeal south SAQ542, HKJ87, D32, CAK\nwest1c = hcp(west) > 11 and clubs(west) >= 3\ncondition west1c'); review.reset(); setMessage(''); }}>載入指定手牌範例</button>
+      <button type="button" className="button subtle" disabled={busy || working} popoverTarget={helpId} popoverTargetAction="hide" onClick={() => { setSource('predeal south SAQ542, HKJ87, D32, CAK\nwest1c = hcp(west) > 11 and clubs(west) >= 3\ncondition west1c'); review.reset(); setMessage(''); }}>載入指定手牌範例</button>
       <p><a href="https://www.bridgebase.com/tools/dealer/Manual/input.html" target="_blank" rel="noreferrer">Dealer 原始語法手冊</a></p>
     </div>
     <div className="button-row">
@@ -87,7 +87,7 @@ export function RandomDealsPanel({ event, locked, busy, save, dealSetId }: {
         <div className="scoring-help-heading"><strong>預覽牌型</strong><button type="button" className="scoring-info-button" aria-label="關閉牌型預覽" popoverTarget={previewId} popoverTargetAction="hide"><X size={16} /></button></div>
         <GeneratedDealPreview key={review.preview.pbn} boards={review.preview.boards} />
       </div>
-      <p className="footnote">{dealSetId ? '套用會替換所選牌組的全部牌型。' : '套用會替換本賽段的全部牌型；僅限尚未收分時操作。'}</p>
+      <p className="footnote">{dealSetId ? '套用會替換所選牌組的全部牌型。' : '套用會替換本賽段的全部牌型。'}</p>
       {count !== boards.length && <p className="footnote">目前只產生 {count} 副，套用本賽段需包含全部 {boards.length} 副。</p>}
       <button className="button subtle" disabled={cannotApply || !review.payload} onClick={async () => {
         if (review.payload && await save({ ...review.payload, reason: '套用隨機產生牌局' })) review.reset();

@@ -10,6 +10,7 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { exportMovement, exportPbn } from '../lib/imports';
 import { mutationSchema, resultKey, type Assignment } from '../lib/model';
+import { PbnConfirmationRequired } from '../lib/mutations/deals';
 import { publicSnapshot } from '../lib/read-models/public-event';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNormalizedRepository } from '../lib/storage/normalized';
@@ -185,6 +186,50 @@ for (const mode of ['local', 'PGlite']) test(mode + ' score versions', async t =
     await assert.rejects(mutate({ action: 'adjusted-score', assignmentId: a.id, board: 1,
       award: { ns: 'A+', ew: 'A−' } }, first.revision), { status: 409, code: 'stage-revision' });
     assert.deepEqual(await results(), {});
+  });
+
+  await t.test('a new receipt before the PBN write lock invalidates consent for the whole batch', async t => {
+    const { a, event, read, post, prepare, mutate } = await fixture();
+    const before = await mutate({ action: 'results', results: [score(a, 1)] });
+    const batch = { action: 'pbn', pbn: exportPbn({ boards: [3, 2, 1].map(makeBoard) }) };
+    async function warning(revision: number, boards: number[], flags = {}) {
+      try {
+        await mutate({ ...batch, ...flags }, revision);
+      } catch (error) {
+        assert.ok(error instanceof PbnConfirmationRequired);
+        assert.deepEqual(error.preview.scoredBoards, boards);
+        return { confirmScored: true, scoredConfirmation: error.preview.scoredConfirmation };
+      }
+      assert.fail('Expected a scored-board warning');
+    }
+    const consent = await warning(before.revision, [1]);
+    const pending = prepare(await read(), 2);
+    const collect = async () => assert.equal(await post(pending), 200);
+    if (db) {
+      // Inject the receipt after the PBN comparison, just before its transaction.
+      const transaction = db.sql.transaction!;
+      t.after(() => { db.sql.transaction = transaction; });
+      db.sql.transaction = async statements => {
+        if (statements[0].text.includes('pg_advisory_xact_lock')) {
+          db.sql.transaction = transaction;
+          await collect();
+        }
+        return transaction(statements);
+      };
+    } else await collect();
+    await assert.rejects(mutate({ ...batch, ...consent }), { status: 409, code: 'stage-revision' });
+    const current = await repo.getEvent(event.id);
+    assert.equal(Object.keys(current.event.results).length, 2);
+    assert.deepEqual(current.event.boards, before.boards);
+    assert.equal(current.event.audit.length, before.audit.length + 1);
+    const renewed = await warning(current.event.revision, [1, 2], consent);
+    assert.deepEqual(await repo.getEvent(event.id), current);
+
+    const offline = prepare(await read(), 1);
+    const saved = await mutate({ ...batch, ...renewed }, current.event.revision);
+    assert.deepEqual(saved.results, current.event.results);
+    assert.equal(exportPbn(saved), exportPbn({ boards: [1, 2, 3].map(makeBoard) }));
+    assert.equal(await post(offline), 409);
   });
 
   await t.test('F5 reseating blocks first submit', async () => {

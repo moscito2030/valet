@@ -28,13 +28,8 @@ export function usePbnImport(event: Settings,dealSetId?:string) {
   function validate(pbn: string) {
     reset();
     try {
-      const plan = planPbnImport(pbn, event, dealSetId);
-      const display = (ids: number[]) => ids.map(n => event.boards.find(b => b.number === n)?.displayNumber ?? n);
       setResult({
-        ...plan, pbn, scope,
-        added: display(plan.added),
-        replaced: display(plan.replaced),
-        unchanged: display(plan.unchanged),
+        ...planPbnImport(pbn, event, dealSetId), pbn, scope,
         confirmNonstandard: false,
         confirmOverwrite: false,
         confirmShared: false,
@@ -50,7 +45,7 @@ export function usePbnImport(event: Settings,dealSetId?:string) {
 
   const payload = preview && preview.changes.size && !preview.conflicts.length &&
     (!preview.sharedChanges.length || preview.confirmShared) &&
-    (!preview.replaced.length || preview.confirmOverwrite) &&
+    (!preview.unscoredReplacements.length || preview.confirmOverwrite) &&
     (!preview.mismatches.length || preview.confirmNonstandard)
     ? {
         action: 'pbn', pbn: preview.pbn, ...(dealSetId && {dealSetId}),
@@ -90,7 +85,7 @@ export function PbnImportReview({ review, disabled }: {
           </ul>
         </>
       )}
-      {canConfirm && replaced.length > 0 && (
+      {canConfirm && preview.unscoredReplacements.length > 0 && (
         <label className="checkbox-label">
           <input
             type="checkbox"
@@ -98,7 +93,7 @@ export function PbnImportReview({ review, disabled }: {
             checked={preview.confirmOverwrite}
             onChange={(event) => review.confirm('confirmOverwrite', event.target.checked)}
           />
-          我確認替換已匯入的牌號 {boardRange(replaced)}
+          我確認替換已匯入的牌號 {boardRange(preview.unscoredReplacements)}
         </label>
       )}
       {canConfirm && preview.sharedChanges.length > 0 && (

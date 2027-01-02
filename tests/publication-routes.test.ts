@@ -8,6 +8,7 @@ import { exportPbn, parsePbn } from '../lib/imports';
 import { mutationSchema, type PublicEvent } from '../lib/model';
 import { roundTitle } from '../lib/knockout-display';
 import { publicVersion } from '../lib/public-version';
+import { readClubStatus } from '../lib/storage/club-status';
 import type { Sql } from '../lib/storage/neon';
 import { createNormalizedRepository } from '../lib/storage/normalized';
 import { createTestDb } from './helpers/sql';
@@ -208,6 +209,9 @@ test('Swiss PBN uploads and public HTTP responses', async t => {
       board, assignmentId: row.id, level: 3, strain: 'NT', doubled: 1, declarer: 'N',
       tricks: row.room === 'closed' ? 8 : 9, lead: '',
     })));
+    const replacement = [1, 2, 3, 4, 5, 6].map(n => ({ ...makeBoard(n), deal: makeBoard(n + 98).deal }));
+    const led = results.find(r => r.board === 1)!;
+    led.lead = makeBoard(1).deal.E.find(card => !replacement[0].deal.E.includes(card))!;
     await patch({ action: 'results', results });
     const scored = (await repo.getEvent(id)).event;
     await patch({ ...upload(7, 12), revision: prior }, 409);
@@ -218,9 +222,17 @@ test('Swiss PBN uploads and public HTTP responses', async t => {
     assert.deepEqual(loaded.boards.slice(0, 6), scored.boards.slice(0, 6));
     assert.deepEqual(loaded.results, scored.results);
     assert.equal(loaded.boards.filter(b => b.deal.N.length).length, 18);
-    const conflict = await patch({ action: 'pbn', confirmOverwrite: true,
-      pbn: exportPbn({ boards: [{ ...makeBoard(1), deal: makeBoard(99).deal }] }) }, 400);
-    assert.match(conflict.error, /已收分牌號不可更換：1/);
+    const edit = { action: 'pbn', pbn: exportPbn({ boards: replacement }), requestId: randomUUID() };
+    const conflict = await patch(edit, 409);
+    assert.equal(conflict.code, 'pbn-scored-confirmation-required');
+    assert.equal(conflict.error, '1-6 已有成績，確定更換牌型？');
+    assert.deepEqual(conflict.scoredBoards, [1, 2, 3, 4, 5, 6]);
+    assert.equal(conflict.revision, revision);
+    assert.doesNotMatch(JSON.stringify(conflict), /"deal"|"lead"|"results"/);
+    const confirmed = { ...edit, confirmScored: true, scoredConfirmation: conflict.scoredConfirmation };
+    session.staff = true;
+    await patch(confirmed, 403, false);
+    session.staff = false;
     assert.deepEqual((await repo.getEvent(id)).event, loaded);
     // The last scheduled round still needs a flag. Unpaired later rounds stay private.
     await expectVisible([]);
@@ -233,6 +245,27 @@ test('Swiss PBN uploads and public HTTP responses', async t => {
     const [cache] = await sql`SELECT projection->>'publicVersion' AS format FROM bridge_projection_cache
       WHERE event_id = ${id} AND audience = 'public'`;
     assert.equal(cache.format, 'v2'); // no write on a public read
+
+    const oldTag = (await routes.event.GET(get, ctx)).headers.get('etag')!;
+    const status = await readClubStatus(sql, id, null);
+    assert.deepEqual((await status.json()).leadMismatches, []);
+    const renewed = await patch(confirmed, 409); // the pairing advanced the stage version
+    assert.notEqual(renewed.scoredConfirmation, conflict.scoredConfirmation);
+    const saved = await patch({ ...confirmed, scoredConfirmation: renewed.scoredConfirmation });
+    assert.deepEqual(saved.results, loaded.results);
+    const next = await readClubStatus(sql, id, status.headers.get('etag'));
+    assert.equal(next.status, 200);
+    const [issue] = (await next.json()).leadMismatches;
+    assert.equal(issue.assignmentId, led.assignmentId);
+    assert.equal(issue.lead, led.lead);
+    const updated = await routes.event.GET(new Request(url, { headers: { 'if-none-match': oldTag } }), ctx);
+    assert.equal(updated.status, 200);
+    assert.notEqual(updated.headers.get('etag'), oldTag);
+    const visible = await updated.json() as PublicEvent;
+    assert.deepEqual(visible.boards[0].deal, parsePbn(edit.pbn)[0].deal);
+    assert.ok(visible.boards.slice(6).every(b => !b.deal));
+    assert.deepEqual(parsePbn(await (await routes.pbn.GET(get, ctx)).text()), parsePbn(edit.pbn));
+    assert.deepEqual((await repo.getEvent(id)).event.results, loaded.results);
   });
 });
 
@@ -422,6 +455,26 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
   await patch({ action: 'knockout-release', matchId, published: true }, 403);
   for (const matchId of ['r1m1', 'r1m2'])
     await patch({ action: 'knockout-release', matchId, published: true });
+  await t.test('late semifinal PBN requires explicit consent and keeps the published winners and ongoing final', async () => {
+    const before = await repo.getEvent(id);
+    const edit = { action: 'pbn', dealSetId: 'r1', pbn: exportPbn({ boards: [makeBoard(1)] }), requestId: randomUUID() };
+    const warning = await patch(edit, 409);
+    assert.equal(warning.code, 'pbn-scored-confirmation-required');
+    assert.deepEqual(warning.scoredBoards, [1]);
+    assert.equal(warning.revision, revision);
+    const { scoredConfirmation } = warning;
+    await patch({ ...edit, scoredConfirmation }, 409);
+    await patch({ ...edit, confirmScored: true }, 409);
+    assert.deepEqual(await repo.getEvent(id), before);
+
+    await patch({ ...edit, confirmScored: true, scoredConfirmation });
+    const { event: saved } = await repo.getEvent(id);
+    assert.equal(saved.audit.length, before.event.audit.length + 1);
+    assert.deepEqual(saved.boards[0].deal, parsePbn(edit.pbn)[0].deal);
+    assert.deepEqual(saved.results, before.event.results);
+    assert.deepEqual(saved.knockout, before.event.knockout);
+    assert.deepEqual(saved.assignments, before.event.assignments);
+  });
   await check(true);
   for (const matchId of ['r1m1', 'r1m2'])
     await patch({ action: 'knockout-release', matchId, published: false });

@@ -8,6 +8,7 @@ import { withRenderedView } from './helpers/render-view';
 import { command, apply, fixture, play, decide, pbn, pending, result, midwayResult, finalAdjustments } from './helpers/knockout';
 import { audienceEvent } from '../lib/read-models/public-event';
 import { project } from '../lib/scoring';
+import { PbnConfirmationRequired } from '../lib/mutations/deals';
 import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { applyMutation, createEvent } from '../lib/events';
 import { tableDeviceKey } from '../lib/table-device';
@@ -1265,6 +1266,8 @@ async function withDirector(
           },
         ).event;
       } catch (error) {
+        if (error instanceof PbnConfirmationRequired)
+          return Response.json({ error: error.message, code: error.code, ...error.preview }, { status: error.status });
         if (!(error instanceof ReviewPublicationRequired)) throw error;
         return Response.json({ ...error, reviewPublicationGroups: error.groups }, { status: 409 });
       }
@@ -1358,6 +1361,27 @@ test('B2 manual hands separate private boards from shared boards still in play',
     accept = true;
     await act(async () => shared.click());
     assert.equal(cards(2), 52);
+  });
+});
+
+test('the director can cancel a post-match PBN import and confirm the same preview later', async (t) => {
+  const decided = decide(play(fixture(2), 'r1m1'), 'r1m1');
+  const finished = apply(decided, { action: 'settings', status: 'finished' });
+  await withDirector(t, finished, async (read) => {
+    let accept = false;
+    const confirm = t.mock.method(window, 'confirm', () => accept);
+    await click('備牌與 PBN');
+    await change('textarea', pbn([1, 28]));
+    await click('驗證並預覽');
+    await click('確認匯入');
+    assert.equal(confirm.mock.calls[0].arguments[0], '1 已有成績，確定更換牌型？');
+    assert.deepEqual(read(), finished);
+    accept = true;
+    await click('確認匯入');
+    assert.equal(confirm.mock.callCount(), 2);
+    assert.equal(read().boards[0].deal.N.length, 13);
+    assert.equal(read().status, 'finished');
+    assert.deepEqual(read().knockout, finished.knockout);
   });
 });
 
