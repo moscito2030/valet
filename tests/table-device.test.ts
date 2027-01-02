@@ -624,7 +624,7 @@ test('pair swaps move the recorder with the player and offline scores keep each 
   });
 
   await render();
-  assert.match(container.querySelector('.seating-heading')!.textContent!, /牌號 1, 2/);
+  assert.equal(container.querySelector('.club-event-name')?.textContent, view().name + ' · 第 1 圈 · 牌號 1, 2');
   await click('北家 甲，指定為輸入者');
   const swap = button('南北對調')!;
   swap.focus();
@@ -634,6 +634,7 @@ test('pair swaps move the recorder with the player and offline scores keep each 
     assert.ok(button(direction + '家 甲，輸入者'));
   }
   await click('入座完成');
+  assert.equal(container.querySelector('.club-event-name')?.textContent, view().name);
   assert.deepEqual(view().seating?.swapped, { ns: true, ew: false });
   assert.equal(view().seating?.recorderSeat, 'S');
   offline = true;
@@ -3026,7 +3027,8 @@ test('tablet page shows departures and board passing together after confirmation
     assert.equal(tableGuide(), null);
     assert.equal(container.querySelector('h1')?.textContent, '第 1 桌');
     assert.equal(view.assignment?.id, 'r2t1');
-    assert.equal(container.querySelector('#seating-title')?.textContent, '入座');
+    assert.ok(container.querySelector('.seating-panel[aria-label="入座"]'));
+    assert.equal(container.querySelector('.club-event-name')?.textContent, view.name + ' · 第 2 圈 · 牌號 3, 4');
     assert.equal(container.querySelector('.club-board-list'), null);
     s.apply({ action: 'club-seat', tokenHash: s.hash(a), round: 2, assignmentId: view.assignment!.id,
       recorderSeat: 'N', seating: { swapped: { ns: false, ew: false } } });

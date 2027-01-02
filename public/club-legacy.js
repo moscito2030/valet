@@ -533,8 +533,6 @@
     var visible = axes();
     var missing = [];
     fillUnregistered(seating.picks);
-    add(panel, 'small', '', '入座 · ' + (view.gameMode === 'chicago' ? '底注 ' + view.assignment.base :
-      '牌號 ' + boardRange(view.assignment.boards)));
     for (var i = 0; i < visible.length; i++) {
       if (seatingSide(panel, visible[i])) missing.push(visible[i]);
     }
@@ -1074,14 +1072,24 @@
     root.textContent = '';
     showMessages();
     if (needsRegistration()) return;
-    add(root, 'h1', '', view.name);
-    var panel = add(root, 'section', editor ? 'panel editor' : seating ? 'seating' : 'panel');
-    var header = add(panel, 'div', 'row heading');
     var table = view.deviceLabel || (view.assignment ? '第 ' + view.assignment.table + ' 桌' : view.pairName);
     var round = view.segmentLabel || (view.round ? '第 ' + (view.roundLabel || view.round) + ' 圈' : '尚未開始');
-    var stake = view.gameMode === 'chicago' && view.assignment && !seating
-      ? ' · 底注 ' + view.assignment.base.toLocaleString('zh-TW') + ' · 彩池 ' + view.pot.toLocaleString('zh-TW') : '';
-    add(header, 'h2', '', table + ' · ' + round + stake);
+    var stake = view.gameMode === 'chicago' && view.assignment
+      ? ' · 底注 ' + view.assignment.base.toLocaleString('zh-TW') : '';
+    var header, panel;
+    if (seating) {
+      header = add(root, 'header', 'seating-header');
+      add(header, 'h1', '', table);
+      add(header, 'p', 'muted', view.name + ' · ' + round + (stake || ' · 牌號 ' + boardRange(view.assignment.boards)));
+      panel = add(root, 'section', 'seating');
+      panel.setAttribute('aria-label', '入座');
+    } else {
+      add(root, 'h1', '', view.name);
+      panel = add(root, 'section', editor ? 'panel editor' : 'panel');
+      header = add(panel, 'div', 'row heading');
+      if (stake) stake += ' · 彩池 ' + view.pot.toLocaleString('zh-TW');
+      add(header, 'h2', '', table + ' · ' + round + stake);
+    }
     if (editor) {
       renderEditor(panel);
       return;

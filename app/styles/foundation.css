@@ -93,7 +93,6 @@ time,
 .ko-setup > button,
 .ko-setup-row > strong,
 .ko-command > :is(strong, p),
-.seating-heading,
 .round-picker,
 .round-picker-grid,
 .board-number-picker:not(:where(.deal-explorer *, .unpublished-board *, .board-information *)) {

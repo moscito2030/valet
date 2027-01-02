@@ -227,6 +227,9 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   }
   const read = () => handle(ui.take());
   const first = await read();
+  assert.equal(ui.document.querySelector('header h1')?.textContent, first.deviceLabel);
+  assert.equal(ui.document.querySelector('header p')?.textContent, first.name + ' · 第 1 圈 · 牌號 1-3');
+  assert.ok(ui.document.querySelector('.seating[aria-label="入座"]'));
   assert.equal(ui.document.querySelectorAll('.seat').length, 4);
   assert.equal(ui.text().match(/未登記/g)?.length, 4);
   assert.equal(ui.find('請點選負責輸入的人')?.disabled, true);
@@ -747,10 +750,13 @@ test('MiniBridge limits contracts and Chicago requires 40 HCP even on Pass', t =
   assert.deepEqual(r.hcp, { N: 13 });
   assert.equal(r.miniBridge, true);
   const chicago = browser(t);
-  const card = seated();
+  const card = seated('pairs');
   chicago.take().respond({ ...card, assignment: { ...card.assignment, base: 250 }, gameMode: 'chicago', pot: 1000 });
   assert.match(chicago.text(), /底注 250 · 彩池 1,000/);
   assert.doesNotMatch(chicago.text(), /彩金|\d+\s*\/\s*\d+\s*副/);
+  chicago.click('更改入座');
+  assert.equal(chicago.document.querySelector('header p')?.textContent, card.name + ' · 第 1 圈 · 底注 250');
+  chicago.click('取消更改');
   chicago.row(1).click();
   chicago.click('Pass');
   for (const seat of ['北', '東', '南', '西']) input(chicago, seat, 9);
