@@ -13,7 +13,6 @@ import { seatSide, type Side } from '@/lib/table-seating';
 type Options = NonNullable<ClubView['seating']>;
 type Picks = Partial<Record<Seat, number | null>>;
 type Recorder = { seat: Seat; index: number | null };
-type Backup = { picks: Picks; recorder?: Recorder };
 const labels = { ns: '南北', ew: '東西' };
 
 function visibleSides(options: Options) {
@@ -74,7 +73,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
   onDone: (submission: SeatingSubmission) => void;
 }) {
   const [picks, setPicks] = useState<Picks>(() => initialPicks(view, options, pending));
-  const [backups, setBackups] = useState<Partial<Record<Side, Backup>>>({});
+  const [reselecting, setReselecting] = useState({ ns: false, ew: false });
   const current = availablePicks(options, picks);
   const [recorder, setRecorder] = useState<Recorder | undefined>(() => {
     const seat = pending?.recorderSeat ?? options.recorderSeat;
@@ -93,12 +92,10 @@ export function Seating({ view, options, pending, cancel, onDone }: {
     setPicks({ ...current, [left]: current[right], [right]: current[left] });
   }
 
-  function replace(side: Side) {
+  function reselect(side: Side) {
     const [left, right] = directions[side];
-    const backup = backups[side];
-    setBackups({ ...backups, [side]: backup ? undefined : { picks: current, recorder } });
-    setPicks({ ...current, [left]: backup?.picks[left], [right]: backup?.picks[right] });
-    if (backup) setRecorder(backup.recorder);
+    setReselecting({ ...reselecting, [side]: true });
+    setPicks({ ...current, [left]: undefined, [right]: undefined });
   }
 
   function pick(side: Side, index: number) {
@@ -109,8 +106,9 @@ export function Seating({ view, options, pending, cancel, onDone }: {
     const next = { ...current, [seat]: selected ? undefined : index };
     setPicks(next);
     const full = seats.every(s => next[s] !== undefined);
-    if (full) setBackups({ ...backups, [side]: undefined });
-    if (recorder && seatSide(recorder.seat) === side && (full || !backups[side]) &&
+    // The previous recorder may be the second player picked during reselection.
+    if (full && reselecting[side]) setReselecting({ ...reselecting, [side]: false });
+    if (recorder && seatSide(recorder.seat) === side && (full || !reselecting[side]) &&
         !seats.some(s => next[s] === recorder.index)) setRecorder(undefined);
   }
 
@@ -127,7 +125,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
 
   return <section className="seating-panel" aria-labelledby="seating-title">
     <div className="seating-heading">
-      <h2 id="seating-title">入座</h2>
+      <small id="seating-title">入座</small>
       <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · {view.gameMode === 'chicago'
         ? `底注 ${amount(view.assignment!.base!)}`
         : `牌號 ${boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}`}</span>
@@ -139,10 +137,12 @@ export function Seating({ view, options, pending, cancel, onDone }: {
         const roster = options[side];
         const choosing = missing.includes(side);
         const allOccupied = roster.length > 0 && roster.every(p => p.occupied);
-        const backup = backups[side];
-        const showName = view.kind === 'teams' || !roster.some(p => p.name);
+        const isTeam = view.kind === 'teams';
+        const sideName = isTeam || !roster.some(p => p.name) ? view.names?.[side] : undefined;
         return <section key={side} className="seating-row" aria-label={label}>
-          <h3>{label} <b>{view.assignment![side].toUpperCase()} {showName && view.names?.[side]}</b></h3>
+          <h2>
+            {label} <b>{view.assignment![side].toUpperCase()}</b> {sideName && <b className={isTeam ? 'seating-team-name' : undefined}>{sideName}</b>}
+          </h2>
           <div className="seating-places" data-swapped={options.swapped && current[directions[side][0]] === 1}>
             {directions[side].map(seat => {
               const index = current[seat];
@@ -163,9 +163,9 @@ export function Seating({ view, options, pending, cancel, onDone }: {
             {options.swapped
               ? <button type="button" className="seating-middle"
                   aria-label={label + '對調'} onClick={() => swap(side)}><ArrowLeftRight size={20} /><span>對調</span></button>
-              : roster.length > 0 && !allOccupied && (!choosing || backup) && <button type="button" className="seating-middle"
-                  aria-label={(backup ? '取消' : '') + label + '重選'} onClick={() => replace(side)}>
-                  {backup ? '取消' : <><RotateCcw size={20} /><span>重選</span></>}
+              : roster.length > 0 && !allOccupied && !choosing && <button type="button" className="seating-middle"
+                  aria-label={label + '重選'} onClick={() => reselect(side)}>
+                  <RotateCcw size={20} /><span>重選</span>
                 </button>}
           </div>
           {(choosing || allOccupied) && <div className="seating-roster" data-columns={roster.length <= 4 ? 2 : 3}>
