@@ -569,16 +569,40 @@
   }
 
   function moveText(move) {
+    if (move.kind === 'pending') return '桌次待公布';
+    if (move.kind === 'bye') return '輪空';
+    var table = move.kind === 'move' ? move.table : view.assignment.table;
+    var room = move.room === 'open' ? ' 開室' : move.room === 'closed' ? ' 閉室' : '';
     var direction = move.direction === 'NS' ? '南北' : '東西';
-    if (move.kind === 'stay') return '不動';
-    if (move.kind === 'turn') return '本桌改坐' + direction;
-    if (move.kind === 'move') return '前往第 ' + move.table + ' 桌' + direction;
-    if (move.kind === 'bye') return '第 ' + move.round + ' 圈輪空';
-    return '等待裁判公布下一圈安排';
+    return '第 ' + table + ' 桌' + room + ' ' + direction;
   }
 
   function locationLabel(place) {
     return place.kind === 'table' ? '第 ' + place.table + ' 桌' : '中繼' + place.relay;
+  }
+
+  function renderDepartures() {
+    var panel = add(root, 'section', 'panel club-departures');
+    panel.setAttribute('aria-label', '離席指示');
+    if (!view.departures) {
+      add(panel, 'h2', '', '本賽段結束');
+      return;
+    }
+    add(panel, 'h2', '', '下一圈 · 第 ' + view.nextRoundLabel + ' 圈');
+    for (var i = 0; i < view.departures.length; i++) {
+      var move = view.departures[i];
+      var row = add(panel, 'p', 'seating-team-heading');
+      add(row, 'span', '', directions[move.side] + ' ' + view.assignment[move.side].toUpperCase() + ' ');
+      var name = add(row, 'span', 'seating-team-name', move.name + ' ');
+      add(name, 'strong', '', '→ ' + moveText(move));
+    }
+    var passing = view.boardPassing;
+    if (passing) {
+      panel = add(root, 'section', 'panel guide');
+      add(panel, 'h2', '', '傳牌');
+      add(panel, 'p', '', '本桌牌組送往 ' + locationLabel(passing.send.to) + ' · 牌號 ' + boardRange(passing.send.boards));
+      add(panel, 'p', '', '下一圈牌組來自 ' + locationLabel(passing.receive.from) + ' · 牌號 ' + boardRange(passing.receive.boards));
+    }
   }
 
   function renderGuide() {
@@ -589,27 +613,12 @@
       return;
     }
     if (view.status === 'review') add(panel, 'h2', '', '成績覆核中，如有疑義請向裁判提出更正。');
-    if (view.departures) {
-      add(panel, 'h2', '', '本圈打完後請移動');
-      for (var i = 0; i < view.departures.length; i++) {
-        var move = view.departures[i];
-        add(panel, 'p', '', directions[move.side] + ' ' + move.name + ' · ' + moveText(move) +
-          (move.boards ? ' · 對手 ' + move.opponentName + ' · 牌號 ' + boardRange(move.boards) : ''));
-      }
-      add(panel, 'p', 'muted', view.finalized ? '裝置留在本桌。' : '裝置留在本桌，請等待裁判指示後再移動。');
-    }
-    var passing = view.boardPassing;
-    if (passing) {
-      add(panel, 'h2', '', '傳牌');
-      add(panel, 'p', '', '本桌牌組送往 ' + locationLabel(passing.send.to) + ' · 牌號 ' + boardRange(passing.send.boards));
-      add(panel, 'p', '', '下一圈牌組來自 ' + locationLabel(passing.receive.from) + ' · 牌號 ' + boardRange(passing.receive.boards));
-    }
     if (guide && guide.kind === 'complete') {
       add(panel, 'h2', '', '沒有下一圈');
     } else if (guide && guide.kind === 'pending') {
       add(panel, 'h2', '', view.mode === 'table' ? '等待本桌下一圈安排' : '等待裁判公布下一圈安排');
     } else if (guide && guide.kind === 'bye') {
-      add(panel, 'h2', '', moveText(guide));
+      add(panel, 'h2', '', '第 ' + guide.round + ' 圈輪空');
     } else if (view.status === 'live') {
       if (guide && guide.kind === 'table') {
         add(panel, 'h2', '', '下一圈 · 第 ' + (guide.roundLabel || guide.round) + ' 圈');
@@ -747,6 +756,21 @@
       (r ? '，' + description.textContent + '，南北 ' + signed(ns) + (showEW ? '，東西 ' + signed(ew) : '') : ''));
   }
 
+  function renderMatchTotals(panel) {
+    var summary = add(panel, 'div', 'team-match-summary');
+    summary.setAttribute('aria-label', '本場比數，南北在左、東西在右');
+    function row(label, scores) {
+      var line = add(summary, 'div');
+      add(line, 'span', '', label);
+      add(line, 'span', '', scores[0]);
+      add(line, 'span', '', scores[1]);
+    }
+    row('', [view.assignment.ns.toUpperCase(), view.assignment.ew.toUpperCase()]);
+    for (var i = 0; i < view.matchTotals.length; i++) {
+      row(view.matchTotals[i].label, view.matchTotals[i].scores);
+    }
+  }
+
   function confirmScores() {
     if (!window.confirm('鎖定後，只有裁判能修改本桌本圈成績。')) return;
     post({
@@ -767,6 +791,7 @@
     add(meta, 'span', 'score', '南北原始分');
     if (showEW) add(meta, 'span', 'score', '東西原始分');
     for (var i = 0; i < total; i++) boardRow(panel, view.boards[i], entering, showEW);
+    if (view.matchTotals) renderMatchTotals(panel);
 
     if (view.finalized) add(panel, 'p', 'hint', '本圈已結算');
     else if (locked()) add(panel, 'p', 'hint', '已鎖定，更正請找裁判');
@@ -1124,6 +1149,7 @@
     var round = view.segmentLabel || (view.round ? '第 ' + (view.roundLabel || view.round) + ' 圈' : '尚未開始');
     var stake = view.gameMode === 'chicago' && view.assignment
       ? ' · 底注 ' + view.assignment.base.toLocaleString('zh-TW') : '';
+    var departures = view.departures || (view.tableGuide && view.tableGuide.kind === 'complete');
     var header, panel;
     if (seating) {
       header = add(root, 'header', 'seating-header');
@@ -1133,6 +1159,8 @@
       panel.setAttribute('aria-label', '入座');
     } else {
       add(root, 'h1', '', view.name);
+      if (departures) renderDepartures();
+      else if (view.tableGuide) renderGuide();
       panel = add(root, 'section', editor ? 'panel editor' : 'panel');
       header = add(panel, 'div', 'row heading');
       if (stake) stake += ' · 彩池 ' + view.pot.toLocaleString('zh-TW');
@@ -1156,7 +1184,7 @@
     }
     if (view.assignment && view.boards.length) renderCard(panel);
     else if (view.round && !view.assignment && view.mode === 'pair') add(panel, 'p', '', '本圈輪空，無需輸入或確認。');
-    if (!active()) renderGuide();
+    if (!active() && !departures && !view.tableGuide) renderGuide();
   }
 
   if (!eventId || !token) deny('請使用裁判提供的專屬連結');

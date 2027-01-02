@@ -108,6 +108,7 @@ button:enabled:active, button[aria-pressed="true"] {
 .heading { align-items: center; }
 .heading button, .row .middle { flex: 0 0 auto; font-size: 14px; }
 .heading + h2 { margin-top: 12px; }
+.club-departures p { margin-top: 6px; }
 .hint, .guide p, .guide h2 + h2, .guide p + h2, .actions { margin-top: 10px; }
 .actions button { padding: 4px; }
 .seating-header, .seating { max-width: 512px; margin: 0 auto; }
@@ -163,6 +164,12 @@ button:enabled:active, button[aria-pressed="true"] {
 .line .score { font-size: 18px; }
 .line .status { flex: 0 0 auto; }
 .row .score { flex: 0 0 70px; text-align: right; white-space: nowrap; }
+.team-match-summary { padding: 10px 0; background: var(--surface-table-heading); border-top: 1px solid var(--border-default); }
+.team-match-summary > div { display: flex; align-items: center; justify-content: flex-end; font-size: 15px; }
+.team-match-summary > div + div { margin-top: 8px; }
+.team-match-summary span { width: 56px; text-align: center; white-space: nowrap; }
+.team-match-summary span:first-child { width: auto; padding-right: 16px; color: var(--text-muted); font-size: 12px; }
+.team-match-summary span:nth-child(2) { font-weight: 600; }
 .score-pencil { display: block; color: var(--text-muted); opacity: .75; }
 .description .muted { font-size: 16px; }
 .editor { max-width: 720px; }
@@ -196,6 +203,7 @@ button:enabled:active, button[aria-pressed="true"] {
   .line .number, .line .score, h2 { font-size: 16px; }
   .line .number { flex-basis: 2.9em; }
   .row .score { flex-basis: 58px; }
+  .team-match-summary > div { font-size: 13px; }
   .status, .meta { font-size: 11px; }
   .seat strong { font-size: 18px; }
   .field .doubles button, .actions button { font-size: 14px; }

@@ -10,6 +10,7 @@ import { PairDisplayName } from '@/components/pair-display-name';
 import { ClubSeatNames } from '@/components/club-seat-names';
 import { ScrollingName, ScrollingNames } from '@/components/scrolling-names';
 import { Contract } from '@/components/scoreboard-shared';
+import { TeamImpHeader } from '@/components/team-imp-columns';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
@@ -17,7 +18,7 @@ import { amount, ChicagoBoardRow } from '@/components/chicago-result';
 import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import { ClubFooterLinks } from './footer-links';
 import { PairActions, useRegistration } from './registration';
@@ -140,14 +141,12 @@ async function fetchClub(url: string, init: RequestInit) {
   }
 }
 
-function departureInstruction(departure: NonNullable<ClubView['departures']>[number]) {
-  switch (departure.kind) {
-    case 'stay': return '不動';
-    case 'turn': return `本桌改坐${departure.direction === 'NS' ? '南北' : '東西'}`;
-    case 'move': return `前往第 ${departure.table} 桌${departure.direction === 'NS' ? '南北' : '東西'}`;
-    case 'bye': return `第 ${departure.round} 圈輪空，請依裁判指示休息。`;
-    case 'pending': return '等待裁判公布下一圈安排';
-  }
+function departureInstruction(move: NonNullable<ClubView['departures']>[number], currentTable: string | number) {
+  if (move.kind === 'pending') return '桌次待公布';
+  if (move.kind === 'bye') return '輪空';
+  const table = move.kind === 'move' ? move.table : currentTable;
+  const room = 'room' in move && move.room ? (move.room === 'open' ? ' 開室' : ' 閉室') : '';
+  return `第 ${table} 桌${room} ${sideNames[move.direction]}`;
 }
 
 function passingLocationLabel(location: BoardPassingLocation) {
@@ -781,15 +780,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   const board = data?.boards.find(b => b.number === draft?.board);
   const { scored, savable } = scoreEntry(draft, chicago);
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
-  const departures = data?.departures;
-  const allDeparturesPending = departures?.length === 2 && departures.every((departure) => departure.kind === 'pending');
-  const departureNote = allDeparturesPending
-    ? data?.finalized
-      ? '本圈已結束，請留在本桌等候。'
-      : '本圈尚未結束，請等待裁判指示。'
-    : data?.finalized
-      ? '本圈已結束，請依上面的指示移動。'
-      : '本圈尚未結束，請等待裁判指示後再移動。';
   const entryHint = !data || reviewing ? null
     : data.status === 'finished' ? '賽段已結束，成績已定案。'
     : data.status === 'review' ? '成績覆核中，如有疑義請向裁判提出更正。'
@@ -945,20 +935,18 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
         pending={pendingSeats} onDone={finishSeating}
         cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : <>
-      {data.mode === 'table' && !teamCard && <p className="footnote">
+      {data.mode === 'table' && !teamCard && !data.accepted && <p className="footnote">
         裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
       </p>}
-      {departures && <section className="panel club-section club-departures" aria-label="離席指示">
-        <h2>{allDeparturesPending ? '等待下一圈安排' : '本圈打完後請移動'}</h2>
-        <div className="club-departure-grid">{departures.map((departure) => <div className="club-departure" key={departure.side}>
-          <p><strong>{departure.side === 'ns' ? '南北' : '東西'} <PairDisplayName name={departure.name} /></strong></p>
-          {!allDeparturesPending && <p>{departureInstruction(departure)}</p>}
-          {'boards' in departure && <>
-            <p>對手：<PairDisplayName name={departure.opponentName} /></p>
-            <p>牌號：{boardRange(departure.boards.map(displayBoardNumber))}</p>
-          </>}
-        </div>)}</div>
-        <p>{departureNote}裝置留在本桌。</p>
+      {(data.departures || data.tableGuide?.kind === 'complete') && <section className="panel club-section club-departures" aria-label="離席指示">
+        <h2>{data.departures ? `下一圈 · 第 ${data.nextRoundLabel} 圈` : '本賽段結束'}</h2>
+        {data.departures?.map(move => <p className="seating-team-heading" key={move.side}>
+          <span>{move.side === 'ns' ? '南北' : '東西'} {data.assignment![move.side].toUpperCase()}</span>{' '}
+          <span className="seating-team-name">
+            {data.kind === 'teams' ? move.name : <PairDisplayName name={move.name} />}{' '}
+            <strong>→ {departureInstruction(move, data.assignment!.table)}</strong>
+          </span>
+        </p>)}
       </section>}
       {data.boardPassing && <section className="panel club-section" aria-label="傳牌指引">
         <h2>傳牌</h2>
@@ -967,13 +955,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           <p>下一圈牌組來自：<strong>{passingLocationLabel(data.boardPassing.receive.from)}</strong>（牌號 {boardRange(data.boardPassing.receive.boards.map(displayBoardNumber))}）</p>
         </div>
       </section>}
-      {data.tableGuide && !(allDeparturesPending && data.tableGuide.kind === 'pending') && <section className="panel club-section" aria-label="本桌下一圈安排">
+      {data.tableGuide && data.tableGuide.kind !== 'complete' && <section className="panel club-section" aria-label="本桌下一圈安排">
         {data.tableGuide.kind === 'table' ? <>
           <h2>下一圈 · 第 {data.tableGuide.roundLabel} 圈</h2>
           <p>{data.tableGuide.label} · 南北 <PairDisplayName name={data.tableGuide.ns} /> / 東西 <PairDisplayName name={data.tableGuide.ew} /></p>
           <p>牌號：{boardRange(data.tableGuide.boards.map(displayBoardNumber))}</p>
           <p>裝置留在本桌，等待裁判開放下一圈。</p>
-        </> : data.tableGuide.kind === 'complete' ? <><h2>沒有下一圈</h2><p>請依裁判指示結束。</p></> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
+        </> : <><h2>等待本桌下一圈安排</h2><p>尚無可顯示的對戰，公布後會自動更新；無須將裝置帶走。</p></>}
       </section>}
       {data.guide && <section className="panel club-section" aria-label="下一圈 Guide card">
         <span className="eyebrow">GUIDE CARD</span>
@@ -1103,6 +1091,14 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
               </button>}
             </div>;
           })}</div>
+          {data.matchTotals && <div className="team-match-summary" aria-label="本場比數，南北在左、東西在右">
+            <span aria-hidden="true" />
+            <TeamImpHeader teamId={data.assignment.ns} opponentId={data.assignment.ew} />
+            {data.matchTotals.map(({ label, scores }) => <Fragment key={label}>
+              <span>{label}</span>
+              <span className="mono"><span>{scores[0]}</span><span>{scores[1]}</span></span>
+            </Fragment>)}
+          </div>}
           {entryHint && <p className="club-entry-hint" aria-live="polite">{entryHint}</p>}
           {confirmation}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
