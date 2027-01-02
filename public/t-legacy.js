@@ -17,6 +17,13 @@ function startTabletEntry(device, onReady) {
   }
   return device.poll(id, function (data) {
     error.textContent = '';
+    // Stay on the QR for the current assignment only. A new lease still opens its card.
+    try {
+      if (window.sessionStorage.getItem('valet:tablet-return')) {
+        window.sessionStorage.removeItem('valet:tablet-return');
+        showing = data.assignment && data.assignment.lease;
+      }
+    } catch (e) {}
     if (data.assignment) {
       var card = (legacy ? '/club-legacy.html' : '/club') +
         '?event=' + encodeURIComponent(data.assignment.id) + '#tablet.' + data.assignment.lease;

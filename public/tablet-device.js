@@ -26,6 +26,11 @@ tabletDevice.remember = function (lease) {
   } catch (e) { /* The open card still keeps the lease in memory. */ }
 };
 
+// A reissued table link can fail while the device is still assigned.
+tabletDevice.showCodeOnReturn = function () {
+  try { window.sessionStorage.setItem('valet:tablet-return', '1'); } catch (e) {}
+};
+
 // The entry page and a card whose single-table link expired both need to
 // follow the device, without reading scores or claiming a table.
 tabletDevice.poll = function (id, onStatus, onError) {

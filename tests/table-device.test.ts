@@ -1004,6 +1004,21 @@ function queuedTablet(t: TestContext) {
   return { ...page, key, box, online, row, save, accept };
 }
 
+test('a tablet that cannot load its card offers a link back to registration', async t => {
+  const { window, server, container, reload, tick, card } = scoreTablet(t);
+  window.history.replaceState(null, '', '#tablet.' + randomUUID());
+  for (const [status, code] of [
+    [404, undefined], [403, 'tablet-revoked'], [401, undefined], [403, 'table-occupied'], [503, undefined],
+  ] as const) {
+    server.read = () => Response.json({ code }, { status });
+    await reload();
+    assert.equal(container.querySelector('a[href="/t"]')?.textContent, '回到平板登錄頁');
+  }
+  server.read = () => Response.json(card);
+  await tick();
+  assert.equal(container.querySelector('a[href="/t"]'), null);
+});
+
 test('an unseated shared tablet skips seating after the first score and still allows edits', async t => {
   const { card, render, button, click } = scoreTablet(t);
   assert.equal(card.seating?.completed, false);

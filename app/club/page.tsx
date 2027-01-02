@@ -161,6 +161,11 @@ function returnToEntry() {
   location.replace('/t#retired');
 }
 
+function TabletEntryLink({ keepOpen = false }) {
+  return <a className="button subtle" href="/t" target={keepOpen ? '_blank' : undefined}
+    onClick={tabletDevice.showCodeOnReturn}>回到平板登錄頁</a>;
+}
+
 export default function ClubPage() {
   const [denied, setDenied] = useState<Denial>();
   const [visit, setVisit] = useState(0);
@@ -182,10 +187,10 @@ export default function ClubPage() {
       <strong>以下成績未確認送達，已停止補送。請裁判核對並補登。</strong>
       <RetiredTablet scores={denied.scores} onReviewed={returnToEntry} />
     </section>}
-    {denied.occupied && <div className="button-row">
-      <button className="button primary" onClick={() => location.reload()}>重試</button>
-      <button className="button subtle" onClick={() => location.replace('/t')}>返回登錄頁</button>
-    </div>}
+    <div className="button-row">
+      {denied.occupied && <button className="button primary" onClick={() => location.reload()}>重試</button>}
+      <TabletEntryLink keepOpen={!!denied.scores?.length} />
+    </div>
   </main>;
   return <>
     <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />
@@ -277,8 +282,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         if (!tabletDevice.saveReview(lease, direct.requestId, line.text)) (denial.scores ??= []).push(line);
       }
       if (!denial.scores?.length) {
-        if (code === 'tablet-revoked') returnToEntry();
-        else if (device) denial.watch = { device, lease };
+        if (code === 'tablet-revoked' && view) returnToEntry();
+        if (code === 'club-link-invalid' && device) denial.watch = { device, lease };
       }
     }
     // Invalidate pending reads and replay loops immediately. Unmounting
@@ -909,7 +914,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     </div>}
     {!showSeats && notice && !(notice.success && (entries.length || replayChanges.length)) &&
       <div className={chicago && notice === scoreSaved ? 'sr-only' : notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
-    {!data ? <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
+    {!data ? error ? <TabletEntryLink /> : <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
       <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
         pending={pendingSeats} onDone={finishSeating}
         cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : <>

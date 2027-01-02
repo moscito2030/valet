@@ -27,7 +27,7 @@ small { display: block; }
 .notice, .error { padding: 8px 12px; font-size: 12px; background: var(--mini-score-selected-bg); }
 .error { color: var(--danger); background: var(--seat-vul-bg); }
 .error button { margin-left: 10px; min-width: 74px; }
-button, input {
+button, input, .tablet-return {
   color: var(--text-primary);
   background: var(--surface-bg);
   font: inherit;
@@ -37,6 +37,8 @@ button, input {
   padding: 4px 8px;
   touch-action: manipulation;
 }
+.tablet-return { display: inline-flex; align-items: center; text-decoration: none; }
+#tablet-error:empty + .tablet-return { display: none; }
 button { cursor: pointer; }
 button:disabled { opacity: .45; cursor: default; }
 button:focus, input:focus { outline-color: var(--focus-ring); }
