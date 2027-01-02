@@ -711,39 +711,57 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
     }
   };
   await tabs.getByRole('button', { name: '單副' }).click();
+  const team = dialog.getByRole('combobox', { name: '查看隊伍' });
+  const round = dialog.getByRole('combobox', { name: '查看圈次' });
+  await expectFramedPicker(team, '8px');
+  await expectFramedPicker(round, '8px');
+  await expect(round.locator('option')).toHaveText(['第 1 圈', '第 2 圈']);
+  await expect(round).toHaveValue('2');
+  await expect(dialog).not.toContainText('已納入');
   await expect(dialog.locator('thead th')).toHaveText(['牌號', '開室', 'Butler', '閉室', 'Butler']);
   const rows = dialog.locator('tbody tr');
-  await expect(rows).toHaveCount(4);
-  await expect(rows.first().locator('td:nth-child(odd)')).toHaveText(['1', '−5', '−5']);
-  await expect(rows.first().locator('.contract[data-suit="S"] small')).toHaveText('北 =');
-  await expect(rows.first().locator('.contract').last()).toHaveText('Pass');
-  await expect(rows.first().locator('.team-raw-score')).toHaveText(['−420', '0']);
+  await expect(rows.locator('td:first-child')).toHaveText(['3', '4']);
   await expect(rows.last().locator('.contract')).toHaveText('3NTxx 北 −1');
   await expect(rows.last().locator('td:nth-child(odd), td:nth-child(4)')).toHaveText(['4', '0', '—', '—']);
   const number = rows.first().locator('td').first();
   expect((await number.evaluate(typography)).font).toEqual(boardNumber.font);
-  await expect(number).toHaveCSS('text-align', 'left');
-  await expectRoomScores(rows.first(), [negative, negative]);
   await expectRoomScores(rows.last(), [neutral, missing]);
-  const background = (el: Element) => getComputedStyle(el).backgroundColor;
-  expect(await rows.first().evaluate(background)).toBe(await rows.nth(1).evaluate(background));
-  expect(await rows.first().evaluate(background)).not.toBe(await rows.nth(2).evaluate(background));
   const viewport = page.viewportSize()!;
   for (const width of viewport.width === 390 ? [390, 320] : [viewport.width]) {
     await page.setViewportSize({ ...viewport, width });
+    expect((await team.boundingBox())!.y).toBeCloseTo((await round.boundingBox())!.y);
+    for (const table of [card, dialog.locator('.team-butler-boards')]) {
+      // The scorecard button can be centered while its digits are offset.
+      const centers = await table.locator(':scope > :is(thead, tbody) > tr > :first-child').evaluateAll(cells =>
+        cells.map(cell => {
+          const range = document.createRange();
+          range.selectNodeContents(cell.querySelector('button') ?? cell);
+          const text = range.getBoundingClientRect();
+          return text.left + text.width / 2;
+        }));
+      expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(0.5);
+    }
     const inset = await card.locator('thead th').first().evaluate(cell => getComputedStyle(cell).paddingLeft);
     expect(inset).toBe('14px');
     for (const row of [dialog.locator('thead tr'), rows.first()]) {
       await expect(row.locator(':scope > :first-child')).toHaveCSS('padding-left', inset);
       await expect(row.locator(':scope > :last-child')).toHaveCSS('padding-right', inset);
     }
-    const overflow = await dialog.locator('.team-butler-scroll, th, td').evaluateAll(cells =>
+    const overflow = await dialog.locator('.team-butler-controls, .player-result-filters, .team-butler-scroll, th, td').evaluateAll(cells =>
       cells.filter(cell => cell.scrollWidth > cell.clientWidth ||
         (cell.querySelector('.contract')?.getClientRects().length ?? 0) > 1)
         .map(cell => cell.textContent));
     expect(overflow, `單副 ${width}px`).toEqual([]);
   }
-  await dialog.getByRole('combobox', { name: '查看隊伍' }).selectOption('t1');
+  await round.selectOption('1');
+  await expect(rows.locator('td:first-child')).toHaveText(['1', '2']);
+  await expect(rows.first().locator('td:nth-child(odd)')).toHaveText(['1', '−5', '−5']);
+  await expect(rows.first().locator('.contract[data-suit="S"] small')).toHaveText('北 =');
+  await expect(rows.first().locator('.contract').last()).toHaveText('Pass');
+  await expect(rows.first().locator('.team-raw-score')).toHaveText(['−420', '0']);
+  await expectRoomScores(rows.first(), [negative, negative]);
+  await team.selectOption('t1');
+  await expect(round).toHaveValue('1');
   await expect(rows.first().locator('td:nth-child(odd)')).toHaveText(['1', '+5', '+5']);
   await expect(rows.first().locator('.team-raw-score')).toHaveText(['+420', '0']);
   await expectRoomScores(rows.first(), [positive, positive]);

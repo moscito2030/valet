@@ -9,8 +9,8 @@
 .team-butler-heading h3 { margin: 0; font-size: 19px; }
 .team-butler-heading button { flex-shrink: 0; }
 .team-butler-controls { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 24px 0; }
-.team-butler-controls .participant-picker { min-width: 180px; }
-.team-butler-tabs { display: flex; gap: 4px; padding: 4px; border-radius: 9px; background: var(--theme-surface-muted, #f3f5ef); }
+.team-butler-filter { min-width: 180px; }
+.team-butler-tabs { display: flex; flex-shrink: 0; gap: 4px; padding: 4px; border-radius: 9px; background: var(--theme-surface-muted, #f3f5ef); }
 .team-butler-tabs button { border: 0; padding: 10px 14px; border-radius: 6px; color: var(--theme-muted, #667d70); background: transparent; cursor: pointer; }
 .team-butler-tabs button[aria-pressed="true"] { color: var(--text-on-action); background: var(--theme-solid, #284f40); }
 .team-butler-scope { padding: 0 24px; font-size: 13px; line-height: 1.8; }
@@ -29,6 +29,7 @@
 .team-butler-boards :is(th, td) { padding-block: 5px; text-align: left; }
 .team-butler-boards tr > :not(:first-child) { padding-left: 0; }
 .team-butler-boards tr > :not(:last-child) { padding-right: 0; }
+.team-butler-boards tr > :first-child { text-align: center; }
 .team-butler-boards th:first-child { width: 2.5em; }
 .team-butler-boards tbody td:first-child { font-size: inherit; }
 /* Let long contracts widen their room and keep the following Butler column close. */

@@ -197,8 +197,7 @@ button.participant-picker-trigger {
   flex-wrap: wrap;
   gap: 16px;
 }
-.player-results .even-round,
-.team-butler-boards .even-round {
+.player-results .even-round {
   background: var(--theme-surface-muted, #f1f2f1);
 }
 .player-results th,
@@ -537,8 +536,8 @@ table a:focus-visible {
   align-items: stretch;
   gap: 14px;
 }
-.team-results-heading .participant-picker { color: var(--muted); font-weight: 400; }
-.team-results-heading .participant-picker-trigger {
+.player-result-filters:not(.pairs-result-filters) .participant-picker { color: var(--muted); font-weight: 400; }
+.player-result-filters:not(.pairs-result-filters) .participant-picker-trigger {
   border-color: var(--border-default);
   border-radius: 8px;
 }
@@ -690,6 +689,9 @@ table a:focus-visible {
   width: min(100%, 4ch);
   min-width: 2ch;
   cursor: pointer;
+}
+.team-player-results tbody .text-button {
+  justify-content: center;
 }
 .player-results tbody .text-button:focus-visible {
   outline: 2px solid var(--forest);
