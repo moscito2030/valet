@@ -1,5 +1,14 @@
 /* Default palette. Components reference roles; themes override these values. */
 :root {
+  /* Fixed score sheet inks, including on dark themes. */
+  --sheet-paper: #fff;
+  --sheet-ink: #25332f;
+  --sheet-red: #963f43;
+  --sheet-edge: #43534d;
+  --sheet-light: #9aa39d;
+  --sheet-faint: #b4bbb6;
+  --sheet-placeholder: #c4c9c5;
+
   --page-bg: #f6f5f1;
   --surface-bg: #fff;
   --surface-soft: #fafaf7;

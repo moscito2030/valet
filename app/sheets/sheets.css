@@ -1,0 +1,162 @@
+@font-face {
+  font-family: 'Sheet DM';
+  src: url('/fonts/sheets/dm-sans.woff2') format('woff2');
+  font-weight: 400 700;
+}
+@font-face {
+  font-family: 'Sheet Number';
+  src: url('/fonts/sheets/plex-sans.woff2') format('woff2');
+  font-weight: 400 600;
+}
+@font-face {
+  font-family: 'Sheet Mono';
+  src: url('/fonts/sheets/plex-mono-medium.woff2') format('woff2');
+  font-weight: 500;
+}
+@font-face {
+  font-family: 'Sheet TC';
+  src: url('/fonts/sheets/noto-cjk-tc-regular.woff2') format('woff2');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'Sheet TC';
+  src: url('/fonts/sheets/noto-tc-labels.woff2') format('woff2');
+  font-weight: 500;
+}
+@font-face {
+  font-family: 'Sheet TC';
+  src: url('/fonts/sheets/noto-cjk-tc-bold.woff2') format('woff2');
+  font-weight: 700;
+}
+@font-face {
+  font-family: 'Sheet Name';
+  src: url('/fonts/sheets/noto-tc-medium.woff2') format('woff2');
+  font-weight: 500;
+}
+
+.sheets {
+  max-width: 826px;
+  padding: 18px 16px;
+}
+.sheets header,
+.sheet-actions,
+.sheet-pickers {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sheets h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.sheet-controls {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px 16px;
+}
+.sheet-controls .field,
+.sheet-controls .error-text {
+  margin: 0;
+}
+.sheet-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.sheet-controls .field {
+  gap: 6px;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+.sheets .button {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 1rem;
+}
+.sheet-controls .field textarea {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+  padding-block: 6px;
+}
+.sheet-actions .field {
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+  gap: 10px;
+}
+.sheet-actions input {
+  width: 76px;
+  height: 44px;
+}
+.sheet-actions .button {
+  flex: 1;
+  max-width: 280px;
+}
+.sheet-pickers .round-picker {
+  min-width: 0;
+}
+.sheet-pickers .round-picker-trigger {
+  border: 1px solid var(--border-control);
+  background-color: var(--surface-bg);
+}
+.sheet-pickers .round-picker-trigger:is(:hover, [aria-expanded='true']) {
+  background-color: var(--surface-control-hover);
+}
+@media (max-width: 640px) {
+  .sheet-pickers {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+.score-sheet {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: 'Sheet DM', 'Sheet TC';
+  font-optical-sizing: none;
+  font-variant-numeric: tabular-nums;
+  text-rendering: geometricPrecision;
+}
+.score-sheet + .score-sheet {
+  margin-top: 16px;
+}
+.score-sheet .sheet-number {
+  font-family: 'Sheet Number';
+}
+.score-sheet .sheet-mono {
+  font-family: 'Sheet Mono';
+}
+.score-sheet .sheet-name {
+  font-family: 'Sheet DM', 'Sheet Name';
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+@media print {
+  html:has(.sheets) {
+    background: var(--sheet-paper);
+  }
+  body:has(.sheets) > :not(.sheets),
+  .sheets > :not(.sheet-pages) {
+    display: none;
+  }
+  .sheets {
+    max-width: none;
+    padding: 0;
+    margin: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .sheets .score-sheet {
+    width: 210mm;
+    height: 297mm;
+    margin: 0;
+    break-inside: avoid;
+  }
+  .score-sheet + .score-sheet {
+    break-before: page;
+  }
+}

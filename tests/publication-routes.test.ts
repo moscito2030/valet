@@ -37,6 +37,7 @@ function loadRoutes(t: TestContext, sql: Sql) {
     '../lib/http', '../app/api/events/[id]/route', '../app/api/events/[id]/progress/route',
     '../app/api/events/[id]/standings/[tag]/route', '../app/api/events/[id]/published.pbn/route',
     '../app/api/events/[id]/boards/[board]/discussion/route', '../app/api/admin/events/[id]/route',
+    '../app/api/sheets/[id]/route',
   ];
   const previous = new Map([...routes, ...Object.keys(dependencies)].map(path => {
     const id = require.resolve(path);
@@ -64,8 +65,51 @@ function loadRoutes(t: TestContext, sql: Sql) {
     pbn: require(routes[4]) as typeof import('../app/api/events/[id]/published.pbn/route'),
     discussion: require(routes[5]) as typeof import('../app/api/events/[id]/boards/[board]/discussion/route'),
     admin: require(routes[6]) as typeof import('../app/api/admin/events/[id]/route'),
+    sheets: require(routes[7]) as typeof import('../app/api/sheets/[id]/route'),
   };
 }
+
+test('sheets GET is an explicit public allowlist and never fills the rankings cache', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const { sql } = db;
+  const { repo, session, sheets } = loadRoutes(t, sql);
+  const stage = createEvent({
+    name: '測試盃', kind: 'teams', names: ['模擬藍隊', '模擬紅隊'],
+    date: '2027-01-02', venue: '', rounds: 1, boardsPerRound: 2,
+  });
+  stage.stageName = '測試初賽';
+  stage.participants[0].players = '測試選手';
+  stage.boards[0] = { ...makeBoard(1), published: false, dealer: 'W', vulnerability: 'All' };
+  const { event } = await insertTestStage(repo, stage);
+  const { id } = event;
+  const read = () => sheets.GET(new Request('https://valet.test/api/sheets/' + id),
+    { params: Promise.resolve({ id }) });
+  await sql`DELETE FROM bridge_projection_cache WHERE event_id = ${id}`;
+  for (const director of [false, true]) {
+    session.director = director;
+    const response = await read();
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      competitionName: '測試盃', currentRound: 1, format: 'imp-vp',
+      rounds: [{ round: 1, vpBoards: 2, groups: [[
+        { number: 1, dealer: 'W', vulnerability: 'All' },
+        { number: 2, dealer: 'E', vulnerability: 'NS' },
+      ]] }],
+    });
+  }
+  assert.deepEqual(await sql`SELECT 1 FROM bridge_projection_cache WHERE event_id = ${id}`, []);
+  const saved = (await repo.getEvent(id)).event;
+  assert.equal(saved.revision, event.revision);
+  assert.deepEqual(saved.boards, event.boards);
+  const archived = await repo.mutateEvent(id, mutationSchema.parse({
+    action: 'stage-archive', archived: true, revision: saved.revision, requestId: randomUUID(), reason: '封存測試',
+  }), true);
+  assert.equal((await read()).status, 404);
+  await repo.deleteEvent(id, archived.event.revision);
+  assert.equal((await read()).status, 404);
+});
 
 test('Swiss PBN uploads and public HTTP responses', async t => {
   const db = await createTestDb();
