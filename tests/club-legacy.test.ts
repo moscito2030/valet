@@ -122,7 +122,7 @@ class MockXHR {
   json() { return JSON.parse(this.body!); }
 }
 
-function browser(t: TestContext, randomFallback = false) {
+function browser(t: TestContext, randomFallback = false, lease = '') {
   const dom = new JSDOM(html, { url: origin + '/club-legacy.html?x=1&event=legacy%2Dtest#' + token, runScripts: 'outside-only' });
   t.after(() => dom.window.close());
   const { window } = dom;
@@ -145,7 +145,7 @@ function browser(t: TestContext, randomFallback = false) {
   window.eval(readFileSync('public/tablet-device.js', 'utf8'));
   const redirects: string[] = [];
   window.Function('location', js)({
-    search: window.location.search, hash: window.location.hash,
+    search: window.location.search, hash: window.location.hash + (lease ? '.' + lease : ''),
     replace: (url: string) => redirects.push(url),
   });
   function take(method = 'GET', url = endpoint) {
@@ -767,6 +767,18 @@ test('舊版芝加哥收分卡在結算後標出得獎方的彩金', t => {
   assert.doesNotMatch(sides[0].textContent!, /彩金/);
   assert.match(sides[1].textContent!, /東西.*彩金 \+1,000/);
   assert.match(ui.text(), /本圈已結算/);
+});
+
+test('legacy reload keeps retrying through outages and returns only on confirmed retirement', t => {
+  const ui = browser(t, false, randomUUID());
+  ui.take().onerror();
+  ui.tick();
+  ui.take().respond({ error: '暫時無法處理' }, 503);
+  assert.deepEqual(ui.redirects, []);
+  ui.tick();
+  ui.take().respond({ error: '已被裁判退掉', code: 'tablet-revoked' }, 403);
+  assert.deepEqual(ui.redirects, ['/t-legacy.html#retired']);
+  assert.equal(ui.document.querySelector('a[href="/t"]')?.textContent, '回到平板登錄頁');
 });
 
 test('legacy retirement stores the displayed board and score separately from any replay queue', t => {

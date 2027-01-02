@@ -11,7 +11,7 @@ const schema = z.object({
   action: z.enum(['assign', 'release']),
   key: z.string().min(1).max(300),
   code: z.string().trim().toUpperCase().regex(/^[2-9A-HJKMNP-Z]{6}$/, '請輸入六碼裝置短碼'),
-}).strict();
+}).strict().or(z.object({ action: z.literal('release-all') }).strict());
 type Context = { params: Promise<{ id: string }> };
 
 async function authorized() {
@@ -34,13 +34,14 @@ export async function POST(request: Request, { params }: Context) {
     await requireAdmin(request);
     const tablets = await authorized();
     const { id } = await params;
-    const { action, key, code } = schema.parse(await readJson(request));
-    if (action === 'release') await tablets.release(id, key, code);
+    const command = schema.parse(await readJson(request));
+    if (command.action === 'release-all') await tablets.releaseAll(id);
+    else if (command.action === 'release') await tablets.release(id, command.key, command.code);
     else {
       const { event } = await getEvent(id);
-      const table = tableDevices(event).find(d => d.key === key);
+      const table = tableDevices(event).find(d => d.key === command.key);
       if (!fixedTables(event) || !table) throw new DomainError('請先確認大賽收分模式及桌次', 409);
-      await tablets.assign({ id, ...table, size: interleavedSize(event) }, code);
+      await tablets.assign({ id, ...table, size: interleavedSize(event) }, command.code);
     }
     return await status(tablets, id);
   } catch (error) { return errorResponse(error); }

@@ -281,16 +281,17 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           round: view?.roundLabel ?? String(direct.round), board: displayedBoardNumber(direct.result.board, view ?? undefined), result: direct.result });
         if (!tabletDevice.saveReview(lease, direct.requestId, line.text)) (denial.scores ??= []).push(line);
       }
-      if (!denial.scores?.length) {
-        if (code === 'tablet-revoked' && view) returnToEntry();
-        if (code === 'club-link-invalid' && device) denial.watch = { device, lease };
-      }
+      if (!denial.scores?.length && code === 'club-link-invalid' && device) denial.watch = { device, lease };
     }
     // Invalidate pending reads and replay loops immediately. Unmounting
     // drops the editor and timers but keeps the outbox for a valid link.
     context.current = { id: '', token: '' };
     latestCard.current = null;
     onDenied(denial);
+    if (lease && code === 'tablet-revoked' && !denial.scores?.length) {
+      tabletDevice.showCodeOnReturn(lease);
+      returnToEntry();
+    }
   }
   async function read() {
     const link = context.current;
@@ -564,7 +565,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           body: JSON.stringify(entry.submission),
         });
         if (link !== context.current || outbox.snapshot().seating?.submission.requestId !== entry.submission.requestId) return;
-        if (body?.code === 'tablet-revoked') return revokeLink(body.error, body.code);
+        if (response.status === 403 && body?.code === 'tablet-revoked') return revokeLink(body.error, body.code);
         if (response.status >= 500 || response.status === 408 || response.status === 429) return;
         if (!response.ok) {
           outbox.rejectSeating(entry.submission.requestId);
@@ -626,7 +627,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       });
       if (link !== context.current) return;
       if (response.ok && !confirm && !queued) unsaved.current = null;
-      if (body?.code === 'tablet-revoked' || response.status === 401 || response.status === 404 ||
+      if ((response.status === 403 && body?.code === 'tablet-revoked') || response.status === 401 || response.status === 404 ||
           body?.code === 'club-link-invalid' || body?.code === 'event-archived') {
         revokeLink(body?.error, body?.code);
         return;

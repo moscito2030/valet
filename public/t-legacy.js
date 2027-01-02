@@ -7,6 +7,7 @@ function startTabletEntry(device, onReady) {
   var code = document.getElementById('tablet-code');
   var error = document.getElementById('tablet-error');
   var showing = location.hash.indexOf('#qr.') === 0 ? location.hash.slice(4) : '';
+  var retired;
   var back = document.getElementById('tablet-back');
   if (location.hash === '#retired') {
     document.getElementById('tablet-notice').textContent = '已被裁判退掉';
@@ -19,11 +20,14 @@ function startTabletEntry(device, onReady) {
     error.textContent = '';
     // Stay on the QR for the current assignment only. A new lease still opens its card.
     try {
-      if (window.sessionStorage.getItem('valet:tablet-return')) {
+      var returning = window.sessionStorage.getItem('valet:tablet-return');
+      if (returning) {
         window.sessionStorage.removeItem('valet:tablet-return');
-        showing = data.assignment && data.assignment.lease;
+        if (returning === '1') showing = data.assignment && data.assignment.lease;
+        else retired = returning;
       }
     } catch (e) {}
+    if (data.assignment && data.assignment.lease === retired) data.assignment = null;
     if (data.assignment) {
       var card = (legacy ? '/club-legacy.html' : '/club') +
         '?event=' + encodeURIComponent(data.assignment.id) + '#tablet.' + data.assignment.lease;

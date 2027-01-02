@@ -154,6 +154,7 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
   assert.equal((await admin()).status, 403);
   assert.equal((await admin(assign)).status, 403);
   assert.equal((await admin(release)).status, 403);
+  assert.equal((await admin({ action: 'release-all' })).status, 403);
   assert.equal((await card('')).status, 403);
 
   await t.test('racing link opens have one owner, no data for other devices, even with the lease', async () => {
@@ -257,6 +258,28 @@ for (const mode of ['local', 'Postgres'] as const) test(mode + ' registration, e
   assert.notEqual(rescan, fresh);
   assert.equal((await card(a, fresh, undefined, 'tablet')).status, 403);
   assert.equal((await card(a, rescan, undefined, 'tablet')).status, 200);
+
+  await t.test('release-all retires and audits only the selected stage', async () => {
+    const stage = createEvent({ ...sample, kind: 'teams' });
+    stage.club = { ...event.club!, tokens: {} };
+    await insertTestStage(repo, stage);
+    const c = uuid();
+    const codeC = (await (await entry(c)).json()).code;
+    assert.equal((await admin({ ...assign, code: codeB }, stage.id)).status, 200);
+    assert.equal((await admin({ ...assign, key: closed.key, code: codeC }, stage.id)).status, 200);
+    const old = (await (await entry(b, codeB)).json()).assignment;
+    const before = (await repo.getEvent(stage.id)).event;
+    const response = await admin({ action: 'release-all' }, stage.id);
+    assert.deepEqual(await response.json(), { tablets: [] });
+    assert.deepEqual(await (await entry(b, codeB)).json(), { code: codeB });
+    assert.deepEqual(await (await entry(c, codeC)).json(), { code: codeC });
+    assert.equal((await (await card(b, old.lease, undefined, 'tablet', '', stage.id)).json()).code, 'tablet-revoked');
+    assert.equal((await (await entry(a, initial.code)).json()).assignment.lease, rescan);
+    const after = (await repo.getEvent(stage.id)).event;
+    assert.equal(after.revision, before.revision);
+    assert.deepEqual(after.audit.slice(before.audit.length).map(row => [row.action, row.detail]), [['退掉全部平板', '共 2 台']]);
+    assert.ok(!(await repo.getEvent(id)).event.audit.some(row => row.action === '退掉全部平板'));
+  });
 
   await t.test('dispatch without issuing links in all five movements, switching stages and deleting the final stage', async () => {
     let previous = id;

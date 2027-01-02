@@ -137,7 +137,10 @@
     }
     busy = false;
     deny(invalidLink || '已被裁判退掉');
-    function back() { location.replace('/t-legacy.html#retired'); }
+    function back() {
+      tabletDevice.showCodeOnReturn(lease);
+      location.replace('/t-legacy.html#retired');
+    }
     if (line && !tabletDevice.saveReview(lease, pending.requestId, line)) {
       // If storage stopped working, don't navigate away from the only copy.
       messages.querySelector('a').target = '_blank';
@@ -157,7 +160,7 @@
     function finish(status, data, error) {
       if (request !== xhr) return;
       request = null;
-      if (data.code === 'tablet-revoked') return view ? retireCard(body) : deny(data.error);
+      if (lease && status === 403 && data.code === 'tablet-revoked') return retireCard(body);
       if (lease && data.code === 'club-link-invalid') return retireCard(body, data.error);
       if (data.code === 'table-occupied') {
         busy = false;
