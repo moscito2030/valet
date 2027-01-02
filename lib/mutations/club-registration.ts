@@ -140,7 +140,6 @@ function renameMember(member: ClubDeskMember, name: string) {
 }
 
 function removeMember(registration: ClubOpenRegistration, id: string) {
-  if (!deskMember(registration, id)) throw new DomainError('對方已配對或移出配對區', 409);
   registration.members = registration.members.filter((m) => m.id !== id);
   notifyOthers(registration, [id]);
 }
@@ -305,6 +304,8 @@ function control(event: BridgeEvent, command: Control) {
       return renameMember(member, command.name);
     }
     case 'desk-remove':
+      if (!deskMember(registration, command.memberId))
+        throw new DomainError('對方已配對或移出配對區', 409);
       removeMember(registration, command.memberId);
       return '移出配對區 ' + command.memberId;
     case 'remove-pair':

@@ -537,7 +537,8 @@ table a:focus-visible {
   gap: 14px;
 }
 .team-results-heading .team-result-intro { width: auto; }
-.team-results-heading .participant-picker { color: var(--muted); font-weight: 400; }
+.team-results-heading .participant-picker,
+.participant-picker.registration-members { color: var(--muted); font-weight: 400; }
 .team-results-heading .participant-picker-trigger {
   border-color: var(--border-default);
   border-radius: 8px;

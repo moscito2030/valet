@@ -146,8 +146,8 @@ async function join(page: Page, url: string, name: string, partner?: string) {
   await field(page, '你的姓名').fill(name);
   await button(page, partner ? '已有同伴' : '還沒有同伴').click();
   if (partner) await field(page, '同伴姓名').fill(partner);
-  await button(page, partner ? '送出報名' : '加入配對區').click();
-  await expect(button(page, partner ? '分享連結' : '退出配對區')).toBeVisible({ timeout });
+  await button(page, partner ? '送出報名' : '去找搭檔').click();
+  await expect(button(page, partner ? '分享連結' : '不找了')).toBeVisible({ timeout });
   expect(new URL(page.url()).hash !== new URL(url).hash).toBe(true);
 }
 
@@ -252,27 +252,49 @@ test('兩支手機互選，同卡進入芝加哥收分，南北登分、東西�
   const member = a.url();
   await scan(a, url);
   const header = a.locator('main header');
-  await expect(header.locator('.eyebrow')).toHaveText('配對區');
+  await expect(header.locator('.eyebrow')).toHaveText('找搭檔');
   await expect(header.locator('h1')).toHaveText('陳小明');
   await expect(header.locator('.club-event-name')).toHaveText(sample.name);
-  await expect(header.getByRole('button')).toHaveText(['更改姓名', '退出配對區']);
-  const roster = a.getByRole('group', { name: '搭檔' });
-  await expect(roster).toBeEmpty();
-  await expect(a.locator('main')).not.toContainText('等待其他選手加入');
+  await expect(header.getByRole('button')).toHaveText(['更改姓名', '不找了']);
+  await expect(a).not.toHaveTitle(/配對區/);
+  await expect(a.locator('main')).not.toContainText(/配對區|等待其他選手加入|想跟你搭檔|選搭檔/);
+  const links = a.getByRole('navigation', { name: '收分參考工具' }).getByRole('link');
+  const eventId = new URL(url).searchParams.get('event')!;
+  await expect(links).toHaveText(['公開記分板↗\uFE0E', '收分操作手冊↗\uFE0E']);
+  await expect(links.first()).toHaveAttribute(
+    'href',
+    `/?event=${encodeURIComponent(eventId)}&view=standings`,
+  );
+  await expect(links.last()).toHaveAttribute('href', '/manual/players.html');
+  for (const link of await links.all()) {
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
   expect(a.url() === member).toBe(true);
   await join(b, url, '林小華');
-  const partner = button(a, '林小華');
+  const roster = a.getByRole('group', { name: '選搭檔' });
+  const partner = button(roster, '林小華');
   const incoming = button(b, '陳小明');
   await partner.click();
   await expect(partner).toHaveAttribute('aria-pressed', 'true');
   await expect(incoming).toHaveAccessibleDescription('已選你', { timeout });
+  await expect(b.locator('.participant-picker-label')).toHaveText(['想跟你搭檔']);
   await button(page, '參賽名單').click();
   await syncRoster(page);
   await addSingle(page, '周大成');
   await addSingle(page, '吳小芸');
   await expect(roster.getByRole('button')).toHaveText(['林小華', '周大成', '吳小芸'], { timeout });
   await expect(roster).toHaveCSS('flex-wrap', 'wrap');
+  await expect(a.locator('.participant-picker-label')).toHaveText(['選搭檔']);
   await waitFor(b, '吳小芸');
+  await expect(b.locator('.participant-picker-label')).toHaveText(['想跟你搭檔', '選搭檔']);
+  await expect(b.getByRole('group', { name: '想跟你搭檔' }).getByRole('button')).toHaveText([
+    '陳小明',
+  ]);
+  await expect(b.getByRole('group', { name: '選搭檔' }).getByRole('button')).toHaveText([
+    '周大成',
+    '吳小芸',
+  ]);
   const other = button(a, '周大成');
   const primary = await partner.evaluate((el) => getComputedStyle(el).borderColor);
   await expect(partner).toHaveCSS('background-color', primary);
@@ -283,6 +305,7 @@ test('兩支手機互選，同卡進入芝加哥收分，南北登分、東西�
   await expect(other).toHaveAttribute('aria-pressed', 'true');
   await expect(partner).toHaveAttribute('aria-pressed', 'false');
   await expect(incoming).toHaveAccessibleDescription('', { timeout });
+  await expect(b.locator('.participant-picker-label')).toHaveText(['選搭檔']);
   await partner.click();
   await expect(partner).toHaveAttribute('aria-pressed', 'true');
   await expect(other).toHaveAttribute('aria-pressed', 'false');
@@ -344,11 +367,14 @@ test('已有同伴、同卡分享、額滿與截止仍可重掃，撤銷和重�
   await owner.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin });
   await scan(owner, url);
   await field(owner, '你的姓名').fill('王大文');
+  await button(owner, '還沒有同伴').click();
+  await expect(button(owner, '去找搭檔')).toBeEnabled();
+  await themes(owner);
+  await shot(owner, '04-player-register');
   await button(owner, '已有同伴').click();
   await field(owner, '同伴姓名').fill('張小美');
   await field(owner, '同伴姓名').blur();
   await themes(owner);
-  await shot(owner, '04-player-register');
   await button(owner, '送出報名').click();
   await expect(button(owner, '分享連結')).toBeVisible();
   await themes(owner);
@@ -430,13 +456,13 @@ test('報名寫入後遺失回應與 Cookie，重試或重掃都能回到原身�
       await player.context().clearCookies();
       await route.abort('failed');
     });
-    await button(player, together ? '送出報名' : '加入配對區').click();
+    await button(player, together ? '送出報名' : '去找搭檔').click();
     await expect(button(player, '重試')).toBeVisible();
     if (together) {
       await player.goto('about:blank');
       await scan(player, url);
     } else await button(player, '重試').click();
-    const control = button(player, together ? '分享連結' : '退出配對區');
+    const control = button(player, together ? '分享連結' : '不找了');
     await expect(control).toBeVisible({ timeout });
     const restored = player.url();
     expect(restored !== url).toBe(true);
@@ -541,7 +567,7 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   await shot(page, '03-admin-desk', page.locator('.admin-panel'));
   await button(page, '截止報名').click();
   for (const player of [a, b]) {
-    const roster = player.getByRole('group', { name: '搭檔' });
+    const roster = player.locator('main').getByRole('group');
     await expect(roster.getByRole('button', { disabled: true })).toHaveCount(3, { timeout });
     await expect(player.locator('main header button')).toHaveCount(0);
     await expect(player.locator('main')).not.toContainText('已截止報名');
@@ -599,10 +625,14 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   await expect(page.getByRole('checkbox', { name: '吳小芸' })).toHaveCount(0);
   await expect(partner).toHaveCount(0, { timeout });
   await expect(a.locator('main')).not.toContainText(/對方已配對|等待其他選手加入/);
-  await expect(a.locator('main').getByRole('button')).toHaveText(['更改姓名', '退出配對區']);
+  await expect(a.locator('main').getByRole('button')).toHaveText(['更改姓名', '不找了']);
   await join(c, url, '林小華');
-  confirm(c);
-  await button(c, '退出配對區').click();
+  c.once('dialog', async (d) => {
+    expect(d.type()).toBe('confirm');
+    expect(d.message()).toBe('確定不找搭檔了？報名會取消，原連結會立即失效。');
+    await d.accept();
+  });
+  await button(c, '不找了').click();
   await waitFor(c, '已取消報名');
   await expect(page.getByRole('checkbox', { name: '陳小文' })).toBeVisible();
   await syncRoster(page);

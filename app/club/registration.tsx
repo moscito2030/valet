@@ -7,6 +7,7 @@ import { seatNameProblem } from '@/lib/club-seats';
 import type { Mutation } from '@/lib/model';
 import type { PlayerRegistration } from '@/lib/read-models/club-registration';
 import { splitPairNames } from '@/lib/table-names';
+import { ClubFooterLinks } from './footer-links';
 
 type Signup = Extract<Mutation, { action: 'club-signup' }>['input'];
 type View = PlayerRegistration & { pairToken?: string; memberToken?: string };
@@ -41,6 +42,7 @@ function request(
 }
 
 export function useRegistration(playing: boolean, deny: (message: string) => void) {
+  const [eventId, setEventId] = useState('');
   const [view, setView] = useState<PlayerRegistration | 'card' | 'withdrawn' | undefined>('card');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -106,6 +108,7 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
 
   function enter(id: string, token: string, hasCard = false) {
     if (link.current) return false;
+    setEventId(id);
     link.current = {
       url: '/api/club/' + encodeURIComponent(id) + '/registration',
       token,
@@ -218,7 +221,7 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     ) : !view && warning ? (
       <main className="club-page">{warning}</main>
     ) : typeof view === 'object' && view.status === 'desk' ? (
-      <PairingDesk view={view} warning={warning} {...actions} />
+      <PairingDesk eventId={eventId} view={view} warning={warning} {...actions} />
     ) : typeof view === 'object' && view.status !== 'pair' ? (
       <main className="club-page club-seating">
         <header className="club-page-heading">
@@ -303,28 +306,62 @@ function SignupForm({ busy, submit }: FormActions) {
         </p>
       )}
       <button className="button primary full" disabled={disabled}>
-        {together ? '送出報名' : '加入配對區'}
+        {together ? '送出報名' : '去找搭檔'}
       </button>
     </form>
   );
 }
 
 function PairingDesk({
+  eventId,
   view,
   warning,
   busy,
   submit,
-}: FormActions & { view: Desk; warning: ReactNode }) {
+}: FormActions & { eventId: string; view: Desk; warning: ReactNode }) {
   const { member, members, registrationClosed: closed } = view;
   const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (closed) setEditing(false);
   }, [closed]);
   const others = members.filter((m) => m.id !== member.id);
+
+  function memberGroup(label: string, players: Desk['members']) {
+    if (!players.length) return null;
+    return (
+      <div className="participant-picker registration-members">
+        <span className="participant-picker-label">{label}</span>
+        <div className="button-row" role="group" aria-label={label}>
+          {players.map((m) => {
+            const chosen = m.id === member.wantedMemberId;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                className={chosen ? 'button primary' : 'button subtle'}
+                aria-pressed={chosen}
+                aria-description={m.wantsMe ? '已選你' : undefined}
+                data-incoming={m.wantsMe || undefined}
+                disabled={busy || closed}
+                onClick={() =>
+                  void submit(
+                    chosen ? { action: 'cancel-pick' } : { action: 'pick', wantedMemberId: m.id },
+                  )
+                }
+              >
+                {m.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <main className="club-page">
       <header className="club-page-heading">
-        <span className="eyebrow">配對區</span>
+        <span className="eyebrow">找搭檔</span>
         <div className="registration-row">
           <div>
             <h1>{member.name}</h1>
@@ -345,11 +382,11 @@ function PairingDesk({
                 type="button"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm('確定退出配對區？原連結會立即失效。'))
+                  if (window.confirm('確定不找搭檔了？報名會取消，原連結會立即失效。'))
                     void submit({ action: 'withdraw-single' });
                 }}
               >
-                退出配對區
+                不找了
               </button>
             </div>
           )}
@@ -384,29 +421,15 @@ function PairingDesk({
           </div>
         </form>
       )}
-      <div className="button-row registration-members" role="group" aria-label="搭檔">
-        {others.map((m) => {
-          const chosen = m.id === member.wantedMemberId;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              className={chosen ? 'button primary' : 'button subtle'}
-              aria-pressed={chosen}
-              aria-description={m.wantsMe ? '已選你' : undefined}
-              data-incoming={m.wantsMe || undefined}
-              disabled={busy || closed}
-              onClick={() =>
-                void submit(
-                  chosen ? { action: 'cancel-pick' } : { action: 'pick', wantedMemberId: m.id },
-                )
-              }
-            >
-              {m.name}
-            </button>
-          );
-        })}
-      </div>
+      {memberGroup(
+        '想跟你搭檔',
+        others.filter((m) => m.wantsMe),
+      )}
+      {memberGroup(
+        '選搭檔',
+        others.filter((m) => !m.wantsMe),
+      )}
+      <ClubFooterLinks eventId={eventId} />
     </main>
   );
 }

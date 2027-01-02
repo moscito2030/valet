@@ -19,6 +19,7 @@ import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
+import { ClubFooterLinks } from './footer-links';
 import { PairActions, useRegistration } from './registration';
 import { Seating } from './seating';
 import { directions, sides } from '@/lib/table-names';
@@ -1092,13 +1093,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       <div className="club-footer-links">
         <button className="button subtle" type="button" onClick={() => location.replace('/t#qr.' + data.lease)}>裝置 QR</button>
       </div>}
-    {data && (!showSeats || chicago) && <nav className="club-footer-links" aria-label="收分參考工具">
-      <a href={`/?event=${encodeURIComponent(data.id)}&view=standings`} target="_blank" rel="noopener noreferrer">
-        公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
-      </a>
-      {!showSeats && <a href="/manual/players.html" target="_blank" rel="noopener noreferrer">
-        收分操作手冊<span aria-hidden>{'↗\uFE0E'}</span>
-      </a>}
-    </nav>}
+    {data && (!showSeats || chicago) && <ClubFooterLinks eventId={data.id} showManual={!showSeats} />}
   </main>;
 }
