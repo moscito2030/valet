@@ -416,6 +416,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
   assert.throws(() => command(e, cancel), /已取消/);
   for (const room of [open, closed]) {
     const result = e.results[resultKey(room.id, board)];
+    assert.equal(result.recorderName, room.playerNames!.N);
     assert.equal(result.status, 'cancelled');
     assert.equal(result.lead, '');
     assert.equal(result.nsScore, 0);
@@ -426,6 +427,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
   assert.ok(hidden.projection.matches.every((m) => m.vpA === null && !m.bamBoards));
   e = command(e, { type: 'open' });
   const view = publicSnapshot(e);
+  assert.doesNotMatch(JSON.stringify(view), /recorderName/);
   const match = view.projection.matches.find((m) => m.id === open.matchId)!;
   assert.deepEqual(match.bamBoards, { [board]: [0, 0], [kept]: [5, 1] });
   assert.deepEqual([match.completed, match.vpA, match.vpB], [2, 5, 1]);
@@ -440,6 +442,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
     assert.equal(card.totalBam, p.team === open.ns ? 5 : 1);
   }
   const restored = command(e, restore);
+  assert.equal(restored.results[resultKey(open.id, board)].recorderName, open.playerNames!.N);
   assert.equal(restored.results[resultKey(open.id, board)].lead, 'HT');
   assert.equal(restored.results[resultKey(closed.id, board)].lead, 'C7');
   assert.equal(publicSnapshot(restored).projection.matches[0].vpA, 10);
@@ -812,6 +815,7 @@ test('only finalized rounds contribute to totals, including byes and direct roun
       );
       for (const p of e.jungle!.players) {
         const card = jungleCard(e, e.jungle!.hashes[p.id]);
+        assert.doesNotMatch(JSON.stringify(card), /recorderName/);
         assert.equal(
           card.totalBam,
           view.projection.standings.find((s) => s.id === p.team)!.score ?? undefined,
@@ -825,10 +829,10 @@ test('only finalized rounds contribute to totals, including byes and direct roun
         assert.equal(card.published, published);
         if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
         else {
+          const table = e.assignments.find((a) => a.id === card.table!.id)!;
           assert.equal('otherPairs' in card.table, published);
           assert.equal('roundBam' in card.table, published);
           if (published) {
-            const table = e.assignments.find((a) => a.id === card.table!.id)!;
             const peer = e.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id)!;
             const { N, S, E, W } = peer.playerNames!;
             assert.deepEqual(card.table.otherPairs, {
@@ -838,7 +842,8 @@ test('only finalized rounds contribute to totals, including byes and direct roun
             if (card.previous.length < card.round - 1) assert.equal(card.byePoints, 4);
           }
           for (const b of card.table.boards) {
-            assert.deepEqual(b.result, e.results[resultKey(card.table.id, b.number)]);
+            assert.deepEqual(b.result && { ...b.result, recorderName: table.playerNames!.N },
+              e.results[resultKey(table.id, b.number)]);
             assert.equal('peer' in b, published);
             assert.equal('comparison' in b, published);
           }

@@ -608,15 +608,18 @@ test('late EW seats after NS submits all scores, goes straight to review and loc
   assert.equal(button('更改入座'), undefined);
 });
 
-test('pair swaps keep focus on the control and move the recorder with the player', async t => {
+test('pair swaps move the recorder with the player and offline scores keep each choice', async t => {
   const { s, tables: [a] } = howell();
-  const { window, container, button, click, render, close } = tabletPage(t);
+  const { window, container, button, click, render, reload, close } = tabletPage(t);
   t.after(close);
   window.history.replaceState(null, '', '/club?event=' + s.e.id + '#local-table');
   const view = () => clubView(s.e, s.key(a));
+  let offline = false;
   t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    if (offline) throw new TypeError('Failed to fetch');
     if (options.method !== 'POST') return Response.json(view());
-    s.apply({ ...JSON.parse(String(options.body)), action: 'club-seat', tokenHash: s.hash(a), revision: s.e.revision });
+    const { baseVersion, ...body } = JSON.parse(String(options.body));
+    s.apply({ ...body, action: body.seating ? 'club-seat' : 'club-play', tokenHash: s.hash(a), revision: s.e.revision });
     return Response.json({ ok: true });
   });
 
@@ -633,6 +636,16 @@ test('pair swaps keep focus on the control and move the recorder with the player
   await click('入座完成');
   assert.deepEqual(view().seating?.swapped, { ns: true, ew: false });
   assert.equal(view().seating?.recorderSeat, 'S');
+  offline = true;
+  for (const choice of ['輸入', 'Pass', '儲存 Pass', '更改入座', '北家 乙，指定為輸入者', '入座完成',
+    '輸入', 'Pass', '儲存 Pass']) await click(choice);
+  const key = outboxKey(view());
+  assert.doesNotMatch(window.localStorage.getItem(key)!, /甲|乙|recorderName/);
+  s.apply({ action: 'pair-name', participantId: a.ns, name: '乙/甲' });
+  offline = false;
+  await reload();
+  assert.deepEqual(a.boards.map(n => s.e.results[resultKey(a.id, n)].recorderName), ['甲', '乙']);
+  assert.doesNotMatch(JSON.stringify(view()), /recorderName/);
 });
 
 test('shared tablet starts with partial CSV seats, remembers an offline choice and replays without names', async t => {
@@ -832,6 +845,7 @@ async function teamReviewWithPendingSeat(t: TestContext) {
   await click('重送', scores);
   assert.match(container.textContent!, /入座待送/);
   assert.equal(view().seating?.recorderSeat, 'N');
+  assert.equal(page.s.e.results[resultKey(page.a.id, 1)].recorderName, '未登記（東）');
   const checkDisplay = () => {
     assert.equal(scoreTitle(), '東西原始分');
     assert.equal(container.querySelector('.club-board-score')?.textContent, '−400');

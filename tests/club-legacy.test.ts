@@ -17,8 +17,10 @@ import { mutationSchema, resultKey, resultSchema, seatingSubmission, type Kind, 
 import { contractScore } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { tableDeviceKey } from '../lib/table-device';
+import { seatTable } from '../lib/table-seating';
 import { loadRoute } from './helpers/club-route';
 import { insertTestStage } from './helpers/insert-stage';
+import { apply } from './helpers/knockout';
 
 const js = readFileSync('public/club-legacy.js', 'utf8');
 const html = readFileSync('public/club-legacy.html', 'utf8');
@@ -250,6 +252,7 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
     ids.add(body.requestId);
     await handle(xhr);
     card = await read();
+    assert.doesNotMatch(JSON.stringify(card), /recorderName/);
     const row = card.boards[expected.board - 1];
     assert.equal(row.result.nsScore, contractScore(expected, row.vulnerability));
   }
@@ -334,15 +337,35 @@ test('team roster excludes other rooms, allows a partial lineup, reselect and re
   assert.match(body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]/);
 });
 
-test('pairs tablet swaps move the recorder, individual links seat only their own side and enforce roles', t => {
+test('pairs tablet retries with the recorder at entry even after another seating change', t => {
   const { e, table } = fixture('pairs', 1);
   const ui = browser(t);
   const a = e.assignments[0];
   ui.take().respond(clubView(e, table));
   ui.click('北家 甲0，指定為輸入者', '南北對調', '東西對調', '入座完成');
-  const tablet = seatingSubmission.parse(ui.take('POST').json());
+  const seating = ui.take('POST');
+  const tablet = seatingSubmission.parse(seating.json());
   assert.deepEqual(tablet.seating, { swapped: { ns: true, ew: true } });
   assert.equal(tablet.recorderSeat, 'S');
+  seatTable(e, a, tablet);
+  seating.respond({ ok: true });
+  ui.take().respond(clubView(e, table));
+  ui.row(1).click();
+  ui.click('Pass');
+  ui.save().onerror();
+  a.seating!.recorderSeat = 'N';
+  ui.tick();
+  ui.take().respond(clubView(e, table));
+  ui.click('重試');
+  const { baseVersion, ...play } = ui.take('POST').json();
+  const stored = apply(e, { ...play, action: 'club-play', tokenHash: e.club!.tokens[table] });
+  assert.equal(stored.results[resultKey(a.id, 1)].recorderName, '甲0');
+  assert.doesNotMatch(JSON.stringify(clubView(stored, table)), /recorderName/);
+});
+
+test('individual links seat only their own side and enforce roles', t => {
+  const { e } = fixture('pairs', 1);
+  const a = e.assignments[0];
   e.club!.mode = 'pair';
   for (const side of ['ns', 'ew'] as const) {
     const phone = browser(t);

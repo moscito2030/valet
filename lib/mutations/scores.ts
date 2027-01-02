@@ -3,6 +3,7 @@ import { canonical } from '../canonical-json';
 import { clubAssignmentFinalized, revokeClubApproval } from '../club-confirmation';
 import { DomainError } from '../domain-error';
 import { participantNumber } from '../participant-number';
+import { withoutRecorder } from '../public-event';
 import { penaltyRound, penaltyUnit } from '../penalties';
 import { parseResultsCsv } from '../imports';
 import { Assignment, Board, BridgeEvent, Mutation, type Penalty, Result, ResultInput, resultKey } from '../model';
@@ -90,6 +91,7 @@ export function applyScoresCommand(
           level: 0, strain: 'NT', doubled: 1, declarer: 'N', tricks: 0,
           lead: '', nsScore: 0, updatedAt: at,
         };
+        if (before?.recorderName) after.recorderName = before.recorderName;
       } else {
         if (before?.status !== 'adjusted') throw new DomainError('此副尚未裁定調整分');
         after = restoreResult(e, key, slot, at, 'adjusted');
@@ -138,13 +140,14 @@ export function applyScoresCommand(
           ? { ...r, status: 'cancelled', nsScore: 0, updatedAt: at }
           : { ...scoredInput(r, e, b), updatedAt: at };
       const before = e.results[key] ?? null;
+      if (before?.recorderName) after.recorderName = before.recorderName;
       if (command.action === 'results-import' && before && comparisonValue(before) === comparisonValue(after)) continue;
       changes.push({ key, before, after });
       e.results[key] = after;
     }
     if (command.action === 'results-import') {
       const overwrites = changes.flatMap(({ key, before, after }) =>
-        before && after ? [{ target: key, before, after }] : []);
+        before && after ? [{ target: key, before: withoutRecorder(before), after: withoutRecorder(after) }] : []);
       const confirmation = importConfirmation(e, command.csv);
       if (command.revision !== e.revision ||
           ((overwrites.length || command.confirmOverwrite) && command.confirmOverwrite !== confirmation))
@@ -237,7 +240,9 @@ export function applyScoresCommand(
       nsScore: command.cancelled ? 0 : scoredInput(r, e, b).nsScore,
       updatedAt: at,
     };
-    changes.push({ key, before: e.results[key] ?? null, after });
+    const before = e.results[key] ?? null;
+    if (before?.recorderName) after.recorderName = before.recorderName;
+    changes.push({ key, before, after });
     e.results[key] = after;
     detail = `${key}: ${command.cancelled ? 'Cancelled' : '恢復合約'}`;
   }

@@ -2,7 +2,7 @@ import { isAccessDenied } from '@/lib/access-response';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { BridgeEvent, PublicEvent } from '@/lib/model';
 import { audienceEvent } from '@/lib/read-models/public-event';
-import { staffBoards } from '@/lib/public-event';
+import { resultsWithoutRecorder, staffBoards } from '@/lib/public-event';
 import { api, latestSnapshot, type AdminEvent } from '../scoreboard-shared';
 import { reloadWriteConflict, type ConflictState } from './write-conflict';
 
@@ -45,6 +45,7 @@ export function useAdminResource(eventId: string, updateAudience?: UpdateAudienc
     // A late director response may carry newer scores after a role change.
     const next = merged.canDirect === canDirect ? merged : {
       ...merged, canDirect, boards: canDirect ? merged.boards : staffBoards({ ...merged, audit: [] }),
+      results: canDirect ? merged.results : resultsWithoutRecorder(Object.entries(merged.results)),
     };
     latest.current = next;
     setSnapshot(next);
