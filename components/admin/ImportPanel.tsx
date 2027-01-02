@@ -1,6 +1,7 @@
 import { chicagoMovementCsv, directorResultsCsv, directorStageData, type JungleExport } from '@/lib/director-exports';
 import { hasCompleteDeal } from '@/lib/deal-sheet-boards';
 import { displayNumber } from '@/lib/score-format';
+import { supportsSheets } from '@/lib/sheets';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { seatPairingProblem } from '@/lib/club-seats';
@@ -20,7 +21,7 @@ import type { BridgeEvent } from '@/lib/model';
 import { exportRosters, parseRosters } from '@/lib/roster-import';
 import { exportRoundTimes, parseRoundTimes } from '@/lib/round-times-import';
 import { isInterleaved, roundLabel, teamByes } from '@/lib/team-movement';
-import { ArrowDownToLine } from 'lucide-react';
+import { ArrowDownToLine, Printer } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Modal } from '../event-dialogs';
 import { MovementPanel } from '../movement-panel';
@@ -450,6 +451,19 @@ export function ExportPanel({ event, pbnOpen, dealSetId, jungle }: {
             <DirectorDealSheetDownload key={event.id} event={event} disabled={disabled} />
           </>
         )}
+        {supportsSheets(event) && (!event.knockout || pbnOpen) && (event.rounds ? (
+          <a
+            className="button subtle"
+            href={`/sheets?event=${encodeURIComponent(event.id)}&round=${event.currentRound || 1}`}
+            target="_blank"
+            rel="noopener"
+          >
+            <Printer size={16} />
+            計分紙
+          </a>
+        ) : (
+          <button className="button subtle" disabled><Printer size={16} />計分紙</button>
+        ))}
         <button
           className="button subtle"
           disabled={disabled}
