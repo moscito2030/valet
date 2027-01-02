@@ -2,13 +2,13 @@ export function ClubFooterLinks({
   eventId,
   showManual = true,
 }: {
-  eventId: string;
+  eventId: string | undefined;
   showManual?: boolean;
 }) {
   return (
     <nav className="club-footer-links" aria-label="收分參考工具">
       <a
-        href={`/?event=${encodeURIComponent(eventId)}&view=standings`}
+        href={eventId === undefined ? undefined : `/?event=${encodeURIComponent(eventId)}&view=standings`}
         target="_blank"
         rel="noopener noreferrer"
       >

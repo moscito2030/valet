@@ -17,9 +17,10 @@ import { ChicagoBoardRow } from '@/components/chicago-result';
 import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
 import { ClubFooterLinks } from './footer-links';
+import { ScorecardPreview, type WaitingPreview } from './scorecard-preview';
 import { PairActions, useRegistration } from './registration';
 import { Seating, selectedRecorder } from './seating';
 import { directions, sides } from '@/lib/table-names';
@@ -167,6 +168,7 @@ function TabletEntryLink({ keepOpen = false }) {
 }
 
 export default function ClubPage() {
+  const sample = useContext(ScorecardPreview);
   const [denied, setDenied] = useState<Denial>();
   const [visit, setVisit] = useState(0);
   // A second card for this stage only changes the fragment in an existing tab.
@@ -193,13 +195,13 @@ export default function ClubPage() {
     </div>
   </main>;
   return <>
-    <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />
-    <ActiveScorecard key={visit} onDenied={setDenied} />
+    {!sample && <span hidden dangerouslySetInnerHTML={{ __html: compatibilityCheck('club') }} />}
+    <ActiveScorecard key={visit} onDenied={setDenied} sample={sample} />
   </>;
 }
 
-function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
-  const [data, setData] = useState<Scorecard | null>(null);
+function ActiveScorecard({ onDenied, sample }: { onDenied: (denial: Denial) => void; sample: WaitingPreview | null }) {
+  const [data, setData] = useState<Scorecard | null>(sample?.view ?? null);
   const signup = useRegistration(!!data?.round, message => onDenied({ message }));
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
@@ -365,7 +367,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     }
   }
   useEffect(() => {
-    if (!signup.ready) return;
+    if (sample || !signup.ready) return;
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).get('preview') === 'minibridge') {
       preview.current = true;
       void import('@/lib/mini-club-preview').then(({miniClubPreview}) => {
@@ -390,7 +392,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       window.removeEventListener('online', online);
       clearInterval(timer);
     };
-  }, [signup.ready]);
+  }, [sample, signup.ready]);
   useLayoutEffect(() => {
     // Reconcile before showing new rows beside an old form. Wait for the POST
     // because a poll can see this tablet's own write before the response.
@@ -854,7 +856,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           <PairDisplayName name={signup.pair?.pairName ?? data.pairName} />
         </a> : '裝置收分'
       )}</h1>
-      {(!teamCard || showSeats) && <div className="club-heading-meta">
+      {!sample?.card && (!teamCard || showSeats) && <div className="club-heading-meta">
         <p className="club-event-name">{data?.name}</p>
         {!showSeats && data?.gameMode === 'minibridge' && <>
           <span className="club-heading-separator" aria-hidden="true">·</span>
@@ -918,7 +920,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     {!data ? error ? <TabletEntryLink /> : <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
       <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
         pending={pendingSeats} onDone={finishSeating}
-        cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : <>
+        cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : sample?.card ?? <>
       {data.mode === 'table' && !teamCard && <p className="footnote">
         裝置留在本桌，換圈後自動載入本桌安排。{tableRoundActive && !reviewing && '本圈成績填齊後自動進入核對。'}
       </p>}
@@ -1095,10 +1097,11 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         <ChicagoStandings key={data.round} eventId={data.id} rows={card?.standings ?? data.standings} current={data.round} pair={data.pair} />
       </section>}
     </>}
-    {data?.lease && !busy && !editor && !pendingTableScores && !seating && !retry &&
+    {data && (sample || data.lease) && !busy && !editor && !pendingTableScores && !seating && !retry &&
       <div className="club-footer-links">
-        <button className="button subtle" type="button" onClick={() => location.replace('/t#qr.' + data.lease)}>裝置 QR</button>
+        <button className="button subtle" type="button" aria-disabled={sample ? true : undefined}
+          onClick={sample ? undefined : () => location.replace('/t#qr.' + data.lease)}>裝置 QR</button>
       </div>}
-    {data && (!showSeats || chicago) && <ClubFooterLinks eventId={data.id} showManual={!showSeats} />}
+    {data && (!showSeats || chicago) && <ClubFooterLinks eventId={sample ? undefined : data.id} showManual={!showSeats} />}
   </main>;
 }

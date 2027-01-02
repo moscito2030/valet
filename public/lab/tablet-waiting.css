@@ -1,0 +1,41 @@
+.segmented.waiting-comparison {
+  max-width: 216px;
+  margin: 16px auto 0;
+}
+.segmented.waiting-comparison button {
+  min-height: 44px;
+  font-size: 14px;
+}
+.waiting-after .club-page-heading {
+  max-width: 560px;
+  margin: 0 auto 8px;
+  padding: 4px 0 8px;
+  border: 0;
+}
+.waiting-after .waiting-card {
+  max-width: 560px;
+  margin: 0 auto 16px;
+  padding: 16px;
+}
+.waiting-card .round-workflow-heading h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.waiting-card .round-workflow-heading .badge {
+  padding: 5px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--action-secondary);
+  background: var(--theme-surface-muted, var(--mini-score-selected-bg));
+  border: 1px solid var(--border-control);
+  border-radius: 20px;
+  white-space: nowrap;
+}
+.waiting-card.club-team-card .club-matchup {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+}

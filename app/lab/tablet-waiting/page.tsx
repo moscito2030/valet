@@ -1,39 +1,55 @@
 'use client';
 
 import { useState } from 'react';
+import ClubPage from '@/app/club/page';
+import { ScorecardPreview, type WaitingPreview } from '@/app/club/scorecard-preview';
+import { MatchStatus } from '@/components/competition-widgets';
 import { PairDisplayName } from '@/components/pair-display-name';
+import '@/public/lab/tablet-waiting.css';
 
-const teams = [
-  { side: '南北', name: '山嵐聯隊', color: 'var(--team-home)' },
-  { side: '東西', name: '海風俱樂部', color: 'var(--team-away)' },
-];
+const view = {
+  id: 'lab-tablet', name: '主盃初賽', kind: 'teams', gameMode: 'bridge',
+  mode: 'table', deviceLabel: '第 1 桌 · 開室', pair: 'table-1', pairName: '',
+  status: 'live', round: 0, roundLabel: '0', phase: undefined, role: null,
+  assignment: undefined, maxBoardNumber: undefined, boards: [],
+  guide: null, tableGuide: null, locked: false, accepted: false, finalized: false, reviewVersion: '',
+  names: { ns: '山嵐聯隊', ew: '海風俱樂部' },
+} satisfies WaitingPreview['view'];
+
+function WaitingCard() {
+  return (
+    <section className="panel club-section club-team-card waiting-card">
+      <div className="round-workflow-heading">
+        <h2>{view.name}</h2>
+        <MatchStatus state="尚未開始" badge />
+      </div>
+      <div className="club-matchup">
+        <div>
+          <span className="club-seat-label">南北</span>
+          <strong><PairDisplayName name={view.names.ns} /></strong>
+        </div>
+        <div>
+          <span className="club-seat-label">東西</span>
+          <strong><PairDisplayName name={view.names.ew} /></strong>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export default function TabletWaitingPage() {
-  const [seated, setSeated] = useState(false);
-
+  const [after, setAfter] = useState(true);
   return (
-    <main className="club-page club-seating" style={{ fontFamily: 'var(--font-numeric)' }}>
-      <header className="club-page-heading">
-        <h1>第 1 桌 · 開室</h1>
-      </header>
-      <div className="seating-panel" style={{ paddingTop: 0 }}>
-        <dl className="seating-rows" style={{ marginTop: 0 }}>
-          {teams.map(({ side, name, color }) => (
-            <div key={side} className="seating-row" style={{
-              display: 'flex', alignItems: 'center', color, fontSize: 'clamp(30px, 8vw, 48px)', lineHeight: 1.3,
-            }}>
-              <dt style={{ flex: 'none', fontSize: '0.55em', fontWeight: 600 }}>{side}</dt>
-              <dd style={{ margin: '0 0 0 0.75em', fontWeight: 700 }}>
-                <PairDisplayName name={name} />
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <button type="button" className={seated ? 'button subtle full' : 'button primary full'}
-          onClick={() => setSeated(!seated)}>
-          {seated ? '更改入座' : '入座完成'}
-        </button>
+    <div className={after ? 'waiting-after' : undefined}>
+      <div className="segmented waiting-comparison" role="group" aria-label="待機畫面對照">
+        <button type="button" className={!after ? 'selected' : ''} aria-pressed={!after}
+          onClick={() => setAfter(false)}>修改前</button>
+        <button type="button" className={after ? 'selected' : ''} aria-pressed={after}
+          onClick={() => setAfter(true)}>修改後</button>
       </div>
-    </main>
+      <ScorecardPreview.Provider value={{ view, card: after ? <WaitingCard /> : undefined }}>
+        <ClubPage />
+      </ScorecardPreview.Provider>
+    </div>
   );
 }
