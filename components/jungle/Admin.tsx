@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { isAccessDenied } from '@/lib/access-response';
 import { Identity, Links, type DirectorPlayers } from './DirectorPlayers';
-import { jungleRegistration, jungleRoster, type JungleAdminInput } from '@/lib/jungle';
+import type { JungleAdminInput, JungleSettings } from '@/lib/jungle';
+import { jungleExportData, type DirectorJungleRoster } from '@/lib/read-models/jungle-registration';
+import type { RegistrationLink } from '../admin/registration-link';
+import { PublicJungleQr, Registration } from './Roster';
 import { openingLeadMismatches } from '@/lib/lead-mismatches';
 import { resultKey, type PublicEvent, type ResultInput } from '@/lib/model';
 import { isCancelled } from '@/lib/result-status';
@@ -18,11 +21,11 @@ import { ExportPanel } from '../admin/ImportPanel';
 import { InformationPanel } from '../admin/InformationPanel';
 import { PublicationPanel } from '../admin/PublicationPanel';
 
-type DirectorData = DirectorPlayers & {
-  scoreVersions: Record<string, number>;
-  incomplete: string[];
-  roster?: string[];
-};
+type DirectorData = DirectorPlayers &
+  DirectorJungleRoster & {
+    scoreVersions: Record<string, number>;
+    incomplete: string[];
+  };
 type BoardEdit = {
   assignmentId: string;
   board: number;
@@ -167,66 +170,54 @@ function BoardEditor({
   );
 }
 
-type Act = (input: JungleAdminInput, draftRevision?: number) => void;
 type Save = (payload: Record<string, unknown>) => Promise<boolean | undefined>;
+type ScoringDraft = { revision: number; settings: JungleSettings };
 
-function Registration({ roster, busy, act }: { roster?: string[]; busy: boolean; act: Act }) {
-  const [error, setError] = useState('');
+// Once opened, keep the forms and their original revisions across tab changes.
+function SetupTab({ active, children }: { active: boolean; children: React.ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  if (!visited && active) setVisited(true);
+  if (!visited) return null;
   return (
-    <form
-      className="import-export-section"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const draw = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'draw';
-        const names = String(new FormData(e.currentTarget).get('names'))
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const parsed = (draw ? jungleRoster : jungleRegistration).safeParse(names);
-        if (!parsed.success) return setError(parsed.error.issues[0].message);
-        setError('');
-        act({ type: draw ? 'draw' : 'roster', names: parsed.data });
-      }}
-    >
-      <h4>參賽名單</h4>
-      <label className="field">
-        報名選手（每行一人）
-        <textarea name="names" rows={8} required defaultValue={roster?.join('\n')} />
-      </label>
-      <button className="button subtle" disabled={busy}>
-        儲存名單
-      </button>
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
-        </p>
-      )}
-      <p className="footnote">每 4 人一隊。分隊後鎖定名單與設定。</p>
-      <button className="button primary" value="draw" disabled={busy}>
-        隨機分 4 人隊並暗抽間諜
-      </button>
-    </form>
+    <div className="jungle-setup" hidden={!active}>
+      {children}
+    </div>
   );
 }
 
 function Scoring({
   cup,
+  revision,
+  draft,
+  setDraft,
   busy,
   act,
 }: {
   cup: NonNullable<PublicEvent['jungleCup']>;
+  revision: number;
+  draft?: ScoringDraft;
+  setDraft: (draft?: ScoringDraft) => void;
   busy: boolean;
-  act: Act;
+  act: (input: JungleAdminInput) => Promise<boolean | void>;
 }) {
   const [error, setError] = useState('');
   return (
     <form
       className="import-export-section"
-      onSubmit={(e) => {
+      onChange={() => {
+        if (!draft) setDraft({ revision, settings: cup.settings });
+      }}
+      onReset={() => {
+        setError('');
+        setDraft();
+      }}
+      onSubmit={async (e) => {
         e.preventDefault();
         try {
           setError('');
-          act({ type: 'scoring', settings: readScoring(new FormData(e.currentTarget)) });
+          const settings = readScoring(new FormData(e.currentTarget));
+          if (draft && draft.revision !== revision && !window.confirm('儲存計分設定')) return;
+          if (await act({ type: 'scoring', settings })) setDraft();
         } catch (error) {
           setError((error as Error).message);
         }
@@ -235,7 +226,7 @@ function Scoring({
       <h4>叢林盃計分</h4>
       <JungleFields
         section="scoring"
-        settings={cup.settings}
+        settings={draft?.settings ?? cup.settings}
         disabled={busy || !!cup.playerCount}
       />
       {error && (
@@ -244,9 +235,16 @@ function Scoring({
         </p>
       )}
       {!cup.playerCount && (
-        <button className="button subtle" disabled={busy}>
-          儲存計分設定
-        </button>
+        <div className="button-row registration-actions">
+          <button className="button subtle" disabled={busy}>
+            儲存計分設定
+          </button>
+          {draft && (
+            <button type="reset" className="button subtle" disabled={busy}>
+              放棄草稿
+            </button>
+          )}
+        </div>
       )}
     </form>
   );
@@ -255,6 +253,8 @@ function Scoring({
 export default function JungleAdmin({
   event,
   snapshot,
+  initialRegistration,
+  error = '',
   progressRevision = event.revision,
   section,
   showScores,
@@ -269,6 +269,8 @@ export default function JungleAdmin({
 }: {
   event: PublicEvent;
   snapshot: AdminEvent;
+  initialRegistration?: RegistrationLink;
+  error?: string;
   progressRevision?: number;
   section: string;
   showScores: () => void;
@@ -282,6 +284,10 @@ export default function JungleAdmin({
   save: Save;
 }) {
   const [data, setData] = useState<DirectorData>();
+  const [writtenRevision, setWrittenRevision] = useState(0);
+  const [scoringDraft, setScoringDraft] = useState<ScoringDraft>();
+  const [publicLink, setPublicLink] = useState(initialRegistration);
+  const [showQr, setShowQr] = useState(!!initialRegistration);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selectedRound, setRound] = useState<number>();
   const [team, setTeam] = useState<string>();
@@ -322,25 +328,37 @@ export default function JungleAdmin({
   const synced =
     data?.revision === snapshot.revision &&
     event.revision === snapshot.revision &&
-    progressRevision <= snapshot.revision;
+    Math.max(progressRevision, writtenRevision) <= snapshot.revision;
   const disabled = busy || !synced;
-  async function act(input: JungleAdminInput, draftRevision?: number) {
+  async function act(input: JungleAdminInput, revision = event.revision, draftRevision?: number) {
     if (disabled) return;
     setBusy(true);
     setError('');
     try {
-      const result = await api<{ links: Record<string, string> }>(url, {
+      const result = await api<
+        DirectorJungleRoster & {
+          links: Record<string, string>;
+          path?: string;
+          issueVersion?: number;
+        }
+      >(url, {
         method: 'POST',
-        body: JSON.stringify({ revision: event.revision, draftRevision, input }),
+        body: JSON.stringify({ revision, draftRevision, input }),
       });
+      setWrittenRevision(result.revision);
+      if (result.path && result.issueVersion) {
+        setPublicLink({ id: event.id, path: result.path, issueVersion: result.issueVersion });
+        setShowQr(true);
+      }
       setLinks((old) => (input.type === 'reveal' ? {} : { ...old, ...result.links }));
       setEditor(undefined);
-      if (input.type === 'roster' || input.type === 'scoring' || input.type === 'schedule') {
-        onSaved();
-        await reload();
-      } else {
-        await Promise.all([reload(), refresh(undefined, true)]);
-      }
+      const saved =
+        input.type === 'roster' || input.type === 'scoring' || input.type === 'schedule';
+      if (saved) onSaved();
+      await Promise.all([reload(), !saved && refresh(undefined, true)]).catch(() =>
+        setError('已儲存，重新載入失敗，請手動更新。'),
+      );
+      return true;
     } catch (e) {
       const { status, message } = e as Error & { status: number };
       if (isAccessDenied(status)) return onAccessLost();
@@ -354,31 +372,51 @@ export default function JungleAdmin({
       setBusy(false);
     }
   }
-  if (!data || section === 'audit' || section === 'penalty') return null;
+  if (!data) return null;
   const session = { event, busy: disabled, act, data };
-  if (section === 'publish')
-    return (
-      <InformationPanel
-        event={snapshot}
-        busy={disabled}
-        save={save}
-        jungleScoring={
-          <Scoring
-            key={JSON.stringify([cup.settings, cup.playerCount])}
-            cup={cup}
-            busy={disabled}
-            act={act}
-          />
-        }
-      />
-    );
-
-  if (section === 'import')
-    return (
-      <>
+  const draft = cup.playerCount ? undefined : scoringDraft;
+  const qr = section === 'import' && data.registration && !finished && (
+    <PublicJungleQr
+      stageName={event.stageName}
+      path={
+        publicLink?.id === event.id && publicLink.issueVersion === data.registration.issueVersion
+          ? publicLink.path
+          : undefined
+      }
+      open={showQr}
+      setOpen={setShowQr}
+      busy={disabled}
+      error={error}
+      issue={() => act({ type: 'issue-registration' }, data.revision)}
+    />
+  );
+  return (
+    <>
+      <SetupTab active={section === 'publish'}>
+        <InformationPanel
+          event={snapshot}
+          busy={disabled}
+          save={save}
+          jungleScoring={
+            <Scoring
+              key={JSON.stringify([draft?.settings ?? cup.settings, cup.playerCount])}
+              cup={cup}
+              revision={event.revision}
+              draft={draft}
+              setDraft={setScoringDraft}
+              busy={disabled}
+              act={act}
+            />
+          }
+        />
+      </SetupTab>
+      <SetupTab active={section === 'import'}>
         {cup.playerCount ? (
           <section className="import-export-section">
-            <h4>分隊完成</h4>
+            <div className="registration-row">
+              <h4>分隊完成</h4>
+              {qr}
+            </div>
             {event.participants.map((t) => (
               <div key={t.id} className="jungle-row">
                 {t.name} · {t.players}
@@ -386,12 +424,7 @@ export default function JungleAdmin({
             ))}
           </section>
         ) : (
-          <Registration
-            key={JSON.stringify(data.roster)}
-            roster={data.roster}
-            busy={disabled}
-            act={act}
-          />
+          <Registration data={data} qr={qr} busy={disabled} save={act} scoringDirty={!!draft} />
         )}
         <Deals
           key={`${snapshot.rounds}-${snapshot.boardsPerRound}-${cup.playerCount}`}
@@ -401,148 +434,156 @@ export default function JungleAdmin({
           setError={setError}
           act={act}
         />
-        <ExportPanel
-          event={snapshot}
-          jungle={disabled ? undefined : { settings: cup.settings, roster: data.roster }}
-        />
-      </>
-    );
-
-  const current = event.currentRound ?? 0;
-  const round = selectedRound ?? current;
-  const { results } = snapshot;
-  function edit(assignmentId: string, board: number) {
-    if (disabled || finished) return;
-    setEditor({
-      assignmentId,
-      board,
-      revision: snapshot.revision,
-      saved: snapshot.results[resultKey(assignmentId, board)],
-    });
-  }
-  if (section === 'score') {
-    if (!synced && !editor) return loadingScores;
-    if (!cup.playerCount) return <p className="footnote">尚未分隊</p>;
-    if (!current) return <p className="footnote">尚未安排桌次</p>;
-    const first = event.assignments.find((a) => a.round === round && a.room === 'open');
-    const target = editor && event.assignments.find((a) => a.id === editor.assignmentId);
-    return (
-      <div className="jungle">
-        {synced && (
-          <JungleBoards
-            event={{ ...event, results }}
-            round={round}
-            rounds={current}
-            setRound={setRound}
-            team={team ?? first?.ns ?? event.participants[0].id}
-            selectTeam={setTeam}
-            onEdit={finished || busy ? undefined : edit}
+        {section === 'import' && (
+          <ExportPanel
+            event={snapshot}
+            jungle={disabled ? undefined : jungleExportData(cup.settings, data, !!cup.playerCount)}
           />
         )}
-        {editor && target && !finished && (
-          <BoardEditor
-            event={event}
-            edit={editor}
-            data={synced ? data : undefined}
-            settled={!!snapshot.club?.finalized.includes(target.round)}
-            busy={disabled}
-            onClose={() => setEditor(undefined)}
-            submit={(input) => act(input, editor.revision)}
-          />
-        )}
-      </div>
-    );
-  }
-
-  const assignments = snapshot.assignments
-    .filter((a) => a.round === current)
-    .sort((a, b) => Number(a.table) - Number(b.table));
-  const missing = assignments.flatMap((a) =>
-    a.boards.filter((n) => !results[resultKey(a.id, n)]).map((board) => ({ assignment: a, board })),
-  );
-  if (section === 'identity')
-    return cup.playerCount ? (
-      <Identity {...session} complete={!missing.length} />
-    ) : (
-      <p className="footnote">尚未分隊</p>
-    );
-
-  const playing = !!current && event.roundPhase === 'playing';
-  const title = playing ? '結束本圈並公開成績' : '產生下一圈（瑞士配對）';
-  function roundHeading() {
-    if (finished) return '已揭曉結果';
-    if (!current) return cup.playerCount ? '分隊完成' : '尚未分隊';
-    const state = playing
-      ? missing.length
-        ? '收分中'
-        : '成績已收齊'
-      : current === event.rounds
-        ? '已結算'
-        : '圈間休息';
-    return `第 ${current} 圈 · ${state}`;
-  }
-  const mismatches = finished ? [] : openingLeadMismatches({ ...snapshot, assignments });
-  function editButton(a: PublicEvent['assignments'][number], board: number, lead?: string) {
-    return (
-      <button
-        key={resultKey(a.id, board)}
-        className="button subtle"
-        disabled={disabled}
-        onClick={() => {
-          setRound(a.round);
-          setTeam(a.ns);
-          edit(a.id, board);
-          showScores();
-        }}
-      >
-        第 {a.round} 圈 · 第 {a.table} 桌 · {a.room === 'open' ? '開室' : '閉室'} · 牌 {board}
-        {lead && <OpeningLead lead={lead} />}
-      </button>
-    );
-  }
-  return (
-    <>
-      <section className="round-workflow">
-        <div className="round-workflow-heading">
-          <h4>{roundHeading()}</h4>
-        </div>
-        {!!cup.playerCount && !finished && (playing || current < event.rounds) && (
-          <div className="button-row round-workflow-actions">
-            <button
-              className="button primary"
-              disabled={disabled || !!missing.length}
-              onClick={() => {
-                if (window.confirm(title)) void act({ type: playing ? 'finish' : 'next' });
-              }}
-            >
-              {title}
-            </button>
-          </div>
-        )}
-      </section>
-      {playing && missing.length > 0 && (
-        <section className="import-export-section">
-          <h4>缺分</h4>
-          <div className="button-row">
-            {missing.map(({ assignment, board }) => editButton(assignment, board))}
-          </div>
-        </section>
-      )}
-      <section className="import-export-section">
-        <h4>牌型公開</h4>
-        <PublicationPanel event={snapshot} busy={disabled} save={save} />
-      </section>
-      {mismatches.length > 0 && (
-        <section className="import-export-section">
-          <h4>首引不符</h4>
-          <div className="button-row">
-            {mismatches.map(({ assignment, result, lead }) =>
-              editButton(assignment, result.board, lead),
-            )}
-          </div>
-        </section>
-      )}
-      {!!cup.playerCount && !finished && <Links {...session} links={links} />}
+      </SetupTab>
+      {['score', 'identity', 'club'].includes(section) && renderPlay()}
     </>
   );
+
+  function renderPlay() {
+    const current = event.currentRound ?? 0;
+    const round = selectedRound ?? current;
+    const { results } = snapshot;
+    function edit(assignmentId: string, board: number) {
+      if (disabled || finished) return;
+      setEditor({
+        assignmentId,
+        board,
+        revision: snapshot.revision,
+        saved: snapshot.results[resultKey(assignmentId, board)],
+      });
+    }
+    if (section === 'score') {
+      if (!synced && !editor) return loadingScores;
+      if (!cup.playerCount) return <p className="footnote">尚未分隊</p>;
+      if (!current) return <p className="footnote">尚未安排桌次</p>;
+      const first = event.assignments.find((a) => a.round === round && a.room === 'open');
+      const target = editor && event.assignments.find((a) => a.id === editor.assignmentId);
+      return (
+        <div className="jungle">
+          {synced && (
+            <JungleBoards
+              event={{ ...event, results }}
+              round={round}
+              rounds={current}
+              setRound={setRound}
+              team={team ?? first?.ns ?? event.participants[0].id}
+              selectTeam={setTeam}
+              onEdit={finished || busy ? undefined : edit}
+            />
+          )}
+          {editor && target && !finished && (
+            <BoardEditor
+              event={event}
+              edit={editor}
+              data={synced ? data : undefined}
+              settled={!!snapshot.club?.finalized.includes(target.round)}
+              busy={disabled}
+              onClose={() => setEditor(undefined)}
+              submit={(input) => act(input, snapshot.revision, editor.revision)}
+            />
+          )}
+        </div>
+      );
+    }
+
+    const assignments = snapshot.assignments
+      .filter((a) => a.round === current)
+      .sort((a, b) => Number(a.table) - Number(b.table));
+    const missing = assignments.flatMap((a) =>
+      a.boards
+        .filter((n) => !results[resultKey(a.id, n)])
+        .map((board) => ({ assignment: a, board })),
+    );
+    if (section === 'identity')
+      return cup.playerCount ? (
+        <Identity {...session} complete={!missing.length} />
+      ) : (
+        <p className="footnote">尚未分隊</p>
+      );
+
+    const playing = !!current && event.roundPhase === 'playing';
+    const title = playing ? '結束本圈並公開成績' : '產生下一圈（瑞士配對）';
+    function roundHeading() {
+      if (finished) return '已揭曉結果';
+      if (!current) return cup.playerCount ? '分隊完成' : '尚未分隊';
+      const state = playing
+        ? missing.length
+          ? '收分中'
+          : '成績已收齊'
+        : current === event.rounds
+          ? '已結算'
+          : '圈間休息';
+      return `第 ${current} 圈 · ${state}`;
+    }
+    const mismatches = finished ? [] : openingLeadMismatches({ ...snapshot, assignments });
+    function editButton(a: PublicEvent['assignments'][number], board: number, lead?: string) {
+      return (
+        <button
+          key={resultKey(a.id, board)}
+          className="button subtle"
+          disabled={disabled}
+          onClick={() => {
+            setRound(a.round);
+            setTeam(a.ns);
+            edit(a.id, board);
+            showScores();
+          }}
+        >
+          第 {a.round} 圈 · 第 {a.table} 桌 · {a.room === 'open' ? '開室' : '閉室'} · 牌 {board}
+          {lead && <OpeningLead lead={lead} />}
+        </button>
+      );
+    }
+    return (
+      <>
+        <section className="round-workflow">
+          <div className="round-workflow-heading">
+            <h4>{roundHeading()}</h4>
+          </div>
+          {!!cup.playerCount && !finished && (playing || current < event.rounds) && (
+            <div className="button-row round-workflow-actions">
+              <button
+                className="button primary"
+                disabled={disabled || !!missing.length}
+                onClick={() => {
+                  if (window.confirm(title)) void act({ type: playing ? 'finish' : 'next' });
+                }}
+              >
+                {title}
+              </button>
+            </div>
+          )}
+        </section>
+        {playing && missing.length > 0 && (
+          <section className="import-export-section">
+            <h4>缺分</h4>
+            <div className="button-row">
+              {missing.map(({ assignment, board }) => editButton(assignment, board))}
+            </div>
+          </section>
+        )}
+        <section className="import-export-section">
+          <h4>牌型公開</h4>
+          <PublicationPanel event={snapshot} busy={disabled} save={save} />
+        </section>
+        {mismatches.length > 0 && (
+          <section className="import-export-section">
+            <h4>首引不符</h4>
+            <div className="button-row">
+              {mismatches.map(({ assignment, result, lead }) =>
+                editButton(assignment, result.board, lead),
+              )}
+            </div>
+          </section>
+        )}
+        {!!cup.playerCount && !finished && <Links {...session} links={links} />}
+      </>
+    );
+  }
 }

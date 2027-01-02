@@ -1,5 +1,6 @@
 import { applyClubSeatCommand } from './club-seats';
 import { applyRegistrationCommand } from './club-registration';
+import { applyJungleSignup } from './jungle-registration';
 import { applyJungle } from './jungle';
 import { checkChicagoCommand, applyChicagoCommand } from './chicago';
 import { applyKnockoutCommand } from './knockout';
@@ -48,6 +49,7 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'ruling':
       return applyScoresCommand(context, command);
     case 'club-signup':
+      return context.event.jungle ? applyJungleSignup(context, command) : applyRegistrationCommand(context, command);
     case 'club-issue':
     case 'club-registration':
     case 'registration-limit':

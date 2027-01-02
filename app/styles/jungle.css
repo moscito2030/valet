@@ -256,7 +256,7 @@
   background: var(--surface-bg);
 }
 .admin-content .jungle-boards .contract-link:hover { background: var(--surface-control-hover); }
-.admin-content .jungle-fields + .button { margin-top: 16px; }
+.admin-content .jungle-fields + :is(.button, .button-row) { margin-top: 16px; }
 .admin-content .jungle-fields input:disabled { background: var(--surface-soft); }
 .admin-content .jungle-row small { display: block; color: var(--text-muted); }
 .import-export-section > .publication-panel { border: 0; margin: 0; padding: 0; }
@@ -297,3 +297,12 @@
   .jungle-lineup .jungle-spy { padding-inline: 1px; }
   .jungle-boards .contract small, .jungle-lead { font-size: 11px; }
 }
+
+.jungle-changes {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  background: var(--surface-soft);
+}
+.jungle-changes .checkbox-label { display: flex; min-height: 44px; align-items: center; }

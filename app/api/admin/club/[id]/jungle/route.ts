@@ -1,5 +1,7 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { clubPath, issueClubToken } from '@/lib/club-token';
+import { directorJungleRoster } from '@/lib/read-models/jungle-registration';
 import { isDirector } from '@/lib/auth';
 import { DomainError } from '@/lib/domain-error';
 import { errorResponse, readJson, requireAdmin } from '@/lib/http';
@@ -11,16 +13,16 @@ import { getEvent, mutateEvent } from '@/lib/store';
 const body = z.strictObject({
   revision: z.number().int().positive(),
   draftRevision: z.number().int().positive().optional(),
-  input: jungleAdminInput
-    .or(z.strictObject({ type: z.literal('score'), result: resultSchema }))
-    .or(
-      jungleBoard.extend({
-        type: z.literal('restore'),
-        results: z.array(resultSchema).length(2).optional(),
-      }),
-    ),
+  input: jungleAdminInput.or(z.strictObject({ type: z.literal('score'), result: resultSchema })).or(
+    jungleBoard.extend({
+      type: z.literal('restore'),
+      results: z.array(resultSchema).length(2).optional(),
+    }),
+  ),
 });
 const reasons = {
+  'issue-registration': '簽發公開報名 QR',
+  registration: '截止報名',
   roster: '儲存叢林盃名單',
   scoring: '儲存叢林盃計分設定',
   schedule: '儲存叢林盃賽程',
@@ -42,33 +44,47 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
     const { id } = await params;
     const { revision, draftRevision, input } = body.parse(await readJson(request));
-    const ids =
-      input.type === 'draw'
-        ? input.names.map((_, i) => 'p' + (i + 1))
-        : input.type === 'issue'
-          ? [input.playerId]
-          : [];
-    const hashes: Record<string, string> = {};
-    const links: Record<string, string> = {};
-    for (const playerId of ids) {
-      const token = randomBytes(32).toString('hex');
-      hashes[playerId] = createHash('sha256').update(token).digest('hex');
-      links[playerId] = `/club/jungle?event=${encodeURIComponent(id)}#${token}`;
+    // Only return keys actually committed by this request. A self-registration
+    // keeps its original key even if the shuffle changes its position.
+    const issued = new Map<string, string>();
+    function issueHash() {
+      const { token, hash } = issueClubToken();
+      issued.set(hash, token);
+      return hash;
     }
-    await mutateEvent(
+    const { event } = await mutateEvent(
       id,
       {
         action: 'jungle',
         input,
-        hashes,
+        issueHash,
         requestId: randomUUID(),
         revision,
         draftRevision,
-        reason: input.type === 'reveal' && input.forceReveal ? '例外強制揭曉' : reasons[input.type],
+        reason:
+          input.type === 'registration' && !input.closed
+            ? '重新開放報名'
+            : input.type === 'reveal' && input.forceReveal
+              ? '例外強制揭曉'
+              : reasons[input.type],
       },
       true,
     );
-    return Response.json({ links }, { headers: { 'Cache-Control': 'private, no-store' } });
+    const links: Record<string, string> = {};
+    const { registration, hashes } = event.jungle!;
+    for (const [idKey, hash] of Object.entries(hashes)) {
+      const token = issued.get(hash);
+      if (token) links[idKey] = `/club/jungle?event=${encodeURIComponent(id)}#${token}`;
+    }
+    const qr = registration && issued.get(registration.publicTokenHash);
+    return Response.json(
+      {
+        links,
+        ...directorJungleRoster(event),
+        ...(qr && { path: clubPath(id, qr), issueVersion: registration!.issueVersion }),
+      },
+      { headers: { 'Cache-Control': 'private, no-store' } },
+    );
   } catch (error) {
     if (error instanceof PendingJungleVotes)
       return Response.json(
@@ -94,9 +110,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     }
     return Response.json(
       {
-        revision: event.revision,
+        ...directorJungleRoster(event),
         incomplete: [...incomplete],
-        roster: event.jungle.roster,
         players: event.jungle.players,
         spies: event.jungle.spies,
         results: event.results,

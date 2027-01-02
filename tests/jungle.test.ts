@@ -1,6 +1,7 @@
 import { act, createElement, useState } from 'react';
 import JunglePhone from '../app/club/jungle/page';
 import JungleAdmin from '../components/jungle/Admin';
+import { directorJungleRoster } from '../lib/read-models/jungle-registration';
 import Scoreboard from '../components/scoreboard';
 import { withRenderedView } from './helpers/render-view';
 import { publicTag, publicVersion } from '../lib/public-version';
@@ -21,6 +22,7 @@ import { importedNumbers } from '../lib/pbn-import';
 import { createSchema, mutationSchema, resultKey, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
+import { stageExport } from '../lib/read-models/club-registration';
 import { jungleCard, jungleIdentity, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { makeBoard } from '../lib/domain/board-factory';
@@ -40,16 +42,12 @@ const base = {
   names: [],
 } as const;
 function command(event: BridgeEvent, input: JungleAdminInput) {
-  const hashes =
-    input.type === 'draw'
-      ? Object.fromEntries(input.names.map((_, i) => ['p' + (i + 1), 'private' + (i + 1)]))
-      : {};
   return applyMutation(storedWithProjection(event, []), {
     action: 'jungle',
     requestId: randomUUID(),
     revision: event.revision,
     input,
-    hashes,
+    issueHash: randomUUID,
     reason: '測試',
   }).event;
 }
@@ -250,6 +248,7 @@ test('Jungle saves scoring independently, exports both rooms and never exports b
 test('saving a Jungle schedule resizes the deal inventory before dealing and drawing teams', async () => {
   const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8) } as const;
   assert.equal(jungleAdminInput.safeParse({ ...drawTeams, settings: { boardsPerRound: 6 } }).success, false);
+  assert.equal(jungleAdminInput.safeParse({ ...drawTeams, settings: { winPoints: 8 } }).success, false);
   const schedule = { type: 'schedule', totalRounds: 3, boardsPerRound: 12 } as const;
   for (const totalRounds of [1, 3]) {
     let e = command(createEvent({ ...base, names: [] }), { ...schedule, totalRounds });
@@ -641,14 +640,14 @@ function directorControls(t: TestContext) {
       const body = JSON.parse(String(options.body));
       writes.push(body);
       const links = body.input.type === 'issue' ? { [body.input.playerId]: '/club/jungle?event=test' } : {};
-      return Response.json({ links });
+      return Response.json({ links, ...directorJungleRoster(event) });
     }
     const { players, spies, votes } = event.jungle!;
     const scoreVersions = Object.fromEntries(event.audit.flatMap(({ revision, changes }) =>
       changes?.map(({ key }) => [key, revision]) ?? []));
     return Response.json({
-      revision: event.revision, results: event.results, scoreVersions,
-      players, spies, incomplete: [], roster: event.jungle!.roster, submitted: Object.keys(votes),
+      ...directorJungleRoster(event), results: event.results, scoreVersions,
+      players, spies, incomplete: [], submitted: Object.keys(votes),
     });
   });
   function Controls({
@@ -722,7 +721,7 @@ test('Jungle downloads wait for the saved roster and schedule before exporting t
   const eight = command(seven, { type: 'roster', names });
   const expanded = command(eight, { type: 'schedule', totalRounds: 3, boardsPerRound: 2 });
   await withRenderedView(async ({ render, button }) => {
-    const { view, request } = directorControls(t);
+    const { view, request, writes } = directorControls(t);
     const downloads: Blob[] = [];
     t.mock.method(URL, 'createObjectURL', (blob: Blob) => { downloads.push(blob); return 'blob:test'; });
     t.mock.method(window.HTMLAnchorElement.prototype, 'click', () => {});
@@ -747,10 +746,14 @@ test('Jungle downloads wait for the saved roster and schedule before exporting t
     assert.ok(!backup().disabled);
     document.querySelector<HTMLTextAreaElement>('textarea[name="names"]')!.value = names.join('\n');
     const reply = Promise.withResolvers<Response>();
-    request.mock.mockImplementationOnce(() => reply.promise);
+    request.mock.mockImplementationOnce((_url: string, options: RequestInit) => {
+      writes.push(JSON.parse(String(options.body)));
+      return reply.promise;
+    });
     await act(async () => button('儲存名單')!.click());
+    assert.deepEqual(writes, [{ revision: seven.revision, input: { type: 'roster', names } }]);
     checkPending();
-    await act(async () => reply.resolve(Response.json({ links: {} })));
+    await act(async () => reply.resolve(Response.json({ links: {}, ...directorJungleRoster(eight) })));
     await render(view(seven, 'import', { snapshot: eight, standings: eight }));
     checkPending();
     await render(view(eight, 'import'));
@@ -949,7 +952,13 @@ test('a complete ballot remains private until the director reveals it', () => {
   const cup = publicSnapshot(e).jungleCup!;
   assert.equal(cup.voted, cup.playerCount);
   assert.equal(cup.reveal, undefined);
-  assert.ok(publicSnapshot(command(e, { type: 'reveal' })).jungleCup?.reveal);
+  const revealed = command(e, { type: 'reveal' });
+  assert.ok(publicSnapshot(revealed).jungleCup?.reveal);
+  for (const stage of [e, revealed]) {
+    const data = stageExport(stage);
+    assert.deepEqual(data.jungle, { settings: stage.jungle!.settings });
+    assert.doesNotMatch(JSON.stringify(data), /spies|votes|cards|hashes|registration|reveal|recoveryKey/i);
+  }
 });
 
 test('published pairs hide seat order and private IDs, even after reveal', () => {

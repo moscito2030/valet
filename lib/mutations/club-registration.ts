@@ -196,6 +196,7 @@ export function registrationRestored(event: BridgeEvent, command: Signup) {
 
 function signup(event: BridgeEvent, command: Signup) {
   const { input, tokenHash, newTokenHash } = command;
+  if (input.action === 'register-jungle' || input.action === 'rename-jungle' || input.action === 'withdraw-jungle') invalidClubLink();
   const registration = openRegistration(event);
   const joining = input.action === 'register-single' || input.action === 'register-pair';
   const identity = joining ? undefined : registrationIdentity(event, tokenHash);

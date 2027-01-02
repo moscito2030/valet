@@ -7,11 +7,12 @@ import {
   registrationIdentity,
 } from '../club-registration';
 import type { BridgeEvent } from '../model';
+import { jungleExportData } from './jungle-registration';
 
 export type RegistrationStage = Pick<
   BridgeEvent,
   'kind' | 'club' | 'participants' | 'revision' | 'stageName'
->;
+> & { jungle?: Pick<NonNullable<BridgeEvent['jungle']>, 'registration' | 'hashes'> };
 
 // Only the dedicated registration endpoints can return a desk roster.
 export function redactedClub(club: NonNullable<BridgeEvent['club']>, director: boolean) {
@@ -35,7 +36,17 @@ export function redactedClub(club: NonNullable<BridgeEvent['club']>, director: b
   };
 }
 
-export function stageExport(event: Pick<BridgeEvent, 'club'>) {
+export function stageExport(
+  event: Pick<BridgeEvent, 'club' | 'jungle' | 'teamFormat' | 'id' | 'stageName' | 'date' | 'participants' | 'assignments' | 'results'>,
+) {
+  // A raw or revealed cup must never be serialized as a generic club snapshot.
+  if (event.teamFormat === 'jungle') {
+    const { id, stageName, date, participants, assignments, results, jungle } = event;
+    return {
+      id, stageName, date, participants, assignments, results,
+      ...(jungle && { jungle: jungleExportData(jungle.settings, jungle, !!jungle.players.length) }),
+    };
+  }
   return event.club ? { ...event, club: redactedClub(event.club, false) } : event;
 }
 

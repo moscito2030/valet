@@ -367,6 +367,7 @@
 .admin-content {
   padding: 24px;
 }
+.admin-content > .jungle-setup,
 .admin-content > .import-export-section,
 .admin-content > form,
 .admin-content > .match-records {
@@ -383,7 +384,7 @@
   border-top: 1px solid var(--border-control);
   padding-top: 20px;
 }
-.admin-content > .import-export-section > .button-row .button {
+:is(.admin-content, .jungle-setup) > .import-export-section > .button-row .button {
   font-size: 12px;
   padding: 10px 12px;
 }

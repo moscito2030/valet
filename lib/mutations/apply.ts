@@ -1,4 +1,5 @@
 import { seatPairingProblem } from '../club-seats';
+import { jungleSignupRestored } from './jungle-registration';
 import { registrationRestored } from './club-registration';
 import { checkKnockoutWrite } from './knockout';
 import { knockoutRoundReady } from '../knockout';
@@ -34,9 +35,12 @@ export function applyMutation(
   clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
-  if (command.action === 'club-signup' && registrationRestored(stored.event, command)) return stored;
+  if (command.action === 'club-signup') {
+    const restored = stored.event.jungle ? jungleSignupRestored : registrationRestored;
+    if (restored(stored.event, command)) return stored;
+  }
   if (stored.event.jungle &&
-    !['jungle', 'jungle-player', 'stage-archive', 'pbn', 'penalty', 'revoke-penalty'].includes(command.action) &&
+    !['jungle', 'jungle-player', 'club-signup', 'stage-archive', 'pbn', 'penalty', 'revoke-penalty'].includes(command.action) &&
     !jungleInformationChange(command, stored.event.status) &&
     !(command.action === 'board-publication' && (command.item ?? 'hands') === 'hands'))
     throw new DomainError('請使用叢林盃專屬入口', 403);
@@ -236,7 +240,8 @@ export function applyMutation(
     ...(context.replacements ? {replacements:context.replacements} : {}),
     ...(changes.length ? { changes } : {}),
   });
-  return storedWithProjection(e, durableRequests
+  // Dropping a signup receipt while the QR is open could resurrect a removed phone.
+  return storedWithProjection(e, durableRequests || (e.jungle?.registration && !e.jungle.players.length)
     ? [...stored.requests, command.requestId]
     : [...stored.requests, command.requestId].slice(-500));
 }

@@ -358,10 +358,7 @@ function jungle(event: BridgeEvent, input: JungleAdminInput) {
     revision: event.revision,
     reason: '測試',
     requestId: randomUUID(),
-    hashes:
-      input.type === 'draw'
-        ? Object.fromEntries(input.names.map((_, i) => ['p' + (i + 1), 'test' + i]))
-        : {},
+    issueHash: randomUUID,
   }).event;
 }
 

@@ -105,7 +105,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
   const event = ready ? resource.snapshot : null;
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [section, setSection] = useState(initialRegistration ? 'registration-card' : 'publish');
+    [section, setSection] = useState(initialRegistration ? (jungle ? 'import' : 'registration-card') : 'publish');
   const [link, setLink] = useState(initialRegistration);
   const { registration, pending: registrationPending, error: registrationError } = useClubRegistration(event, resource);
   const [tool, setTool] = useState<'import' | 'publication' | null>(null);
@@ -422,7 +422,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
       else {
         tabs.push(['import', '賽程與牌局管理'], ['club', '圈次與裝置收分']);
         if (isJungle) tabs.push(['identity', '身分與指認']);
-        if (registration) tabs.push(['registration-card', '公開報名 QR']);
+        else if (registration) tabs.push(['registration-card', '公開報名 QR']);
         if (event.club?.seats) tabs.push(['seat-cards', '位子 QR 碼']);
         if (event.chicago) tabs.push(['chicago-standings', '裁判排行榜']);
       }
@@ -492,6 +492,8 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
         {jungle && event.canDirect && (
           <JungleAdmin
             {...jungle}
+            initialRegistration={initialRegistration}
+            error={error}
             section={section}
             snapshot={event}
             progressRevision={progress?.revision}

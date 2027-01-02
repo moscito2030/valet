@@ -12,6 +12,7 @@ import { project } from '../scoring';
 import { edgeKey, matchSwiss } from '../swiss';
 import type { MutationContext } from './context';
 import { scoredInput } from './scored-input';
+import { issueJungleRegistration, jungleRows } from './jungle-registration';
 import { applyScoresCommand } from './scores';
 
 function shuffle<T>(items: T[]) {
@@ -142,12 +143,16 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
       throw new DomainError('僅本圈本桌南北可登分', 403);
     return saveScore(context, result, player.name);
   }
-  const { input, hashes } = command;
+  const { input, issueHash } = command;
   switch (input.type) {
+    case 'issue-registration':
+      return issueJungleRegistration(event, issueHash());
+    case 'registration':
+      if (!cup.registration || cup.players.length) throw new DomainError('無法變更報名狀態');
+      event.club!.registrationClosed = input.closed;
+      return;
     case 'roster':
-      if (cup.players.length) throw new DomainError('已完成分隊，名單已鎖定。');
-      cup.roster = input.names;
-      context.detail = `共 ${input.names.length} 人`;
+      context.detail = `共 ${jungleRows(event, input).length} 人`;
       return;
     case 'scoring':
       if (cup.players.length) throw new DomainError('已完成分隊，計分已鎖定。');
@@ -159,7 +164,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
       context.detail = `${event.rounds} 圈，每圈 ${event.boardsPerRound} 副`;
       return;
     case 'draw': {
-      if (cup.players.length) throw new DomainError('已完成分隊');
+      const rows = jungleRows(event, input);
       // Deals may be prepared after the draw, but never draw with a partial set.
       const imported = new Set(importedNumbers(event.boards));
       if (imported.size && imported.size < event.boards.length) {
@@ -167,12 +172,13 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         throw new DomainError(`請先補齊牌型（牌號 ${boardRange(missing)}）再分隊。`);
       }
       delete cup.roster;
-      cup.players = shuffle([...input.names]).map((name, i) => ({
-        id: 'p' + (i + 1),
-        name,
-        team: 't' + (Math.floor(i / 4) + 1),
-      }));
-      cup.hashes = hashes;
+      if (cup.registration) cup.registration.rows = [];
+      event.club!.registrationClosed = true;
+      cup.players = shuffle(rows).map(({ name, tokenHash }, i) => {
+        const id = 'p' + (i + 1);
+        cup.hashes[id] = tokenHash ?? issueHash();
+        return { id, name, team: 't' + (Math.floor(i / 4) + 1) };
+      });
       for (let i = 0; i < cup.players.length; i += 4) {
         const members = cup.players.slice(i, i + 4);
         const id = members[0].team;
@@ -190,7 +196,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
     }
     case 'issue':
       if (!cup.players.some((p) => p.id === input.playerId)) throw new DomainError('找不到選手');
-      cup.hashes[input.playerId] = hashes[input.playerId];
+      cup.hashes[input.playerId] = issueHash();
       return;
     case 'next':
       return nextRound(event, cup);
