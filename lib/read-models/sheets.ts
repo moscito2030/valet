@@ -30,10 +30,11 @@ export function sheetSchedule(event: BridgeEvent): SheetSchedule {
 
   const rounds: SheetRound[] = [];
   if (event.knockout) {
-    for (const { slot, round, suffix, items } of knockoutSlots(event.knockout)) {
+    for (const { slot, round, title, suffix, items } of knockoutSlots(event.knockout)) {
       rounds.push({
         round: slot,
-        label: roundTitle(round) + suffix,
+        // Only the final and bronze match have individual titles without table numbers.
+        label: (round.size === 2 ? title : roundTitle(round)) + suffix,
         groups: groups(items.map((item) => item.boards)),
       });
     }

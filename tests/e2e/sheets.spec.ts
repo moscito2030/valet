@@ -127,6 +127,8 @@ test.describe('local schedule', () => {
       const heading = first.locator('g').first();
       await guest.goto(origin + url);
       await expect(heading).toContainText('星河測試盃圈數2桌號');
+      await expect(heading.locator('.sheet-name')).toHaveAttribute('x', '110');
+      await expect(heading.locator('.sheet-name')).toHaveAttribute('y', '150.875');
       await expect(first).toHaveAttribute('aria-label', '計分紙，牌號 7, 8, 9, 10, 11, 12');
       expect(await guest.content()).not.toMatch(/虛構|r2m1o|"(deal|table|nsScore|participants)"/);
       await guest.reload();
@@ -156,7 +158,8 @@ test.describe('local schedule', () => {
   });
 
   test('knockout sheets are available before PBN and omit VP', async ({ page }) => {
-    const id = await addStage(page.request, origin, { ...teams, teamFormat: 'knockout' });
+    const name = '2027 SUMMER KNOCKOUT TEAM CHAMPIONSHIP';
+    const id = await addStage(page.request, origin, { ...teams, name, teamFormat: 'knockout' });
     await mutate(page, id, {
       action: 'knockout-config',
       seeds: ['t1', 't2', 't3', 't4'],
@@ -173,6 +176,14 @@ test.describe('local schedule', () => {
     const sheet = page.locator('.score-sheet');
     await expect(sheet).toContainText('IMP 換算');
     await expect(sheet).not.toContainText('VP');
+    const title = sheet.locator('.sheet-name');
+    await expect(title).toHaveText(name);
+    for (const media of ['print', 'screen'] as const) {
+      await page.emulateMedia({ media });
+      const bounds = await title.boundingBox();
+      const round = await sheet.getByText('圈數', { exact: true }).boundingBox();
+      expect(bounds!.x + bounds!.width).toBeLessThan(round!.x);
+    }
     await checkPrint(page, 1);
   });
 

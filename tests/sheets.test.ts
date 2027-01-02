@@ -11,7 +11,7 @@ import type { BridgeEvent } from '../lib/model';
 import { sheetSchedule } from '../lib/read-models/sheets';
 import { vp } from '../lib/scoring';
 import { parseSheetRounds, sheetPages, supportsSheets } from '../lib/sheets';
-import { apply, fixture, pbn, play } from './helpers/knockout';
+import { apply, decide, fixture, pbn, play } from './helpers/knockout';
 
 const teams = {
   name: '測試賽段',
@@ -203,6 +203,35 @@ test('knockout uses segments, replacements and overtime before finalists are kno
     sheetPages(finals.rounds, 1).map((p) => p.boards.length),
     [12, 12, 12, 16, 16, 16],
   );
+});
+
+test('final and bronze overtime keep their own names and boards without table numbers', () => {
+  let event = fixture(4, [[1], [1]], true);
+  for (const id of ['r1m1', 'r1m2']) event = decide(play(event, id), id);
+  for (const [matchId, start] of [
+    ['r2m1', 41],
+    ['r2m2', 51],
+  ] as const) {
+    event = apply(play(event, matchId, true), {
+      action: 'knockout-overtime',
+      matchId,
+      boards: 2,
+      start,
+    });
+  }
+  const overtime = (e: BridgeEvent) =>
+    schedule(e)
+      .rounds.slice(2)
+      .map((r) => [r.label, boxes(r.groups[0])]);
+  assert.deepEqual(overtime(event), [
+    ['決賽 · 加賽 1', [41, 42]],
+    ['季軍賽 · 加賽 1', [51, 52]],
+  ]);
+  const renamed = apply(event, { action: 'knockout-round-name', round: 2, name: '總決賽' });
+  assert.deepEqual(overtime(renamed), [
+    ['總決賽 · 加賽 1', [41, 42]],
+    ['季軍賽 · 加賽 1', [51, 52]],
+  ]);
 });
 
 test('every printed IMP interval and all 953 VP rows match Valet, including two-page copies', () => {

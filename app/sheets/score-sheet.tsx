@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { impThresholds } from '@/lib/imps';
 import type { BoardBox } from '@/lib/model';
 import { vp } from '@/lib/scoring';
@@ -38,10 +38,12 @@ function text(
   fill = ink,
   className?: string,
   width?: number,
+  ref?: Ref<SVGTextElement>,
 ) {
   const shift = /[\u4e00-\u9fff]/.test(String(value)) ? 0.375 : 0.35;
   return (
     <text
+      ref={ref}
       x={10 * x}
       y={10 * (y + shift * em(size))}
       fontSize={10 * em(size)}
@@ -68,24 +70,37 @@ function number(
   return text(x, y, value, size, weight, anchor, ink, 'sheet-number');
 }
 
+function CompetitionName({ name }: { name: string }) {
+  const label = useRef<SVGTextElement>(null);
+  const [size, setSize] = useState(12);
+  const maxWidth = 86;
+  useLayoutEffect(() => {
+    // Sheets mount after the fonts load. Measure the unscaled name in SVG units.
+    const width = label.current!.getComputedTextLength() / 10;
+    if (width > maxWidth) setSize(Math.max(8, (12 * maxWidth) / width));
+  }, []);
+  return text(
+    11,
+    13.5,
+    name,
+    size,
+    500,
+    'start',
+    ink,
+    'sheet-name',
+    size === 8 ? maxWidth : undefined,
+    label,
+  );
+}
+
 function header(name?: string, round?: number) {
-  const width = Array.from(name ?? '').reduce((w, ch) => w + (ch > '\u2e80' ? 1 : 0.55), 0);
-  const size = Math.max(8, Math.min(12, 86 / em(width)));
   return (
     <g>
-      {name
-        ? text(
-            11,
-            13.5,
-            name,
-            size,
-            500,
-            'start',
-            ink,
-            'sheet-name',
-            width * em(8) > 86 ? 86 : undefined,
-          )
-        : text(11, 13.5, '比賽名稱', 12, 400, 'start', placeholder)}
+      {name ? (
+        <CompetitionName key={name} name={name} />
+      ) : (
+        text(11, 13.5, '比賽名稱', 12, 400, 'start', placeholder)
+      )}
       {line(10, 18, 98, 18, 0.29, edge)}
       {text(104, 14, '圈數', 10, 500, 'start')}
       {line(113, 18, 126, 18, 0.23, edge)}
