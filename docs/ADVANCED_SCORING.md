@@ -64,7 +64,7 @@ CrossIMP 與 ButlerIMP 都可選「不去尾」、「最高最低各去一筆」
 
 發布設定改為每副獨立開關。舊賽事沿用原有公開狀態；操作一副不改其他副。隱藏副的 deal 不會出現在公開 API，PBN 下載及 DDS 也隨之停用。已下載資料不能遠端收回。
 
-計分板預設手動更新。觀眾長按更新按鈕切換為自動更新後，預設每 30 秒輪詢 `GET /api/events/:id/progress`，並在 `snapshotTag` 變更時以去掉引號的版本取得 `GET /api/events/:id/standings/:tag`。只有裁判 API 可更改 `audienceRefreshSeconds`，後台可整場停用自動更新。Neon 公開賽段的進度可在 CDN 快取 5 秒，並在其後 10 秒內背景更新。版本相符的公開快照可在瀏覽器快取一年、CDN 快取一天。版本不符時回傳目前快照並使用 `no-store`。封存賽段或賽事的進度及快照僅供裁判讀取，使用 `private, no-store`。本機 JSON 與示範模式的兩個端點均使用 `private, no-cache`。原有詳情端點保留 ETag 及 `private, no-cache`，賽事清單維持 `no-store`。逐副公開狀態變更會產生新版本，先前公開的版本仍可依原快取期限存取。
+公開計分板自動更新，一般賽制預設每 30 秒、芝加哥預設每 10 秒、叢林盃固定每 3 秒輪詢 `GET /api/events/:id/progress`，並在 `snapshotTag` 變更時以去掉引號的版本取得 `GET /api/events/:id/standings/:tag`。只有裁判 API 可更改 `audienceRefreshSeconds`，後台可整場停用自動更新。Neon 公開賽段的進度可在 CDN 快取 5 秒，並在其後 10 秒內背景更新。版本相符的公開快照可在瀏覽器快取一年、CDN 快取一天。版本不符時回傳目前快照並使用 `no-store`。封存賽段或賽事的進度及快照僅供裁判讀取，使用 `private, no-store`。本機 JSON 與示範模式的兩個端點均使用 `private, no-cache`。原有詳情端點保留 ETag 及 `private, no-cache`，賽事清單維持 `no-store`。逐副公開狀態變更會產生新版本，先前公開的版本仍可依原快取期限存取。
 
 雙人賽逐副表以桌次、原始分、MP%/IMP 表頭按鈕排序，再點相同表頭切換升降序，缺分與 Cancelled 在分數排序中置底。點 NS/EW 表頭切換觀察方，姓名強調、原始分、MP%/IMP、Butler datum、排序與平均分同步切換。平均分與有效桌數顯示在牌號下方，沒有有效結果時顯示破折號。點整列即可查看該桌首攻，再點同桌取消選取、清除姓名和首攻並退出試打。公開手牌中對應的首攻會亮金色，需為莊家左手方持有的牌。未輸入不標示，與牌型不符則提示核對，不猜牌。
 

@@ -547,7 +547,9 @@ for (const navigation of [
       assert.equal(leader(), '乙搭檔');
       assert.match(document.querySelector('#standing-p1')!.textContent!, /調整合計 −1\.00 百分點/);
       // The public endpoint can still be serving the old tag after switching tabs.
-      await click('更新');
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+      t.mock.method(document, 'hasFocus', () => true);
+      await act(async () => { window.dispatchEvent(new window.Event('focus')); });
       assert.equal(leader(), '乙搭檔');
     });
   });
@@ -633,7 +635,10 @@ for (const source of [
       current.event.competition = { id, revision: 2, name: '新賽事名稱', venue: '', hasStages: true, disableAutoRefresh: true };
       if (source === 'manual refresh' || source === 'progress without standings') {
         await click('更新');
-        assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新');
+        const refresh = button('更新')!;
+        assert.equal(refresh.disabled, true);
+        await act(async () => t.mock.timers.tick(5000));
+        assert.equal(refresh.disabled, false);
       } else if (source === 'reopening the director panel' || source === 'reopening and leaving again') {
         await click('總排名');
         await click('裁判功能表');
@@ -672,16 +677,7 @@ for (const source of [
       assert.doesNotMatch(document.body.textContent!, /· v\d+/);
       assert.equal(document.querySelector('.ranking-table .tournament-name')!.textContent, '丙搭檔');
       assert.match(document.querySelector('#standing-p2')!.textContent!, /調整合計 −1\.00 百分點/);
-      const refresh = document.querySelector<HTMLButtonElement>('.event-refresh-button')!;
-      assert.equal(refresh.hasAttribute('title'), false);
-      await act(async () => t.mock.timers.tick(5000));
-      assert.equal(refresh.disabled, false);
-      await act(async () => {
-        refresh.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
-        t.mock.timers.tick(500);
-        refresh.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
-      });
-      assert.equal(refresh.textContent, '更新', 'the competition still blocks automatic updates');
+      assert.equal(document.querySelector('.event-refresh-button'), null);
       assert.match(document.body.textContent!, /新賽事名稱/);
       if (source === 'reopening and leaving again')
         assert.match(document.body.textContent!, /已重新載入最新資料/);
@@ -819,6 +815,33 @@ for (const [status, label] of [['review', '成績覆核中'], ['finished', '最�
   });
 }
 
+test('the public scoreboard polls at the configured interval until disabled, without showing a button', async t => {
+  const { event, progress, standings } = audienceRefreshFixture();
+  event.audienceRefreshSeconds = 15;
+  let reads = 0;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === '/api/session') return Response.json({ admin: false, director: false });
+    if (url === '/api/events') return Response.json({ events: [{ id: event.id, status: 'review' }] });
+    if (url.includes('/progress?')) return ++reads === 1 ? progress(7, 1) : progress(8, 2, true);
+    return url.endsWith(publicTag(7, 1)) ? standings(7, 1) : standings(8, 2);
+  });
+  await withRenderedView(async ({ render }) => {
+    history.replaceState(null, '', '?event=' + event.id);
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
+    await render(createElement(Scoreboard));
+    assert.equal(document.querySelector('.event-refresh-button'), null);
+    await act(async () => t.mock.timers.tick(14999));
+    assert.equal(reads, 1);
+    await act(async () => t.mock.timers.tick(1));
+    assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 8/);
+    assert.equal(document.querySelector('.event-refresh-button'), null);
+    await act(async () => t.mock.timers.tick(60000));
+    assert.equal(reads, 2);
+  });
+});
+
 for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
   test(`a progress disable stops polling even while standings are pending and after ${result}`, async t => {
     const { event, info, progress, standings } = audienceRefreshFixture();
@@ -847,7 +870,7 @@ for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
       Object.defineProperty(document, 'visibilityState', { value: 'visible' });
       t.mock.method(document, 'hasFocus', () => true);
       await render(createElement(View));
-      await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+      await act(async () => resource.refreshEvent());
       await act(async () => t.mock.timers.tick(30000));
       assert.equal(reads, 2);
       assert.equal(resource.autoRefreshDisabled, true, 'do not wait for the standings download');
@@ -856,7 +879,6 @@ for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
       if (result === 'logout') {
         await act(async () => resource.invalidateRequests());
         assert.equal(resource.autoRefreshDisabled, true);
-        assert.equal(resource.autoRefresh, false);
         await act(async () => t.mock.timers.tick(120000));
         assert.equal(reads, 2);
       }
@@ -867,9 +889,8 @@ for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
       } else {
         assert.equal(resource.event?.revision, result === 'success' ? 8 : 7);
         assert.equal(resource.autoRefreshDisabled, true);
-        assert.equal(resource.autoRefresh, false);
         if (result !== 'success' && result !== 'logout') {
-          assert.match(message, /手動更新/);
+          assert.equal(message, '更新失敗，保留上次成績。');
           // A full read advances the ranking but cannot undo the newer partial response.
           await act(async () => { resource.applyConflictSnapshot(audienceEvent({
             ...event, results: {}, revision: 9, competition: info(2),
@@ -877,7 +898,7 @@ for (const result of ['503', 'network', 'success', '404', 'logout'] as const) {
           assert.equal(resource.event?.revision, 9);
           assert.equal(resource.event?.collectionProgress?.received, 2);
           assert.equal(resource.autoRefreshDisabled, true);
-          assert.match(message, /手動更新/);
+          assert.equal(message, '更新失敗，保留上次成績。');
         }
       }
       await act(async () => t.mock.timers.tick(240000));
@@ -902,18 +923,18 @@ test('a ranking download started before logout cannot replace the public view af
   });
   await withRenderedView(async ({ render, button }) => {
     history.replaceState(null, '', '?event=' + event.id);
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    t.mock.method(document, 'hasFocus', () => true);
     await render(createElement(Scoreboard));
-    await act(async () => button('更新')!.click());
-    assert.equal(document.querySelector('.event-refresh-button')!.textContent, '更新中');
+    await act(async () => t.mock.timers.tick(30000));
     assert.equal(reads, 2);
     await act(async () => button('登入身分：裁判')!.click());
     await act(async () => button('裁判登出')!.click());
     assert.ok(button('賽事管理'));
     assert.equal(reads, 3, 'logout forces an anonymous refresh');
-    await act(async () => t.mock.timers.tick(30000));
     await act(async () => gate.resolve(standings(9, 1)));
     assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 8/);
-    await act(async () => button('更新')!.click());
+    await act(async () => t.mock.timers.tick(30000));
     assert.match(document.querySelector('.ranking-table')!.textContent!, /甲搭檔 10/);
   });
 });
@@ -941,7 +962,7 @@ test('stopping the timer still lets an in-flight poll supply a newer ranking ind
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     t.mock.method(document, 'hasFocus', () => true);
     await render(createElement(View));
-    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => resource.refreshEvent());
     await act(async () => t.mock.timers.tick(30000));
     await act(async () => resource.refreshEvent(undefined, true));
     assert.equal(resource.autoRefreshDisabled, true);
@@ -973,13 +994,12 @@ test('progress settings have their own version even before the first competition
   });
   await withRenderedView(async ({ render }) => {
     await render(createElement(View));
-    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => resource.refreshEvent());
     await act(async () => assert.rejects(resource.refreshEvent(), { status: 503 }));
     assert.equal(resource.autoRefreshDisabled, true);
     await act(async () => resource.refreshEvent());
     assert.equal(resource.event?.revision, 9);
     assert.equal(resource.autoRefreshDisabled, true);
-    assert.equal(resource.autoRefresh, false);
   });
 });
 
@@ -1002,7 +1022,7 @@ test('the polling timer cannot overtake a manual update waiting for its catalog'
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     t.mock.method(document, 'hasFocus', () => true);
     await render(createElement(View));
-    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => resource.refreshEvent());
     let manual!: Promise<void>;
     await act(async () => { manual = resource.refreshEvent(undefined, true, () => catalog.promise); });
     await act(async () => t.mock.timers.tick(30000));
@@ -1068,7 +1088,7 @@ for (const order of ['ahead', 'allow', 'disable'] as const) {
     });
     await withRenderedView(async ({ render }) => {
       await render(createElement(View));
-      await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+      await act(async () => resource.refreshEvent());
       const refresh = () => resource.refreshEvent(undefined, true).catch((e: Error) => e.message);
       let a!: ReturnType<typeof refresh>, b!: ReturnType<typeof refresh>;
       await act(async () => { a = refresh(); });
@@ -1089,14 +1109,13 @@ for (const order of ['ahead', 'allow', 'disable'] as const) {
       });
       assert.equal(resource.event?.revision, 9);
       assert.equal(resource.autoRefreshDisabled, order === 'disable');
-      assert.equal(resource.autoRefresh, order !== 'disable');
     });
   });
 }
 
 for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'network', 'catalog 503', 'catalog 404'] as const) {
   for (const pollFirst of [true, false]) {
-    test(`manual ${failure} survives a successful audience poll arriving ${pollFirst ? 'first' : 'last'}`, async t => {
+    test(`manual retry after poll failure: ${failure} survives a successful audience poll arriving ${pollFirst ? 'first' : 'last'}`, async t => {
       const { event, progress, standings } = audienceRefreshFixture();
       const poll = Promise.withResolvers<void>(), manual = Promise.withResolvers<void>();
       let reads = 0, catalogs = 0;
@@ -1114,8 +1133,9 @@ for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'ne
         }
         if (url.includes('/progress?')) {
           if (++reads === 1) return progress(7, 1);
-          if (reads === 2) { await poll.promise; return progress(8, 2); }
-          if (reads > 3 || catalogs > 2) return progress(10, 4);
+          if (reads === 2) return unavailable();
+          if (reads === 3) { await poll.promise; return progress(8, 2); }
+          if (reads > 4 || catalogs > 2) return progress(10, 4);
           if (failure === 'standings 404') return progress(9, 3);
           await manual.promise;
           if (failure === 'network') throw new TypeError('無法連線');
@@ -1133,25 +1153,15 @@ for (const failure of ['progress 404', 'standings 404', '401', '403', '503', 'ne
         Object.defineProperty(document, 'visibilityState', { value: 'visible' });
         t.mock.method(document, 'hasFocus', () => true);
         await render(createElement(Scoreboard));
-        const refresh = document.querySelector<HTMLButtonElement>('.event-refresh-button')!;
-        assert.equal(refresh.textContent, '更新');
-        assert.equal(refresh.childElementCount, 0);
-        assert.equal(refresh.hasAttribute('title'), false);
-        await act(async () => {
-          refresh.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
-          t.mock.timers.tick(500);
-          refresh.dispatchEvent(new window.MouseEvent('pointerup', { bubbles: true }));
-          refresh.click();
-        });
-        assert.equal(refresh.textContent, '自動更新');
-        assert.equal(refresh.childElementCount, 0);
         assert.doesNotMatch(document.body.textContent!, /最後更新|每 \d+ 秒自動更新/);
         await act(async () => t.mock.timers.tick(30000));
+        assert.match(document.querySelector('[role=alert]')!.textContent!, /更新失敗，保留上次成績。連線恢復後會重試。/);
+        await act(async () => t.mock.timers.tick(59999));
         assert.equal(reads, 2);
-        assert.equal(refresh.textContent, '更新中');
-        await act(async () => refresh.click());
+        await act(async () => t.mock.timers.tick(1));
+        assert.equal(reads, 3);
+        await act(async () => button('重新載入')!.click());
         assert.equal(catalogs, 2);
-        assert.equal(refresh.disabled, true);
         for (const gate of pollFirst ? [poll, manual] : [manual, poll]) await act(async () => gate.resolve());
         const error = document.querySelector('[role=alert]')?.textContent ?? '';
         assert.match(error, denied ? /找不到賽事|無權存取/ : /更新暫時失敗|無法連線/);
@@ -1208,12 +1218,8 @@ for (const ahead of [false, true]) {
       await render(createElement(View));
       await act(async () => resource.refreshEvent());
       assert.equal(resource.event?.revision, 5);
-      await act(async () => {
-        resource.setAutoRefresh(true);
-        resource.applyConflictSnapshot(full, false);
-      });
+      await act(async () => { resource.applyConflictSnapshot(full, false); });
       assert.equal(resource.event?.revision, 7);
-      assert.equal(resource.autoRefresh, true);
       delayOlder = true;
       let older!: Promise<void>;
       await act(async () => { older = resource.refreshEvent(undefined, true); });
@@ -1221,7 +1227,7 @@ for (const ahead of [false, true]) {
         competitionRevision = 2;
         await act(async () => resource.refreshEvent(undefined, true));
         assert.equal(resource.event?.competition?.revision, 3);
-        assert.equal(resource.autoRefresh, true, 'a stale progress policy cannot speak for a newer competition');
+        assert.equal(resource.autoRefreshDisabled, false, 'a stale progress policy cannot speak for a newer competition');
       }
       competitionRevision = 3;
       for (const step of ['manual refresh', 'late response', 'manual refresh again']) {
@@ -1230,7 +1236,6 @@ for (const ahead of [false, true]) {
         assert.equal(resource.event?.competition?.name, '新賽名', step);
         assert.equal(resource.event?.venue, '新場館 三樓', step);
         assert.equal(resource.autoRefreshDisabled, true, step);
-        assert.equal(resource.autoRefresh, false, step);
         assert.equal(resource.event?.revision, 7, step);
         assert.equal(resource.event?.status, 'review', step);
         assert.deepEqual(resource.event?.results, {}, 'unpublished scores must remain private');
@@ -1239,7 +1244,6 @@ for (const ahead of [false, true]) {
       competitionRevision = 4;
       await act(async () => resource.refreshEvent(undefined, true));
       assert.equal(resource.autoRefreshDisabled, false);
-      assert.equal(resource.autoRefresh, false, 'allowing polling again must not silently opt the viewer in');
     });
   });
 }
@@ -1276,17 +1280,16 @@ test('a late audience poll cannot undo a conflict reload, but newer unpublished 
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     t.mock.method(document, 'hasFocus', () => true);
     await render(createElement(View));
-    await act(async () => { await resource.refreshEvent(); resource.setAutoRefresh(true); });
+    await act(async () => resource.refreshEvent());
     published = receipt = 8;
     await act(async () => { t.mock.timers.tick(30000); });
     assert.ok(waiting);
-    assert.equal(resource.autoRefresh, true);
+    assert.equal(resource.autoRefreshDisabled, true);
     await act(async () => { resource.applyConflictSnapshot({ ...full, revision: 9 }, false); });
     await act(async () => gate.resolve());
     assert.equal(resource.event?.revision, 9);
     assert.equal(resource.event?.collectionProgress?.received, 2);
     assert.equal(resource.autoRefreshDisabled, false);
-    assert.equal(resource.autoRefresh, true);
 
     // A stale public tag alone says nothing about the age of unpublished receipts.
     for (const [version, received] of [[8, 2], [10, 1], [8, 1]]) {
@@ -1295,7 +1298,6 @@ test('a late audience poll cannot undo a conflict reload, but newer unpublished 
       assert.equal(resource.event?.revision, 9);
       assert.equal(resource.event?.collectionProgress?.received, received);
       assert.equal(resource.autoRefreshDisabled, false);
-      assert.equal(resource.autoRefresh, true);
     }
   });
 });

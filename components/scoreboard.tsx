@@ -42,7 +42,6 @@ import { EmptyCompetition } from './competition-widgets';
 import { Stat } from './scoreboard-widgets';
 import { PlayersView } from './scoreboard/PlayersView';
 import { RoundsView } from './scoreboard/RoundsView';
-import { RefreshButton } from './scoreboard/RefreshButton';
 import { StandingsView } from './scoreboard/StandingsView';
 import { useEventResource } from './scoreboard/use-event-resource';
 import { usePrivatePreview } from './scoreboard/use-private-preview';
@@ -139,7 +138,7 @@ export default function Scoreboard() {
     [password, setPassword] = useState(''),
     [loginError, setLoginError] = useState(''),
     [loggingIn, setLoggingIn] = useState(false);
-  const { event, progressRevision, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled } =
+  const { event, progressRevision, resetEvent, clearSession, refreshEvent, applyConflictSnapshot, fetching } =
     useEventResource(id, requestedTab, setError, events.find((entry) => entry.id === id));
   const knockout = !!event && isImpKnockout(event);
   const jungle = event?.jungleCup;
@@ -546,21 +545,14 @@ export default function Scoreboard() {
                         </span>
                       </div>
                     </div>
-                    <div className="event-refresh-controls">
-                      {event.chicago ? (
+                    {tab === 'admin' && (
+                      <div className="event-refresh-controls">
                         <button type="button" className="button subtle event-refresh-button"
                           disabled={manualRefreshing || refreshCooldown} onClick={manualRefresh}>
                           {fetching ? '更新中' : '更新'}
                         </button>
-                      ) : <RefreshButton
-                        autoRefresh={autoRefresh}
-                        autoRefreshDisabled={autoRefreshDisabled}
-                        disabled={manualRefreshing || refreshCooldown}
-                        refreshing={fetching}
-                        onRefresh={manualRefresh}
-                        onToggleAuto={() => setAutoRefresh(!autoRefresh)}
-                      />}
-                    </div>
+                      </div>
+                    )}
                   </section>
                   {event.demo && (
                     <div className="demo-banner">
