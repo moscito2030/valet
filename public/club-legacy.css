@@ -165,7 +165,6 @@ button:enabled:active, button[aria-pressed="true"] {
 .line .status { flex: 0 0 auto; }
 .split-contract { display: block; line-height: 1.3; }
 .split-contract small { display: inline; }
-.split-contract .contract-result { font-size: 14px; }
 @media (min-width: 561px) {
   .split-contract { white-space: nowrap; }
 }

@@ -662,17 +662,10 @@
     return suit === 'D' || suit === 'H' ? 'red' : 'black';
   }
 
-  function contractName(r) {
-    if (!r.level) return 'Pass';
-    return r.level + suits[r.strain] + (r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '');
-  }
-
-  function contractResult(r) {
-    return r.level ? ' ' + seats[r.declarer] + ' ' + deltaText(r.tricks - r.level - 6) : '';
-  }
-
   function contractText(r) {
-    return contractName(r) + contractResult(r);
+    if (!r.level) return 'Pass';
+    return r.level + suits[r.strain] + (r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '') +
+      ' ' + seats[r.declarer] + ' ' + deltaText(r.tricks - r.level - 6);
   }
 
   function contractLead(parent, r) {
@@ -684,11 +677,14 @@
     }
   }
 
+  function addContract(parent, r) {
+    add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
+  }
+
   function splitContract(parent, side, r) {
     var line = add(parent, 'span', 'split-contract');
     add(line, 'small', '', directions[side] + ' ');
-    add(line, 'strong', r.level ? suitClass(r.strain) : '', contractName(r));
-    if (r.level) add(line, 'small', 'contract-result', contractResult(r));
+    addContract(line, r);
     add(line, 'small', '', ' 裁判');
     contractLead(line, r);
   }
@@ -702,7 +698,7 @@
       splitContract(parent, 'ns', r.split.ns);
       splitContract(parent, 'ew', r.split.ew);
     } else {
-      add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
+      addContract(parent, r);
       contractLead(parent, r);
     }
     if (r.hcp) {
