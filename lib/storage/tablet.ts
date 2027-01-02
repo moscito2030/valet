@@ -275,7 +275,11 @@ export async function submitTablet(
       sql`SELECT settings FROM bridge_stages WHERE id = ${id}`,
       sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
         document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
-        confirmation FROM bridge_assignments WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
+        confirmation, CASE WHEN ${!!command.result} THEN (
+          SELECT jsonb_agg(p.document) FROM bridge_participants p
+          WHERE p.event_id = a.event_id AND p.participant_id IN (a.ns, a.ew)
+        ) END AS participants
+        FROM bridge_assignments a WHERE event_id = ${id} AND assignment_id = ${head.assignmentId}`,
       sql`SELECT 1 FROM bridge_requests WHERE event_id = ${id} AND request_id = ${command.requestId}`,
     ]);
     if (requests.length && !command.confirm) return;
@@ -285,6 +289,7 @@ export async function submitTablet(
     const { boards, scores } = await tableCards(sql, id, assignment);
     const event = tabletEvent(settings, rows, scores);
     event.boards = boards;
+    event.participants = (rows[0]?.participants as Participant[]) ?? [];
     event.club!.tokens[head.pair] = command.tokenHash;
     // Recheck the original dialog on every retry after the guarded UPDATE.
     const play = unwrapTabletReview(command, Number(rows[0]?.identity_version ?? 0));

@@ -1,6 +1,6 @@
 import { issueSeat } from './club-seats';
 import { revokePair } from './club-registration';
-import { seatTable } from '../table-seating';
+import { recorderName, seatTable } from '../table-seating';
 import { knockoutExemptAssignments } from '../knockout-status';
 import { knockoutRoundReady } from '../knockout';
 import {
@@ -126,7 +126,9 @@ export function applyCollectionCommand(
       if (e.results[key]?.status === 'adjusted') throw new DomainError('請先由裁判撤銷調整分', 403);
       if (e.results[key]?.status === 'cancelled')
         throw new DomainError('取消的牌只能由裁判恢復', 403);
-      const after = { ...scoredInput(r, e, b), status: 'played' as const, updatedAt: at };
+      const after: Result = { ...scoredInput(r, e, b), status: 'played', updatedAt: at };
+      const name = recorderName(e, a, tableMode ? command.recorder : undefined);
+      if (name) after.recorderName = name;
       changes.push({ key, before: e.results[key] ?? null, after });
       e.results[key] = after;
       detail = pair + ' 提交第 ' + command.round + ' 圈';

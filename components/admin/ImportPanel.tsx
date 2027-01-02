@@ -462,7 +462,7 @@ export function ImportPanel({
             onClick={() =>
               download(
                 `${event.id}-backup.json`,
-                JSON.stringify(stageExport(event), null, 2),
+                JSON.stringify(stageExport(event), (key, value) => key === 'recorderName' ? undefined : value, 2),
                 'application/json',
               )
             }

@@ -3,7 +3,7 @@ import { chicagoSnapshotVersion, publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
 import { redactedClub } from '../read-models/club-registration';
-import { staffBoards } from '../public-event';
+import { resultsWithoutRecorder, staffBoards } from '../public-event';
 import { missingStorage } from './switch';
 import type { z } from 'zod';
 import { deletionTargets, type CompetitionDeletion } from '../competition-deletion';
@@ -426,10 +426,13 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
     if (rounds.size) event.clearedScoreRounds = [...rounds];
   }
   if (event.club) event.club = redactedClub(event.club, director);
-  if (!director) event.assignments = event.assignments.map(a => {
-    const { seating, ...table } = a;
-    return { ...table, playerNames: publicPlayerNames(event, a) };
-  });
+  if (!director) {
+    event.results = resultsWithoutRecorder(Object.entries(event.results));
+    event.assignments = event.assignments.map(a => {
+      const { seating, ...table } = a;
+      return { ...table, playerNames: publicPlayerNames(event, a) };
+    });
+  }
   const boards = director ? event.boards : staffBoards(stored.event);
   const projection = event.chicago ? project(event, director) : stored.projection;
   return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection, canDirect: director }, { headers });

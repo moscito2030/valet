@@ -3,6 +3,7 @@ import { teamBoardPublication } from '../board-publication';
 import { DomainError } from '../domain-error';
 import type { BridgeEvent, Mutation, Result, StoredEvent } from '../model';
 import { resultKey } from '../model';
+import { withoutRecorder } from '../public-event';
 import { importConfirmation } from '../mutations/scores';
 import { applyMutation } from '../mutations/apply';
 import { accessError } from '../access/codes';
@@ -37,7 +38,11 @@ export function resultChanges(before: Record<string, Result>, after: Record<stri
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...keys]
     .filter((key) => canonical(before[key] ?? null) !== canonical(after[key] ?? null))
-    .map((key) => ({ target: key, before: before[key] ?? null, after: after[key] ?? null }));
+    .map((key) => ({
+      target: key,
+      before: before[key] ? withoutRecorder(before[key]) : null,
+      after: after[key] ? withoutRecorder(after[key]) : null,
+    }));
 }
 
 export function previewMutation(stored: StoredEvent, command: Mutation) {
