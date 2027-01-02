@@ -12,9 +12,6 @@
   color: var(--secondary);
   opacity: 1;
 }
-.seating-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.seating-heading small { flex: none; color: var(--muted); }
-.seating-heading span { color: var(--secondary); text-align: right; }
 .seating-rows { margin: 10px 0 18px; }
 .seating-row { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
 .seating-row h2 { font-size: 15px; color: var(--secondary); font-weight: 500; margin-bottom: 8px; }

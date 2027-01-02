@@ -1,10 +1,7 @@
 import { ChicagoSeating } from './chicago';
 import { ArrowLeftRight, Check, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
-import { amount } from '@/components/chicago-result';
-import { boardRange } from '@/lib/board-groups';
 import { seatNames } from '@/lib/board-labels';
-import { displayedBoardNumber } from '@/lib/board-navigation';
 import type { ClubView } from '@/lib/club-view';
 import type { ScoreRecorder, Seat, SeatingSubmission } from '@/lib/model';
 import { directions, sides } from '@/lib/table-names';
@@ -123,13 +120,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
     });
   }
 
-  return <section className="seating-panel" aria-labelledby="seating-title">
-    <div className="seating-heading">
-      <small id="seating-title">入座</small>
-      <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · {view.gameMode === 'chicago'
-        ? `底注 ${amount(view.assignment!.base!)}`
-        : `牌號 ${boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}`}</span>
-    </div>
+  return <section className="seating-panel" aria-label="入座">
     {view.gameMode === 'chicago' && options.side && <ChicagoSeating view={view} side={options.side} />}
     <div className="seating-rows">
       {axes.map(side => {

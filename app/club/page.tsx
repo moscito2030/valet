@@ -13,7 +13,7 @@ import { Contract } from '@/components/scoreboard-shared';
 import { MiniScoreReference } from '@/components/mini-score-reference';
 import { Modal } from '@/components/event-dialogs';
 import { reloadWriteConflict } from '@/components/admin/write-conflict';
-import { ChicagoBoardRow } from '@/components/chicago-result';
+import { amount, ChicagoBoardRow } from '@/components/chicago-result';
 import { ChicagoCardHeader, chicagoCard } from './chicago';
 import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
@@ -855,7 +855,12 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         </a> : '裝置收分'
       )}</h1>
       {(!teamCard || showSeats) && <div className="club-heading-meta">
-        <p className="club-event-name">{data?.name}</p>
+        <p className="club-event-name">
+          {data?.name}
+          {showSeats && <span className="mono"> · {data.segmentLabel ?? `第 ${data.roundLabel} 圈`} · {chicago
+            ? `底注 ${amount(data.assignment!.base!)}`
+            : `牌號 ${boardRange(data.boards.map(b => displayBoardNumber(b.number)))}`}</span>}
+        </p>
         {!showSeats && data?.gameMode === 'minibridge' && <>
           <span className="club-heading-separator" aria-hidden="true">·</span>
           <MiniScoreReference value={scored} scorecard />

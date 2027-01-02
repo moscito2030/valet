@@ -1,6 +1,6 @@
 body:has([data-game-mode="chicago"]) valet-theme-picker::part(chicago) { display: flex; }
 :root { --chicago-numbers: "IBM Plex Sans", "Noto Sans TC", sans-serif; }
-[data-game-mode="chicago"] .seating-heading, .chicago-seating b, .chicago-heading, .chicago-matchup small span, button.chicago-board,
+.chicago-seating b, .chicago-heading, .chicago-matchup small span, button.chicago-board,
 .chicago-standings :is(.rank, .score-value, td.mono, td:last-child),
 .chicago-matches :is(.match-meta, .match-team b, .match-team-link small),
 .chicago-round :is(.player-round, .text-button, .player-raw-score, .player-points-value),

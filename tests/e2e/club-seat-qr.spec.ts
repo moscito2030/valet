@@ -254,7 +254,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await pairChicago(page, 2);
   await first.reload();
-  await expect(first.locator('.seating-panel')).toContainText('第 2 圈');
+  await expect(first.locator('.club-seating .club-event-name')).toContainText('第 2 圈');
 });
 
 test('舊裝置自動分流後只提示登錄，裁判代填後同一張位子卡可入座收分', async ({ page, browser }) => {
