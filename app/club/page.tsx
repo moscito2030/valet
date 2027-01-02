@@ -141,12 +141,16 @@ async function fetchClub(url: string, init: RequestInit) {
   }
 }
 
-function departureInstruction(move: NonNullable<ClubView['departures']>[number], currentTable: string | number) {
+function departureName(prefix: string, name: string, kind: ClubView['kind']) {
+  // Keep the opening quote with the first character even when long words can wrap.
+  const [first, ...rest] = kind === 'pairs' ? name.replace(/\s*[/／]\s*/g, ' · ') : name;
+  return <><span className="departure-prefix">{prefix}「{first}</span>{rest.join('')}」</>;
+}
+
+function departureInstruction(move: NonNullable<ClubView['departures']>[number]) {
   if (move.kind === 'pending') return '桌次待公布';
   if (move.kind === 'bye') return '輪空';
-  const table = move.kind === 'move' ? move.table : currentTable;
-  const room = 'room' in move && move.room ? (move.room === 'open' ? ' 開室' : ' 閉室') : '';
-  return `第 ${table} 桌${room} ${sideNames[move.direction]}`;
+  return `第 ${move.table} 桌`;
 }
 
 function passingLocationLabel(location: BoardPassingLocation) {
@@ -941,10 +945,11 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       {(data.departures || data.tableGuide?.kind === 'complete') && <section className="panel club-section club-departures" aria-label="離席指示">
         <h2>{data.departures ? `下一圈 · 第 ${data.nextRoundLabel} 圈` : '本賽段結束'}</h2>
         {data.departures?.map(move => <p className="seating-team-heading" key={move.side}>
-          <span>{move.side === 'ns' ? '南北' : '東西'} {data.assignment![move.side].toUpperCase()}</span>{' '}
+          <span>{move.side === 'ns' ? '南北' : '東西'}</span>{' '}
           <span className="seating-team-name">
-            {data.kind === 'teams' ? move.name : <PairDisplayName name={move.name} />}{' '}
-            <strong>→ {departureInstruction(move, data.assignment!.table)}</strong>
+            {departureName(data.assignment![move.side].toUpperCase(), move.name, data.kind)}{' '}
+            <strong>→ {departureInstruction(move)}</strong>
+            {move.kind === 'move' && <> {departureName('vs ' + move.opponentId.toUpperCase(), move.opponentName, data.kind)}</>}
           </span>
         </p>)}
       </section>}

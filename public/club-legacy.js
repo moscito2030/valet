@@ -568,13 +568,17 @@
     return parts.join(', ');
   }
 
+  function departureName(parent, prefix, name) {
+    // Keep the first character with the opening quote, including surrogate pairs.
+    var first = /^[\uD800-\uDBFF]/.test(name) ? 2 : 1;
+    add(parent, 'span', 'departure-prefix', prefix + '「' + name.slice(0, first));
+    parent.appendChild(document.createTextNode(name.slice(first) + '」'));
+  }
+
   function moveText(move) {
     if (move.kind === 'pending') return '桌次待公布';
     if (move.kind === 'bye') return '輪空';
-    var table = move.kind === 'move' ? move.table : view.assignment.table;
-    var room = move.room === 'open' ? ' 開室' : move.room === 'closed' ? ' 閉室' : '';
-    var direction = move.direction === 'NS' ? '南北' : '東西';
-    return '第 ' + table + ' 桌' + room + ' ' + direction;
+    return '第 ' + move.table + ' 桌';
   }
 
   function locationLabel(place) {
@@ -592,9 +596,15 @@
     for (var i = 0; i < view.departures.length; i++) {
       var move = view.departures[i];
       var row = add(panel, 'p', 'seating-team-heading');
-      add(row, 'span', '', directions[move.side] + ' ' + view.assignment[move.side].toUpperCase() + ' ');
-      var name = add(row, 'span', 'seating-team-name', move.name + ' ');
-      add(name, 'strong', '', '→ ' + moveText(move));
+      add(row, 'span', '', directions[move.side] + ' ');
+      var text = add(row, 'span', 'seating-team-name');
+      departureName(text, view.assignment[move.side].toUpperCase(), move.name);
+      text.appendChild(document.createTextNode(' '));
+      add(text, 'strong', '', '→ ' + moveText(move));
+      if (move.kind === 'move') {
+        text.appendChild(document.createTextNode(' '));
+        departureName(text, 'vs ' + move.opponentId.toUpperCase(), move.opponentName);
+      }
     }
     var passing = view.boardPassing;
     if (passing) {
