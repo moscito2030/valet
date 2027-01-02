@@ -17,6 +17,12 @@ function orderRoster(event: BridgeEvent, seats: ClubSeat[]) {
   });
 }
 
+export function requireRemovablePair(event: BridgeEvent, participantId: string) {
+  const pair = event.participants.find((p) => p.id === participantId);
+  if (pair?.players || pair?.captain || event.penalties?.[participantId]?.length)
+    throw new DomainError('移除的搭檔已有賽員或判罰資料，請先處理原有資料');
+}
+
 export function setupClubSeats(event: BridgeEvent, count: number) {
   if (!canSetupSeats(event)) throw new DomainError('無法變更位子數');
   const problem = seatCountProblem(count, !!event.chicago, event.rankingMode === 'double');
@@ -31,9 +37,7 @@ export function setupClubSeats(event: BridgeEvent, count: number) {
   const previous = club.seats ?? [];
   const removed = previous.slice(count);
   for (const { participantId } of removed) {
-    const pair = event.participants.find((p) => p.id === participantId);
-    if (pair?.players || pair?.captain || event.penalties?.[participantId]?.length)
-      throw new DomainError('移除的搭檔已有賽員或判罰資料，請先處理原有資料');
+    requireRemovablePair(event, participantId);
     delete club.tokens[participantId];
   }
   club.enabled = true;
@@ -94,6 +98,8 @@ export function applyClubSeatCommand(
   if (!club?.enabled || club.mode !== 'pair' || !club.seats || !seat)
     throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
   if (!canSetupSeats(event)) throw new DomainError('已產生第一圈配對，請由裁判更正姓名。', 409);
+  if (command.action === 'club-register' && club.registrationClosed)
+    throw new DomainError('已截止報名，請由裁判代填或更正姓名。', 409, 'registration-closed');
   if (command.action === 'club-register' && command.nameVersion !== seat.nameVersion)
     throw new DomainError('姓名已變更，請重新核對', 409);
 

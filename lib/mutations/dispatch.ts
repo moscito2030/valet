@@ -1,4 +1,5 @@
 import { applyClubSeatCommand } from './club-seats';
+import { applyRegistrationCommand } from './club-registration';
 import { applyJungle } from './jungle';
 import { checkChicagoCommand, applyChicagoCommand } from './chicago';
 import { applyKnockoutCommand } from './knockout';
@@ -46,6 +47,16 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
     case 'adjusted-score':
     case 'ruling':
       return applyScoresCommand(context, command);
+    case 'club-signup':
+    case 'club-issue':
+    case 'club-registration':
+    case 'registration-limit':
+    case 'desk-add':
+    case 'desk-rename':
+    case 'desk-remove':
+    case 'remove-pair':
+    case 'revoke-pair':
+      return applyRegistrationCommand(context, command);
     case 'club-seats-setup':
     case 'club-seat-fill':
     case 'club-register':

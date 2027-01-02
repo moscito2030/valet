@@ -4,7 +4,8 @@ import type { TestContext } from 'node:test';
 import type { Sql } from '../../lib/storage/neon';
 import type { EventRepository } from '../../lib/storage/repository';
 
-type ClubRepository = Pick<EventRepository, 'getEvent' | 'mutateEvent' | 'appendClubConfirmationFailure'> & { tablets?: Tablets };
+type ClubRepository = Pick<EventRepository, 'getEvent' | 'mutateEvent' | 'appendClubConfirmationFailure'> &
+  Partial<Pick<EventRepository, 'insertStage'>> & { tablets?: Tablets };
 
 export function testTabletStore(repo: ClubRepository, sql: Sql | null) {
   return async () => sql ? await hasTabletSchema(sql) ? sqlTablets(sql) : null : repo.tablets;
@@ -19,6 +20,8 @@ export function loadClubRoutes(t: TestContext, repo: ClubRepository, sql: Sql | 
       getEvent: repo.getEvent,
       tabletStore: testTabletStore(repo, sql),
       mutateEvent: repo.mutateEvent,
+      insertStage: repo.insertStage,
+      competitionRedirect: async () => null,
       appendClubConfirmationFailure: repo.appendClubConfirmationFailure,
     },
     '../../lib/event-access': { getAccessibleEvent: repo.getEvent },
@@ -28,11 +31,13 @@ export function loadClubRoutes(t: TestContext, repo: ClubRepository, sql: Sql | 
     },
   };
   const club = require.resolve('../../app/api/club/[id]/route');
+  const registration = require.resolve('../../app/api/club/[id]/registration/route');
+  const stages = require.resolve('../../app/api/competitions/[id]/stages/route');
   const admin = require.resolve('../../app/api/admin/club/[id]/route');
   const events = require.resolve('../../app/api/events/[id]/route');
   const entry = require.resolve('../../app/api/tablet/route');
   const tablets = require.resolve('../../app/api/admin/club/[id]/tablets/route');
-  const routes = [club, admin, events, entry, tablets, require.resolve('../../lib/http')];
+  const routes = [club, registration, stages, admin, events, entry, tablets, require.resolve('../../lib/http')];
   const previous = new Map([...routes, ...Object.keys(dependencies).map((id) => require.resolve(id))]
     .map((id) => [id, require.cache[id]] as const));
   t.after(() => {
@@ -49,6 +54,8 @@ export function loadClubRoutes(t: TestContext, repo: ClubRepository, sql: Sql | 
   return {
     as(value: typeof role) { role = value; },
     club: require(club) as typeof import('../../app/api/club/[id]/route'),
+    registration: require(registration) as typeof import('../../app/api/club/[id]/registration/route'),
+    stages: require(stages) as typeof import('../../app/api/competitions/[id]/stages/route'),
     admin: require(admin) as typeof import('../../app/api/admin/club/[id]/route'),
     events: require(events) as typeof import('../../app/api/events/[id]/route'),
     entry: require(entry) as typeof import('../../app/api/tablet/route'),

@@ -12,6 +12,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BoardNumberPreview } from '@/lib/mutations/board-number';
 import { BoardNumberDialog } from './admin/BoardNumberDialog';
 import { canSetupSeats } from '@/lib/club-seats';
+import { PublicRegistrationCard, RegistrationRoster, StartRegistration } from './admin/ClubRegistration';
+import { useClubRegistration, type DirectorRegistration } from './admin/use-club-registration';
+import type { RegistrationLink } from './admin/registration-link';
 import { ClubSeats } from './admin/ClubSeats';
 import { ClubSeatCards } from './admin/ClubSeatCards';
 import { AuditPanel } from './admin/AuditPanel';
@@ -64,6 +67,7 @@ function newCorrectionDraft(key: string, input: ScoreFormState, fingerprint: str
 
 type SaveResponse = AdminSnapshot | Pick<AdminEvent, 'revision'>;
 type AdminProps = {
+  initialRegistration?: RegistrationLink;
   eventId: string;
   progress?: Pick<ClubStatus, 'currentRound' | 'revision'>;
   jungle?: Pick<React.ComponentProps<typeof JungleAdmin>, 'event' | 'refresh' | 'onAccessLost'>;
@@ -92,7 +96,7 @@ export function AdminPanel({ active = true, onSnapshot, onAccessLost, ...props }
   </>;
 }
 
-function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProps & {
+function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegistration }: AdminProps & {
   resource: ReturnType<typeof useAdminResource>;
 }) {
   const { load, beginRequest, denyAccess, acceptSnapshot, conflict, recover, dismiss, noteRevision } = resource;
@@ -101,7 +105,9 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
   const event = ready ? resource.snapshot : null;
   const [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [section, setSection] = useState('publish');
+    [section, setSection] = useState(initialRegistration ? 'registration-card' : 'publish');
+  const [link, setLink] = useState(initialRegistration);
+  const { registration, pending: registrationPending, error: registrationError } = useClubRegistration(event, resource);
   const [tool, setTool] = useState<'import' | 'publication' | null>(null);
   const [target, setTarget] = useState('');
   const [assignment, setAssignment] = useState(''),
@@ -148,7 +154,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
   const stageRefresh = usePendingSnapshot(load, pendingStage ?? (penaltyRefresh ? null : pendingRound));
   // A reopened editor may already have a newer complete snapshot than an
   // earlier conflict read that is still in flight.
-  const disabled = busy || !!pendingStage || (section === 'penalty' && !!(penaltyRefresh || pendingRound));
+  const disabled = busy || !!pendingStage || (registrationPending && ['import', 'club', 'registration-card'].includes(section)) || (section === 'penalty' && !!(penaltyRefresh || pendingRound));
   const [boardChange, setBoardChange] = useState<{
     preview: BoardNumberPreview; payload: Record<string, unknown>;
   } | null>(null);
@@ -370,6 +376,35 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
     }
     return true;
   }
+  async function issueRegistration(payload: Record<string, unknown>) {
+    if (!event?.canDirect || disabled) return;
+    const request = beginRequest();
+    setBusy(true);
+    setError('');
+    dismiss();
+    try {
+      const result = await api<Partial<DirectorRegistration> & { path?: string; participantId?: string; issueVersion?: number }>(
+        '/api/admin/club/' + eventId, {
+          method: 'POST',
+          body: JSON.stringify({ ...payload, revision: event.revision, requestId: crypto.randomUUID() }),
+        },
+      );
+      if (!resource.canApply(request)) return;
+      if (result.revision) noteRevision(result.revision);
+      if (payload.action === 'issue-registration' && result.path && result.issueVersion) {
+        setLink({ id: eventId, path: result.path, issueVersion: result.issueVersion });
+        setSection('registration-card');
+      }
+      const updated = await load(AbortSignal.timeout(15000));
+      if (resource.canApply(request) && updated.canDirect) return result;
+    } catch (e) {
+      if (!resource.canApply(request)) return;
+      if (isAccessDenied((e as { status?: number }).status)) denyAccess(request);
+      else await writeFailed(e);
+    } finally {
+      setBusy(false);
+    }
+  }
   if (!event) return <section className="panel empty">{error || '載入賽事資料中…'}</section>;
   // Retain pasted text, never consent to replace data. A conflict invalidates
   // the preview and destructive confirmations even if reloading fails.
@@ -377,6 +412,8 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
   const clubOpen = (!isJungle && section === 'club') || (consoleOpen && !!event.knockout);
   const formKey = `${event.revision}:${conflicts}`;
   const editingSeats = event.canDirect && event.club?.seats && canSetupSeats(event);
+  const registrationProps = { busy: disabled, issue: issueRegistration, error: error || conflict?.message };
+  const startRegistration = <StartRegistration {...registrationProps} />;
   const tabs: [string, string][] = [];
   if (!isJungle || event.canDirect) {
     tabs.push(['publish', '比賽資訊']);
@@ -385,6 +422,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
       else {
         tabs.push(['import', '賽程與牌局管理'], ['club', '圈次與裝置收分']);
         if (isJungle) tabs.push(['identity', '身分與指認']);
+        if (registration) tabs.push(['registration-card', '公開報名 QR']);
         if (event.club?.seats) tabs.push(['seat-cards', '位子 QR 碼']);
         if (event.chicago) tabs.push(['chicago-standings', '裁判排行榜']);
       }
@@ -466,6 +504,11 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             setError={setError}
           />
         )}
+        {registrationError && <p className="error-text" role="alert">{registrationError}</p>}
+        {section === 'registration-card' && event.canDirect && registration && (
+          <PublicRegistrationCard {...registrationProps} stageName={event.stageName}
+            path={link?.id === eventId && link.issueVersion === registration.issueVersion ? link.path : undefined} />
+        )}
         {section === 'seat-cards' && event.canDirect && event.club?.seats && (
           <ClubSeatCards key={event.id} event={event} disabled={disabled} reload={load} writeFailed={writeFailed} />
         )}
@@ -524,6 +567,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
         {clubOpen && event.canDirect && (
           <>
             <ClubAdmin
+              deskCount={registration?.members.length}
               event={event}
               status={clubStatus}
               stageRefresh={stageRefresh}
@@ -549,7 +593,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             </ClubAdmin>
           </>
         )}
-        {!event.rounds && !event.club?.seats && event.teamFormat !== 'knockout' && (
+        {!event.rounds && !registration && !event.club?.seats && event.teamFormat !== 'knockout' && (
           <p className="footnote">
             待設定賽程：請至「賽程與牌局管理」選擇賽程編排，設定圈數與每圈牌數後再開始收分。
           </p>
@@ -577,22 +621,36 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             setReason={(reason) => setDraft(current => ({ ...current, reason }))}
           />
         )}
+        {section === 'import' && event.canDirect && registration && (
+          <RegistrationRoster key={event.id} event={event} registration={registration} {...registrationProps} save={save} />
+        )}
+        {section === 'import' && event.canDirect && event.club?.seats && !editingSeats && (
+          <strong role="status">已截止報名</strong>
+        )}
         {section === 'import' && editingSeats && (
           <ClubSeats key={event.id} event={event} busy={disabled} save={save} error={error || conflict?.message} />
         )}
-        {section === 'import' && event.chicago && event.canDirect && !editingSeats && (
+        {section === 'import' && event.chicago && event.canDirect && !event.club?.seats && registration === null && (
           event.assignments.length || Object.keys(event.club?.tokens ?? {}).length
             ? <p>已鎖定參賽名單。可至「比賽資訊」修改搭檔名稱。</p>
-            : <ParticipantsSetup key={formKey} event={event} busy={disabled} save={save} />
+            : <ParticipantsSetup startRegistration={startRegistration} key={formKey} event={event} busy={disabled} save={save} />
         )}
         {section === 'import' && event.canDirect && event.chicago && (
           <>
-            <ChicagoSettings key={formKey} section="schedule" event={event} busy={disabled} save={save} />
+            <ChicagoSettings
+              key={`${event.rounds}:${event.boardsPerRound}:${!!event.currentRound}:${conflicts}`}
+              section="schedule"
+              event={event}
+              busy={disabled}
+              save={save}
+            />
             <ExportPanel event={event} />
           </>
         )}
-        {!isJungle && !event.chicago && (section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
+        {!isJungle && !event.chicago && registration !== undefined && (section === 'import' || (consoleOpen && (!event.knockout || tool === 'import'))) && event.canDirect && (
           <ImportPanel
+            deskCount={registration?.members.length}
+            startRegistration={startRegistration}
             key={formKey + '-' + importType}
             target={target}
             setTarget={setTarget}

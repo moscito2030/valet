@@ -1,4 +1,5 @@
 import { clubAssignmentFinalized, clubConfirmationKey, tabletReviewPrefix } from '../club-confirmation';
+import { invalidClubLink } from '../club-registration';
 import { canonical } from '../canonical-json';
 import { DomainError } from '../domain-error';
 import { resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../model';
@@ -160,6 +161,13 @@ export type LocalWriteVersions = Omit<WriteVersions, 'scores' | 'participantIden
 export function applyVersionedMutation(
   stored: StoredEvent, command: InteractiveMutation, durableRequests: boolean, versions: WriteVersions,
 ) {
+  if (stored.requests.includes(command.requestId)) {
+    // A receipt prevents a second write. It cannot grant access after card rotation.
+    if ((command.action === 'club-seat' || command.action === 'club-play' || command.action === 'club-register') &&
+        (!stored.event.club?.enabled || !clubDevice(stored.event, command.tokenHash, command.tablet)))
+      invalidClubLink();
+    return stored;
+  }
   // A director polls the whole stage while editing both rooms. The current
   // stage revision cannot vouch for a draft opened before a deal was replaced.
   if (command.action === 'jungle') {
@@ -174,9 +182,9 @@ export function applyVersionedMutation(
         throw new DomainError('進度已變更，請重新開啟這副牌。', 409, 'stage-revision');
     }
   }
-  // Registration checks the individual seat's name version under the same
-  // stage write lock. Another pair's submission need not invalidate this one.
-  if (command.action === 'club-register')
+  // Re-evaluate registration, including the member/seat version and mutual picks,
+  // against the latest locked snapshot. Other phones can submit concurrently.
+  if (command.action === 'club-register' || command.action === 'club-signup')
     return applyMutation(stored, { ...command, revision: stored.event.revision }, durableRequests);
   // Jungle phones may submit concurrently. Check the one score here, or the
   // voter's previous choice in applyJungle, then commit against the loaded stage.

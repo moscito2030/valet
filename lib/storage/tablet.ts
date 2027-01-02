@@ -31,9 +31,9 @@ import { assertNormalizedMode, missingStorage } from './switch';
 const rankings = publicCache<ReturnType<typeof chicagoClubResults>>(32);
 const rankingVersion = (stage: unknown, table: unknown) => `${chicagoSnapshotVersion}.${stage}.${table}`;
 
-async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false, tablet?: TabletGrant) {
+async function directHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false, tablet?: TabletGrant) {
   const [row] =
-    await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled,
+    await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled, s.table_mode,
       s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version,
       CASE WHEN ${withRankings}::boolean THEN greatest(0,
         (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
@@ -55,6 +55,20 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     WHERE sw.id = 1`.catch(missingStorage);
   assertNormalizedMode(row);
   if (!row.id || (row.archived && !director)) throw new DomainError('找不到賽事', 404);
+  return row;
+}
+
+async function tabletHead(sql: Sql, id: string, hash: string, director: boolean, round?: number, withRankings = false, tablet?: TabletGrant) {
+  let row = await directHead(sql, id, hash, director, round, withRankings, tablet);
+  // Keep ordinary card polls on the indexed, scalar-only path. A matched phone
+  // resolves to the current card and must pass the same version and access checks.
+  if (row.club_enabled && !row.table_mode && !row.device_key && !tablet) {
+    const [linked] = await sql`SELECT t.token_hash FROM bridge_stages s
+      CROSS JOIN LATERAL jsonb_array_elements(s.settings #> '{club,openRegistration,members}') m
+      JOIN bridge_club_tokens t ON t.event_id = s.id AND t.device_key = m->>'participantId'
+      WHERE s.id = ${id} AND NOT s.table_mode AND m->>'tokenHash' = ${hash}`;
+    if (linked) row = await directHead(sql, id, String(linked.token_hash), director, round, withRankings);
+  }
   if (!row.club_enabled || !row.device_key || (tablet && tablet.key !== row.device_key))
     throw new DomainError('連結已失效或收分模式未開啟', 403, 'club-link-invalid');
   return {

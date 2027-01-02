@@ -145,6 +145,25 @@ export type ClubSeat = {
   issueVersion: number;
 };
 
+export type ClubDeskMember = {
+  id: string;
+  name: string;
+  tokenHash?: string;
+  wantedMemberId?: string;
+  lastNotice?: 'partner_matched';
+  version: number;
+  participantId?: string;
+};
+
+export type ClubOpenRegistration = {
+  maxPairs: number;
+  publicTokenHash: string;
+  issueVersion: number;
+  nextMemberSeq: number;
+  members: ClubDeskMember[];
+  nameVersions?: Record<string, number>;
+};
+
 export type BridgeEvent = {
   publicTiming?: { vp: PublicTiming; contract: PublicTiming; hands: PublicTiming };
   stageArchived?: boolean;
@@ -156,6 +175,8 @@ export type BridgeEvent = {
   competition?: CompetitionInfo;
   club?: {
     seats?: ClubSeat[];
+    registrationClosed?: boolean;
+    openRegistration?: ClubOpenRegistration;
     firstRoundPaired?: boolean;
     enabled: boolean;
     mode?: 'pair' | 'table';
@@ -231,11 +252,13 @@ export function seatCountProblem(count: number, chicago: boolean, double: boolea
   return Number.isInteger(count) && count >= min && count <= 80 ? null : `請填 ${min} 到 80 對`;
 }
 
+const maxPairs = z.number().int().positive().max(80);
 export const createSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
     kind: z.enum(['teams', 'pairs']),
     seatCount: z.number().optional(),
+    clubOpenRegistrationMaxPairs: maxPairs.optional(),
     gameMode: z.enum(['bridge', 'minibridge', 'chicago']).optional(),
     chicago: chicagoSchema.optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
@@ -260,6 +283,9 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.clubOpenRegistrationMaxPairs !== undefined &&
+        (v.kind !== 'pairs' || v.seatCount !== undefined || v.names.length || v.rounds || v.boardsPerRound || v.movementPlan))
+      ctx.addIssue({ code: 'custom', path: ['clubOpenRegistrationMaxPairs'], message: '請在未設定位子的空白雙人賽段啟用自由報名' });
     if (v.seatCount !== undefined) {
       const problem = v.kind !== 'pairs' || v.names.length || v.rounds || v.boardsPerRound || v.movementPlan
         ? '請在空白雙人賽段設定位子數'
@@ -364,11 +390,49 @@ const stageCommand = {
   revision: z.number().int().positive(),
   reason: z.string().trim().min(2).max(200),
 };
+
+const memberId = z.string().regex(/^m[1-9]\d*$/);
+const memberVersion = z.number().int().positive().optional();
+const singleName = z.string().trim().min(1).max(56);
+export const playerRegistrationSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('register-single'), name: singleName }),
+  z.strictObject({ action: z.literal('register-pair'), names: seatNameFields }),
+  z.strictObject({ action: z.literal('pick'), wantedMemberId: memberId, version: memberVersion }),
+  z.strictObject({ action: z.literal('cancel-pick'), version: memberVersion }),
+  z.strictObject({ action: z.literal('rename-single'), name: singleName, version: memberVersion }),
+  z.strictObject({ action: z.literal('withdraw-single'), version: memberVersion }),
+  z.strictObject({ action: z.literal('rename-pair'), names: seatNameFields,
+    nameVersion: registrationSubmission.shape.nameVersion }),
+  z.strictObject({ action: z.literal('withdraw-pair') }),
+]);
+export const registrationControls = [
+  z.strictObject({ action: z.literal('club-registration'), registrationClosed: z.boolean() }),
+  z.strictObject({ action: z.literal('registration-limit'), maxPairs }),
+  z.strictObject({ action: z.literal('desk-add'), name: singleName }),
+  z.strictObject({ action: z.literal('desk-rename'), memberId, name: singleName }),
+  z.strictObject({ action: z.literal('desk-remove'), memberId }),
+  z.strictObject({ action: z.literal('remove-pair'), pair: z.string().min(1) }),
+  z.strictObject({ action: z.literal('revoke-pair'), pair: z.string().min(1) }),
+] as const;
+export const registrationIssues = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('issue-registration'), maxPairs: maxPairs.optional() }),
+  z.strictObject({ action: z.literal('desk-pair'), memberIds: z.tuple([memberId, memberId]) }),
+  z.strictObject({ action: z.literal('register-pair'), names: seatNameFields }),
+]);
+
+// Only the dedicated routes can attach credentials. Never accept hashes via PATCH.
+type RegistrationCommand = { requestId: string; revision: number; reason: string } & (
+  | { action: 'club-issue'; input: z.infer<typeof registrationIssues>; tokenHash: string }
+  | { action: 'club-signup'; input: z.infer<typeof playerRegistrationSchema>;
+      tokenHash: string; cookieHash?: string; newTokenHash?: string }
+);
+
 export const mutationSchema = z.discriminatedUnion('action', [
   z.strictObject({
     ...stageCommand, action: z.literal('club-seats-setup'), seatCount: z.number(),
     rankingMode: z.enum(['single', 'double']).optional(),
   }),
+  ...registrationControls.map(schema => schema.extend(stageCommand)),
   z.strictObject({
     ...stageCommand, action: z.literal('club-seat-fill'),
     participantId: z.string().min(1), names: seatNameFields,
@@ -819,7 +883,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
 ]);
 // Server-only, after checking the tablet and its current assignment. Never accepted in JSON.
 export type TabletGrant = { hash: string; lease: string; key: string; label: string; size: number };
-export type Mutation = (z.infer<typeof mutationSchema> | JungleCommand) & { tablet?: TabletGrant };
+export type Mutation = (z.infer<typeof mutationSchema> | JungleCommand | RegistrationCommand) & { tablet?: TabletGrant };
 export type InteractiveMutation = Mutation & { reviewPublication?: ReviewPublication };
 export type StoredEvent = { event: BridgeEvent; requests: string[]; projection: Projection };
 export type Standing = {

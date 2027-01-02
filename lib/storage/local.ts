@@ -34,7 +34,7 @@ import {
   scoreChanges, seedResultWrites, type LocalWriteVersions, type ResultWrites,
 } from './cell-write';
 import { project } from '../scoring';
-import { fixedTables, tableDevices } from '../table-device';
+import { clubDevice, fixedTables, tableDevices } from '../table-device';
 import { hydrateEvent } from './hydrate-event';
 import { archivedWriteError, type EventRepository } from './repository';
 
@@ -238,11 +238,10 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (!director && archived(data, current.event)) throw archivedWriteError();
       checkJungleSettingsAccess(current.event, command, director);
       const before = present(current);
-      if (before.requests.includes(command.requestId))
-        return Object.assign(before, { stageRevision: localStageRevision(before.event) });
       const versions = current.writeVersions;
       const scores = { ...current.resultWrites };
       const next = applyVersionedMutation(before, command, false, { ...versions, scores });
+      if (next === before) return Object.assign(before, { stageRevision: localStageRevision(before.event) });
       const changes = scoreChanges(before.event, next.event, command.action);
       for (const [id, boards] of changes.tables)
         for (const board of boards) scores[resultKey(id, board)] = next.event.revision;
@@ -261,7 +260,7 @@ export function createLocalRepository(directory: string): EventRepository & {
       if (!stored || !isStage(stored) || archived(data, stored.event)) return;
       const { event } = stored;
       const { at, round, tokenHash, reason } = failure;
-      const device = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
+      const device = clubDevice(event, tokenHash);
       if (!device) return;
       const pairSeat = event.club?.mode === 'table' ? undefined
         : event.assignments.find((a) => a.round === round && (a.ns === device || a.ew === device));
