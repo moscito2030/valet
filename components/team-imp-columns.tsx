@@ -1,11 +1,21 @@
 import { pairTone, signed } from './scoreboard-shared';
 import { DecimalScore } from './score-value';
+import { participantNumber } from '@/lib/participant-number';
 import type { ReactNode } from 'react';
 
 export function teamImpSides(points: [number, number] | undefined, home: boolean) {
   if (!points) return;
   const scores: [number, number] = home ? points : [points[1], points[0]];
   return scores;
+}
+
+export function TeamImpHeader({ teamId, opponentId }: { teamId: string; opponentId: string }) {
+  return (
+    <span className="team-imp-labels">
+      <span>{participantNumber(teamId)}</span>
+      <span>{participantNumber(opponentId)}</span>
+    </span>
+  );
 }
 
 export function TeamImpColumns({ scores, awarded, renderSide }: { scores?: [number, number]; awarded?: boolean; renderSide?: (content: ReactNode, side: number) => ReactNode }) {

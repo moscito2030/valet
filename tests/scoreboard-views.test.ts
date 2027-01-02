@@ -19,6 +19,7 @@ import { BoardsView } from '../components/scoreboard/BoardsView';
 import { InterleavedRound } from '../components/interleaved-round';
 import { MatchVpScale, matchVp } from '../components/match-vp-scale';
 import { PlayersView } from '../components/scoreboard/PlayersView';
+import { TeamButlerPopover } from '../components/team-butler-popover';
 import { RoundsView } from '../components/scoreboard/RoundsView';
 import { StandingsView } from '../components/scoreboard/StandingsView';
 import { useEventResource } from '../components/scoreboard/use-event-resource';
@@ -1650,6 +1651,8 @@ test('team board comparison orders contracts by the first team’s seating direc
       const doc = JSDOM.fragment(html);
       assert.equal(doc.querySelector('.board-results h3')!.textContent,
         interleaved ? '跨圈兩桌逐副比較' : '開閉兩室逐副比較');
+      assert.equal(doc.querySelector('.board-results .panel-heading button.button.subtle')?.textContent,
+        awayPerspective ? '改看主隊' : '改看客隊');
       assert.deepEqual([...doc.querySelectorAll('.board-results th')].map((cell) => cell.textContent),
         ['對戰', '南北合約', '東西合約', 'IMP']);
       assert.doesNotMatch(doc.querySelector('.board-results')!.textContent!,
@@ -2087,57 +2090,169 @@ test('league cards lead with VP, keep IMP below and open the home team in the se
   assert.equal(tab,'players');
 });
 
-test('team perspective swaps to opponent and back without changing round', async () => {
+test('team picker swaps to opponent and back without changing the round or adding a context button', async () => {
   const raw = fixture(), event = audienceEvent(raw, project(raw));
   const match = event.projection.matches[0];
   let person = match.a;
   const props = {event,playerRound:1,playerSort:'round' as const,setBoard:noop,setPerson:(v:any)=>{person=v;},setPlayerRound:()=>{throw new Error('Round must stay unchanged');},setPlayerSort:noop,setRound:noop,setSelectedResult:noop,setTab:noop,setTravellerSide:noop};
   await withRenderedView(async view => {
     await view.render(createElement(PlayersView, {...props, person}));
-    assert.ok(view.button('切換視角'));
-    await act(async () => { view.button('切換視角')!.click(); });
-    assert.equal(person, match.b);
-    await view.render(createElement(PlayersView, {...props, person}));
-    await act(async () => { view.button('切換視角')!.click(); });
-    assert.equal(person, match.a);
+    const options = document.querySelector<HTMLElement>('#participant-options-teams')!;
+    options.hidePopover = noop; // JSDOM lacks the popover API.
+    for (const id of [match.b, match.a]) {
+      const index = event.participants.findIndex(p => p.id === id);
+      const context = document.querySelector('.player-round-context')!;
+      assert.equal(context.textContent, `第 1 桌 · 對手 ${event.participants[index].name}`);
+      assert.equal(context.querySelector('button, a, [popover]'), null);
+      assert.equal(view.button('切換視角'), undefined);
+      await act(async () => options.querySelectorAll('button')[index].click());
+      assert.equal(person, id);
+      await view.render(createElement(PlayersView, {...props, person}));
+    }
     const empty = {...event, assignments:[], projection:{...event.projection,matches:[]}};
     await view.render(createElement(PlayersView, {...props, event: empty, person}));
     assert.equal(view.button('切換視角'), undefined);
+    assert.equal(document.querySelector('.team-imp-labels'), null);
+    assert.equal(document.querySelector('.player-round-context')?.textContent, '本圈無對戰安排');
   });
 });
 
-test('contract Butler display is opt-in and does not remove raw scores or summaries', async () => {
+test('team scorecard keeps raw scores, statistics and summaries without a Butler switch or brackets', () => {
   const raw = fixture();
   for (const a of raw.assignments) for (const b of a.boards) raw.results[`${a.id}:${b}`] = {assignmentId:a.id,board:b,level:3,strain:'NT',declarer:'N',doubled:1,tricks:9,lead:'',nsScore:400,updatedAt:raw.updatedAt};
   for (const board of raw.boards) Object.assign(board, { published: true, publishedContract: true, publishedVp: true });
   const event = audienceEvent(raw, project(raw));
   const props = {event,person:event.participants[0].id,playerRound:1,playerSort:'round' as const,setBoard:noop,setPerson:noop,setPlayerRound:noop,setPlayerSort:noop,setRound:noop,setSelectedResult:noop,setTab:noop,setTravellerSide:noop};
-  const off = renderToStaticMarkup(createElement(PlayersView, props));
-  const on = renderToStaticMarkup(createElement(PlayersView, {...props,showContractButler:true}));
-  assert.doesNotMatch(off,/class="muted butler-imp"/);
-  assert.match(on,/class="muted butler-imp"/);
-  assert.match(off,/aria-checked="false"/);
-  assert.match(on,/aria-checked="true"/);
-  assert.match(off,/400/);
-  assert.match(off.replace(/<[^>]*>/g, ''), /Butler 統計/);
-  assert.match(off,/查看賽前與賽後累積 VP/);
-  assert.match(off,/賽前 → 賽後/);
-  assert.doesNotMatch(off,/player-cumulative-vp/);
-  assert.equal((off.match(/popoverTarget="player-vp-scale"/gi) ?? []).length, 2);
-  assert.equal((off.match(/popoverTarget="player-butler-summary"/gi) ?? []).length, 2);
-  let enabled = false;
-  await withRenderedView(async view => {
-    const render = () => view.render(createElement(PlayersView, {...props, showContractButler: enabled, setShowContractButler: v => { enabled = v; }}));
-    await render();
-    assert.equal(view.button('顯示單副 Butler')?.getAttribute('aria-checked'), 'false');
-    await act(async () => { view.button('顯示單副 Butler')!.click(); });
-    assert.equal(enabled, true);
-    await render();
-    assert.equal(view.button('顯示單副 Butler')?.getAttribute('aria-checked'), 'true');
-    await act(async () => { view.button('顯示單副 Butler')!.click(); });
-    assert.equal(enabled, false);
-    await render();
-    assert.equal(view.button('顯示單副 Butler')?.getAttribute('aria-checked'), 'false');
+  const html = renderToStaticMarkup(createElement(PlayersView, props));
+  const card = JSDOM.fragment(html).querySelector('.player-results')!;
+  assert.doesNotMatch(html, /顯示單副 Butler|role="switch"|butler-imp/);
+  assert.deepEqual([...card.querySelectorAll('.team-raw-score')].map(cell => cell.textContent),
+    ['+400', '−400', '+400', '−400']);
+  assert.match(card.querySelector('.team-butler-title-link')!.textContent!, /Butler 統計/);
+  assert.doesNotMatch(html, /player-preround-summary|player-cumulative-vp/);
+  assert.equal((html.match(/popoverTarget="player-vp-scale"/gi) ?? []).length, 2);
+  assert.doesNotMatch(html, /player-butler-summary|查看本圈雙方 Butler IMP/);
+  const summary = card.querySelector('.team-match-summary')!;
+  assert.equal(summary.firstElementChild?.textContent, 'IMP 合計');
+  assert.equal(summary.querySelector('button:nth-child(-n+2), .contract-link:nth-child(-n+2)'), null);
+});
+
+test('single-board Butler uses the selected team, completed rounds and scheduled boards without requiring names', async () => {
+  const raw = createEvent({
+    name: '單副統計測試', kind: 'teams', date: '2026-10-18', venue: '',
+    names: ['甲隊', '乙隊', '丙隊', '丁隊'], rounds: 3, boardsPerRound: 2,
+  });
+  raw.maxBoardNumber = 2;
+  raw.publicTiming = { contract: 'manual', vp: 'manual', hands: 'manual' };
+  for (const board of raw.boards) board.publishedContract = true;
+  for (const [i, a] of raw.assignments.entries()) {
+    for (const board of a.boards) {
+      if (board === 6 && a.room === 'closed') continue;
+      raw.results[resultKey(a.id, board)] = {
+        assignmentId: a.id, board, level: 1, strain: 'NT', declarer: 'N', doubled: 1,
+        tricks: 7, lead: '', nsScore: board === 1 ? [100, 50, 0, -150][i] : 0, updatedAt: raw.updatedAt,
+        status: board === 4 || (board === 2 && i === 0) ? 'cancelled' : undefined,
+      };
+    }
+  }
+  const event = audienceEvent(raw);
+  await withRenderedView(async ({ render }) => {
+    await render(createElement(TeamButlerPopover, { event, teamId: 't1' }));
+    const dialog = document.querySelector('.team-butler-popover')!;
+    const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('.team-butler-tabs button')];
+    assert.deepEqual(tabs.map(t => t.textContent), ['個人', '搭檔', '單副']);
+    assert.doesNotMatch(dialog.textContent!, /Individual|Pair/);
+    assert.equal(tabs[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(dialog.querySelector('.team-butler-roster strong')?.textContent, '甲隊');
+    const scope = '已納入第 1、2 圈 · 共 2 圈';
+    assert.ok(dialog.textContent!.includes(scope));
+    const picker = dialog.querySelector('select')!;
+    const select = (control: HTMLSelectElement, value: string) => act(async () => {
+      control.value = value;
+      control.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await select(picker, '');
+    await act(async () => tabs[2].click());
+    assert.equal(picker.value, 't1');
+    assert.equal(tabs[2].getAttribute('aria-pressed'), 'true');
+    assert.equal(dialog.querySelector('.team-butler-roster, .team-butler-notes, .team-butler-scope, .even-round'), null);
+    const round = dialog.querySelectorAll('select')[1];
+    assert.deepEqual([...round.options].map(o => o.text), ['第 1 圈', '第 2 圈']);
+    assert.equal(round.value, '2');
+    assert.equal(dialog.querySelectorAll('.butler-imp, .compact-imp').length, 0);
+    assert.deepEqual([...dialog.querySelectorAll('thead th')].map(th => th.textContent),
+      ['牌號', '開室', 'Butler', '閉室', 'Butler']);
+    assert.equal(dialog.querySelector('table button, table a'), null);
+    assert.equal(dialog.querySelectorAll('tbody').length, 1);
+    assert.equal(dialog.querySelector('tbody')?.getAttribute('aria-label'), '第 2 圈');
+    const cells = () => [...dialog.querySelectorAll('tbody tr')].map(tr =>
+      [...tr.children].map(cell => cell.querySelector('.contract')
+        ? [...cell.children].map(line => line.textContent)
+        : cell.textContent));
+    assert.deepEqual(cells(), [
+      ['1', ['1NT 北 =', '0'], '0', ['1NT 北 =', '0'], '0'],
+      ['2', '—', '—', '—', '—'],
+    ]);
+    await select(round, '1');
+    assert.equal(dialog.querySelector('tbody')?.getAttribute('aria-label'), '第 1 圈');
+    assert.deepEqual(cells(), [
+      ['1', ['1NT 北 =', '+100'], '+3', ['1NT 北 =', '−50'], '−2'],
+      ['2', '—', '—', ['1NT 北 =', '0'], '0'],
+    ]);
+    const tones = () => [...dialog.querySelectorAll('td:nth-child(2n + 3)')].map(cell => cell.className);
+    assert.deepEqual(tones(), ['score-high', 'score-low', 'muted', 'score-neutral']);
+    await select(picker, 't4');
+    assert.equal(round.value, '1');
+    assert.deepEqual(cells()[0], ['1', ['1NT 北 =', '−100'], '−3', ['1NT 北 =', '+50'], '+2']);
+    assert.deepEqual(tones().slice(0, 2), ['score-low', 'score-high']);
+    assert.equal(dialog.querySelector('.score-value')?.getAttribute('aria-label'), '−3');
+    await act(async () => tabs[1].click());
+    assert.equal(tabs[1].getAttribute('aria-pressed'), 'true');
+    assert.equal(dialog.querySelector('.team-butler-roster strong')?.textContent, '丁隊');
+    assert.ok(dialog.textContent!.includes(scope));
+    assert.equal(dialog.querySelectorAll('select').length, 1);
+    assert.equal(picker.value, 't4');
+    assert.ok(picker.querySelector('option[value=""]'));
+    await act(async () => tabs[2].click());
+    raw.boards[0].publishedContract = false;
+    await render(createElement(TeamButlerPopover, { event: audienceEvent(raw), teamId: 't1' }));
+    const remaining = dialog.querySelectorAll('select')[1];
+    assert.deepEqual([...remaining.options].map(o => o.value), ['2']);
+    assert.equal(remaining.value, '2');
+    assert.equal(dialog.querySelector('tbody')?.getAttribute('aria-label'), '第 2 圈');
+  });
+});
+
+test('single-board Butler shows the published award without a comparison and hides it after withdrawal', async () => {
+  const raw = fixture();
+  const open = raw.assignments[0];
+  for (const board of raw.boards) board.publishedContract = board.publishedVp = true;
+  for (const a of raw.assignments) for (const board of a.boards) {
+    raw.results[resultKey(a.id, board)] = {
+      assignmentId: a.id, board, level: 3, strain: 'NT', declarer: 'N', doubled: 1,
+      tricks: 9, lead: '', nsScore: 400, updatedAt: raw.updatedAt, status: 'cancelled',
+    };
+  }
+  const result = raw.results[resultKey(open.id, 1)];
+  result.status = 'played';
+  result.split = {
+    ns: { ...result },
+    ew: { ...result, doubled: 2, declarer: 'E', tricks: 8, nsScore: 100 },
+  };
+  await withRenderedView(async ({ render }) => {
+    const show = () => render(createElement(TeamButlerPopover, { event: audienceEvent(raw), teamId: open.ew }));
+    await show();
+    const dialog = document.querySelector('.team-butler-popover')!;
+    await act(async () => dialog.querySelector<HTMLButtonElement>('.team-butler-tabs button:last-child')!.click());
+    assert.equal(dialog.querySelector('.contract')?.textContent, '3NTx 東 −1 · 判');
+    assert.equal(dialog.querySelector('.team-raw-score')?.textContent, '−100');
+    assert.equal(dialog.querySelector('.score-value')?.textContent, '—');
+    raw.boards[0].publishedContract = false;
+    await show();
+    assert.equal(dialog.querySelector('.team-butler-boards'), null);
+    assert.ok(dialog.querySelectorAll('select')[1].disabled);
+    assert.match(dialog.textContent!, /尚無已完成圈次/);
+    assert.doesNotMatch(dialog.textContent!, /3NT|−100/);
   });
 });
 
@@ -2269,7 +2384,7 @@ test('imported VP is not an IMP conversion before play, and a completed tie real
     const rounds = JSDOM.fragment(renderToStaticMarkup(createElement(RoundsView, { ...common, round: 1 })));
     return {
       scale: view.querySelector('#player-vp-scale')!,
-      summary: [...view.querySelectorAll('.team-match-summary button span')].map(span => span.textContent),
+      summary: [...view.querySelectorAll('.team-match-summary .mono > span')].map(span => span.textContent),
       card: rounds.querySelector('.match-card')!,
     };
   };
@@ -2419,6 +2534,8 @@ for (const [contract, vp, timing] of [
     const player = render(createElement(PlayersView, { ...common, person: match.a, playerRound: 1,
       playerSort: 'round', setPlayerSort: noop, setTravellerSide: noop }));
     assert.equal(player.querySelector('.team-imp-average-trigger')?.textContent, shown ? '+3' : '—');
+    assert.equal(player.querySelector('.team-player-results > thead th:last-child')?.textContent, 'VP');
+    assert.equal(player.querySelectorAll('[popovertarget="player-butler-summary"]').length, 2);
     const totals = shown ? ['6.00', '0.00'] : ['—', '—'];
     assert.deepEqual([...player.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), totals);
     const rounds = render(createElement(RoundsView, { ...common, round: 1 }));
@@ -2491,7 +2608,7 @@ test('IMP cumulative VP distinguishes unpublished scores from a shutout and awar
     assert.deepEqual(event.projection.standings.map(row => row.score), publishedVp ? [20, 12, 0] : [null, null, null]);
     assert.equal(event.projection.byes![0].vp, publishedVp ? 12 : null);
     const loser = publishedVp ? '0.00' : '—';
-    assert.equal(player(event.projection.matches[0].b).querySelector('#player-preround-summary .mono')?.textContent, '— → ' + loser + ' VP');
+    assert.equal(player(event.projection.matches[0].b).querySelector('.team-match-summary [aria-label="查看 VP 換算表"] span')?.textContent, loser);
     assert.ok(rounds.querySelector('.team-away small')?.textContent?.includes(' / ' + loser + ' VP'));
     assert.deepEqual([...standings.querySelectorAll('.big-score button .score-value')].map(s => s.getAttribute('aria-label')),
       publishedVp ? ['20.00', '12.00', '0.00'] : ['—', '—', '—']);
@@ -2534,12 +2651,12 @@ test('F7 contract-only double A+ shows both IMP margins from either team', () =>
   assert.equal(audienceEvent(scores.raw).projection.matches[0].vpA, null);
   for (const id of [open.ns, open.ew]) {
     const summary = scores.player(id).querySelector('.team-match-summary')!;
-    assert.deepEqual([...summary.querySelectorAll('button:nth-child(2) span')].map(s => s.textContent), ['+3', '+3']);
+    assert.deepEqual([...summary.querySelectorAll('span.mono > span')].map(s => s.textContent), ['+3', '+3']);
     assert.match(summary.textContent!, /IMP 淨差/);
   }
   scores.change({ action: 'results', results: [scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0)] });
   for (const [id, own, opponent] of [[open.ns, '+6', '0'], [open.ew, '0', '+6']]) {
-    const totals = scores.player(id).querySelectorAll('.team-match-summary button:nth-child(2) span');
+    const totals = scores.player(id).querySelectorAll('.team-match-summary span.mono > span');
     assert.deepEqual([...totals].map(node => node.textContent), [own, opponent]);
   }
 });
@@ -2598,9 +2715,12 @@ test('B5 split contracts show both assigned IMPs in normal and interleaved round
     const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
       event, round: 1, teamId: id, onBoard: noop,
     })));
-    for (const view of [player, interleaved])
+    for (const view of [player, interleaved]) {
+      assert.deepEqual([...view.querySelectorAll('.team-imp-labels > span')].map(s => s.textContent),
+        id === open.ns ? ['T1', 'T2'] : ['T2', 'T1']);
       assert.equal(view.querySelector('.team-imp-columns')?.getAttribute('aria-label'), `我方 ${own} IMP，對手 ${opponent} IMP`);
-    assert.deepEqual([...player.querySelectorAll('.team-match-summary button:nth-child(2) span')].map(s => s.textContent), [own, opponent]);
+    }
+    assert.deepEqual([...player.querySelectorAll('.team-match-summary span.mono > span')].map(s => s.textContent), [own, opponent]);
   }
 });
 

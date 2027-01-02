@@ -95,7 +95,6 @@ export default function Scoreboard() {
   const [resultSort, setResultSort] = useState('table-asc');
   const [playerSort, setPlayerSort] = useState<'round' | 'board' | 'opponent'>('round');
   const [chosenPlayerRound, setPlayerRound] = useState(0);
-  const [showContractButler, setShowContractButler] = useState(false);
   const [roundInformationOpen, setRoundInformationOpen] = useState(false);
   const [travellerSide, setTravellerSide] = useState<'ns' | 'ew'>('ns');
   const [awayPerspective, setAwayPerspective] = useState(false);
@@ -835,8 +834,6 @@ export default function Scoreboard() {
                     />
                   ) : (
                     <PlayersView
-                      showContractButler={showContractButler}
-                      setShowContractButler={setShowContractButler}
                       event={event}
                       person={person || followedParticipant(follow, id, event.participants)}
                       playerRound={playerRound}

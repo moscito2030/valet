@@ -102,12 +102,11 @@
 
 /* Keep result rows at one readable size; contract annotations stay smaller. */
 .player-results tbody tr > td:nth-child(n),
-.player-results .knockout-match-summary tfoot td,
 .player-results tbody .text-button,
 .player-results tbody .contract-link,
 .player-results tbody .player-round,
 .player-results tbody .player-points-value,
-.player-results tbody .contract,
+:is(.player-results, .team-butler-boards) tbody .contract,
 .player-results tbody .cancelled-contract {
   font-size: 13px;
 }
