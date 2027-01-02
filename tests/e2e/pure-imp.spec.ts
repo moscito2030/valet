@@ -283,7 +283,7 @@ test('pairs switch rounds from the grid and show standings without a refresh foo
   await page.getByRole('button', { name: '總排名', exact: true }).filter({ visible: true }).click();
   await expect(page.locator('.pair-ranking-table')).toBeVisible();
   await expect(page.locator('.table-footer')).toHaveCount(0);
-  await expect(page.locator('.app-version')).toHaveCount(0);
+  await expect(page.locator('.page-footer .app-version')).toBeVisible();
 });
 
 async function expectFits(page: Page) {
