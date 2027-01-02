@@ -47,8 +47,7 @@ export function jungleRows(
     if (input.type === 'roster') cup.roster = names;
     return names.map((name) => ({ name, tokenHash: undefined }));
   }
-  if (!edits || names || (input.type === 'draw' && input.settings))
-    throw new DomainError('請依序編輯報名名單');
+  if (!edits || names) throw new DomainError('請依序編輯報名名單');
   const rows = cup.registration.rows;
   const remaining = new Map(rows.map((row) => [row.id, row]));
   for (const id of edits.remove)

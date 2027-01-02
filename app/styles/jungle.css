@@ -250,6 +250,20 @@
 .jungle-boards .panel-heading h3 { gap: 6px; }
 .jungle-boards .participant-picker-trigger { width: auto; font: inherit; }
 .jungle-boards .contract-link { width: 100%; min-height: 44px; text-align: center; }
+.admin-content .jungle-boards .contract-link {
+  border: 1px solid var(--border-control);
+  border-radius: 5px;
+  background: var(--surface-bg);
+}
+.admin-content .jungle-boards .contract-link:hover { background: var(--surface-control-hover); }
+.admin-content .jungle-fields + :is(.button, .button-row) { margin-top: 16px; }
+.admin-content .jungle-fields input:disabled { background: var(--surface-soft); }
+.admin-content .jungle-row small { display: block; color: var(--text-muted); }
+.import-export-section > .publication-panel { border: 0; margin: 0; padding: 0; }
+.import-export-section > .publication-panel .publication-grid {
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+}
+.admin-content .jungle-deal-tools { margin-top: 20px; }
 .jungle-boards { container-type: inline-size; }
 .jungle-lineups { padding: 8px 10px; }
 .jungle-lineup {
@@ -292,9 +306,3 @@
   background: var(--surface-soft);
 }
 .jungle-changes .checkbox-label { display: flex; min-height: 44px; align-items: center; }
-.jungle-settings-heading {
-  margin: 22px 0 12px;
-  padding-top: 18px;
-  border-top: 1px solid var(--border-default);
-}
-.jungle-scoring .button-row { margin-top: 14px; }

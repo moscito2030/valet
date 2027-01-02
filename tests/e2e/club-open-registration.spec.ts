@@ -1,5 +1,6 @@
 import { expect, type Browser, type Locator, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import QRCode from 'qrcode';
 import { test, origin, addStage, loginLocalDirector, removeLocalStage } from './stage';
 
@@ -243,6 +244,43 @@ test('建立三種登錄方式，首次簽發、列印、重整與重發', async
   await expect(field(player, '你的姓名')).toBeVisible();
 });
 
+test('芝加哥自由報名與賽程分開儲存，匯出不含配對區資料', async ({ page }) => {
+  const id = await addStage(page.request, origin, { ...sample, ...chicago });
+  await admin(page, id);
+  await button(page, schedule).click();
+  await button(page, '自由報名＋配對區').click();
+  await field(page, '最大搭檔數').fill('6');
+  await button(page, '啟用自由報名').click();
+  await readQR(page);
+  await expect(page.locator('.admin-tabs button')).toHaveText([
+    '比賽資訊', schedule, rounds, '公開報名 QR', '裁判排行榜', '裁判更正成績', '判罰調整', '操作紀錄',
+  ]);
+  await button(page, schedule).click();
+  await field(page, '圈數').fill('3');
+  await field(page, '每圈副數').fill('2');
+  await addSingle(page, '配對測試甲');
+  await button(page, '截止報名').click();
+  await expect(button(page, '重新開放報名')).toBeEnabled();
+  await expect(field(page, '圈數')).toHaveValue('3');
+  await expect(field(page, '每圈副數')).toHaveValue('2');
+  await button(page, '儲存賽程').click();
+  await expect(button(page, '儲存賽程')).toBeEnabled();
+  await admin(page, id);
+  await button(page, schedule).click();
+  await waitFor(page, '已配對 0 對 · 配對區 1 人 · 上限 6 對');
+  await expect(button(page, '重新開放報名')).toBeEnabled();
+  await expect(page.locator('.export-row button')).toHaveText([
+    '成績 CSV', '賽程編排 CSV', '賽段資料匯出',
+  ]);
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    button(page, '賽段資料匯出').click(),
+  ]);
+  const json = new TextDecoder().decode(await readFile(await file.path()));
+  expect(/配對測試甲|openRegistration|tokens|recorderName/.test(json)).toBe(false);
+  expect(JSON.parse(json)).toMatchObject({ rounds: 3, boardsPerRound: 2, participants: [] });
+});
+
 test('兩支手機互選，同卡進入芝加哥收分，南北登分、東西核對', async ({ page, browser }) => {
   const url = await create(page, chicago);
   await using a = await phone(browser);
@@ -279,7 +317,7 @@ test('兩支手機互選，同卡進入芝加哥收分，南北登分、東西�
   await expect(partner).toHaveAttribute('aria-pressed', 'true');
   await expect(incoming).toHaveAccessibleDescription('已選你', { timeout });
   await expect(b.locator('.participant-picker-label')).toHaveText(['想跟你搭檔']);
-  await button(page, '參賽名單').click();
+  await button(page, schedule).click();
   await syncRoster(page);
   await addSingle(page, '周大成');
   await addSingle(page, '吳小芸');
@@ -333,7 +371,7 @@ test('兩支手機互選，同卡進入芝加哥收分，南北登分、東西�
   confirm(page);
   await button(page, generate).click();
   await expect(page.getByRole('table', { name: '本圈配對' })).toBeVisible({ timeout });
-  await button(page, '參賽名單').click();
+  await button(page, schedule).click();
   await waitFor(page, '已截止報名');
   await expect(button(page, '重新開放報名')).toHaveCount(0);
   // One phone seats the pair. Its partner must pick up both the seats and the result.
@@ -542,7 +580,7 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   const partner = button(a, '吳小芸');
   await partner.click();
   await expect(button(b, '陳小明')).toHaveAccessibleDescription('已選你', { timeout });
-  await button(page, '參賽名單').click();
+  await button(page, schedule).click();
   // The rename can already be visible while the later pick is still syncing.
   await syncRoster(page);
   await expect(page.getByRole('checkbox', { name: '吳小芸' })).toBeEnabled({ timeout });
@@ -609,7 +647,7 @@ test('裁判代加和配對、改名、截止與重開，配對區阻擋瑞士�
   await button(page, rounds).click();
   await expect(button(page, generate)).toBeDisabled();
   await waitFor(page, '配對區還有 2 人尚未配對，請先配對或移出');
-  await button(page, '參賽名單').click();
+  await button(page, schedule).click();
   await button(page, '重新開放報名').click();
   await expect(field(c, '你的姓名')).toBeVisible({ timeout });
   await expect(button(b, '陳小文')).toBeEnabled({ timeout });
@@ -713,7 +751,7 @@ test('位子 QR 同步截止，未填姓名與已登錄的手機都受限', asyn
   await button(a, '更改姓名').click();
   await scan(b, origin + cards[1].path);
   await expect(field(b, '姓名 1')).toBeVisible();
-  await button(page, '參賽名單').click();
+  await button(page, schedule).click();
   await expect(page.getByRole('button', { name: /位子 1 · 陳小明/ })).toBeVisible({ timeout });
   await button(page, '截止報名').click();
   for (const player of [a, b]) {

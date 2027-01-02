@@ -11,6 +11,7 @@ import type { AdminEvent } from '../scoreboard-shared';
 
 type Props = {
   busy: boolean;
+  jungleScoring?: React.ReactNode;
   event: AdminEvent;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
@@ -24,7 +25,7 @@ function editedText(value: FormDataEntryValue | null, original = '') {
   return text.startsWith(normalized) ? original + text.slice(normalized.length) : text;
 }
 
-export function InformationPanel({ busy, event, save }: Props) {
+export function InformationPanel({ busy, event, save, jungleScoring }: Props) {
   const seats = event.club?.seats && canSetupSeats(event) ? event.club.seats : undefined;
   return (
     <>
@@ -87,16 +88,17 @@ export function InformationPanel({ busy, event, save }: Props) {
       {event.canDirect && event.kind === 'pairs' && (seats || event.participants.length > 0) && (
         <PairNames participants={event.participants} seats={seats} busy={busy} save={save} />
       )}
-      <StageSettings key={event.revision} busy={busy} event={event} save={save} />
+      <StageSettings key={event.teamFormat === 'jungle' ? event.id : event.revision} jungleScoring={jungleScoring} busy={busy} event={event} save={save} />
     </>
   );
 }
 
-function StageSettings({ busy, event, save }: Props) {
+function StageSettings({ busy, event, save, jungleScoring }: Props) {
   const isPairs = event.kind === 'pairs';
+  const jungle = event.teamFormat === 'jungle';
   return (
     <>
-      {event.chicago ? <ChicagoSettings event={event} busy={busy} save={save} /> : <>
+      {jungle ? jungleScoring : event.chicago ? <ChicagoSettings section="scoring" event={event} busy={busy} save={save} /> : <>
       <TeamScoringSettings event={event} busy={busy} save={save} />
       <PairScoringSettings event={event} busy={busy} save={save} />
       </>}
@@ -108,37 +110,42 @@ function StageSettings({ busy, event, save }: Props) {
           void save({
             action: 'settings',
             status: event.status,
-            ...(hasDirectionalAwards(event) ? { awardPlacesNS: Number(form.get('awardPlacesNS')), awardPlacesEW: Number(form.get('awardPlacesEW')) } : { awardPlaces: Number(form.get('awardPlaces')) }),
-            awardDescription: editedText(form.get('awardDescription'), event.awardDescription),
+            ...(!jungle && {
+              ...(hasDirectionalAwards(event)
+                ? { awardPlacesNS: Number(form.get('awardPlacesNS')), awardPlacesEW: Number(form.get('awardPlacesEW')) }
+                : { awardPlaces: Number(form.get('awardPlaces')) }),
+              awardDescription: editedText(form.get('awardDescription'), event.awardDescription),
+            }),
             movementDescription: editedText(form.get('movementDescription'), event.movementDescription),
-            reason: '設定給獎與賽程說明',
+            reason: jungle ? '設定賽程說明' : '設定給獎與賽程說明',
           });
         }}
       >
-        {(hasDirectionalAwards(event) ? (['NS', 'EW'] as const) : ([''] as const)).map(side => (
+        {!jungle && (hasDirectionalAwards(event) ? (['NS', 'EW'] as const) : ([''] as const)).map(side => (
           <label className="field" key={side}>
             {side && sideNames[side] + ' '}給獎至第幾名（0 表示不給獎）
             <input key={awardPlacesFor(event, side)} name={'awardPlaces' + side} type="number" min="0" max="32" required defaultValue={awardPlacesFor(event, side)} />
           </label>
         ))}
-        <label className="field">
+        {!jungle && <label className="field">
           給獎內容
           <textarea
             name="awardDescription"
             maxLength={2000}
             defaultValue={event.awardDescription ?? ''}
           />
-        </label>
+        </label>}
         <label className="field">
           賽程編排說明
           <textarea
+            key={event.movementDescription}
             name="movementDescription"
             maxLength={4000}
             defaultValue={event.movementDescription ?? ''}
           />
         </label>
         <button className="button subtle" disabled={busy}>
-          儲存給獎與賽程說明
+          {jungle ? '儲存賽程說明' : '儲存給獎與賽程說明'}
         </button>
       </form>
       {!event.chicago && event.canDirect && <form className="import-export-section" onSubmit={(e) => {
@@ -169,7 +176,7 @@ function StageSettings({ busy, event, save }: Props) {
         <p className="footnote">牌型公開後播放，觀眾可自行關閉。</p>
         <button className="button subtle" disabled={busy}>{isPairs ? '儲存 K 棒與彈幕設定' : '儲存彈幕設定'}</button>
       </form>}
-      {!event.chicago && event.participants.length > 0 && (
+      {!jungle && !event.chicago && event.participants.length > 0 && (
         <table className="match-records" aria-label="勝和負場數">
           <thead>
             <tr><th>{event.kind === 'teams' ? '隊伍' : '搭檔'}</th><th>勝</th><th>和</th><th>負</th></tr>

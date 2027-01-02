@@ -96,6 +96,7 @@ button.participant-picker-trigger {
 .participant-options button[aria-pressed='true'] {
   background: var(--theme-surface-muted, #e8f0ea);
 }
+.jungle-setup:not([hidden]) + .import-export-section,
 .import-export-section + .import-export-section {
   border-top: 1px solid var(--border-control);
   margin-top: 24px;

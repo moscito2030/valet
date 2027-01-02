@@ -5,12 +5,10 @@ import {
   jungleRoster,
   type JungleAdminInput,
   type JungleEdits,
-  type JungleSettings,
 } from '@/lib/jungle';
 import type { DirectorJungleRoster } from '@/lib/read-models/jungle-registration';
 import { PublicRegistrationCard } from '../admin/ClubRegistration';
 import { Modal } from '../event-dialogs';
-import { JungleFields, readScoring } from './Settings';
 
 type Save = (input: JungleAdminInput, revision: number) => Promise<boolean | void>;
 type Draft = { base: DirectorJungleRoster; edits: JungleEdits; text?: string };
@@ -68,49 +66,6 @@ export function PublicJungleQr({
         </Modal>
       )}
     </>
-  );
-}
-
-export function ScoringForm({
-  settings,
-  busy,
-  onDirty,
-  save,
-}: {
-  settings: JungleSettings;
-  busy: boolean;
-  onDirty: (dirty: boolean) => void;
-  save: (input: JungleAdminInput) => Promise<boolean | void>;
-}) {
-  const [error, setError] = useState('');
-  return (
-    <form
-      className="jungle-scoring"
-      key={JSON.stringify(settings)}
-      onChange={() => onDirty(true)}
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError('');
-        try {
-          if (await save({ type: 'scoring', settings: readScoring(new FormData(e.currentTarget)) }))
-            onDirty(false);
-        } catch (err) {
-          setError((err as Error).message);
-        }
-      }}
-    >
-      <JungleFields settings={settings} section="scoring" disabled={busy} />
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
-        </p>
-      )}
-      <div className="button-row registration-actions">
-        <button className="button subtle" disabled={busy}>
-          儲存計分
-        </button>
-      </div>
-    </form>
   );
 }
 
@@ -260,20 +215,18 @@ function Changes({
   );
 }
 
-export function JungleRoster({
+export function Registration({
   data,
   save,
   busy,
   scoringDirty,
   qr,
-  alert,
 }: {
   data: DirectorJungleRoster;
   save: Save;
   busy: boolean;
   scoringDirty: boolean;
   qr: ReactNode;
-  alert: ReactNode;
 }) {
   const [draft, setDraft] = useState<Draft>();
   const [editor, setEditor] = useState<Target | 'add'>();
@@ -314,19 +267,23 @@ export function JungleRoster({
     setDraft({ base, edits: next });
     setEditor(undefined);
   }
-  async function submit(type: 'draw' | 'roster') {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const draw = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'draw';
     if (disabled) return;
     setError('');
-    if (type === 'draw' && scoringDirty) return setError('請先儲存計分');
-    const names = registration ? rows.map((row) => row.name) : split(text);
-    if (names.length || !registration || type === 'draw') {
-      const result = (type === 'draw' ? jungleRoster : jungleRegistration).safeParse(names);
-      if (!result.success) return setError(result.error.issues[0].message);
+    if (draw && scoringDirty) return setError('請先儲存計分');
+    const names = registration
+      ? rows.map((row) => row.name)
+      : split(String(new FormData(e.currentTarget).get('names')));
+    if (draw || !registration || names.length) {
+      const parsed = (draw ? jungleRoster : jungleRegistration).safeParse(names);
+      if (!parsed.success) return setError(parsed.error.issues[0].message);
     }
     if (!draft && registration) setDraft({ base, edits });
     if (
       await save(
-        { type, ...(registration ? { edits } : { names }) },
+        { type: draw ? 'draw' : 'roster', ...(registration ? { edits } : { names }) },
         registration ? base.revision : revision,
       )
     )
@@ -372,7 +329,7 @@ export function JungleRoster({
           )}
         </div>
       </div>
-      {registration ? (
+      {registration && (
         <div className="club-pair-links">
           {rows.map((row) => (
             <button
@@ -387,20 +344,6 @@ export function JungleRoster({
             </button>
           ))}
         </div>
-      ) : (
-        <label className="field">
-          報名選手（每行一人）
-          <textarea
-            name="names"
-            value={text}
-            rows={8}
-            disabled={busy}
-            onChange={(e) => {
-              setError('');
-              setDraft({ base, edits, text: e.target.value });
-            }}
-          />
-        </label>
       )}
       {editor && (
         <EditNames
@@ -413,37 +356,60 @@ export function JungleRoster({
         />
       )}
       {stale && !busy && <Changes draft={draft} data={data} setDraft={setDraft} />}
-      {alert}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="button-row registration-actions">
-        {registration && (
-          <button className="button subtle" disabled={disabled} onClick={() => edit('add')}>
-            新增選手
-          </button>
+      <form onSubmit={submit}>
+        {!registration && (
+          <label className="field">
+            報名選手（每行一人）
+            <textarea
+              name="names"
+              value={text}
+              rows={8}
+              required
+              disabled={busy}
+              onChange={(e) => {
+                setError('');
+                setDraft({ base, edits, text: e.target.value });
+              }}
+            />
+          </label>
         )}
-        <button className="button subtle" disabled={disabled} onClick={() => void submit('roster')}>
-          儲存名單
-        </button>
-        <button className="button primary" disabled={disabled} onClick={() => void submit('draw')}>
-          隨機分 4 人隊並暗抽間諜
-        </button>
-        {draft && !stale && !editor && (
-          <button
-            className="button subtle"
-            disabled={busy}
-            onClick={() => {
-              setDraft(undefined);
-              setError('');
-            }}
-          >
-            放棄草稿
-          </button>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
         )}
-      </div>
+        <div className="button-row registration-actions">
+          {registration && (
+            <button
+              type="button"
+              className="button subtle"
+              disabled={disabled}
+              onClick={() => edit('add')}
+            >
+              新增選手
+            </button>
+          )}
+          <button className="button subtle" disabled={disabled}>
+            儲存名單
+          </button>
+          <button className="button primary" value="draw" disabled={disabled}>
+            隨機分 4 人隊並暗抽間諜
+          </button>
+          {draft && !stale && !editor && (
+            <button
+              type="button"
+              className="button subtle"
+              disabled={busy}
+              onClick={() => {
+                setDraft(undefined);
+                setError('');
+              }}
+            >
+              放棄草稿
+            </button>
+          )}
+        </div>
+      </form>
     </section>
   );
 }

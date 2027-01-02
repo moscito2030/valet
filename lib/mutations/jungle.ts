@@ -171,7 +171,6 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         const missing = event.boards.filter(b => !imported.has(b.number)).map(b => b.number);
         throw new DomainError(`請先補齊牌型（牌號 ${boardRange(missing)}）再分隊。`);
       }
-      if (input.settings) setJungleScoring(event, input.settings);
       delete cup.roster;
       if (cup.registration) cup.registration.rows = [];
       event.club!.registrationClosed = true;

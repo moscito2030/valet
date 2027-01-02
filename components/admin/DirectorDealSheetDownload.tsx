@@ -5,7 +5,9 @@ import { ArrowDownToLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AdminEvent } from '../scoreboard-shared';
 
-export function DirectorDealSheetDownload({ event }: { event: AdminEvent }) {
+export function DirectorDealSheetDownload({
+  event, disabled,
+}: { event: AdminEvent; disabled?: boolean }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const active = useRef<AbortController | null>(null);
@@ -47,7 +49,12 @@ export function DirectorDealSheetDownload({ event }: { event: AdminEvent }) {
 
   return (
     <>
-      <button type="button" className="button subtle" disabled={pending} onClick={downloadPdf}>
+      <button
+        type="button"
+        className="button subtle"
+        disabled={disabled || pending}
+        onClick={downloadPdf}
+      >
         <ArrowDownToLine size={16} aria-hidden="true" />
         {pending ? '產生中…' : '牌譜 PDF'}
       </button>

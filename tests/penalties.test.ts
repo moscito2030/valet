@@ -16,7 +16,7 @@ import {
 } from '../lib/chicago-history';
 import { chicagoSchema } from '../lib/chicago-schema';
 import { createEvent } from '../lib/domain/event-factory';
-import { type JungleAdminInput, jungleScoring } from '../lib/jungle';
+import type { JungleAdminInput } from '../lib/jungle';
 import { mutationSchema, type BridgeEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { applyMutation } from '../lib/mutations/apply';
@@ -369,7 +369,6 @@ function draw() {
   return jungle(event, {
     type: 'draw',
     names: Array.from({ length: 16 }, (_, i) => '測試員' + i),
-    settings: jungleScoring.parse({}),
   });
 }
 
@@ -601,7 +600,12 @@ for (const format of ['一般賽制', '芝加哥', '叢林盃']) {
             assert.equal(tabs[0].textContent, '判罰調整');
           }
           if (director) {
-            if (!event.jungle) await click('圈次與裝置收分');
+            if (event.jungle) {
+              assert.deepEqual(Array.from(document.querySelectorAll('.admin-tabs button'), b => b.textContent),
+                ['比賽資訊', '賽程與牌局管理', '圈次與裝置收分', '身分與指認', '裁判更正成績', '判罰調整', '操作紀錄']);
+              assert.equal(document.querySelector('.admin-tabs .selected')?.textContent, '比賽資訊');
+            }
+            await click('圈次與裝置收分');
             if (event.chicago || event.jungle) {
               t.mock.method(window, 'confirm', () => true);
               await click('產生下一圈');

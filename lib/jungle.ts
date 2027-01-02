@@ -72,7 +72,6 @@ export const jungleAdminInput = z.discriminatedUnion('type', [
     type: z.literal('draw'),
     names: jungleRoster.optional(),
     edits: edits.optional(),
-    settings: jungleScoring.optional(),
   }),
   z.strictObject({ type: z.literal('issue'), playerId }),
   z.strictObject({ type: z.literal('next') }),

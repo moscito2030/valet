@@ -194,7 +194,7 @@ export function ClubAdmin({
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
   const unsettled = unsettledRoundsBefore(event, round);
   const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
-  if (event.chicago && deskCount === undefined && !event.club?.seats && !event.participants.length) return <p>請先至「參賽名單」設定至少兩對搭檔。</p>;
+  if (event.chicago && deskCount === undefined && !event.club?.seats && !event.participants.length) return <p>請先至「賽程與牌局管理」設定至少兩對搭檔。</p>;
   if (!event.chicago && (!event.participants.length || !event.assignments.length))
     return (
       <>

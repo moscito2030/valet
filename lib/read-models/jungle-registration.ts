@@ -50,3 +50,14 @@ export function directorJungleRoster(event: BridgeEvent) {
   };
 }
 export type DirectorJungleRoster = ReturnType<typeof directorJungleRoster>;
+
+// The download uses the saved names, never a pending draft or private row data.
+export function jungleExportData(
+  settings: JungleState['settings'],
+  source: Pick<JungleState, 'roster' | 'registration'> | DirectorJungleRoster,
+  drawn: boolean,
+) {
+  if (drawn) return { settings };
+  const roster = source.registration?.rows.map(({ name }) => name) ?? source.roster;
+  return { settings, roster };
+}

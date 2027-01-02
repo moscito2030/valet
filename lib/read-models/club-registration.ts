@@ -7,6 +7,7 @@ import {
   registrationIdentity,
 } from '../club-registration';
 import type { BridgeEvent } from '../model';
+import { jungleExportData } from './jungle-registration';
 
 export type RegistrationStage = Pick<
   BridgeEvent,
@@ -41,10 +42,9 @@ export function stageExport(
   // A raw or revealed cup must never be serialized as a generic club snapshot.
   if (event.teamFormat === 'jungle') {
     const { id, stageName, date, participants, assignments, results, jungle } = event;
-    const roster = jungle?.registration?.rows.map(row => row.name) ?? jungle?.roster;
     return {
       id, stageName, date, participants, assignments, results,
-      ...(jungle && { jungle: { settings: jungle.settings, ...(!jungle.players.length && { roster }) } }),
+      ...(jungle && { jungle: jungleExportData(jungle.settings, jungle, !!jungle.players.length) }),
     };
   }
   return event.club ? { ...event, club: redactedClub(event.club, false) } : event;
