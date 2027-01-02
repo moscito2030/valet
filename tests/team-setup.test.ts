@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { applyMutation, createEvent } from '../lib/events';
-import { mutationSchema, type BridgeEvent } from '../lib/model';
+import { mutationSchema, type BridgeEvent, type Projection } from '../lib/model';
 import { project } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
 import { deviceAssignment, tableDevices } from '../lib/table-device';
 import { exportTeamSetup } from '../lib/team-setup';
+import { loadClubRoutes } from './helpers/club-route';
 import { insertTestStage } from './helpers/insert-stage';
 
 const base = { kind: 'teams' as const, name: '測試賽前設定', date: '2026-10-17', venue: '', names: ['A', 'B', 'C', 'D'] };
@@ -19,8 +20,8 @@ function fixture() {
   event.roundTimes = { 1: { startAt: '2026-10-17T01:00:00.000Z', endAt: '2026-10-17T02:00:00.000Z' } };
   return event;
 }
-const command = (event: BridgeEvent, csv: string, action = 'team-setup-import') =>
-  mutationSchema.parse({ action, csv, revision: event.revision, requestId: randomUUID() });
+const command = (event: BridgeEvent, csv: string) =>
+  mutationSchema.parse({ action: 'team-setup-import', csv, revision: event.revision, requestId: randomUUID() });
 const apply = (event: BridgeEvent, csv: string) =>
   applyMutation({ event, requests: [], projection: project(event) }, command(event, csv)).event;
 
@@ -72,57 +73,106 @@ test('invalid setup or a change to scheduled team IDs fails atomically', () => {
   }
 });
 
-test('paired tablets keep their leases and tables through setup changes and a scored roster rename', async t => {
+test('import API applies team setup and roster renames without changing tablet assignments', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'valet-setup-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'events.json'), '[]');
   const repo = createLocalRepository(dir);
-  const stage = fixture(), { id } = stage;
-  stage.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [] };
-  const devices = tableDevices(stage);
-  stage.club.tokens[devices[0].key] = 'a'.repeat(64);
-  await insertTestStage(repo, stage);
-  const grants = await Promise.all(devices.map((device, i) =>
-    repo.tablets.claim({ ...device, id, size: 3 }, String(i + 1).repeat(64))));
-  const bindings = await repo.tablets.list(id);
-  assert.equal(bindings.length, 4);
-  async function checkTablets() {
-    assert.deepEqual(await repo.tablets.list(id), bindings);
-    for (const grant of grants)
-      assert.equal((await repo.tablets.verify(id, grant.hash, grant.lease)).key, grant.key);
-    assert.deepEqual((await repo.getEvent(id)).event.club?.tokens, stage.club?.tokens);
+  const api = loadClubRoutes(t, repo, null);
+  api.as('director');
+  const origin = 'https://valet.test';
+  const headers = { origin, host: 'valet.test', 'content-type': 'application/json' };
+  const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
+  async function read(response: Response, status = 200) {
+    const body = await response.json();
+    assert.equal(response.status, status, body.error);
+    return body;
   }
+  async function patch({ id, revision }: BridgeEvent, payload: object, error?: RegExp) {
+    const response = await api.events.PATCH(new Request(origin + '/api/events/' + id, {
+      method: 'PATCH', headers, body: JSON.stringify({ revision, requestId: randomUUID(), ...payload }),
+    }), ctx(id));
+    const result = await read(response, error ? 400 : 200);
+    if (error) assert.match(result.error, error);
+    const saved: BridgeEvent & { projection: Projection } = await read(await api.adminEvent.GET(
+      new Request(origin + '/api/admin/events/' + id, { headers }), ctx(id)));
+    assert.equal(saved.revision, error ? revision : revision + 1);
+    return saved;
+  }
+  const setup = (csv: string) => ({ action: 'team-setup-import', csv });
+  const stage = fixture(), { id } = stage;
   const csv = exportTeamSetup(stage);
-  const same = await repo.mutateEvent(id, command(stage, csv.replace('"B"', '"測試二隊"')));
-  assert.equal(same.event.participants[1].name, '測試二隊');
-  assert.equal(same.event.movementImported, stage.movementImported);
-  assert.deepEqual(same.event.assignments, stage.assignments);
-  assert.deepEqual(same.event.boards, stage.boards);
-  await checkTablets();
+  const blank = createEvent({ ...base, names: [] });
+  await insertTestStage(repo, blank);
+  const initialized = await patch(blank, setup(csv));
+  assert.equal(exportTeamSetup(initialized), csv);
+  assert.deepEqual(initialized.assignments, stage.assignments);
+  assert.deepEqual(initialized.roundTimes, stage.roundTimes);
+
+  const devices = tableDevices(stage);
+  stage.club = { enabled: true, mode: 'table', tokens: { [devices[0].key]: 'a'.repeat(64) }, confirmations: {}, finalized: [] };
+  await insertTestStage(repo, stage);
+  const url = origin + '/api/admin/club/' + id + '/tablets';
+  const list = async () => (await read(await api.tablets.GET(new Request(url, { headers }), ctx(id)))).tablets;
+  const register = async (device: string, code = '') => read(await api.entry.POST(new Request(origin + '/api/tablet', {
+    method: 'POST', headers: { ...headers, 'x-valet-device': device, 'x-valet-code': code },
+  })));
+  const tablets: { device: string; key: string; code: string; assignment: { id: string; lease: string } }[] = [];
+  for (const [i, { key }] of devices.entries()) {
+    const device = String(i + 1).repeat(64);
+    const { code } = await register(device);
+    await read(await api.tablets.POST(new Request(url, {
+      method: 'POST', headers, body: JSON.stringify({ action: 'assign', key, code }),
+    }), ctx(id)));
+    const { assignment } = await register(device, code);
+    assert.equal(assignment.id, id);
+    assert.ok(assignment.lease);
+    tablets.push({ device, key, code, assignment });
+  }
+  assert.equal(tablets.length, 4);
+  const bindings = tablets.map(({ key, code }) => ({ key, code, lastSeen: null }));
+  assert.deepEqual(await list(), bindings);
+  async function checkTablets(event: BridgeEvent) {
+    assert.deepEqual(await list(), bindings);
+    for (const { device, code, assignment } of tablets)
+      assert.deepEqual((await register(device, code)).assignment, assignment);
+    assert.deepEqual(event.club?.tokens, { [devices[0].key]: 'issued' });
+  }
+  const same = await patch(stage, setup(csv.replace('"B"', '"測試二隊"')));
+  assert.equal(same.participants[1].name, '測試二隊');
+  assert.equal(same.movementImported, stage.movementImported);
+  assert.deepEqual(same.assignments, stage.assignments);
+  assert.deepEqual(same.boards, stage.boards);
+  await checkTablets(same);
 
   const other = createEvent({ ...base, rounds: 3, boardsPerRound: 2 });
+  Object.assign(other.participants[0], { name: '測試丙隊', captain: '測試丙', players: '測試丙、測試丁' });
+  other.roundTimes = { 2: { startAt: '2026-10-17T03:00:00.000Z', endAt: '2026-10-17T04:00:00.000Z' } };
   other.assignments = other.assignments.map(a => ({ ...a, ns: a.ew, ew: a.ns }));
-  const changed = await repo.mutateEvent(id, command(same.event, exportTeamSetup(other)));
-  assert.deepEqual(changed.event.assignments, other.assignments);
-  assert.equal(changed.event.rounds, 3);
-  assert.deepEqual(changed.event.roundTimes, {});
-  assert.equal(deviceAssignment(changed.event, devices[0].key, 1)?.ns, other.assignments[0].ns);
-  await checkTablets();
+  const changed = await patch(same, setup(exportTeamSetup(other)));
+  assert.deepEqual(changed.participants[0], other.participants[0]);
+  assert.deepEqual(changed.assignments, other.assignments);
+  assert.equal(changed.rounds, 3);
+  assert.deepEqual(changed.roundTimes, other.roundTimes);
+  assert.equal(deviceAssignment(changed, devices[0].key, 1)?.ns, other.assignments[0].ns);
+  await checkTablets(changed);
   other.assignments = other.assignments.map(a => ({ ...a, table: 'X' + a.table }));
-  await assert.rejects(repo.mutateEvent(id, command(changed.event, exportTeamSetup(other))), /桌號/);
-  await checkTablets();
+  await checkTablets(await patch(changed, setup(exportTeamSetup(other)), /桌號/));
 
-  const scored = await repo.mutateEvent(id, mutationSchema.parse({
-    action: 'results', revision: changed.event.revision, requestId: randomUUID(), reason: '測試登分',
-    results: [{ assignmentId: changed.event.assignments[0].id, board: 1, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7 }],
-  }));
-  assert.equal(Object.keys(scored.event.results).length, 1);
-  await assert.rejects(repo.mutateEvent(id, command(scored.event, csv)), /開賽前/);
-  const renamed = await repo.mutateEvent(id, command(scored.event,
-    'teamId,teamName,captain,players\nt1,測試新隊名,測試甲,測試甲;測試乙', 'rosters-import'));
+  const scored = await patch(changed, {
+    action: 'results', reason: '測試登分',
+    results: [{ assignmentId: changed.assignments[0].id, board: 1, level: 1, strain: 'NT', doubled: 1, declarer: 'N', tricks: 7 }],
+  });
+  assert.equal(Object.keys(scored.results).length, 1);
+  await patch(scored, setup(csv), /開賽前/);
+  const renamed = await patch(scored, {
+    action: 'rosters-import', csv: 'teamId,teamName,captain,players\nt1,測試新隊名,測試甲,測試甲;測試乙',
+  });
+  assert.deepEqual(renamed.participants[0], { id: 't1', name: '測試新隊名', captain: '測試甲', players: '測試甲、測試乙' });
   assert.equal(renamed.projection.standings.find(p => p.id === 't1')?.name, '測試新隊名');
-  assert.deepEqual(renamed.event.results, scored.event.results);
-  assert.deepEqual(renamed.event.boards, scored.event.boards);
-  assert.deepEqual(renamed.event.assignments, scored.event.assignments);
-  await checkTablets();
+  assert.deepEqual(renamed.results, scored.results);
+  assert.deepEqual(renamed.boards, scored.boards);
+  assert.deepEqual(renamed.assignments, scored.assignments);
+  assert.deepEqual(renamed.roundTimes, scored.roundTimes);
+  await checkTablets(renamed);
 });
