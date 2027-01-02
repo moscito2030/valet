@@ -123,7 +123,7 @@ test('room receipts distinguish missing, withheld and published contracts withou
   assert.deepEqual(released.results[key], event.results[key]);
 });
 
-test('a visible match VP releases both running margins, including comparisons still hidden from the VP calculation', () => {
+test('running IMP margins include only boards counted in the displayed VP even when contracts are hidden', () => {
   const event = fixture('teams', 2);
   const rows = event.assignments.filter(a => a.round === 1);
   const first = rows.filter(a => a.matchId === rows[0].matchId);
@@ -137,8 +137,8 @@ test('a visible match VP releases both running margins, including comparisons st
   const snapshot = publicSnapshot(event);
   const match = snapshot.projection.matches[0];
   assert.deepEqual([match.vpA, match.vpB], [vp(4, 2), vp(-4, 2)]);
-  assert.deepEqual(match.runningImps, [8, -8]);
-  assert.deepEqual(match.runningImps?.map(signed), ['+8', '−8']);
+  assert.deepEqual(match.runningImps, [match.marginA, match.marginB]);
+  assert.deepEqual(match.runningImps?.map(signed), ['+4', '−4']);
   assert.deepEqual(snapshot.results, {});
   assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"strain"|"tricks"|"lead"/);
 
@@ -146,9 +146,10 @@ test('a visible match VP releases both running margins, including comparisons st
   event.boards[0].publishedVp = true;
   const estimated = publicSnapshot(event).projection.matches[0];
   assert.ok(canEstimateVp(estimated));
-  assert.deepEqual(estimated.runningImps, [8, -8]);
+  assert.deepEqual(estimated.runningImps, [4, -4]);
   event.boards[1].publishedVp = true;
   const complete = publicSnapshot(event).projection.matches[0];
+  assert.deepEqual([complete.vpA, complete.vpB], [vp(8, 2), vp(-8, 2)]);
   assert.deepEqual(complete.runningImps, [8, -8]);
   event.boards.forEach(b => { b.publishedVp = false; b.publishedContract = true; });
   assert.equal(publicSnapshot(event).projection.matches[0].runningImps, undefined);

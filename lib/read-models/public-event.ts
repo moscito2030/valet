@@ -106,16 +106,9 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
   if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
   const projection = publicTeamTotals(event, projected);
   if (!event.knockout && event.teamMethod !== 'bam') {
-    // A match can show VP while another table is still playing some of its boards.
-    // Keep the VP calculation and standings on the released boards.
-    const hasUnreleasedScores = Object.keys(scores).length < results.length;
-    let all: ReturnType<typeof teamMatchScores> | undefined;
-    projection.matches.forEach((match, index) => {
+    projection.matches.forEach(match => {
       if (provisionalWithoutScores(match) || (match.vpA === null && !canEstimateVp(match))) return;
-      const total = hasUnreleasedScores && match.completed < match.total
-        ? (all ??= teamMatchScores({ ...event, results: Object.fromEntries(results) })).matches[index]
-        : match;
-      match.runningImps = [total.marginA, total.marginB];
+      match.runningImps = [match.marginA, match.marginB];
     });
   }
   if (!event.knockout && publication.timing.vp !== 'round') {

@@ -929,7 +929,7 @@ export type MatchScore = {
   impsB: number;
   marginA: number;
   marginB: number;
-  // Public IMP/VP matches only. Includes comparisons not yet used for VP.
+  // Margins used for the displayed VP, even when contracts are hidden.
   runningImps?: [number, number];
   split: boolean;
   // Present when split: compared IMPs without the uneven boards, and what those boards gave each side.
