@@ -1,11 +1,14 @@
 import { seatNames } from './club-seats';
 import { chicagoStandings } from './chicago';
 import { rankStandings } from './scoring';
-import { seatSide, seatingOptions } from './table-seating';
+import { seatSide, seatingOptions, teamNames } from './table-seating';
+import { sides } from './table-names';
+import { participantNumber } from './participant-number';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
-import { knockoutExemptAssignments } from './knockout-status';
+import { knockoutExemptAssignments, matchOf } from './knockout-status';
 import { knockoutSlots, segmentLabel } from './knockout-display';
+import { publicBracket } from './read-models/public-bracket';
 import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubCorrectedBoards, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
@@ -14,6 +17,53 @@ import { withoutRecorder } from './public-event';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
 import { roundLabel } from './team-movement';
 export { audienceEvent } from './read-models/public-event';
+
+// Keep the upcoming matchup separate from the assignment used for scoring and replay.
+function tabletWaiting(event: BridgeEvent, current: Assignment | undefined, next: Assignment | undefined,
+  nextRound: number, labels?: { roundLabel: string; nextRoundLabel: string }) {
+  if (!event.club?.enabled || event.club.mode !== 'table') return;
+  const round = event.currentRound ?? 0;
+  // Pairs still need the movement and board passing guides after play starts.
+  if (round && event.kind === 'pairs') return;
+  const settled = event.club.finalized.includes(round);
+  const between = settled && nextRound <= event.rounds;
+  const paused = event.roundPhase === 'break' && !settled;
+  if (current) {
+    if (event.status !== 'live' || event.roundPhase !== 'break') return;
+    // A pause during play must leave the existing scorecard available.
+    if (settled && !between) return;
+    if (paused && (current.seating || current.boards.some(b => event.results[resultKey(current.id, b)]))) return;
+  }
+
+  function waiting(status: string, number: number, table?: Assignment) {
+    const label = number === round ? labels?.roundLabel : labels?.nextRoundLabel;
+    const slot = event.knockout && knockoutSlots(event.knockout).find(s => s.slot === number);
+    const item = slot?.items.find(s => s.id === table?.matchId);
+    return {
+      status,
+      roundLabel: slot && item ? segmentLabel(slot, item.match) : slot?.label ??
+        (number ? `第 ${label ?? roundLabel(event, number)} 圈` : ''),
+      teams: table?.ns && table.ew && table.ns !== table.ew ? sides.map(side => {
+        const id = table[side];
+        const team = event.participants.find(p => p.id === id);
+        return {
+          side, number: participantNumber(id), name: team?.name,
+          players: event.kind === 'teams' && team?.players ? teamNames(team).join('、') : '',
+        };
+      }) : [],
+    };
+  }
+
+  if (event.status === 'finished') return waiting('賽段已結束', round);
+  if (event.status === 'review') return waiting('成績覆核中', round);
+  if (round && paused) return waiting('等待本圈開始', round, current);
+  if (nextRound > event.rounds) return waiting(round ? '本桌本圈尚無安排' : '尚未開始', round);
+  // A future knockout matchup may reveal an unpublished winner.
+  const visible = next && (!event.knockout || publicBracket(event.knockout).visible.has(matchOf(next)));
+  if (!round) return waiting('尚未開始', nextRound, visible ? next : undefined);
+  if (visible) return waiting(between ? '兩圈之間' : '等待本圈開始', nextRound, next);
+  return waiting('等待本桌下一圈安排', nextRound);
+}
 
 function tableDepartures(
   event: BridgeEvent,
@@ -102,6 +152,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const next = tableMode
     ? device ? device.next : deviceAssignment(event, pair, nextRound)
     : event.assignments.find((a) => a.round === nextRound && (a.ns === pair || a.ew === pair));
+  const waiting = tabletWaiting(event, assignment, next, nextRound, device);
   const nextTables = event.assignments.filter((a) => a.round === nextRound);
   const scheduledPairs = new Set(nextTables.flatMap((a) => [a.ns, a.ew]));
   const complete = event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds);
@@ -148,6 +199,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
               : { kind: 'pending' as const };
   return {
     mode: tableMode ? ('table' as const) : ('pair' as const),
+    ...(waiting && { waiting }),
     ...(event.kind === 'pairs' && tableMode && accepted && assignment && !complete
       ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye) }
       : {}),

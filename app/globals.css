@@ -10,6 +10,7 @@
 @import './styles/event-controls.css';
 @import './styles/collection.css';
 @import './styles/seating.css';
+@import '../public/club-waiting.css';
 @import './styles/competitions.css';
 @import './styles/viewer-overrides.css';
 @import './styles/team-butler.css';

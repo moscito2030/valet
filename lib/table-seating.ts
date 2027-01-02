@@ -9,7 +9,7 @@ export type Side = typeof sides[number];
 export const seatSide = (seat: Seat) => seat === 'N' || seat === 'S' ? 'ns' : 'ew';
 export type Candidate = { name: string; occupied?: string };
 
-function teamNames(team: Participant) {
+export function teamNames(team: Participant) {
   return team.players.split('、').map(s => s.trim()).filter(Boolean);
 }
 

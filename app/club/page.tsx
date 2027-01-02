@@ -166,6 +166,19 @@ function TabletEntryLink({ keepOpen = false }) {
     onClick={tabletDevice.showCodeOnReturn}>回到平板登錄頁</a>;
 }
 
+function WaitingTeams({ teams }: Pick<NonNullable<ClubView['waiting']>, 'teams'>) {
+  if (!teams.length) return null;
+  return <section className="panel seating-panel waiting-card">
+    {teams.map(({ side, number, name, players }) => {
+      const label = side === 'ns' ? '南北' : '東西';
+      return <section className="seating-row" key={side} aria-label={label}>
+        <h2>{label} <b>{number}</b> {name && <b className="seating-team-name">{name}</b>}</h2>
+        {players && <p className="waiting-roster">{players}</p>}
+      </section>;
+    })}
+  </section>;
+}
+
 export default function ClubPage() {
   const [denied, setDenied] = useState<Denial>();
   const [visit, setVisit] = useState(0);
@@ -844,8 +857,13 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         } : undefined} />}
     </main>;
   }
-  return <main data-game-mode={chicago ? data.gameMode : undefined} className={showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
-    <header className="club-page-heading">
+  const waiting = data?.waiting;
+  return <main data-game-mode={chicago ? data.gameMode : undefined}
+    className={waiting ? 'club-page club-waiting' : showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
+    {data && waiting ? <header className="club-page-heading">
+      <h1>{data.deviceLabel}</h1>
+      <p className="club-event-name">{[data.name, waiting.roundLabel, waiting.status].filter(Boolean).join(' · ')}</p>
+    </header> : <header className="club-page-heading">
       {card && !showSeats && changeSeating}
       {!teamCard && <span className="eyebrow">{chicago ? '芝加哥 · 俱樂部收分' : data?.mode === 'table' ? 'TABLE SCORECARD' : 'CLUB SCORECARD · GUIDE CARD'}</span>}
       <h1>{teamCard && !showSeats ? data.name : showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
@@ -866,7 +884,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           <MiniScoreReference value={scored} scorecard />
         </>}
       </div>}
-    </header>
+    </header>}
     {signup.warning}
     {!!replaced.length && data?.assignment && (
       <section className="alert club-substitution" role="alert">
@@ -920,7 +938,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     </div>}
     {!showSeats && notice && !(notice.success && (entries.length || replayChanges.length)) &&
       <div className={chicago && notice === scoreSaved ? 'sr-only' : notice.success ? 'alert success' : 'alert'} role="status">{notice.message}</div>}
-    {!data ? error ? <TabletEntryLink /> : <p>正在讀取專屬收分卡…</p> : showSeats && data.seating ?
+    {!data ? error ? <TabletEntryLink /> : <p>正在讀取專屬收分卡…</p>
+      : waiting ? <WaitingTeams teams={waiting.teams} /> : showSeats && data.seating ?
       <Seating key={data.assignment!.id + ':' + data.seating.revision} view={data} options={data.seating}
         pending={pendingSeats} onDone={finishSeating}
         cancel={editingSeats ? () => setChangingSeats(undefined) : undefined} /> : <>
