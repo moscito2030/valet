@@ -40,6 +40,7 @@ export function planMovementImport(event: BridgeEvent, csv: string) {
   }
 
   const replaceDefault = rules.canReplaceMovement && event.kind === 'pairs' && !event.movementImported;
+  let unchanged = rows.length === event.assignments.length;
   const assignments = event.assignments.filter(a =>
     locked.has(a.round) || (!rounds.has(a.round) && !replaceDefault));
   for (const row of rows) {
@@ -52,11 +53,12 @@ export function planMovementImport(event: BridgeEvent, csv: string) {
       // Regular team CSV pairs both rooms by the incoming table number.
       assignments.push(row.room === 'pairs' ? old : { ...old, matchId: row.matchId });
     } else {
+      unchanged = false;
       assignments.push(row);
     }
   }
   parseMovement(exportMovement({ ...event, assignments }), event);
   assignments.sort((a, b) => a.round - b.round || (locked.has(a.round) ? 0 :
     String(a.table).localeCompare(String(b.table), 'en', { numeric: true })));
-  return { rows, assignments, byeVp, replaceDefault };
+  return { rows, assignments, byeVp, replaceDefault, unchanged };
 }
