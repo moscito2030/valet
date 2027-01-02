@@ -1,6 +1,7 @@
 import { junglePlayer, jungleSeat } from '../domain/jungle';
 import type { JungleState } from '../jungle';
 import { resultKey, type Assignment, type BridgeEvent, type Projection, type Result } from '../model';
+import { withoutRecorder } from '../public-event';
 import { isCancelled } from '../result-status';
 import { penaltyTotal } from '../penalties';
 import { rankStandings } from '../scoring';
@@ -69,11 +70,11 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
         displayNumber: number,
         vulnerability,
         dealer,
-        result,
+        result: result && withoutRecorder(result),
         ...(canScore && scoreVersions && { scoreVersion: scoreVersions[key] ?? 0 }),
         ...(peer &&
           result && {
-            peer,
+            peer: withoutRecorder(peer),
             comparison:
               table.room === 'open' ? comparison(event, result, peer) : comparison(event, peer, result),
           }),

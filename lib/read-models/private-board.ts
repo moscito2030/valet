@@ -1,9 +1,10 @@
 import type { Board, BridgeEvent } from '../model';
+import { resultsWithoutRecorder } from '../public-event';
 import { project } from '../scoring';
 
 // Only call after director authorization. Never merge this snapshot into public event data.
 export function privateBoardPreview(event: BridgeEvent, board: Board) {
-  const results = Object.fromEntries(Object.entries(event.results).filter(([, r]) => r.board === board.number));
+  const results = resultsWithoutRecorder(Object.entries(event.results).filter(([, r]) => r.board === board.number));
   const pairScores =
     event.kind === 'teams'
       ? {}

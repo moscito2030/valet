@@ -94,6 +94,8 @@ export const adjustedGrades = ['A+', 'A', 'A−'] as const;
 export type AdjustedGrade = (typeof adjustedGrades)[number];
 export type AdjustedAward = Record<'ns' | 'ew', AdjustedGrade>;
 export type Result = ResultInput & {
+  /** Director only. Captured when the player submitted this board. */
+  recorderName?: string;
   split?: { ns: ResultInput & { nsScore: number }; ew: ResultInput & { nsScore: number } };
   nsScore: number;
   /** A fixed raw score can coincide with the contract score after renumbering. */
@@ -367,6 +369,14 @@ export const seatingSubmission = z.strictObject({
   ]),
 });
 export type SeatingSubmission = z.infer<typeof seatingSubmission>;
+
+// Use the position in the sorted roster so a name swap during offline play
+// does not change the recorder or require storing names on the device.
+export const scoreRecorder = z.strictObject({
+  seat: z.enum(seats),
+  sortedIndex: z.number().int().nonnegative().nullable(),
+});
+export type ScoreRecorder = z.infer<typeof scoreRecorder>;
 
 const seatNameFields = z.tuple([z.string().trim(), z.string().trim()]);
 export const registrationSubmission = z.strictObject({
@@ -647,6 +657,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
       round: z.number().int().min(1),
       confirm: z.boolean(),
       reviewVersion: z.string().max(32000).optional(),
+      recorder: scoreRecorder.optional(),
       result: resultSchema.optional(),
     })
     .strict(),

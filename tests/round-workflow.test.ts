@@ -13,6 +13,8 @@ import { project } from '../lib/scoring';
 import { audienceEvent, clubView } from '../lib/club-view';
 import { readyBoardGroups } from '../lib/board-publication-ready';
 import { clubReviewVersion } from '../lib/club-confirmation';
+import { tableDeviceKey } from '../lib/table-device';
+import { result } from './helpers/knockout';
 import { ReviewPublicationRequired } from '../lib/mutations/review-publication';
 import { canMutate } from '../lib/mutation-permissions';
 import { roundHasActivity } from '../lib/round-workflow';
@@ -496,6 +498,55 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
     assert.equal(s.state.event.roundPhase, 'break');
     assert.equal(button('補結算'), undefined);
   }, before);
+});
+
+test('director sees the original recorder per board after a rename, but downloads omit it', async t => {
+  const s = setup('table');
+  s.start(1);
+  const { event } = s.state;
+  const a = event.assignments[0];
+  const tokenHash = 'a'.repeat(64);
+  event.club!.tokens[tableDeviceKey(event, a)] = tokenHash;
+  const rename = (name: string) => s.apply({ action: 'pair-name', participantId: a.ns, name });
+  rename('測甲/測乙');
+  for (const [i, board] of a.boards.entries()) {
+    s.apply({ action: 'club-seat', assignmentId: a.id, round: 1, tokenHash, recorderSeat: i ? 'S' : 'N',
+      seating: { swapped: { ns: false, ew: false } } });
+    s.apply({ action: 'club-play', round: 1, tokenHash, confirm: false, result: result(a.id, board, board === 2) });
+  }
+  rename('測乙/測甲');
+  await withReviewAdmin(t, s, true, async ({ click, container, poll }) => {
+    await click('裁判更正成績');
+    const recorder = () => container.querySelector('.seating-note + .footnote')?.textContent;
+    assert.equal(recorder(), '輸入：測甲');
+    const board = container.querySelectorAll<HTMLSelectElement>('form.score-correction select')[1];
+    await act(async () => {
+      board.value = '2';
+      board.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    assert.equal(recorder(), '輸入：測乙');
+    await click('Pass');
+    await click('儲存 Pass');
+    assert.equal(s.state.event.results[a.id + ':2'].level, 0);
+    assert.equal(s.state.event.results[a.id + ':2'].recorderName, '測乙');
+    s.apply({ action: 'clear-result', assignmentId: a.id, board: 2 });
+    await poll();
+    assert.equal(recorder(), '輸入：測甲');
+    s.apply({ action: 'results', results: [result(a.id, 2)] });
+    await poll();
+    assert.equal(recorder(), '輸入：測甲');
+    await click('儲存 Pass');
+    assert.equal('recorderName' in s.state.event.results[a.id + ':2'], false);
+
+    const downloads: Blob[] = [];
+    t.mock.method(URL, 'createObjectURL', (blob: Blob) => { downloads.push(blob); return 'blob:test'; });
+    t.mock.method(window.HTMLAnchorElement.prototype, 'click', () => {});
+    await click('賽程與牌局管理');
+    await click('賽段資料匯出');
+    const json = await downloads[0].text();
+    assert.ok(JSON.parse(json).results[a.id + ':1']);
+    assert.doesNotMatch(json, /recorderName/);
+  });
 });
 
 test('the correction editor displays a ten as T without rewriting the recorded lead', async t => {

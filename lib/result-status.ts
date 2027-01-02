@@ -1,7 +1,7 @@
 import { knockoutExemptAssignments } from './knockout-status';
 import { resultKey, type BridgeEvent, type Result } from './model';
 
-export function isCancelled(result?: Pick<Result, 'status'>) {
+export function isCancelled(result?: Pick<Result, 'status'> | null) {
   return result?.status === 'cancelled';
 }
 
@@ -35,6 +35,6 @@ export function teamBoardReceived(open: Pick<Result, 'status'> | undefined, clos
   return !!(open && closed) || (!requireBoth && (isCancelled(open) || isCancelled(closed)));
 }
 
-export function isPlayed(result?: Result): result is Result {
+export function isPlayed(result?: Result | null): result is Result {
   return !!result && !isCancelled(result) && result.status !== 'adjusted';
 }
