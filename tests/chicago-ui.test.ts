@@ -501,22 +501,29 @@ test('Chicago stage dialog and director controls use club defaults and exclude d
   assert.match(admin(playing), /輪空 · 王戊/);
   await withRenderedView(async ({ render, button }) => {
     let saved: Record<string, unknown> | undefined;
-    await render(
+    const settings = (section: 'scoring' | 'schedule' | 'standings') =>
       createElement(ChicagoSettings, {
+        section,
         event: { ...playing, canDirect: true, projection: project(playing) },
         busy: false,
         save: async (payload) => {
           saved = payload;
           return true;
         },
-      }),
-    );
-    assert.equal(document.querySelectorAll('.chicago-fields input[readonly]').length, 6);
+      });
+    await render(settings('scoring'));
+    assert.equal(document.querySelectorAll('.chicago-fields input[readonly]').length, 4);
+    assert.equal(document.querySelector('[name=liveStandings]'), null);
+    await render(settings('schedule'));
+    assert.equal(document.querySelectorAll('.chicago-fields input[readonly]').length, 2);
+    assert.equal(button('儲存賽程'), undefined);
+    await render(settings('standings'));
+    assert.equal(document.querySelector('.chicago-fields'), null);
     checkStandingsNote();
     await act(async () =>
       document.querySelector<HTMLInputElement>('[name=liveStandings]')!.click(),
     );
-    await act(async () => button('儲存芝加哥設定')!.click());
+    await act(async () => button('儲存排行榜設定')!.click());
     assert.equal(saved?.action, 'chicago-config');
     assert.deepEqual(saved.chicago, chicagoSchema.parse({ baseDivisor: 40, liveStandings: true }));
   });

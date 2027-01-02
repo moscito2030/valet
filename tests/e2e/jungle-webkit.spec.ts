@@ -32,7 +32,6 @@ async function revealedCup(page: Page, names: string[]) {
   await direct({
     type: 'draw',
     names,
-    settings: {},
   });
   await direct({ type: 'next' });
   const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();

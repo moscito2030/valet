@@ -14,8 +14,8 @@ test('Chicago settings fill each column in stage creation and director informati
     height: input.getBoundingClientRect().height,
   })));
 
-  async function checkFields() {
-    await expect(inputs).toHaveCount(6);
+  async function checkFields(count = 6) {
+    await expect(inputs).toHaveCount(count);
     await expect(grid.getByLabel('底注除數')).toHaveValue('80');
     await expect(grid.getByLabel('最小賭注')).toHaveValue('50');
     await expect(grid.getByLabel('單副單位上限')).toHaveValue('15');
@@ -43,5 +43,22 @@ test('Chicago settings fill each column in stage creation and director informati
   await button('登入身分：裁判').click();
   await page.locator('.identity-menu').click();
   await button('比賽資訊').click();
-  await checkFields();
+  await checkFields(4);
+  await expect(page.getByLabel('即時更新排行榜（僅裁判）')).toHaveCount(0);
+  await grid.getByLabel('底注除數').fill('90');
+  await button('儲存芝加哥設定').click();
+  await button('賽程與牌局管理').click();
+  await grid.getByLabel('圈數', { exact: true }).fill('4');
+  await grid.getByLabel('每圈副數').fill('3');
+  await button('儲存賽程').click();
+  await button('裁判排行榜').click();
+  await page.getByLabel('即時更新排行榜（僅裁判）').check();
+  await button('儲存排行榜設定').click();
+  await button('比賽資訊').click();
+  await expect(grid.getByLabel('底注除數')).toHaveValue('90');
+  await button('賽程與牌局管理').click();
+  await expect(grid.getByLabel('圈數', { exact: true })).toHaveValue('4');
+  await expect(grid.getByLabel('每圈副數')).toHaveValue('3');
+  await button('裁判排行榜').click();
+  await expect(page.getByLabel('即時更新排行榜（僅裁判）')).toBeChecked();
 });

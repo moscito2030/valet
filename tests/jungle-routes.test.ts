@@ -97,7 +97,7 @@ test('叢林盃收分卡新增和撤銷判罰後，舊 If-None-Match 都要讀�
     role: 'director', data: { revision: (await repo.getEvent(id)).event.revision, input },
   });
   // A single team's automatic bye publishes 2 BAM without any board writes.
-  const draw = await admin({ type: 'draw', names: ['甲', '乙', '丙', '丁'], settings: {} });
+  const draw = await admin({ type: 'draw', names: ['甲', '乙', '丙', '丁'] });
   const token = (await draw.json()).links.p1.split('#')[1];
   assert.equal((await admin({ type: 'next' })).status, 200);
   const poll = (revision?: number) => request('club/[id]/jungle', id, {
@@ -176,7 +176,6 @@ for (const backend of ['local', 'PGlite'])
     const draw = {
       type: 'draw',
       names: jungleNames.slice(0, 8),
-      settings: {},
     };
     for (const role of ['', 'staff']) {
       assert.equal((await request(admin, id, { role })).status, 403);
@@ -186,7 +185,24 @@ for (const backend of ['local', 'PGlite'])
         ),
       );
     }
-    assert.equal((await direct({ ...draw, settings: { spyMultiplier1: 101 } })).status, 400);
+    const scoring = { type: 'scoring', settings: { correctAccusationBonus: 15 } };
+    const registration = { type: 'roster', names: draw.names.slice(0, 7).reverse() };
+    assert.equal((await direct({ type: 'scoring', settings: { spyMultiplier1: 101 } })).status, 400);
+    assert.equal((await direct(scoring)).status, 200);
+    for (const names of [[], ['甲', ' 甲 '], [' '], ['甲'.repeat(61)], Array.from({ length: 129 }, (_, i) => String(i))])
+      assert.equal((await direct({ ...registration, names })).status, 400);
+    for (const names of [registration.names.slice(0, 1), registration.names, draw.names]) {
+      const saved = await direct({ ...registration, names });
+      assert.deepEqual((await saved.json()).links, {});
+      const state = await read();
+      assert.deepEqual(state.jungle!.roster, names);
+      assert.deepEqual(state.jungle!.players, []);
+      assert.deepEqual(state.jungle!.spies, {});
+      assert.deepEqual(state.jungle!.hashes, {});
+      assert.deepEqual((await (await request(admin, id, { role: 'director' })).json()).roster, names);
+      assert.ok(!JSON.stringify(publicSnapshot(state)).includes(names[0]));
+      assert.ok(!JSON.stringify(state.audit).includes(names[0]));
+    }
     assert.equal((await direct({ ...draw, names: draw.names.slice(1) })).status, 400);
     const stageAction = async (payload: object, role = 'director') =>
       request('events/[id]', id, {
@@ -240,6 +256,9 @@ for (const backend of ['local', 'PGlite'])
     assert.equal((await request(phone, (await create()).event.id, { token: tokens.p1 })).status, 403);
     assert.equal((await request('club/[id]', id, { token: tokens.p1 })).status, 403);
     assert.equal((await direct(draw)).status, 400);
+    assert.equal((await direct(scoring)).status, 400);
+    assert.equal((await direct(registration)).status, 400);
+    assert.equal((await read()).jungle!.roster, undefined);
     assert.equal((await direct(schedule)).status, 400);
     const face = async (playerId: string) => {
       const response = await request(phone, id, { token: tokens[playerId], query: '?identity' });

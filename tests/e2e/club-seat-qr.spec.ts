@@ -208,7 +208,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await button(page, '列印').click();
   await expect(page.locator('body')).toHaveAttribute('data-printed', '2');
   expect(issued).toBe(1);
-  await button(page, '參賽名單').click();
+  await button(page, roster).click();
   await expect(page.getByRole('button', { name: /位子 1.*測試壹/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /位子 4.*測試庚/ })).toBeVisible();
   await checkThemes(page);
@@ -216,7 +216,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await shot(page, '03-director-seats');
   await button(page, rounds).click();
   await expect(button(page, pair)).toBeDisabled();
-  await button(page, '參賽名單').click();
+  await button(page, roster).click();
   await page.getByLabel('位子數').fill('3');
   await button(page, '儲存參賽名單').click();
   await expect(dialog).toContainText('位子 4');
@@ -267,7 +267,7 @@ test('舊裝置自動分流後只提示登錄，裁判代填後同一張位子�
   await expect(legacy.locator('#messages .notice')).toHaveText('請用手機掃描位子卡登錄姓名，或請裁判代填');
   expect(new URL(legacy.url()).pathname).toBe('/club-legacy.html');
   await expect(legacy.locator('button, input, form, .panel')).toHaveCount(0);
-  await button(page, '參賽名單').click();
+  await button(page, roster).click();
   await fillSeat(page, 1);
   await fillSeat(page, 2);
   await legacy.reload();
@@ -407,7 +407,7 @@ test('A manual roster still issues a single existing scorecard without seat regi
     gameMode: 'chicago',
   });
   await admin(page, id);
-  await button(page, '參賽名單').click();
+  await button(page, roster).click();
   await page.getByLabel(/搭檔名稱（一行一個/).fill('測試甲/測試乙\n測試丙/測試丁');
   await apply(page, '儲存參賽名單');
   await expect(page.locator('.admin-tabs')).not.toContainText('位子 QR 碼');

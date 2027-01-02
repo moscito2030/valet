@@ -546,6 +546,8 @@ test('director sees the original recorder per board after a rename, but download
     const json = await downloads[0].text();
     assert.ok(JSON.parse(json).results[a.id + ':1']);
     assert.doesNotMatch(json, /recorderName/);
+    await click('成績 CSV');
+    assert.doesNotMatch(await downloads[1].text(), /recorderName|測甲|測乙/);
   });
 });
 
