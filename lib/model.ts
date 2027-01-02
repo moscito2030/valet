@@ -880,6 +880,8 @@ export const mutationSchema = z.discriminatedUnion('action', [
       confirmNonstandard: z.boolean().optional(),
       confirmOverwrite: z.boolean().optional(),
       confirmShared: z.boolean().optional(),
+      confirmScored: z.boolean().optional(),
+      scoredConfirmation: z.string().length(64).optional(),
     })
     .strict(),
   z

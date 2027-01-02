@@ -343,14 +343,24 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
         requestId: crypto.randomUUID(),
         reason: payload.reason ?? draft.reason,
       };
-      updated = await reviewPublication.request(
+      const send = (scoredConfirmation?: string) => reviewPublication.request(
         sourceRevision ?? event.revision,
         (revision, choice) =>
           api<SaveResponse>(`/api/events/${eventId}`, {
             method: 'PATCH',
-            body: JSON.stringify({ ...body, revision, reviewPublication: choice }),
+            body: JSON.stringify({
+              ...body, revision, reviewPublication: choice,
+              ...(scoredConfirmation && { confirmScored: true, scoredConfirmation }),
+            }),
           }),
       );
+      updated = await send().catch(error => {
+        if (payload.action !== 'pbn' || error.code !== 'pbn-scored-confirmation-required' ||
+            !error.scoredConfirmation) throw error;
+        if (!resource.canApply(request) || !window.confirm(error.message)) return;
+        // Retry only this exact request once. A later revision goes through normal conflict recovery.
+        return send(error.scoredConfirmation);
+      });
     } catch (e) {
       if (resource.canApply(request)) {
         const response = e as { code?: string; boardNumberChange?: BoardNumberPreview };

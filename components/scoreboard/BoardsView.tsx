@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { analysisKey } from '@/lib/deal-analysis';
 import { normalizeLead } from '@/lib/lead-mismatches';
 import { isPlayed } from '@/lib/result-status';
 import { DiscussionProvider } from '../board-discussion-context';
@@ -116,7 +117,8 @@ export function BoardsView({
     privateDeal.eventId === event?.id &&
     privateDeal.board.number === selectedBoard?.number &&
     privateDeal.board.dealer === selectedBoard.dealer &&
-    privateDeal.board.vulnerability === selectedBoard.vulnerability
+    privateDeal.board.vulnerability === selectedBoard.vulnerability &&
+    (!hasDeal(selectedBoard) || analysisKey(privateDeal.board) === analysisKey(selectedBoard))
       ? privateDeal.board
       : selectedBoard;
   const privatePreview = displayBoard !== selectedBoard ? privateDeal : null;
@@ -334,7 +336,7 @@ export function BoardsView({
           <div className="danmaku-stage">
           {displayBoard && hasDeal(displayBoard) && displayBoard.deal.N.length === 13 ? (
             <DealExplorer
-              key={`${event.id}:${selectedBoard.number}`}
+              key={`${event.id}:${analysisKey(displayBoard)}`}
               board={{ ...displayBoard, number: displayBoardNumber(displayBoard.number) }}
               miniBridge={event.gameMode === 'minibridge'}
               result={activeResult?.status === 'adjusted' ? undefined : activeResult}

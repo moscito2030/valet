@@ -31,6 +31,7 @@ import { directorResultsCsv, directorStageData } from '../lib/director-exports';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { discussionPublished } from '../lib/discussion';
 import { jungleNames } from './helpers/jungle-names';
+import { confirmScoredPbn } from './helpers/pbn';
 import { teamScoringLabel } from '../lib/team-method';
 
 const base = {
@@ -337,6 +338,16 @@ test('native PBN preflight and publication cannot override the round blackout', 
   assert.equal(discussionPublished(e, 7), false);
   assert.throws(() => apply({ ...release, board: 7, confirmEarly: true }), /結算後/);
   assert.equal(exportPbn(e), pbn);
+  const edit = { action: 'pbn', pbn: exportPbn({ boards: [1, 7].map(n =>
+    ({ ...makeBoard(n), deal: makeBoard(n + 32).deal })) }) };
+  const consent = confirmScoredPbn(() => apply(edit), [1, 7]);
+  const updated = apply({ ...edit, ...consent });
+  const snapshot = publicSnapshot(updated);
+  assert.deepEqual(updated.results, e.results);
+  assert.deepEqual(snapshot.results, visible.results);
+  assert.ok('deal' in snapshot.boards[0]);
+  assert.deepEqual(snapshot.boards[0].deal, updated.boards[0].deal);
+  assert.ok(!('deal' in snapshot.boards[6]));
   e = apply({ ...release, published: false });
   assert.equal(exportPublicPbn(e), '');
   assert.equal(Object.keys(publicSnapshot(e).results).length, 24);

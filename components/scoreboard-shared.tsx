@@ -88,6 +88,7 @@ export async function responseError(response: Response) {
   return Object.assign(new Error(displayScoreError(String(body?.error || fallback))), {
     status: response.status,
     code: body?.code,
+    scoredConfirmation: body?.scoredConfirmation,
     boardNumberChange: body?.boardNumberChange,
     reviewPublicationGroups: body?.reviewPublicationGroups,
     reviewKnockout: body?.reviewKnockout,

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { clubView } from '../lib/club-view';
+import { analysisKey } from '../lib/deal-analysis';
 import { applyMutation, createEvent, DomainError, makeBoard, seedEvents } from '../lib/events';
-import { exportPbn, previewPbnImport } from '../lib/imports';
+import { exportPbn, parsePbn, previewPbnImport } from '../lib/imports';
+import { openingLeadMismatches } from '../lib/lead-mismatches';
 import { mutationSchema, type BridgeEvent } from '../lib/model';
+import { planPbnImport } from '../lib/pbn-import';
+import { dealHcp } from '../lib/recorded-hcp';
 import { project } from '../lib/scoring';
+import { confirmScoredPbn } from './helpers/pbn';
 
 function fixture(gameMode: BridgeEvent['gameMode'] = 'bridge') {
   const event = createEvent({
@@ -218,7 +224,7 @@ test('an overlap needs a fresh, boolean overwrite acknowledgement in addition to
   assert.match(saved.audit.at(-1)!.detail!, /確認替換牌號：1.*特殊賽制/);
 });
 
-test('any recorded score protects deal, metadata and group from the whole batch, regardless of confirmations', () => {
+test('a scored addition or replacement requires consent for the entire batch and preserves every result', () => {
   const flags = { confirmOverwrite: true, confirmNonstandard: true };
   for (const status of ['played', 'cancelled', 'adjusted'] as const) {
     let event = fixture();
@@ -230,14 +236,132 @@ test('any recorded score protects deal, metadata and group from the whole batch,
     for (const change of [{ deal: makeBoard(21).deal }, { group: 'Other' }, { dealer: 'S' as const },
       { vulnerability: 'All' as const }]) {
       const pbn = exportPbn({ boards: [makeBoard(3), { ...makeBoard(1), ...change }, makeBoard(2)] });
-      assert.throws(() => importDeals(event, pbn, flags), /已收分牌號不可更換：1, 2/);
+      const confirmation = confirmScoredPbn(() => importDeals(event, pbn, flags), [1, 2]);
       assert.deepEqual(event, before);
+      const saved = importDeals(event, pbn, { ...flags, ...confirmation });
+      assert.deepEqual(saved.results, before.results);
+      assert.deepEqual(saved.assignments, before.assignments);
+      assert.equal(saved.revision, before.revision + 1);
+      assert.equal(saved.audit.length, before.audit.length + 1);
+      assert.equal(saved.audit.at(-1)?.changes, undefined);
+      assert.match(saved.audit.at(-1)!.detail!, /更換牌型並保留成績：1, 2/);
+      for (const b of parsePbn(pbn)) {
+        const stored = saved.boards.find(slot => slot.number === b.number)!;
+        assert.deepEqual(stored.deal, b.deal);
+        assert.equal(stored.dealer, b.dealer);
+        assert.equal(stored.vulnerability, b.vulnerability);
+        if (b.group) assert.equal(stored.group, b.group);
+      }
+      assert.deepEqual(saved.boards[3], before.boards[3]);
     }
     assert.throws(() => importDeals(event, deals(3, 5, 6), flags), /賽段外牌號：5, 6/);
     assert.deepEqual(event, before);
     const saved = importDeals(event, deals(1, 3));
     assert.deepEqual(saved.boards.slice(0, 2), event.boards.slice(0, 2));
     assert.ok(saved.boards[2].deal.N.length);
+  }
+});
+
+test('scored-board consent is explicit, file-specific and separate from other PBN checks', () => {
+  let event = fixture();
+  event.maxBoardNumber = 0;
+  event = importDeals(event, deals(1, 2, 3));
+  withScore(event, 1);
+  withScore(event, 3);
+  const before = structuredClone(event);
+  const one = { ...makeBoard(1), deal: makeBoard(21).deal, dealer: 'W' as const };
+  const two = { ...makeBoard(2), deal: makeBoard(22).deal };
+  const pbn = exportPbn({ boards: [makeBoard(3), two, one, makeBoard(4)] });
+  const plan = planPbnImport(pbn, event);
+  assert.deepEqual(plan.conflicts, []);
+  assert.deepEqual(plan.scoredBoards, [1]);
+  assert.deepEqual(plan.unscoredReplacements, [2]);
+  assert.deepEqual(plan.unchanged, [3]);
+  const flags = { confirmOverwrite: true, confirmNonstandard: true };
+  const consent = confirmScoredPbn(() => importDeals(event, pbn, flags), [1]);
+  for (const partial of [{ confirmScored: true }, { scoredConfirmation: consent.scoredConfirmation },
+    { ...consent, confirmScored: false }]) {
+    confirmScoredPbn(() => importDeals(event, pbn, { ...flags, ...partial }), [1]);
+  }
+  assert.throws(() => importDeals(event, pbn, { ...flags, ...consent, confirmScored: 'true' }), { name: 'ZodError' });
+  assert.throws(() => importDeals(event, pbn, { ...consent, confirmNonstandard: true }), /確認替換.*2/);
+  assert.throws(() => importDeals(event, pbn, { ...consent, confirmOverwrite: true }), /發牌者與牌盒標準不符/);
+  const confirmed = { ...flags, ...consent };
+  const changed = exportPbn({ boards: [{ ...one, deal: makeBoard(23).deal }] });
+  const fresh = confirmScoredPbn(() => importDeals(event, changed, confirmed), [1]);
+  assert.notEqual(fresh.scoredConfirmation, consent.scoredConfirmation);
+  assert.throws(() => importDeals(event, deals(4), confirmed), { status: 409 });
+  const duplicate = exportPbn({ boards: [{ ...one, deal: makeBoard(3).deal }] });
+  assert.throws(() => importDeals(event, duplicate, confirmed), /牌型重複：1, 3/);
+  assert.throws(() => importDeals(event, pbn + '\n' + deals(5), confirmed), /賽段外牌號：5/);
+  assert.deepEqual(event, before);
+  const saved = importDeals(event, pbn, confirmed);
+  assert.deepEqual(saved.results, before.results);
+  assert.deepEqual(saved.boards[2], before.boards[2]);
+  assert.equal(saved.boards[0].dealer, 'W');
+  assert.equal(saved.boards[3].deal.N.length, 13);
+});
+
+test('replacing scored hands refreshes lead checks, actual HCP and double-dummy inputs without rewriting recorded values', () => {
+  const event = importDeals(fixture('minibridge'), deals(1));
+  event.currentRound = 1;
+  withScore(event, 1);
+  const result = Object.values(event.results)[0];
+  const board = event.boards[0];
+  const incoming = { ...board, deal: makeBoard(21).deal };
+  result.lead = board.deal.E.find(card => !incoming.deal.E.includes(card))!;
+  result.hcp = dealHcp(board.deal);
+  const oldResults = structuredClone(event.results);
+  assert.deepEqual(openingLeadMismatches(event), []);
+  const pbn = exportPbn({ boards: [incoming] });
+  const consent = confirmScoredPbn(() => importDeals(event, pbn), [1]);
+  const saved = importDeals(event, pbn, consent);
+  assert.deepEqual(saved.results, oldResults);
+  assert.deepEqual(openingLeadMismatches(saved).map(m => [m.leader, m.lead]), [['E', result.lead]]);
+  const pair = saved.assignments.find(a => a.id === result.assignmentId)!.ns;
+  const card = clubView(saved, pair).boards.find(b => b.number === 1)!;
+  assert.deepEqual(card.hcp, dealHcp(incoming.deal));
+  assert.notDeepEqual(card.hcp, result.hcp);
+  assert.deepEqual(card.result?.hcp, result.hcp);
+  assert.equal(analysisKey(saved.boards[0]), analysisKey(incoming));
+  assert.notEqual(analysisKey(saved.boards[0]), analysisKey(board));
+  const original = exportPbn({ boards: [board] });
+  const restored = importDeals(saved, original, confirmScoredPbn(() => importDeals(saved, original), [1]));
+  assert.deepEqual(openingLeadMismatches(restored), []);
+  assert.deepEqual(restored.results, oldResults);
+});
+
+test('PBN keeps assigned scores and publication switches but drops exceptions specific to the old deal', () => {
+  const event = importDeals(fixture(), deals(1, 2));
+  withScore(event, 1);
+  withScore(event, 2);
+  const [first, second] = Object.values(event.results);
+  first.fixedScore = true;
+  first.nsScore = -120;
+  first.recorderName = '測試員';
+  second.split = { ns: { ...second }, ew: { ...second, tricks: 8, nsScore: -100 } };
+  for (const board of event.boards.slice(0, 2)) {
+    board.originalBox = { number: board.number + 2, dealer: 'W', vulnerability: 'All' };
+    board.published = true;
+    board.publishedEarly = true;
+    board.publishedContract = true;
+    board.publishedVp = false;
+  }
+  const before = structuredClone(event);
+  const pbn = exportPbn({ boards: [1, 2].map(n => ({
+    ...makeBoard(n), deal: makeBoard(20 + n).deal, vulnerability: 'All' as const,
+  })) });
+  const flags = { confirmNonstandard: true };
+  const consent = confirmScoredPbn(() => importDeals(event, pbn, flags), [1, 2]);
+  assert.deepEqual(event, before);
+  const saved = importDeals(event, pbn, { ...flags, ...consent });
+  assert.deepEqual(saved.results, before.results);
+  for (const board of saved.boards.slice(0, 2)) {
+    assert.equal(board.originalBox, undefined);
+    assert.equal(board.publishedEarly, undefined);
+    assert.equal(board.published, true);
+    assert.equal(board.publishedContract, true);
+    assert.equal(board.publishedVp, false);
   }
 });
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, command, decide, fixture, pbn, pending, play, result } from './helpers/knockout';
 import { insertTestStage } from './helpers/insert-stage';
+import { confirmScoredPbn } from './helpers/pbn';
 import { createLocalRepository } from '../lib/storage/local';
 import { createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
 import { createTestDb } from './helpers/sql';
@@ -105,6 +106,20 @@ test('each deal set imports by display number, honors local dealer cycle, resets
     parsePbn(exportPbn(e)).map((b) => b.number),
     [1, 2],
   );
+
+  for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
+  e = play(e, 'r2m1');
+  for (const item of boardPublicationItems)
+    e = apply(e, { action: 'board-publication', board: 4, item, published: true, confirmEarly: true });
+  const consent = confirmScoredPbn(() => apply(e, load), [1]); // internal board 4
+  const saved = apply(e, { ...load, ...consent });
+  assert.deepEqual(saved.results, e.results);
+  assert.deepEqual(saved.boards[4], e.boards[4]);
+  assert.deepEqual(saved.boards[3].deal, parsePbn(load.pbn)[0].deal);
+  assert.equal(saved.boards[3].published, false);
+  assert.equal(saved.boards[3].publishedVp, false);
+  assert.equal(saved.boards[3].publishedContract, false);
+  assert.match(saved.audit.at(-1)!.detail!, /牌組 r2 匯入牌號：1；.*保留成績：1/);
 });
 
 test('overtime follows only the match, preserves every reserved final and peer ID, hand, switch and score', () => {
@@ -151,20 +166,21 @@ test('overtime follows only the match, preserves every reserved final and peer I
   assert.equal(e.boards[10].published, true);
   assert.throws(
     () => apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 990]), confirmOverwrite: true }),
-    /已收分/,
+    /已確認勝負/,
   );
 });
 
-test('ordinary PBN never replaces scored deals, single-match replay archives both originals and only scores the replay', () => {
+test('ordinary PBN preserves scores after confirmation, single-match replay archives both originals and only scores the replay', () => {
   let e = fixture(4, [[2], [1]]);
   e = apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 40], [2, 41]) });
   e = play(play(e, matchId), 'r1m2');
   const before = structuredClone(e);
   const replacement = replace(42);
-  assert.throws(
-    () => apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 42]), confirmOverwrite: true }),
-    /已收分/,
-  );
+  const edit = { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 42]), confirmOverwrite: true };
+  const confirmedImport = apply(e, { ...edit, ...confirmScoredPbn(() => apply(e, edit), [1]) });
+  assert.deepEqual(confirmedImport.boards[0].deal, parsePbn(edit.pbn)[0].deal);
+  assert.deepEqual(confirmedImport.results, before.results);
+  assert.deepEqual(confirmedImport.assignments, before.assignments);
   assert.throws(() => apply(e, replace(40)), /重複/);
   const confirmed = decide(e, matchId);
   assert.throws(() => apply(confirmed, replacement), /已確認/);
@@ -637,7 +653,15 @@ test('B2/B3 PGlite keeps forked imports and publication scoped across reloads', 
     WHERE event_id = ${e.id} AND audience = 'public'`;
   const rebuilt = await (await readScoreboard(db.sql, e.id, null, false)).json();
   assert.equal(rebuilt.boards[1].deal, undefined);
-  await assert.rejects(submit({ ...edit, pbn: pbn([2, 35]), confirmShared: true }), /已收分/);
+  const fork = { ...edit, pbn: pbn([2, 35]), confirmShared: true };
+  const consent = confirmScoredPbn(() => apply(e, fork), [2]);
+  await assert.rejects(submit({ ...fork, ...consent, confirmShared: false }), /共用/);
+  await assert.rejects(submit({ ...fork, ...consent, dealSetId: 'r1' }), /2 已有成績/);
+  const before = e.results;
+  await submit({ ...fork, ...consent });
+  assert.deepEqual(e.results, before);
+  assert.deepEqual(e.boards[1].deal, parsePbn(fork.pbn)[0].deal);
+  assert.ok(!('deal' in publicSnapshot(e).boards[1]));
 });
 
 test('clearing a locked shared deal reopens just that score and invalidates public hands on replay', async t => {

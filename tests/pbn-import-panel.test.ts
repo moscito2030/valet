@@ -215,12 +215,14 @@ test('director PBN import controls', async (context) => {
     };
     admin.revision++;
     await act(async () => root.render(createElement(Panel)));
-    await preview([replacement, makeBoard(4)]);
-    assert.match(section.querySelector('[role=alert]')!.textContent!, /已收分牌號不可更換：2/);
+    const scored = await preview([replacement, makeBoard(4)]);
+    assert.equal(section.querySelector('[role=alert]'), null);
     assert.equal(checkbox(), null);
-    assert.equal(submit.disabled, true);
+    assert.equal(submit.disabled, false);
     await click(submit);
-    assert.equal(saved.length, previous);
+    // The server must return the warning before the director can grant consent.
+    assert.equal(saved.length, previous + 1);
+    assert.deepEqual(saved.at(-1), { action: 'pbn', pbn: scored, reason: '' });
     await preview([makeBoard(4)]);
     assert.equal(submit.disabled, false);
     assert.equal(section.querySelector('[role=alert]'), null);
