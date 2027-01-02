@@ -2,6 +2,7 @@
 import { takeRegistrationLink, type RegistrationLink } from './admin/registration-link';
 import { directionLabels } from './admin/direction-labels';
 import { publicDirectionText } from '@/lib/board-labels';
+import { AppVersion } from './app-version';
 import { SuitSymbol } from './suit-symbol';
 import { teamScoringLabel } from '@/lib/team-method';
 import { followedParticipant, followStorageKey } from '@/lib/followed-participant';
@@ -433,6 +434,9 @@ export default function Scoreboard() {
               <span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span>
             </span>
             <p>比賽不浪費白紙，環保從臺大開始</p>
+            <small>
+              <AppVersion />
+            </small>
           </div>
         </div>
       </aside>
@@ -865,7 +869,7 @@ export default function Scoreboard() {
                   )}
                   <footer className="page-footer">
                     <span>
-                      Valet <span>/</span> 由臺灣大學橋藝社自主研發
+                      <AppVersion /> <span>/</span> 由臺灣大學橋藝社自主研發
                     </span>
                     <span>
                       {event.chicago ? '芝加哥' : event.kind === 'teams' ? teamScoringLabel(event) : methodNames[pairMethod]}　♠ ♥ ♦ ♣

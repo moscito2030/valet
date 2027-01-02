@@ -1,4 +1,5 @@
 'use client';
+import { AppVersion } from './app-version';
 import { SuitSymbol } from './suit-symbol';
 import { ManualLink } from './manual-link';
 import { Breadcrumbs } from './breadcrumbs';
@@ -114,7 +115,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
       <div className="sidebar-label">賽事工作區</div>
       <a href="/" className="nav-item active"><Trophy size={18} />瀏覽賽事</a>
       <ManualLink />
-      <div className="sidebar-bottom"><div className="sidebar-note"><span className="tiny-suits"><span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span></span><p>比賽不浪費白紙，環保從臺大開始</p></div></div>
+      <div className="sidebar-bottom"><div className="sidebar-note"><span className="tiny-suits"><span data-suit="S"><SuitSymbol suit="S" /></span> <b><span data-suit="H"><SuitSymbol suit="H" /></span> <span data-suit="D"><SuitSymbol suit="D" /></span></b> <span data-suit="C"><SuitSymbol suit="C" /></span></span><p>比賽不浪費白紙，環保從臺大開始</p><small><AppVersion /></small></div></div>
     </aside>
     <div className="main-shell">
       <header className="topbar">{competitionId ? <Breadcrumbs items={[{ label: competition?.name ?? '賽事主頁' }]} /> : <nav className="breadcrumb home-navigation" aria-label="主要導覽">
@@ -199,7 +200,7 @@ export default function CompetitionHub({ competitionId }: { competitionId?: stri
           {!competitions.length && <div className="empty">尚未建立賽事，請裁判登入後建立。</div>}
           {!!competitions.length && !matches.length && <div className="empty">沒有符合的賽事。</div>}
         </>}
-        <footer className="page-footer"><div>Valet <span>/</span> 由臺灣大學橋藝社自主研發</div></footer>
+        <footer className="page-footer"><div><AppVersion /> <span>/</span> 由臺灣大學橋藝社自主研發</div></footer>
       </main>
     </div>
     {creating && session.director && <CreateCompetitionDialog onClose={() => setCreating(false)} onCreated={async id => { location.assign(`/?competition=${encodeURIComponent(id)}`); }} />}

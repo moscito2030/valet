@@ -501,8 +501,9 @@ for (const navigation of [
       };
       const leader = () => document.querySelector('.ranking-table .tournament-name')?.textContent;
       await render(createElement(Scoreboard));
-      assert.doesNotMatch(document.body.textContent!, /· v\d+|本機開發版|版本資訊未提供/);
-      assert.equal(document.querySelector('.app-version'), null);
+      assert.doesNotMatch(document.body.textContent!, /· v\d+/);
+      assert.ok(document.querySelector('.sidebar-note .app-version'));
+      assert.ok(document.querySelector('.page-footer .app-version'));
       assert.equal(leader(), '甲搭檔');
       await click('裁判功能表');
       await click('圈次與裝置收分');
