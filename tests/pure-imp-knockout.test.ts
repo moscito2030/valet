@@ -164,10 +164,40 @@ test('overtime follows only the match, preserves every reserved final and peer I
   assert.deepEqual(e.roundTimes![7], before.roundTimes![3]);
   assert.ok(knockoutScore(e.knockout!.rounds[0].matches[0], project(e)).a > 0);
   assert.equal(e.boards[10].published, true);
-  assert.throws(
-    () => apply(e, { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 990]), confirmOverwrite: true }),
-    /已確認勝負/,
-  );
+  const edit = { action: 'pbn', dealSetId: 'r1', pbn: pbn([1, 990], [2, 102]) };
+  const consent = confirmScoredPbn(() => apply(e, edit), [1]);
+  const saved = apply(e, { ...edit, ...consent });
+  assert.deepEqual(saved.boards[0].deal, parsePbn(edit.pbn)[0].deal);
+  assert.deepEqual(saved.boards.slice(1), e.boards.slice(1));
+  assert.deepEqual(saved.results, e.results);
+  assert.deepEqual(saved.knockout, e.knockout);
+  assert.deepEqual(saved.assignments, e.assignments);
+  assert.deepEqual(saved.roundTimes, e.roundTimes);
+});
+
+test('a finished knockout still requires PBN confirmation for a forfeited final without scores', () => {
+  let e = fixture(4, [[1], [3]]);
+  const load = { action: 'pbn', dealSetId: 'r2', pbn: pbn([1, 50], [3, 52]) };
+  e = apply(e, load);
+  for (const id of ['r1m1', 'r1m2']) e = decide(play(e, id), id);
+  e = apply(e, { action: 'knockout-forfeit', matchId: 'r2m1', loser: 't2', withdraw: false });
+  e = apply(e, { action: 'settings', status: 'finished' });
+  const before = structuredClone(e);
+  const edit = { ...load, pbn: pbn([3, 52], [2, 51], [1, 53]) };
+  const consent = confirmScoredPbn(() => apply(e, edit), [1, 2]);
+  confirmScoredPbn(() => apply(e, { ...edit, confirmOverwrite: true }), [1, 2]);
+  assert.deepEqual(e, before);
+
+  const saved = apply(e, { ...edit, ...consent });
+  assert.equal(saved.status, 'finished');
+  assert.deepEqual(saved.results, before.results);
+  assert.deepEqual(saved.knockout, before.knockout);
+  assert.deepEqual(saved.assignments, before.assignments);
+  assert.deepEqual(saved.boards[0], before.boards[0]);
+  assert.deepEqual(saved.boards[3], before.boards[3]);
+  assert.deepEqual(saved.boards.slice(1, 3).map(b => b.deal), parsePbn(pbn([1, 53], [2, 51])).map(b => b.deal));
+  assert.equal(saved.audit.at(-1)?.replacements, undefined);
+  assert.deepEqual(apply(saved, edit).boards, saved.boards);
 });
 
 test('ordinary PBN preserves scores after confirmation, single-match replay archives both originals and only scores the replay', () => {

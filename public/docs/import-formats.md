@@ -126,13 +126,15 @@ round,table,ns,ew,boards
 
 ## 4. 牌型 PBN
 
-副檔名為 `.pbn`。可逐圈或整場匯入。淘汰賽使用所選牌組內的顯示牌號，已確認勝負的對戰不能換牌。檔案內牌號重複時，預覽與 API 都會列出所有重複牌號並拒絕匯入。
+副檔名為 `.pbn`。可逐圈或整場匯入，賽後也可補匯。淘汰賽以 `dealSetId` 指定目標牌組，使用組內顯示牌號。檔案內牌號重複時，預覽與 API 都會列出所有重複牌號並拒絕匯入。
 
 一般賽段的 `Board` 使用流水牌號，`Dealer` 與 `Vulnerable` 則依牌盒顯示牌號核對每 16 副循環的標準值。最大牌號為 0 時兩種牌號相同。例如最大牌號為 12 時，流水牌號 13 對應牌盒牌號 1，標準值為 `N`、`None`。迷你橋牌強制使用 `None`，仍核對發牌者。
 
-不符標準時預設拒絕匯入。只有特殊賽制經裁判在預覽勾選確認後，才可在 `action: "pbn"` 的請求帶入 `confirmNonstandard: true`，採用 PBN 的非標準值並記錄差異。替換未收分的既有牌型須另行確認 `confirmOverwrite: true`，跨牌組共用牌須另行確認 `confirmShared: true`。
+不符標準時預設拒絕匯入。只有特殊賽制經裁判在預覽勾選確認後，才可在 `action: "pbn"` 的請求帶入 `confirmNonstandard: true`，採用 PBN 的非標準值並記錄差異。替換未收分且未確認勝負的既有牌型須另行確認 `confirmOverwrite: true`，跨牌組共用牌須另行確認 `confirmShared: true`。
 
-補匯或更換已有成績的牌型時，API 回傳 HTTP 409、`code: "pbn-scored-confirmation-required"`、異動牌號 `scoredBoards`、`revision` 與 `scoredConfirmation`。裁判核對牌號並確認後，才以原請求加上 `confirmScored: true` 和回傳的 `scoredConfirmation` 重送。賽段版本、目標牌組或檔案內容變更時，須重新預覽。整批匯入保留原成績及首引。
+匯入 PBN 或套用隨機牌局時，若補匯或更換的牌號已有成績，或用於已確認勝負的淘汰賽對戰，API 會回傳 HTTP 409、`code: "pbn-scored-confirmation-required"`、`scoredBoards`、`revision` 與 `scoredConfirmation`，整批不寫入。`scoredBoards` 合併列出這兩類異動牌號，包含因棄權或退賽而沒有逐副成績的牌。相同牌型原樣重匯不列入。
+
+裁判核對牌號並確認後，才以原請求加上 `confirmScored: true` 和回傳的 `scoredConfirmation` 重送。賽段版本、目標牌組或檔案內容變更時，須重新預覽。匯入保留原成績、首引、勝負判定與後續賽程。淘汰賽只重設異動牌號的牌型、合約和 IMP 公開開關。洩題重賽另用 `knockout-replace`，受影響的對戰須尚未確認勝負。
 
 本匯入器要求每副紀錄以 `[Board "牌號"]` 開頭，接著提供 `Dealer`、`Vulnerable`、`Deal`。這是本系統支援的 PBN 子集，並非完整 PBN 解析器；叫牌、打牌過程及其他未知標籤不會匯入。
 
@@ -180,7 +182,7 @@ round,table,ns,ew,boards
 | --- | --- | --- |
 | 成績 CSV | 已輸入合約、結果及取消狀態 | 限裁判透過 API 匯入 |
 | 賽程編排 CSV | 現有各圈桌次、參賽者 ID 與牌組；隊制賽另含開閉室 | 隊制賽與雙人賽皆可，仍須符合已收分圈次保護規則 |
-| 牌型 PBN | 完整手牌與群組標籤 | 可逐圈或整場匯入，異動已有成績的牌號須經裁判確認 |
+| 牌型 PBN | 完整手牌與群組標籤 | 可逐圈或整場匯入，已有成績或已確認勝負時須經裁判確認 |
 | 賽段資料匯出 | 保存賽程、原始資料與操作紀錄 | 目前沒有 JSON 還原匯入功能 |
 
 ## 6. 常見拒絕原因

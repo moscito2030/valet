@@ -24,14 +24,13 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
   const slots = new Map(event.boards.map(b => [b.number, b]));
   const targets = new Map(ko ? ko.dealSets[dealSetId!].map(n => [slots.get(n)?.displayNumber,n] as const) : []);
   const existing = new Set(importedNumbers(event.boards));
-  const scored = new Set(Object.values(event.results).map(r => r.board));
-  const decided = new Set<number>();
+  const scoredOrDecided = new Set(Object.values(event.results).map(r => r.board));
   if (ko) {
-    // Match decisions are a separate lock, including walkovers without scores.
-    const lockedMatches = new Set(ko.rounds.flatMap(r => r.matches.filter(m => m.decision).map(m => m.id)));
+    // Forfeits and withdrawals can decide a match without any board results.
+    const decidedMatches = new Set(ko.rounds.flatMap(r => r.matches.filter(m => m.decision).map(m => m.id)));
     for (const a of event.assignments) {
-      if (!lockedMatches.has(matchOf(a))) continue;
-      for (const n of a.boards) decided.add(n);
+      if (!decidedMatches.has(matchOf(a))) continue;
+      for (const n of a.boards) scoredOrDecided.add(n);
     }
   }
   // Only the change map uses internal IDs. Reviews use the numbers in the PBN,
@@ -42,7 +41,6 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
   const unchanged: number[] = [];
   const scoredChanges = new Set<number>();
   const unknown: number[] = [];
-  const locked: number[] = [];
   for (const board of preview.boards) {
     const n = ko ? targets.get(board.number) ?? -1 : board.number;
     let old = slots.get(n);
@@ -57,11 +55,7 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
       unchanged.push(board.number);
       continue;
     }
-    if (decided.has(n)) {
-      locked.push(board.number);
-      continue;
-    }
-    if (scored.has(n)) scoredChanges.add(board.number);
+    if (scoredOrDecided.has(n)) scoredChanges.add(board.number);
     (existing.has(n) ? replaced : added).push(board.number);
     if (old.originalBox || old.publishedEarly) {
       old = { ...old };
@@ -83,7 +77,6 @@ export function planPbnImport(text: string, event: PbnImportEvent, dealSetId?: s
   if (event.teamFormat === 'jungle' && preview.mismatches.length)
     conflicts.push('叢林盃須使用標準發牌者與身價');
   if (unknown.length) conflicts.push(`賽段外牌號：${boardRange(unknown)}`);
-  if (locked.length) conflicts.push(`已確認勝負的牌號不可更換：${boardRange(locked)}`);
   const merged = event.boards.map(old => changes.get(old.number) ?? old);
   for (const numbers of duplicateDeals(merged)) {
     if (numbers.some(n => changes.has(n))) conflicts.push(`牌型重複：${numbers.join(', ')}`);

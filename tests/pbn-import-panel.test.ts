@@ -5,6 +5,8 @@ import { act, createElement, useState } from 'react';
 import { createEvent, makeBoard } from '../lib/events';
 import { exportPbn, parsePbn } from '../lib/imports';
 import { project } from '../lib/scoring';
+import { apply, decide, fixture, play } from './helpers/knockout';
+import { confirmScoredPbn } from './helpers/pbn';
 
 test('director PBN import controls', async (context) => {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true, url: 'http://localhost' });
@@ -226,6 +228,26 @@ test('director PBN import controls', async (context) => {
     await preview([makeBoard(4)]);
     assert.equal(submit.disabled, false);
     assert.equal(section.querySelector('[role=alert]'), null);
+  });
+
+  await context.test('random deals for a decided knockout set go through the same server warning', async () => {
+    const e = decide(play(fixture(2), 'r1m1'), 'r1m1');
+    const stage = { ...e, projection: project(e), canDirect: true, maxBoardNumber: 0 };
+    await act(async () => root.render(createElement(Panel, { key: e.id, stage })));
+    await click(button('隨機發牌'));
+    await act(async () => {
+      button('產生隨機牌局').click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await click(button('確認套用到所選牌組'));
+    const payload = saved.at(-1)!;
+    assert.equal(payload.dealSetId, 'r1');
+    assert.equal(payload.confirmScored, undefined);
+    const consent = confirmScoredPbn(() => apply(e, payload), [1]);
+    const updated = apply(e, { ...payload, ...consent });
+    assert.deepEqual(updated.boards[0].deal, parsePbn(String(payload.pbn))[0].deal);
+    assert.deepEqual(updated.results, e.results);
+    assert.deepEqual(updated.knockout, e.knockout);
   });
 
   await context.test('Jungle uses just the PBN upload and cannot override board metadata', async () => {

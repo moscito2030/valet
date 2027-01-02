@@ -455,6 +455,26 @@ test('KO HTTP separates receipt, director confirmation, winner release and board
   await patch({ action: 'knockout-release', matchId, published: true }, 403);
   for (const matchId of ['r1m1', 'r1m2'])
     await patch({ action: 'knockout-release', matchId, published: true });
+  await t.test('late semifinal PBN requires explicit consent and keeps the published winners and ongoing final', async () => {
+    const before = await repo.getEvent(id);
+    const edit = { action: 'pbn', dealSetId: 'r1', pbn: exportPbn({ boards: [makeBoard(1)] }), requestId: randomUUID() };
+    const warning = await patch(edit, 409);
+    assert.equal(warning.code, 'pbn-scored-confirmation-required');
+    assert.deepEqual(warning.scoredBoards, [1]);
+    assert.equal(warning.revision, revision);
+    const { scoredConfirmation } = warning;
+    await patch({ ...edit, scoredConfirmation }, 409);
+    await patch({ ...edit, confirmScored: true }, 409);
+    assert.deepEqual(await repo.getEvent(id), before);
+
+    await patch({ ...edit, confirmScored: true, scoredConfirmation });
+    const { event: saved } = await repo.getEvent(id);
+    assert.equal(saved.audit.length, before.event.audit.length + 1);
+    assert.deepEqual(saved.boards[0].deal, parsePbn(edit.pbn)[0].deal);
+    assert.deepEqual(saved.results, before.event.results);
+    assert.deepEqual(saved.knockout, before.event.knockout);
+    assert.deepEqual(saved.assignments, before.event.assignments);
+  });
   await check(true);
   for (const matchId of ['r1m1', 'r1m2'])
     await patch({ action: 'knockout-release', matchId, published: false });
