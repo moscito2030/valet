@@ -416,6 +416,20 @@ function seated(kind: Kind = 'teams') {
   return { ...clubView(e, table), v: '1+2' };
 }
 
+test('舊版隊制平板只在可登分的未填牌列顯示鉛筆', t => {
+  const ui = browser(t);
+  const view = { ...seated(), v: '' };
+  view.assignment!.lockedBoards = [2];
+  ui.take().respond(view);
+  const pencil = ui.row(1).querySelector('.description svg[aria-hidden="true"]');
+  assert.equal(pencil?.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.ok(pencil.querySelector('path'));
+  assert.equal(ui.row(2).querySelector('svg'), null);
+  ui.tick();
+  ui.take().respond({ ...view, phase: 'break' });
+  assert.equal(ui.document.querySelector('.board svg'), null);
+});
+
 test('舊版收分卡在載入、收分與換圈時都沒有主站連結或頁尾導覽列', t => {
   const ui = browser(t);
   assert.equal(ui.document.querySelector('a, nav'), null);
@@ -673,6 +687,8 @@ test('display numbers, extreme deltas, changing levels, clearing a lead, and Eas
   view.boards[0].result = { ...result, nsScore: 7000, updatedAt: 'test' };
   ui.take().respond(view);
   assert.match(ui.row(1).textContent!, /\+7000−7000/);
+  assert.equal(ui.row(1).querySelector('svg'), null);
+  assert.ok(ui.row(18).querySelector('.description svg'));
   ui.row(18).click();
   ui.click('2 階', '方塊', '南', '賭倍（DBL）', '賭倍（DBL）', '首引紅心', '首引 2', 'Pass');
   assert.ok(ui.find('首引 2')?.disabled);

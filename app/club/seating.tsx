@@ -131,8 +131,8 @@ export function Seating({ view, options, pending, cancel, onDone }: {
         const isTeam = view.kind === 'teams';
         const sideName = isTeam || !roster.some(p => p.name) ? view.names?.[side] : undefined;
         return <section key={side} className="seating-row" aria-label={label}>
-          <h2>
-            {label} <b>{view.assignment![side].toUpperCase()}</b> {sideName && <b className={isTeam ? 'seating-team-name' : undefined}>{sideName}</b>}
+          <h2 className={isTeam ? 'seating-team-heading' : undefined}>
+            <span>{label} <b>{view.assignment![side].toUpperCase()}</b></span> {sideName && <b className={isTeam ? 'seating-team-name' : undefined}>{sideName}</b>}
           </h2>
           <div className="seating-places" data-swapped={options.swapped && current[directions[side][0]] === 1}>
             {directions[side].map(seat => {
