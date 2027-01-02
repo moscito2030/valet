@@ -1,7 +1,7 @@
 import { csvCell, decodeCsvCell } from './csv-cell';
 import { scheduleBoards } from './domain/board-slots';
 import { csvRows, exportMovement, parseCsv } from './imports';
-import type { BridgeEvent } from './model';
+import { maxBoardNumberSchema, type BridgeEvent } from './model';
 import { planMovementImport } from './movement-import';
 import { movementBoardError } from './movement-plans';
 import { exportRosters, parseRosters } from './roster-import';
@@ -16,13 +16,25 @@ export function supportsTeamSetup(event: Pick<BridgeEvent, 'kind' | 'teamFormat'
 }
 
 export function exportTeamSetup(event: BridgeEvent) {
-  return [exportRosters(event), exportMovement(event), exportRoundTimes(event)].join('\n\n');
+  return [
+    `maxBoardNumber,${event.maxBoardNumber ?? 32}`,
+    exportRosters(event),
+    exportMovement(event),
+    exportRoundTimes(event),
+  ].join('\n\n');
 }
 
 // Split on actual header records, even when a quoted roster cell spans lines.
-// Spreadsheets may pad all three sections to the width of the longest one.
+// Spreadsheets may pad all rows to the width of the longest one.
 function sections(csv: string) {
   const rows = csvRows(csv);
+  const [key, value, ...padding] = rows.shift() ?? [];
+  if (key !== 'maxBoardNumber' || padding.some(Boolean))
+    throw new Error('賽前設定首列須為 maxBoardNumber,最大牌號');
+  const maxBoardNumber = Number(value);
+  if (!/^\d+$/.test(value) || !maxBoardNumberSchema.safeParse(maxBoardNumber).success)
+    throw new Error('最大牌號須為 0 或正整數');
+
   const movement = rows.findIndex(([a, b]) => a === 'round' && b === 'table');
   const times = rows.findIndex(([a, b]) => a === 'round' && b === 'startAt');
   if (movement < 2 || times <= movement + 1 || times === rows.length - 1)
@@ -34,7 +46,12 @@ function sections(csv: string) {
       return row.slice(0, width).map(cell => csvCell(decodeCsvCell(cell))).join(',');
     }).join('\n');
   }
-  return { roster: section(0, movement), movement: section(movement, times), times: section(times, rows.length) };
+  return {
+    maxBoardNumber,
+    roster: section(0, movement),
+    movement: section(movement, times),
+    times: section(times, rows.length),
+  };
 }
 
 export function planTeamSetup(event: BridgeEvent, csv: string) {
@@ -91,5 +108,5 @@ export function planTeamSetup(event: BridgeEvent, csv: string) {
     if (existing.length !== keys.size || existing.some(d => !keys.has(d.key)))
       throw new Error('賽前設定須保留原有平板的桌號與開閉室');
   }
-  return { participants, rosters, movement, byeVp: plan.byeVp, times };
+  return { participants, rosters, movement, byeVp: plan.byeVp, times, maxBoardNumber: file.maxBoardNumber };
 }

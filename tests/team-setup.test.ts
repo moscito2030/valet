@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { applyMutation, createEvent } from '../lib/events';
+import { applyMutation, createEvent, makeBoard } from '../lib/events';
 import { mutationSchema, type BridgeEvent, type Projection } from '../lib/model';
 import { project } from '../lib/scoring';
 import { createLocalRepository } from '../lib/storage/local';
@@ -42,6 +42,26 @@ test('one team setup CSV initializes blank and unscheduled stages in a single re
   }
 });
 
+test('team setup carries board numbering into a blank stage and reapplies it without changing the schedule', () => {
+  const scheduled = createEvent({ ...base, rounds: 3, boardsPerRound: 12 });
+  const metadata = (event: BridgeEvent) => event.boards.map(b => [b.number, b.dealer, b.vulnerability]);
+  let target = createEvent({ ...base, names: [] });
+  assert.equal(target.maxBoardNumber, 32);
+  for (const maxBoardNumber of [30, 0]) {
+    const source = applyMutation({ event: scheduled, requests: [], projection: project(scheduled) }, mutationSchema.parse({
+      action: 'settings', status: 'live', maxBoardNumber, reason: '測試最大牌號',
+      revision: scheduled.revision, requestId: randomUUID(),
+    })).event;
+    const csv = exportTeamSetup(source);
+    assert.equal(csv.split('\n')[0], `maxBoardNumber,${maxBoardNumber}`);
+    target = apply(target, csv);
+    assert.equal(target.maxBoardNumber, maxBoardNumber);
+    assert.deepEqual(metadata(target), metadata(source));
+    assert.deepEqual(metadata(target)[30], maxBoardNumber ? [31, 'N', 'None'] : [31, 'S', 'NS']);
+    assert.equal(exportTeamSetup(target), csv);
+  }
+});
+
 test('odd and interleaved schedules round-trip with their board sets and byes', () => {
   const event = createEvent({ ...base, names: ['A', 'B', 'C'] });
   for (const plan of ['team-round-robin', 'team-interleaved-3']) {
@@ -62,6 +82,8 @@ test('invalid setup or a change to scheduled team IDs fails atomically', () => {
   const event = fixture(), before = structuredClone(event);
   const csv = exportTeamSetup(event).replace('"B"', '"測試改名"');
   for (const invalid of [
+    csv.replace('maxBoardNumber,32', ''),
+    ...['', '-1', '1.5', 'abc', '9007199254740992'].map(value => csv.replace('maxBoardNumber,32', 'maxBoardNumber,' + value)),
     csv.replace('10:00', '08:00'),
     csv.replace('"closed"', '"open"'),
     csv.replace('測試甲;測試乙', '測試甲;測試甲'),
@@ -88,11 +110,14 @@ test('import API applies team setup and roster renames without changing tablet a
     assert.equal(response.status, status, body.error);
     return body;
   }
-  async function patch({ id, revision }: BridgeEvent, payload: object, error?: RegExp) {
-    const response = await api.events.PATCH(new Request(origin + '/api/events/' + id, {
+  function send({ id, revision }: BridgeEvent, payload: object) {
+    return api.events.PATCH(new Request(origin + '/api/events/' + id, {
       method: 'PATCH', headers, body: JSON.stringify({ revision, requestId: randomUUID(), ...payload }),
     }), ctx(id));
-    const result = await read(response, error ? 400 : 200);
+  }
+  async function patch(event: BridgeEvent, payload: object, error?: RegExp) {
+    const { id, revision } = event;
+    const result = await read(await send(event, payload), error ? 400 : 200);
     if (error) assert.match(result.error, error);
     const saved: BridgeEvent & { projection: Projection } = await read(await api.adminEvent.GET(
       new Request(origin + '/api/admin/events/' + id, { headers }), ctx(id)));
@@ -104,11 +129,16 @@ test('import API applies team setup and roster renames without changing tablet a
   const csv = exportTeamSetup(stage);
   const blank = createEvent({ ...base, names: [] });
   await insertTestStage(repo, blank);
+  const rejected = await patch(blank, setup(csv.replace('maxBoardNumber,32', 'maxBoardNumber,-1')), /最大牌號/);
+  assert.deepEqual(rejected.participants, []);
+  assert.deepEqual(rejected.boards, []);
+  assert.equal(rejected.maxBoardNumber, 32);
   const initialized = await patch(blank, setup(csv));
   assert.equal(exportTeamSetup(initialized), csv);
   assert.deepEqual(initialized.assignments, stage.assignments);
   assert.deepEqual(initialized.roundTimes, stage.roundTimes);
 
+  stage.boards[2] = { ...makeBoard(3), dealer: 'W', vulnerability: 'All' };
   const devices = tableDevices(stage);
   stage.club = { enabled: true, mode: 'table', tokens: { [devices[0].key]: 'a'.repeat(64) }, confirmations: {}, finalized: [] };
   await insertTestStage(repo, stage);
@@ -145,11 +175,28 @@ test('import API applies team setup and roster renames without changing tablet a
   assert.deepEqual(same.boards, stage.boards);
   await checkTablets(same);
 
+  const renumber = setup(exportTeamSetup({ ...same, maxBoardNumber: 2 }));
+  const { code, boardNumberChange } = await read(await send(same, renumber), 409);
+  assert.equal(code, 'board-number-confirmation-required');
+  assert.deepEqual(boardNumberChange.confirmation, { revision: same.revision, maxBoardNumber: 2 });
+  assert.deepEqual(boardNumberChange.boards.map((b: { number: number }) => b.number), [3]);
+  const wrapped = await patch(same, { ...renumber, confirmBoardNumber: boardNumberChange.confirmation });
+  assert.equal(wrapped.maxBoardNumber, 2);
+  assert.deepEqual(wrapped.assignments, same.assignments);
+  assert.deepEqual(wrapped.boards[2].deal, stage.boards[2].deal);
+  assert.deepEqual(wrapped.boards[2].originalBox, { number: 3, dealer: 'W', vulnerability: 'All' });
+  assert.equal(wrapped.boards[2].dealer, 'N');
+  assert.equal(wrapped.boards[2].vulnerability, 'None');
+  await checkTablets(wrapped);
+
   const other = createEvent({ ...base, rounds: 3, boardsPerRound: 2 });
   Object.assign(other.participants[0], { name: '測試丙隊', captain: '測試丙', players: '測試丙、測試丁' });
   other.roundTimes = { 2: { startAt: '2026-10-17T03:00:00.000Z', endAt: '2026-10-17T04:00:00.000Z' } };
   other.assignments = other.assignments.map(a => ({ ...a, ns: a.ew, ew: a.ns }));
-  const changed = await patch(same, setup(exportTeamSetup(other)));
+  const restore = setup(exportTeamSetup(other));
+  const preview = await read(await send(wrapped, restore), 409);
+  const changed = await patch(wrapped, { ...restore, confirmBoardNumber: preview.boardNumberChange.confirmation });
+  assert.deepEqual(changed.boards[2], stage.boards[2]);
   assert.deepEqual(changed.participants[0], other.participants[0]);
   assert.deepEqual(changed.assignments, other.assignments);
   assert.equal(changed.rounds, 3);

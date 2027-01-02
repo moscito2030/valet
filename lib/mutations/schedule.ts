@@ -16,6 +16,7 @@ import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
+import { applyBoardNumber } from './board-number';
 import type { MutationContext } from './context';
 
 function defaultSwissDescription(mode: SwissConfig['mode']) {
@@ -98,28 +99,36 @@ export function applyScheduleCommand(
     e.roundPhase = command.phase;
   } else if (command.action === 'round-times-import' || command.action === 'team-setup-import') {
     try {
-      const setup = command.action === 'team-setup-import' ? planTeamSetup(e, command.csv) : undefined;
-      if (setup) {
+      let rows;
+      if (command.action === 'team-setup-import') {
+        const setup = planTeamSetup(e, command.csv);
         if (setup.movement) {
           setRoundCount(e, setup.movement.rounds);
           Object.assign(e, setup.movement);
         }
+        const previous = e.maxBoardNumber;
+        const summary = applyBoardNumber(context, setup.maxBoardNumber, command.confirmBoardNumber);
         if (setup.byeVp !== undefined) e.byeVp = setup.byeVp;
         e.participants = setup.participants;
         applyRosterUpdates(e, setup.rosters);
         e.roundTimes = {};
+        rows = setup.times;
+        detail = `${setup.rosters.length} 隊，${e.rounds} 圈，每圈 ${e.boardsPerRound} 副`;
+        if (previous !== setup.maxBoardNumber) detail += `；${summary}`;
+      } else {
+        rows = parseRoundTimes(command.csv, e);
+        detail = rows
+          .map((row) => `第 ${row.round} 圈：${row.startAt ?? '清除'} — ${row.endAt ?? '清除'}`)
+          .join('；');
       }
-      const rows = setup?.times ?? parseRoundTimes(command.csv, e);
       e.roundTimes ??= {};
       for (const row of rows) {
         if (row.startAt && row.endAt)
           e.roundTimes[row.round] = { startAt: row.startAt, endAt: row.endAt };
         else delete e.roundTimes[row.round];
       }
-      detail = setup ? `${setup.rosters.length} 隊，${e.rounds} 圈，每圈 ${e.boardsPerRound} 副` : rows
-        .map((row) => `第 ${row.round} 圈：${row.startAt ?? '清除'} — ${row.endAt ?? '清除'}`)
-        .join('；');
     } catch (error) {
+      if (error instanceof DomainError) throw error;
       throw new DomainError((error as Error).message);
     }
   } else if (command.action === 'round-timing') {
