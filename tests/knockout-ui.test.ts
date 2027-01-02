@@ -601,7 +601,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(card.querySelector('.match-team-link strong')?.textContent, longName);
   assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / −2.50 VP / #20');
   assert.deepEqual([...card.querySelectorAll('.match-team b')].map(b => b.textContent), ['10.00', '10.00']);
-  assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP 0 : 0.*本場成績/);
+  assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP 0 : 0.*查看逐副成績/);
   assert.equal(rounds(e, 2).querySelector('.match-meta span')?.textContent, '尚未開始');
   const view = audienceEvent(e);
   const row = view.projection.standings.find((s) => s.id === 't1')!;

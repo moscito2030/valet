@@ -89,7 +89,7 @@ export function MatchResultsLink({ onClick, dialog }: { onClick: () => void; dia
       aria-label={dialog}
       onClick={onClick}
     >
-      {dialog ? '分節明細' : '本場成績'} <ArrowRight size={14} />
+      {dialog ? '分節明細' : '查看逐副成績'} <ArrowRight size={14} />
     </button>
   );
 }
