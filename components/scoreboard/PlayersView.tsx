@@ -117,7 +117,6 @@ export function PlayersView({
         b,
         closed,
         sides,
-        split,
         awarded,
         datums: event.teamMethod === 'bam' || (openResult && closedResult) ? datums : null,
         butlers: event.teamMethod === 'bam' ? calculateButlers() : [],
@@ -131,7 +130,7 @@ export function PlayersView({
     .flatMap((row) => row.opponentButlers)
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
-  const split = teamPlayerRows.some(row => row.split && playerMatchScore?.boardImps?.[row.b]);
+  const split = playerMatchScore?.split && !!playerMatchScore.runningImps;
   const homeFirst = playerMatchScore?.a === playerId;
   const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
   let matchTotals: (number | string)[] = ['—', '—'];
@@ -142,7 +141,10 @@ export function PlayersView({
     matchTotals = [0, 1].map(side =>
       teamPlayerRows.reduce((sum, row) => sum + Math.max(0, row.sides?.[side] ?? 0), 0));
   } else if (playerMatchScore?.runningImps) {
-    matchTotals = teamImpSides(playerMatchScore.runningImps, homeFirst)!.map(signed);
+    const { marginA, marginB, runningImps } = playerMatchScore;
+    matchTotals = split
+      ? teamImpSides([marginA, marginB], homeFirst)!.map(signed)
+      : teamImpSides(runningImps, homeFirst)!;
   }
   const totalScores = matchTotals.map((value, index) => <span key={index}>{value}</span>);
   const playerVpMargin = playerMatchScore

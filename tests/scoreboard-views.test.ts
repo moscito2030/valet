@@ -2644,26 +2644,35 @@ function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names
 }
 
 test('with contracts withheld, team scorecards and comparisons show only VP-counted IMPs and no Datum', () => {
-  const scores = scoreViewFixture('teams', 3, ['甲隊', '乙隊']);
+  const scores = scoreViewFixture('teams', 5, ['甲隊', '乙隊']);
   const [open, closed] = scores.raw.assignments;
   scores.change({ action: 'results', results: [
-    scores.play(open.id, 1), scores.play(closed.id, 1, 0),
-    scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0),
-    scores.play(open.id, 3),
+    scores.play(open.id, 1, 6), scores.play(closed.id, 1, 0),
+    scores.play(open.id, 2), scores.play(closed.id, 2, 1),
+    scores.play(open.id, 3, 0), { ...scores.play(closed.id, 3, 1), tricks: 12 },
+    scores.play(open.id, 4, 1), scores.play(closed.id, 4, 0),
+    scores.play(open.id, 5),
   ] });
-  scores.raw.boards[0].publishedVp = true;
+  for (const board of scores.raw.boards.slice(0, 3)) board.publishedVp = true;
   const props = teamBoardViewProps(scores.raw, true);
+  const rounds = JSDOM.fragment(renderToStaticMarkup(createElement(RoundsView, {
+    event: props.event, round: 1, setBoard: noop, setPerson: noop, setPlayerRound: noop,
+    setRound: noop, setSelectedResult: noop, setTab: noop,
+  })));
+  assert.equal(rounds.querySelector('.match-vp-trigger')?.textContent, 'IMP 25 : 6');
   for (const teamId of [open.ns, open.ew]) {
     const away = teamId === open.ew;
     const player = scores.player(teamId);
     const cross = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
       event: props.event, teamId, round: 1, onBoard: noop,
     })));
+    assert.deepEqual([...player.querySelectorAll('.team-match-summary span.mono > span')].map(s => s.textContent),
+      away ? ['6', '25'] : ['25', '6']);
     assert.match(cross.querySelector('section p')!.textContent!, away
-      ? /暫計 VP .*IMP 合計 −9 : \+9/ : /暫計 VP .*IMP 合計 \+9 : −9/);
+      ? /暫計 VP .*IMP 合計 6 : 25/ : /暫計 VP .*IMP 合計 25 : 6/);
     for (const view of [player, cross]) {
       assert.deepEqual([...view.querySelectorAll('.team-imp-columns > span')].map(s => s.textContent),
-        away ? ['—', '9'] : ['9', '—']);
+        away ? ['—', '14', '—', '11', '6', '—'] : ['14', '—', '11', '—', '—', '6']);
       assert.equal(view.querySelectorAll('.team-imp-neutral').length, 2);
       assert.equal(view.querySelector('.team-raw-score')?.textContent, '未公開');
       assert.equal(view.querySelector('.contract-link > .muted')?.textContent, '未公開');
@@ -2672,7 +2681,7 @@ test('with contracts withheld, team scorecards and comparisons show only VP-coun
     }
     const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...props, awayPerspective: away })));
     const row = board.querySelector('.board-results tbody tr')!;
-    assert.equal(row.lastElementChild?.textContent, away ? '−9' : '+9');
+    assert.equal(row.lastElementChild?.textContent, away ? '−14' : '+14');
     assert.deepEqual([...row.querySelectorAll('.team-raw-score')].map(s => s.textContent), ['未公開', '未公開']);
     assert.equal(row.querySelector('.butler-imp, .contract'), null);
   }
@@ -2699,8 +2708,8 @@ test('two public contracts show board IMPs even when only another board counts t
       ['9', '—', '3', '—']);
     assert.ok(view.querySelector('tbody tr:last-child .team-imp-neutral'));
   }
-  assert.deepEqual([...player.querySelectorAll('.team-match-summary span.mono > span')].map(s => s.textContent), ['+3', '−3']);
-  assert.match(cross.querySelector('section p')!.textContent!, /IMP 合計 \+3 : −3/);
+  assert.deepEqual([...player.querySelectorAll('.team-match-summary span.mono > span')].map(s => s.textContent), ['3', '0']);
+  assert.match(cross.querySelector('section p')!.textContent!, /IMP 合計 3 : 0/);
   const imp = (board: number) => JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...props, board })))
     .querySelector('.board-results tbody td.accent')?.textContent;
   assert.equal(imp(1), '+9');
@@ -2723,6 +2732,9 @@ test('F7 double A+ shows both IMP margins from either team only with VP', () => 
     assert.match(summary.textContent!, /IMP 淨差/);
   }
   scores.change({ action: 'results', results: [scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0)] });
+  const match = audienceEvent(scores.raw).projection.matches[0];
+  assert.deepEqual(match.runningImps, [3, 0]);
+  assert.deepEqual(match.runningImps, match.ruling?.imps);
   for (const [id, own, opponent] of [[open.ns, '+6', '0'], [open.ew, '0', '+6']]) {
     const totals = scores.player(id).querySelectorAll('.team-match-summary span.mono > span');
     assert.deepEqual([...totals].map(node => node.textContent), [own, opponent]);
@@ -2783,6 +2795,7 @@ test('B5 split contracts show both assigned IMPs in normal and interleaved round
     const interleaved = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
       event, round: 1, teamId: id, onBoard: noop,
     })));
+    assert.ok(interleaved.querySelector('section p')!.textContent!.includes(`IMP 淨差 ${own} : ${opponent}`));
     for (const view of [player, interleaved]) {
       assert.deepEqual([...view.querySelectorAll('.team-imp-labels > span')].map(s => s.textContent),
         id === open.ns ? ['T1', 'T2'] : ['T2', 'T1']);

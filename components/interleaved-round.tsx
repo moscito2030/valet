@@ -63,7 +63,7 @@ export function InterleavedRound({
           const closed = event.assignments.find((a) => a.matchId === m.id && a.room === 'closed')!;
           const own = teamId === m.a ? open : closed,
             other = teamId === m.a ? closed : open;
-          const imps = teamImpSides(m.runningImps, teamId === m.a);
+          const imps = m.runningImps && teamImpSides(m.split ? [m.marginA, m.marginB] : m.runningImps, teamId === m.a);
           const [vpA, vpB] = imps ? matchVp(event, m) : [m.vpA, m.vpB];
           return (
             <section key={m.id}>
@@ -76,7 +76,9 @@ export function InterleavedRound({
               <p>
                 {imps && m.vpA === null ? '暫計 VP' : 'VP'} {number(teamId === m.a ? vpA : vpB)} :{' '}
                 {number(teamId === m.a ? vpB : vpA)}
-                {imps && ` · IMP 合計 ${signed(imps[0])} : ${signed(imps[1])}`}
+                {imps && (m.split
+                  ? ` · IMP 淨差 ${signed(imps[0])} : ${signed(imps[1])}`
+                  : ` · IMP 合計 ${imps[0]} : ${imps[1]}`)}
                 {' '}· 已比對 {m.completed} / {m.total} 副
               </p>
               <div className="table-scroll">

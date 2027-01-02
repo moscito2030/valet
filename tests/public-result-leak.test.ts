@@ -69,7 +69,7 @@ test('publishing VP exposes only the two board IMPs for a withheld team result',
   const shown = snapshot();
   const [match] = shown.projection.matches;
   assert.deepEqual(match.boardImps, { 2: [14, -14] });
-  assert.deepEqual(match.runningImps, [14, -14]);
+  assert.deepEqual(match.runningImps, [14, 0]);
   assert.deepEqual(shown.results, {});
   assert.doesNotMatch(JSON.stringify(shown), /"nsScore"|"level"|"strain"|"doubled"|"declarer"|"tricks"|"lead"|"datum"/);
   // A different contract and lead in the same IMP band must be indistinguishable.

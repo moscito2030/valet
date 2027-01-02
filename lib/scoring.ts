@@ -328,7 +328,7 @@ export function teamMatchScores(e: ProjectionInput) {
     }
     if (boardImps && !provisionalWithoutScores(match) && (match.vpA !== null || canEstimateVp(match))) {
       match.boardImps = boardImps;
-      match.runningImps = [match.marginA, match.marginB];
+      match.runningImps = match.ruling?.imps ?? [match.impsA, match.impsB];
     }
     matches.push(match);
   }
