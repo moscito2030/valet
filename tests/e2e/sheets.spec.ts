@@ -16,7 +16,7 @@ async function checkPrint(page: Page, count: number) {
   await page.getByRole('button', { name: `列印（共 ${count} 張）` }).click();
   await expect(page.locator('body')).toHaveAttribute('data-printed', 'true');
   await page.emulateMedia({ media: 'print' });
-  await expect(page.locator('.sheet-controls')).toBeHidden();
+  await expect(page.locator('.sheet-controls:visible')).toHaveCount(0);
   await expect(page.locator('.score-sheet')).toHaveCount(count);
   const pdf = await PDFDocument.load(
     await page.pdf({ preferCSSPageSize: true, printBackground: true }),
@@ -32,7 +32,7 @@ async function checkPrint(page: Page, count: number) {
 test('manual sheets use no stage requests and collate the two-page rounds', async ({ page }) => {
   const api: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('/api/')) api.push(request.url());
+    if (request.url().includes('/api/')) api.push(new URL(request.url()).pathname);
   });
   await page.route('https://**/*', (route) => route.abort());
   await page.goto('/sheets');
@@ -54,7 +54,7 @@ test('manual sheets use no stage requests and collate the two-page rounds', asyn
   await expect(pages.nth(3)).toContainText('VP 換算 · 20 副');
   await expect(pages.nth(3)).toContainText('2 / 2');
   await checkPrint(page, 6);
-  expect(api).toEqual([]);
+  expect([...new Set(api)]).toEqual(['/api/competitions']);
 });
 
 const teams = {
@@ -135,7 +135,7 @@ test.describe('local schedule', () => {
       await expect(heading).toContainText('圈數2桌號');
       await checkPrint(guest, 1);
       await guest.getByRole('button', { name: '範圍' }).click();
-      await guest.getByRole('button', { name: '上一圈' }).last().click();
+      await guest.getByRole('combobox', { name: '至' }).selectOption('10');
       await expect(guest.locator('.score-sheet')).toHaveCount(9);
       await expect(guest.locator('.score-sheet').last()).toContainText('圈數10桌號');
       await guest.getByRole('button', { name: '全部' }).click();
@@ -146,9 +146,9 @@ test.describe('local schedule', () => {
       await guest.goto(origin + '/sheets?event=' + id);
       await expect(heading).toContainText('星河測試盃圈數桌號');
       await expect(first).toHaveAttribute('aria-label', /牌號 7, 8/);
-      await guest.getByRole('link', { name: '手動輸入' }).click();
+      await guest.getByRole('combobox', { name: '比賽' }).selectOption({ label: '手動輸入' });
       await expect(guest).toHaveURL(origin + '/sheets');
-      expect([...new Set(api)]).toEqual(['/api/sheets/' + id]);
+      expect([...new Set(api)]).toEqual(['/api/competitions', '/api/sheets/' + id]);
     } finally {
       await guest.close();
     }
@@ -172,7 +172,9 @@ test.describe('local schedule', () => {
     await page.getByRole('button', { name: '賽員名單', exact: true }).click();
     await expect(link).toHaveCount(0);
     await page.goto('/sheets?event=' + id + '&round=3');
-    await expect(page.locator('.round-picker-trigger')).toHaveText('決賽 · 第 1 節');
+    await expect(page.getByRole('combobox', { name: '圈次' }).locator('option:checked')).toHaveText(
+      '決賽 · 第 1 節',
+    );
     const sheet = page.locator('.score-sheet');
     await expect(sheet).toContainText('IMP 換算');
     await expect(sheet).not.toContainText('VP');

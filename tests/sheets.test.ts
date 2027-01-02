@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ScoreSheet } from '../app/sheets/score-sheet';
+import { Sheets } from '../app/sheets/sheets';
 import { createEvent, makeBoard } from '../lib/events';
 import { exportPbn, parseMovement } from '../lib/imports';
 import { imps } from '../lib/imps';
@@ -12,6 +13,7 @@ import { sheetSchedule } from '../lib/read-models/sheets';
 import { vp } from '../lib/scoring';
 import { parseSheetRounds, sheetPages, supportsSheets } from '../lib/sheets';
 import { apply, decide, fixture, pbn, play } from './helpers/knockout';
+import { withRenderedView } from './helpers/render-view';
 
 const teams = {
   name: '測試賽段',
@@ -28,6 +30,96 @@ function schedule(event: BridgeEvent) {
   });
 }
 const boxes = (group: { number: number }[]) => group.map((b) => b.number);
+
+test('sheet pickers use the public catalog, preserve links and fetch only the chosen stage', async (t) => {
+  const league = { id: 'league', name: '初賽', kind: 'teams', rounds: 3 };
+  const knockout = { ...league, id: 'ko', name: '決賽', teamFormat: 'knockout' };
+  const stages = [
+    { ...league, id: 'hidden', stageArchived: true },
+    { ...league, id: 'empty', rounds: 0 },
+    { ...league, id: 'pairs', kind: 'pairs' },
+    { ...league, id: 'bam', teamMethod: 'bam' },
+    { ...league, id: 'jungle', teamFormat: 'jungle' },
+    league,
+    knockout,
+  ];
+  const cup = { id: 'cup', name: '星河測試盃', stages };
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    requests.push(url);
+    if (url === '/api/competitions') {
+      assert.equal(options.credentials, 'omit');
+      return Response.json({
+        competitions: [
+          { ...cup, id: 'archived', archived: true },
+          { ...cup, id: 'unsupported', stages: stages.slice(0, -2) },
+          cup,
+        ],
+      });
+    }
+    if (url === '/api/sheets/ko') return Response.json(schedule(fixture(4, [[1, 1], [2]], true)));
+    const data = schedule(createEvent({ ...teams, rounds: 3, boardsPerRound: 2 }));
+    return Response.json({ ...data, currentRound: 3, rounds: [data.rounds[0], data.rounds[2]] });
+  });
+
+  await withRenderedView(async ({ render, button }) => {
+    Object.defineProperty(document, 'fonts', { value: { load: async () => [{}] } });
+    Object.defineProperty(window.SVGElement.prototype, 'getComputedTextLength', {
+      value: () => 100,
+    });
+    history.replaceState(null, '', '/sheets?event=ko&round=2');
+    await render(createElement(Sheets, { event: 'ko', round: '2' }));
+    const menus = () => document.querySelectorAll<HTMLSelectElement>('.no-print select');
+    const change = (menu: HTMLSelectElement, value: string) =>
+      act(async () => {
+        menu.value = value;
+        menu.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+    const [competition, stage, round] = menus();
+    assert.deepEqual(
+      Array.from(menus(), (s) => s.value),
+      ['cup', 'ko', '2'],
+    );
+    assert.deepEqual(
+      Array.from(competition.options, (o) => o.value),
+      ['', 'cup'],
+    );
+    assert.deepEqual(
+      Array.from(stage.options, (o) => o.value),
+      ['league', 'ko'],
+    );
+    assert.equal(round.selectedOptions[0].text, '四強 · 第 2 節');
+    assert.match(document.querySelector('.score-sheet')!.textContent!, /星河測試盃圈數2桌號/);
+
+    await change(stage, 'league');
+    assert.equal(location.search, '?event=league&round=3');
+    assert.equal(round.value, '3');
+    assert.equal(
+      document.querySelector('.score-sheet')?.getAttribute('aria-label'),
+      '計分紙，牌號 5, 6',
+    );
+    await change(round, '1');
+    assert.equal(location.search, '?event=league&round=1');
+    await act(async () => button('範圍')!.click());
+    assert.equal(document.querySelectorAll('.score-sheet').length, 2);
+    await change(menus()[3], '1');
+    assert.equal(document.querySelectorAll('.score-sheet').length, 1);
+    await act(async () => button('全部')!.click());
+    assert.equal(document.querySelectorAll('.score-sheet').length, 2);
+    await change(competition, '');
+    assert.equal(location.search, '');
+    assert.ok(document.querySelector('textarea'));
+    assert.ok(stage.disabled && round.disabled);
+    assert.deepEqual(requests, ['/api/competitions', '/api/sheets/ko', '/api/sheets/league']);
+    await change(competition, 'cup');
+    assert.equal(location.search, '?event=league&round=3');
+
+    await render(createElement(Sheets, { key: 'hidden', event: 'hidden', round: '1' }));
+    assert.equal(document.querySelector('[role=alert]')?.textContent, '找不到賽段');
+    assert.ok(!requests.includes('/api/sheets/hidden'));
+    assert.equal(document.querySelector('.score-sheet'), null);
+  });
+});
 
 test('manual ranges retain order and separate rounds, including all standard board metadata', () => {
   const { rounds } = parseSheetRounds(' 9, 1, 3 - 4, 6–7, 10~12\n1-16');
