@@ -18,13 +18,18 @@ async function checkPrint(page: Page, count: number) {
   await page.emulateMedia({ media: 'print' });
   await expect(page.locator('.sheet-controls:visible')).toHaveCount(0);
   await expect(page.locator('.score-sheet')).toHaveCount(count);
-  const pdf = await PDFDocument.load(
-    await page.pdf({ preferCSSPageSize: true, printBackground: true }),
-  );
-  expect(pdf.getPageCount()).toBe(count);
-  for (const sheet of pdf.getPages()) {
-    expect(Math.abs(sheet.getWidth() - 595.28)).toBeLessThan(1);
-    expect(Math.abs(sheet.getHeight() - 841.89)).toBeLessThan(1);
+  expect(
+    await page.locator('.sheet-pages').evaluate((pages) => pages.scrollWidth <= pages.clientWidth),
+  ).toBe(true);
+  for (const scale of [1, 1.1, 1.75]) {
+    const pdf = await PDFDocument.load(
+      await page.pdf({ format: 'A4', preferCSSPageSize: true, printBackground: true, scale }),
+    );
+    expect(pdf.getPageCount(), `print scale ${scale}`).toBe(count);
+    for (const sheet of pdf.getPages()) {
+      expect(Math.abs(sheet.getWidth() - 595.28)).toBeLessThan(1);
+      expect(Math.abs(sheet.getHeight() - 841.89)).toBeLessThan(1);
+    }
   }
   await page.emulateMedia({ media: 'screen' });
 }

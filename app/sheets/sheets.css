@@ -158,8 +158,9 @@
     print-color-adjust: exact;
   }
   .sheets .score-sheet {
-    width: 210mm;
-    height: 297mm;
+    /* Fit the SVG to the page area after print scaling and pixel rounding. */
+    max-width: 210mm;
+    max-height: 100vh;
     margin: 0;
     break-inside: avoid;
   }
