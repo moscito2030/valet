@@ -484,8 +484,10 @@
     var occupied = roster.length && roster.every(function (p) { return !!p.occupied; });
     var section = add(parent, 'section', 'lineup');
     var label = directions[side];
-    var name = view.kind === 'teams' || !roster.some(function (p) { return p.name; }) ? view.names[side] : '';
-    add(section, 'h3', '', label + '　' + view.assignment[side].toUpperCase() + ' ' + (name || ''));
+    var isTeam = view.kind === 'teams';
+    var name = isTeam || !roster.some(function (p) { return p.name; }) ? view.names[side] : '';
+    var heading = add(section, 'h2', '', label + '　' + view.assignment[side].toUpperCase());
+    if (name) add(heading, 'span', isTeam ? 'team-name' : '', ' ' + name);
     var row = add(section, 'div', 'row');
     seatButton(row, side, left);
     var backup = seating.backups[side];
@@ -539,7 +541,7 @@
     var visible = axes();
     var missing = [];
     fillUnregistered(seating.picks);
-    add(panel, 'h2', '', '入座 · ' + (view.gameMode === 'chicago' ? '底注 ' + view.assignment.base :
+    add(panel, 'small', '', '入座 · ' + (view.gameMode === 'chicago' ? '底注 ' + view.assignment.base :
       '牌號 ' + boardRange(view.assignment.boards)));
     for (var i = 0; i < visible.length; i++) {
       if (seatingSide(panel, visible[i])) missing.push(visible[i]);

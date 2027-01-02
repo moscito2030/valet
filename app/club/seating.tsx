@@ -127,7 +127,7 @@ export function Seating({ view, options, pending, cancel, onDone }: {
 
   return <section className="seating-panel" aria-labelledby="seating-title">
     <div className="seating-heading">
-      <h2 id="seating-title">入座</h2>
+      <small id="seating-title">入座</small>
       <span>{view.segmentLabel ?? `第 ${view.roundLabel} 圈`} · {view.gameMode === 'chicago'
         ? `底注 ${amount(view.assignment!.base!)}`
         : `牌號 ${boardRange(view.boards.map(b => displayedBoardNumber(b.number, view)))}`}</span>
@@ -140,9 +140,12 @@ export function Seating({ view, options, pending, cancel, onDone }: {
         const choosing = missing.includes(side);
         const allOccupied = roster.length > 0 && roster.every(p => p.occupied);
         const backup = backups[side];
-        const showName = view.kind === 'teams' || !roster.some(p => p.name);
+        const isTeam = view.kind === 'teams';
+        const sideName = isTeam || !roster.some(p => p.name) ? view.names?.[side] : undefined;
         return <section key={side} className="seating-row" aria-label={label}>
-          <h3>{label} <b>{view.assignment![side].toUpperCase()} {showName && view.names?.[side]}</b></h3>
+          <h2>
+            {label} <b>{view.assignment![side].toUpperCase()}</b> {sideName && <b className={isTeam ? 'seating-team-name' : undefined}>{sideName}</b>}
+          </h2>
           <div className="seating-places" data-swapped={options.swapped && current[directions[side][0]] === 1}>
             {directions[side].map(seat => {
               const index = current[seat];
