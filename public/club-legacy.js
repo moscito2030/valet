@@ -662,14 +662,20 @@
     return suit === 'D' || suit === 'H' ? 'red' : 'black';
   }
 
-  function contractText(r) {
+  function contractName(r) {
     if (!r.level) return 'Pass';
-    return r.level + suits[r.strain] + (r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '') +
-      ' ' + seats[r.declarer] + ' ' + deltaText(r.tricks - r.level - 6);
+    return r.level + suits[r.strain] + (r.doubled === 2 ? 'x' : r.doubled === 4 ? 'xx' : '');
   }
 
-  function contract(parent, r) {
-    add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
+  function contractResult(r) {
+    return r.level ? ' ' + seats[r.declarer] + ' ' + deltaText(r.tricks - r.level - 6) : '';
+  }
+
+  function contractText(r) {
+    return contractName(r) + contractResult(r);
+  }
+
+  function contractLead(parent, r) {
     var lead = normalLead(r.lead);
     if (r.level && lead) {
       add(parent, 'span', 'muted', ' / ');
@@ -678,17 +684,27 @@
     }
   }
 
+  function splitContract(parent, side, r) {
+    var line = add(parent, 'span', 'split-contract');
+    add(line, 'small', '', directions[side] + ' ');
+    add(line, 'strong', r.level ? suitClass(r.strain) : '', contractName(r));
+    if (r.level) add(line, 'small', 'contract-result', contractResult(r));
+    add(line, 'small', '', ' 裁判');
+    contractLead(line, r);
+  }
+
   function describeResult(parent, r) {
     if (!r) return;
     if (r.status === 'cancelled') add(parent, 'span', '', '取消');
     else if (r.status === 'adjusted') {
       add(parent, 'span', '', '調整分 南北 ' + r.adjusted.ns + ' / 東西 ' + r.adjusted.ew);
     } else if (r.split) {
-      add(parent, 'span', '', '裁判不平衡合約 · 南北 ');
-      contract(parent, r.split.ns);
-      add(parent, 'span', '', ' / 東西 ');
-      contract(parent, r.split.ew);
-    } else contract(parent, r);
+      splitContract(parent, 'ns', r.split.ns);
+      splitContract(parent, 'ew', r.split.ew);
+    } else {
+      add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
+      contractLead(parent, r);
+    }
     if (r.hcp) {
       var points = ['N', 'E', 'S', 'W'].map(function (s) {
         return seats[s] + ' ' + (r.hcp[s] == null ? '—' : r.hcp[s]);
@@ -760,8 +776,9 @@
     var played = r && r.status !== 'cancelled' && r.status !== 'adjusted';
     var ns = played ? (r.split ? r.split.ns : r).nsScore : null;
     var ew = played ? -(r.split ? r.split.ew : r).nsScore : null;
-    add(line, 'strong', 'score', ns == null ? '—' : signed(ns));
-    if (showEW) add(line, 'strong', 'score', ew == null ? '—' : signed(ew));
+    var mark = played && r.split ? '*' : '';
+    add(line, 'strong', 'score', ns == null ? '—' : signed(ns) + mark);
+    if (showEW) add(line, 'strong', 'score', ew == null ? '—' : signed(ew) + mark);
     if (editable) element.setAttribute('aria-label', (r ? '更正' : '輸入') + '牌 ' + number +
       (r ? '，' + description.textContent + '，南北 ' + signed(ns) + (showEW ? '，東西 ' + signed(ew) : '') : ''));
   }
