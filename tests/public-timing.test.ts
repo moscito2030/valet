@@ -123,7 +123,7 @@ test('room receipts distinguish missing, withheld and published contracts withou
   assert.deepEqual(released.results[key], event.results[key]);
 });
 
-test('running IMP margins include only boards counted in the displayed VP even when contracts are hidden', () => {
+test('board IMPs and margins include only boards counted in the displayed VP even when contracts are hidden', () => {
   const event = fixture('teams', 2);
   const rows = event.assignments.filter(a => a.round === 1);
   const first = rows.filter(a => a.matchId === rows[0].matchId);
@@ -132,6 +132,7 @@ test('running IMP margins include only boards counted in the displayed VP even w
   const held = publicSnapshot(event).projection.matches[0];
   assert.deepEqual([held.vpA, held.vpB, held.marginA, held.marginB], [null, null, 0, 0]);
   assert.equal(held.runningImps, undefined);
+  assert.equal(held.boardImps, undefined);
 
   event.publicTiming = { ...manual, vp: 'board' };
   const snapshot = publicSnapshot(event);
@@ -139,6 +140,7 @@ test('running IMP margins include only boards counted in the displayed VP even w
   assert.deepEqual([match.vpA, match.vpB], [vp(4, 2), vp(-4, 2)]);
   assert.deepEqual(match.runningImps, [match.marginA, match.marginB]);
   assert.deepEqual(match.runningImps?.map(signed), ['+4', '−4']);
+  assert.deepEqual(match.boardImps, { 1: [4, -4] });
   assert.deepEqual(snapshot.results, {});
   assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"strain"|"tricks"|"lead"/);
 
@@ -147,12 +149,16 @@ test('running IMP margins include only boards counted in the displayed VP even w
   const estimated = publicSnapshot(event).projection.matches[0];
   assert.ok(canEstimateVp(estimated));
   assert.deepEqual(estimated.runningImps, [4, -4]);
+  assert.deepEqual(estimated.boardImps, { 1: [4, -4] });
   event.boards[1].publishedVp = true;
   const complete = publicSnapshot(event).projection.matches[0];
   assert.deepEqual([complete.vpA, complete.vpB], [vp(8, 2), vp(-8, 2)]);
   assert.deepEqual(complete.runningImps, [8, -8]);
+  assert.deepEqual(complete.boardImps, { 1: [4, -4], 2: [4, -4] });
   event.boards.forEach(b => { b.publishedVp = false; b.publishedContract = true; });
-  assert.equal(publicSnapshot(event).projection.matches[0].runningImps, undefined);
+  const contractsOnly = publicSnapshot(event).projection.matches[0];
+  assert.equal(contractsOnly.runningImps, undefined);
+  assert.equal(contractsOnly.boardImps, undefined);
 });
 
 for (const timing of ['round', 'board'] as const) for (const [item, flag] of [
@@ -225,6 +231,7 @@ test('manual VP publication controls imported provisional scores and standings',
     const { matches, standings } = publicSnapshot(event).projection;
     const match = matches.find(row => row.id === first.matchId)!;
     assert.equal(match.runningImps, undefined);
+    assert.equal(match.boardImps, undefined);
     assert.deepEqual([match.vpA, match.vpB, match.provisional],
       shown ? [14, 6, true] : [null, null, undefined]);
     for (const [id, score] of [[match.a, 14], [match.b, 6]] as const) {
@@ -596,6 +603,7 @@ test('board timing rebuilds lazily by assignment version without projecting on t
       const snapshot = await (await readScoreboard(sql, id, null, false, fresh.slice(1, -1))).json();
       assert.equal(snapshot.projection.matches[0].provisional === true, rounds === 2);
       assert.equal(visible(snapshot, 'vp'), rounds === 2);
+      assert.deepEqual(snapshot.projection.matches[0].boardImps, rounds === 2 ? { 1: [4, -4] } : undefined);
       assert.deepEqual(Object.keys(snapshot.results), []);
       await submitTablet(sql, id, play(assignments[0], assignments[0].boards[1]), false);
       const previous = fresh;

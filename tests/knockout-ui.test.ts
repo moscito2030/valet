@@ -809,6 +809,8 @@ test('team results retain open then closed order for both teams and a native rou
   ]);
   assert.deepEqual(scores(open.ns, '.team-imp-labels > span'), ['T1', 'T4']);
   assert.deepEqual(scores(open.ew, '.team-imp-labels > span'), ['T4', 'T1']);
+  assert.deepEqual(scores(open.ns, '.team-imp-columns > span'), []);
+  e.boards[0].publishedVp = true;
   assert.deepEqual(scores(open.ns, '.team-imp-columns > span'), ['9', '—']);
   assert.deepEqual(scores(open.ew, '.team-imp-columns > span'), ['—', '9']);
   assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);

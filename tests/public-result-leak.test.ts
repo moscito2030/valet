@@ -52,6 +52,33 @@ function roundsPlaying(event: BridgeEvent, board: number) {
   );
 }
 
+test('publishing VP exposes only the two board IMPs for a withheld team result', () => {
+  const event = createEvent({
+    name: '隊制公開測試', kind: 'teams', names: ['甲隊', '乙隊'],
+    date: '2027-01-03', venue: '', rounds: 1, boardsPerRound: 2,
+  });
+  const [open, closed] = event.assignments;
+  for (const board of [1, 2]) {
+    score(event, open.id, board, 'HK');
+    Object.assign(score(event, closed.id, board, 'DA'), { declarer: 'E', nsScore: -420 });
+  }
+  const stored = project(event);
+  const snapshot = () => audienceEvent(event, stored);
+  assert.equal(snapshot().projection.matches[0].boardImps, undefined);
+  event.boards[1].publishedVp = true;
+  const shown = snapshot();
+  const [match] = shown.projection.matches;
+  assert.deepEqual(match.boardImps, { 2: [14, -14] });
+  assert.deepEqual(match.runningImps, [14, -14]);
+  assert.deepEqual(shown.results, {});
+  assert.doesNotMatch(JSON.stringify(shown), /"nsScore"|"level"|"strain"|"doubled"|"declarer"|"tricks"|"lead"|"datum"/);
+  // A different contract and lead in the same IMP band must be indistinguishable.
+  Object.assign(event.results[resultKey(open.id, 2)], { level: 3, strain: 'NT', tricks: 9, nsScore: 600, lead: 'C2' });
+  assert.deepEqual(snapshot(), shown);
+  event.boards[1].publishedVp = false;
+  assert.equal(snapshot().projection.matches[0].boardImps, undefined);
+});
+
 test('settled Howell results stay hidden while a later round still plays that board', () => {
   const event = howell();
   const board = 1;

@@ -616,6 +616,7 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   });
   const closed = assignments.find(a => a.round === 2 && a.room === 'closed' && [a.ns, a.ew].includes('t4'))!;
   await mutate(page.request, id, { action: 'ruling', assignmentId: closed.id, board: 4, cancelled: true });
+  await mutate(page.request, id, { action: 'board-publication', board: 3, item: 'vp', published: true });
   for (const board of [3, 4]) {
     await mutate(page.request, id, {
       action: 'board-publication', board, item: 'contract', published: true,
@@ -657,7 +658,7 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   const [size, family] = await first.locator('.decimal-score').evaluate(font);
   const totalSize = page.viewportSize()!.width === 390 ? size : '15px';
   const totals = summary.locator('.mono > span');
-  await expect(totals).toHaveText(['9', '0', '16.00', '4.00']);
+  await expect(totals).toHaveText(['+9', '−9', '16.00', '4.00']);
   for (const value of await totals.all()) {
     expect(await value.evaluate(font)).toEqual([totalSize, family]);
   }

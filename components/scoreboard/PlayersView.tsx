@@ -55,6 +55,8 @@ export function PlayersView({
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
   );
   const opponentId = playerMatch && (playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns);
+  const playerMatchScore = event.projection.matches.find(match => match.id === playerMatch?.matchId);
+  const boardPoints = event.teamMethod === 'bam' ? playerMatchScore?.bamBoards : playerMatchScore?.boardImps;
   const slots = event.knockout ? knockoutSlots(event.knockout, playerId) : [];
   const slot = slots[playerRound - 1];
   const knockoutBye = slot && !slot.overtime && slot.round.matches.some(
@@ -87,8 +89,8 @@ export function PlayersView({
       );
       const openResult = event?.results[resultKey(a.id, b)];
       const closedResult = closed ? event?.results[resultKey(closed.id, b)] : undefined;
-      const points = event.teamMethod === 'bam'
-        ? event.projection.matches.find((match) => match.id === a.matchId)?.bamBoards?.[b]
+      const points = !event.knockout
+        ? boardPoints?.[b]
         : openResult && closedResult &&
           openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
           ? teamBoardImps(openResult, closedResult, event)
@@ -123,7 +125,7 @@ export function PlayersView({
         sides,
         split,
         awarded,
-        datums,
+        datums: event.teamMethod === 'bam' || (openResult && closedResult) ? datums : null,
         butlers: event.teamMethod === 'bam' ? calculateButlers() : [],
         opponentButlers: event.teamMethod === 'bam' ? calculateButlers(true) : [],
       };
@@ -136,9 +138,6 @@ export function PlayersView({
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
   const split = teamPlayerRows.some(row => row.split);
-  const playerMatchScore = event?.projection.matches.find(
-    (match) => match.id === playerMatch?.matchId,
-  );
   const homeFirst = playerMatchScore?.a === playerId;
   const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
   let matchTotals: (number | string)[] = ['—', '—'];
@@ -329,20 +328,20 @@ export function PlayersView({
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}
                         popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
                         {sides ? <DecimalScore text={signed(sides[0])} /> : '—'}
-                      </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={(content, side) => (
+                      </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={datums ? (content, side) => (
                         <button type="button" className="contract-link team-imp-average-trigger"
                           title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum（${side === 0 ? '我方' : '對手'} IMP）`}
                           popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
                           {content}
                         </button>
-                      )} />}
-                      <div id={averageId} popover="auto" className="player-detail-popover datum-popover">
+                      ) : undefined} />}
+                      {datums && <div id={averageId} popover="auto" className="player-detail-popover datum-popover">
                         <strong>牌號 {displayBoardNumber(b)} · Datum</strong>
                         {(['ns', 'ew'] as const).map((side) => <div key={side}>
                           {side === 'ns' ? '南北' : '東西'}：<span className="mono">{datums[side].datum === null ? '—' : signed(datums[side].datum)}</span>
                         </div>)}
                         <small className="muted">{datums.valid} 桌有效結果</small>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 );

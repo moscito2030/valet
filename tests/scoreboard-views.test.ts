@@ -1634,7 +1634,7 @@ test('team board comparison orders contracts by the first team’s seating direc
   delete raw.publicTiming;
   const open = raw.assignments.find((a) => a.room === 'open')!;
   const closed = raw.assignments.find((a) => a.room === 'closed')!;
-  Object.assign(raw.boards[0], { published: true, publishedContract: true });
+  Object.assign(raw.boards[0], { published: true, publishedContract: true, publishedVp: true });
   raw.results[resultKey(open.id, 1)] = {
     assignmentId: open.id, board: 1, level: 1, strain: 'NT', declarer: 'W',
     doubled: 1, tricks: 8, lead: '', nsScore: -120, updatedAt: raw.updatedAt,
@@ -2642,6 +2642,46 @@ function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names
   })));
   return { change, play, player, get raw() { return event; } };
 }
+
+test('team scorecards and board comparisons show only VP-counted IMPs without hidden contracts or Datum', () => {
+  const scores = scoreViewFixture('teams', 3, ['甲隊', '乙隊']);
+  const [open, closed] = scores.raw.assignments;
+  scores.change({ action: 'results', results: [
+    scores.play(open.id, 1), scores.play(closed.id, 1, 0),
+    scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0),
+    scores.play(open.id, 3),
+  ] });
+  scores.raw.boards[0].publishedVp = true;
+  const props = teamBoardViewProps(scores.raw, true);
+  for (const teamId of [open.ns, open.ew]) {
+    const away = teamId === open.ew;
+    const player = scores.player(teamId);
+    const cross = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
+      event: props.event, teamId, round: 1, onBoard: noop,
+    })));
+    assert.match(cross.querySelector('section p')!.textContent!, away
+      ? /暫計 VP .*IMP 合計 −9 : \+9/ : /暫計 VP .*IMP 合計 \+9 : −9/);
+    for (const view of [player, cross]) {
+      assert.deepEqual([...view.querySelectorAll('.team-imp-columns > span')].map(s => s.textContent),
+        away ? ['—', '9'] : ['9', '—']);
+      assert.equal(view.querySelectorAll('.team-imp-neutral').length, 2);
+      assert.equal(view.querySelector('.team-raw-score')?.textContent, '未公開');
+      assert.equal(view.querySelector('.contract-link > .muted')?.textContent, '未公開');
+      assert.match(view.textContent!, /待收分/);
+      assert.equal(view.querySelector('.team-imp-average-trigger, .datum-popover, .contract'), null);
+    }
+    const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...props, awayPerspective: away })));
+    const row = board.querySelector('.board-results tbody tr')!;
+    assert.equal(row.lastElementChild?.textContent, away ? '−9' : '+9');
+    assert.deepEqual([...row.querySelectorAll('.team-raw-score')].map(s => s.textContent), ['未公開', '未公開']);
+    assert.equal(row.querySelector('.butler-imp, .contract'), null);
+  }
+  scores.raw.boards[0].publishedVp = false;
+  scores.raw.boards[0].publishedContract = true;
+  assert.equal(scores.player(open.ns).querySelector('.team-imp-columns'), null);
+  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(scores.raw))));
+  assert.equal(board.querySelector('.board-results tbody td.accent')?.textContent, '—');
+});
 
 test('F7 double A+ shows both IMP margins from either team only with VP', () => {
   const scores = scoreViewFixture('teams', 2, ['A', 'B']);

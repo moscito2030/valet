@@ -4,7 +4,7 @@ import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigatio
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
-import { teamBoardImps } from '@/lib/scoring';
+import { matchVp } from './match-vp-scale';
 import { number, signed } from './scoreboard-shared';
 import { DecimalScore } from './score-value';
 import { ArrowLeftRight } from 'lucide-react';
@@ -63,6 +63,7 @@ export function InterleavedRound({
           const own = teamId === m.a ? open : closed,
             other = teamId === m.a ? closed : open;
           const imps = teamImpSides(m.runningImps, teamId === m.a);
+          const [vpA, vpB] = imps ? matchVp(event, m) : [m.vpA, m.vpB];
           return (
             <section key={m.id}>
               <h4>
@@ -72,9 +73,9 @@ export function InterleavedRound({
                 <ArrowLeftRight size={15} />交換視角
               </button>}
               <p>
-                VP {number(teamId === m.a ? m.vpA : m.vpB)} :{' '}
-                {number(teamId === m.a ? m.vpB : m.vpA)}
-                {m.vpA !== null && imps && ` · IMP 合計 ${signed(imps[0])} : ${signed(imps[1])}`}
+                {imps && m.vpA === null ? '暫計 VP' : 'VP'} {number(teamId === m.a ? vpA : vpB)} :{' '}
+                {number(teamId === m.a ? vpB : vpA)}
+                {imps && ` · IMP 合計 ${signed(imps[0])} : ${signed(imps[1])}`}
                 {' '}· 已比對 {m.completed} / {m.total} 副
               </p>
               <div className="table-scroll">
@@ -96,12 +97,7 @@ export function InterleavedRound({
                       const displayNumber = displayedBoardNumber(board, event);
                       const x = event.results[resultKey(open.id, board)],
                         y = event.results[resultKey(closed.id, board)];
-                      const cancelled = [x, y].some(
-                        (r) => r?.status === 'cancelled',
-                      );
-                      const points = event.teamMethod === 'bam'
-                        ? m.bamBoards?.[board]
-                        : x && y && !cancelled ? teamBoardImps(x, y, event) : undefined;
+                      const points = (event.teamMethod === 'bam' ? m.bamBoards : m.boardImps)?.[board];
                       const sides = teamImpSides(points, teamId === m.a);
                       const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (

@@ -21,6 +21,7 @@ import { HcpSummary } from '../hcp-fields';
 import { BoardShareActions } from '../board-share-actions';
 import { Contract, hasDeal, pairTone, signed } from '../scoreboard-shared';
 import { DealDiagram } from '../scoreboard-widgets';
+import { TeamRoomResult } from '../team-room-result';
 
 type Props = {
   awayPerspective: boolean;
@@ -417,9 +418,10 @@ export function BoardsView({
                       if (!closed) return null;
                       const x = boardResults[resultKey(a.id, selectedBoard.number)],
                         y = boardResults[resultKey(closed.id, selectedBoard.number)];
-                      const points = event.teamMethod === 'bam' && !privatePreview
-                        ? event.projection.matches.find((m) => m.id === a.matchId)?.bamBoards?.[selectedBoard.number]
-                        : x && y ? teamBoardPoints(x, y, event) : undefined;
+                      const match = event.projection.matches.find(m => m.id === a.matchId);
+                      const points = privatePreview || event.knockout
+                        ? x && y ? teamBoardPoints(x, y, event) : undefined
+                        : (event.teamMethod === 'bam' ? match?.bamBoards : match?.boardImps)?.[selectedBoard.number];
                       const score = points?.[awayPerspective ? 1 : 0];
                       const nsTable = awayPerspective ? closed : a;
                       const contracts = [
@@ -461,7 +463,7 @@ export function BoardsView({
                             </small>
                           </td>
                           {contracts.map(({ table, label, result, side }) => {
-                            const awarded = awardedResult(result, side);
+                            const received = blackout || hasResult?.[resultKey(table.id, selectedBoard.number)];
                             return (
                               <td
                                 key={table.id}
@@ -481,13 +483,9 @@ export function BoardsView({
                                   }
                                 }}
                               >
-                                <Contract result={awarded} hasResult={blackout || hasResult?.[resultKey(table.id, selectedBoard.number)]} />
-                                <small className="block mono team-raw-score">
-                                  {isPlayed(awarded)
-                                      ? signed(side === 'ns' ? awarded.nsScore : -awarded.nsScore)
-                                      : '—'}
+                                <TeamRoomResult result={result} side={side} hasResult={received}>
                                   {butlerHint(result, side)}
-                                </small>
+                                </TeamRoomResult>
                               </td>
                             );
                           })}
