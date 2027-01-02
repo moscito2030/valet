@@ -22,6 +22,7 @@ import { createNormalizedRepository, readAdminAudit } from '../lib/storage/norma
 import { pollTablet, submitTablet } from '../lib/storage/tablet';
 import { swissPreview } from '../lib/swiss';
 import { loadRoute } from './helpers/club-route';
+import { assertSplitContract } from './helpers/split-contract';
 import { createTestDb } from './helpers/sql';
 
 function setup(kind: Kind, count = 4, interleaved = false, { howell = false, phantom, swiss = false, boardsPerRound = 1 }: { howell?: boolean; phantom?: number; swiss?: boolean; boardsPerRound?: number } = {}) {
@@ -1046,13 +1047,13 @@ test('team card follows the recorder for split awards and defaults to NS without
   const check = (title: string, value: string) => {
     assert.equal(container.querySelector('.club-board-meta')?.textContent, title);
     assert.equal(container.querySelector('.club-board-score')?.textContent, value);
+    assertSplitContract(container.querySelector('.club-board-row > .club-board-split')!, [
+      '3NT 北 +1 / ♣\uFE0ET', '3NT 北 −1 / ♦\uFE0EK',
+    ]);
   };
   await render();
   check('南北原始分', '+430*');
   const split = container.querySelector('.club-board-row > .club-board-split')!;
-  assert.deepEqual([...split.children].map(line => line.textContent), [
-    '南北 3NT 北 +1 裁判 / ♣\uFE0ET', '東西 3NT 北 −1 裁判 / ♦\uFE0EK',
-  ]);
   assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 −1']);
   assert.deepEqual([...split.querySelectorAll('[role="img"]')].map(el => el.getAttribute('aria-label')), ['首引 ♣\uFE0ET', '首引 ♦\uFE0EK']);
   for (const [recorderSeat, title, value] of [['W', '東西原始分', '+50*'], ['S', '南北原始分', '+430*']]) {
@@ -1061,6 +1062,10 @@ test('team card follows the recorder for split awards and defaults to NS without
     await tick();
     check(title, value);
   }
+  s.apply({ action: 'results', results: [s.result(a, a.boards[1])] });
+  await tick();
+  assert.ok(container.querySelector('.club-team-review'));
+  check('南北原始分', '+430*');
 });
 
 function scoreTablet(t: TestContext) {
@@ -1190,9 +1195,8 @@ test('scorecard uses Chinese directions for vulnerability, raw scores and direct
   card.boards[1].result = { ...result, board: card.boards[1].number, status: 'adjusted', adjusted: { ns: 'A+', ew: 'A−' } };
   await tick();
   const rows = container.querySelectorAll('.club-board-result');
-  assert.deepEqual([...rows[0].querySelectorAll('.club-board-split > span')].map(line => line.textContent), [
-    '南北 3NT 北 = 裁判', '東西 3NT 北 −1 裁判',
-  ]);
+  assertSplitContract(rows[0].querySelector('.club-board-split')!, ['3NT 北 =', '3NT 北 −1']);
+  assert.equal(rows[1].querySelector('svg'), null);
   assert.equal(rows[0].querySelector(':scope > small')?.textContent, `南北 +${result.nsScore}*`);
   assert.match(rows[1].textContent, /調整分 南北 A\+ \/ 東西 A−/);
 });

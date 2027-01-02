@@ -668,7 +668,8 @@
       ' ' + seats[r.declarer] + ' ' + deltaText(r.tricks - r.level - 6);
   }
 
-  function contractLead(parent, r) {
+  function addContract(parent, r) {
+    add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
     var lead = normalLead(r.lead);
     if (r.level && lead) {
       add(parent, 'span', 'muted', ' / ');
@@ -677,16 +678,10 @@
     }
   }
 
-  function addContract(parent, r) {
-    add(parent, 'strong', r.level ? suitClass(r.strain) : '', contractText(r));
-  }
-
   function splitContract(parent, side, r) {
     var line = add(parent, 'span', 'split-contract');
-    add(line, 'small', '', directions[side] + ' ');
+    add(line, 'span', 'sr-only', directions[side] + ' ');
     addContract(line, r);
-    add(line, 'small', '', ' 裁判');
-    contractLead(line, r);
   }
 
   function describeResult(parent, r) {
@@ -695,12 +690,11 @@
     else if (r.status === 'adjusted') {
       add(parent, 'span', '', '調整分 南北 ' + r.adjusted.ns + ' / 東西 ' + r.adjusted.ew);
     } else if (r.split) {
-      splitContract(parent, 'ns', r.split.ns);
-      splitContract(parent, 'ew', r.split.ew);
-    } else {
-      addContract(parent, r);
-      contractLead(parent, r);
-    }
+      var contracts = add(parent, 'span', 'split-contracts');
+      contracts.appendChild(document.getElementById('split-fork').content.cloneNode(true));
+      splitContract(contracts, 'ns', r.split.ns);
+      splitContract(contracts, 'ew', r.split.ew);
+    } else addContract(parent, r);
     if (r.hcp) {
       var points = ['N', 'E', 'S', 'W'].map(function (s) {
         return seats[s] + ' ' + (r.hcp[s] == null ? '—' : r.hcp[s]);
