@@ -291,8 +291,8 @@
   color: var(--theme-muted, color-mix(in srgb, var(--text-muted) 75%, var(--text-primary)));
 }
 .club-board-row .contract small { font-size: 12px; }
-.club-board-split .contract { display: none; }
-.club-board-split small { font-size: inherit; color: inherit; }
+.club-board-split > span { display: block; }
+.club-board-split .club-split-label { font-size: 13px; color: var(--text-muted); }
 .club-lead-separator { opacity: .65; }
 .club-unscored { color: var(--text-muted); }
 .club-unscored svg, .club-unscored .club-board-score { opacity: .75; }
@@ -304,10 +304,7 @@
     margin-inline: auto;
   }
   .club-board-row { grid-template-columns: 56px minmax(0, 1fr) auto; }
-  .club-board-split { font-size: 13px; }
-  .club-board-split > span { display: inline-block; }
-  .club-board-split .contract { display: inline; }
-  .club-split-tricks { display: none; }
+  .club-board-split { white-space: nowrap; }
   .club-team-card h2, .club-board-row strong, .club-board-score { font-size: 18px; }
   .club-team-card .club-matchup strong,
   .club-board-row .contract,

@@ -163,6 +163,11 @@ button:enabled:active, button[aria-pressed="true"] {
 .line .number { flex: 0 0 3em; font-size: 18px; }
 .line .score { font-size: 18px; }
 .line .status { flex: 0 0 auto; }
+.split-contract { display: block; }
+.split-contract small { display: inline; }
+@media (min-width: 561px) {
+  .split-contract { white-space: nowrap; }
+}
 .row .score { flex: 0 0 70px; text-align: right; white-space: nowrap; }
 .team-match-summary { padding: 10px 0; background: var(--surface-table-heading); border-top: 1px solid var(--border-default); }
 .team-match-summary > div { display: flex; align-items: center; justify-content: flex-end; font-size: 15px; }

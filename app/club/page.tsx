@@ -1,7 +1,7 @@
 'use client';
 import { compatibilityCheck } from '@/lib/legacy-check';
 import tabletDevice from '@/public/tablet-device';
-import { contractWithoutLead, describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
+import { describeContract, ScorePencil, TeamLead } from '@/components/club-contract';
 import { RetiredTablet, reviewLine, type ReviewLine } from '@/components/retired-tablet';
 import { isAccessDenied } from '@/lib/access-response';
 import { adjustedLabel } from '@/lib/adjusted-score';
@@ -42,13 +42,12 @@ import { createClubAutoFollow } from '@/lib/followed-participant';
 import { participantResultsLink } from '@/lib/scoreboard-link';
 
 function TeamSplitContract({ split }: { split: NonNullable<Result['split']> }) {
-  const award = (result: ResultInput) => <>
-    <span className="club-split-tricks">{contractWithoutLead(result)}</span>
-    <Contract result={result} labels={sideNames} />
-    <TeamLead result={result} />
-  </>;
   return <span className="club-board-split">
-    裁判不平衡合約：<span>南北 {award(split.ns)} / 東西 {award(split.ew)}</span>
+    {sides.map(side => <span key={side}>
+      <small className="club-split-label">{side === 'ns' ? '南北' : '東西'}</small>{' '}
+      <Contract result={split[side]} labels={sideNames} /> <small className="club-split-label">裁判</small>
+      <TeamLead result={split[side]} />
+    </span>)}
   </span>;
 }
 const reviewChanged = '成績剛有變動，請再核對一次後確認。';
@@ -1058,16 +1057,15 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
             const result = pending ?? b.result;
             const score: Pick<Result, 'nsScore' | 'split'> | null = pending
               ? { nsScore: contractScore(pending, b.vulnerability) } : isPlayed(b.result) ? b.result : null;
-            const split = !pending && b.result?.split;
-            const splitLabel = !teamCard && split && `裁判不平衡合約：南北 ${describeContract(split.ns)} / 東西 ${describeContract(split.ew)}`;
+            const splitContract = score?.split && <TeamSplitContract split={score.split} />;
+            const scoreMark = score?.split ? '*' : '';
             const toggle = () => editing ? setDraft(null) : edit(b.number);
             const rowClass = result ? 'club-board-row' : 'club-board-row club-unscored';
             const row = teamCard && <>
               <strong>牌 {number}</strong>
               {!result ? <ScorePencil canScore={canScore} />
-                : split ? <TeamSplitContract split={split} />
-                : <span><Contract result={result} labels={sideNames} /><TeamLead result={result} /></span>}
-              <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) : '—'}</span>
+                : splitContract ?? <span><Contract result={result} labels={sideNames} /><TeamLead result={result} /></span>}
+              <span className="club-board-score">{score ? collectionScoreText(score, teamScoreSide) + scoreMark : '—'}</span>
             </>;
             return <div key={b.number} className="club-board-result" data-corrected={accepted ? undefined : b.corrected}>
               {card ? <ChicagoBoardRow number={number} round={data.round}
@@ -1082,8 +1080,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
                 {pending && <small>待送</small>}
               </> : <>
                 <strong>牌 {number}</strong>
-                <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : splitLabel || (adjustedLabel(b.result, sideNames) ?? describeContract(b.result))}</span>
-                {score && <small>{collectionScoreLabel(score, scoreSide)}{pending && ' · 待送'}</small>}
+                {splitContract ?? <span>{pending ? describeContract(pending) : !b.result ? '未收分' : b.result.status === 'cancelled' ? '取消' : adjustedLabel(b.result, sideNames) ?? describeContract(b.result)}</span>}
+                {score && <small>{collectionScoreLabel(score, scoreSide)}{scoreMark}{pending && ' · 待送'}</small>}
               </>}
               {!card && <HcpSummary hcp={result?.hcp} />}
               {entry && !pending ? <>
