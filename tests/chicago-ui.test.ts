@@ -174,10 +174,7 @@ test('Chicago public tabs, trend highlighting and row navigation work across dir
     assert.ok(panel.nextElementSibling?.matches('.panel.chicago-trend'));
     assert.equal(panel.querySelector('.table-footer, .live-dot'), null);
     assert.doesNotMatch(document.body.textContent!, /即時更新排行榜|逐副更新|各桌收齊後更新/);
-    const refresh = document.querySelector('.event-refresh-button')!;
-    assert.equal(refresh.textContent, '更新');
-    assert.equal(refresh.childElementCount, 0);
-    assert.equal(refresh.hasAttribute('title'), false);
+    assert.equal(document.querySelector('.event-refresh-button'), null);
     await act(async () => t.mock.timers.tick(9999));
     assert.equal(progressReads(), 1);
     await act(async () => t.mock.timers.tick(1));

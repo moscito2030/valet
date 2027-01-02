@@ -29,7 +29,6 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
   const [snapshot, setSnapshot] = useState<Incoming | null>(null);
   const event = snapshot?.event ?? null;
   const [fetching, setFetching] = useState(false);
-  const [autoRefresh, setAutoRefresh] = useState(false);
   const [autoRefreshDisabled, setAutoRefreshDisabled] = useState(false);
   const policy = useRef<Policy>({ revision: 0, disabled: false });
   const pendingPolicy = useRef<Policy | null>(null);
@@ -48,7 +47,6 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     // Logging out invalidates the download, not an already received disable.
     if (pendingPolicy.current?.disabled) {
       policy.current = pendingPolicy.current;
-      setAutoRefresh(false);
     }
     pendingPolicy.current = null;
     held.current = null;
@@ -59,15 +57,13 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     latest.current = null;
     receipts.current = null;
     setSnapshot(null);
-    setAutoRefresh(false);
   }, [invalidateRequests]);
   const resetEvent = useCallback(() => {
     policy.current = { revision: 0, disabled: false };
     pendingPolicy.current = null;
     clearSession();
   }, [clearSession]);
-  // Stop scheduling as soon as progress disables refresh. Keep the viewer's
-  // choice until we know whether a stale URL returned a newer competition.
+  // Stop scheduling immediately, even while the standings download is pending.
   const acceptPolicy = useCallback((next: Policy, source: 'progress' | 'snapshot' | 'partial') => {
     const current = latest.current;
     const known = current?.competition?.revision ?? 0;
@@ -82,7 +78,6 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     policy.current = { revision: source === 'partial' ? next.revision : 0, disabled: next.disabled };
     pendingPolicy.current = null;
     setAutoRefreshDisabled(next.disabled);
-    if (next.disabled) setAutoRefresh(false);
   }, []);
   const acceptProgress = useCallback((revision: number, data: Progress) => {
     if (receipts.current && receipts.current.revision >= revision) return;
@@ -94,8 +89,6 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
   }, []);
   const acceptSnapshot = useCallback((incoming: Incoming, disabled?: boolean) => {
     const current = latest.current;
-    if (!current && (incoming.event.chicago || incoming.event.jungleCup) && !disabled && incoming.event.status !== 'finished')
-      setAutoRefresh(true);
     const merged = latestSnapshot(current, incoming.event);
     const coversStage = incoming.event.revision === merged.revision;
     const coversCompetition = merged.competition
@@ -227,7 +220,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     [id, acceptSnapshot, acceptProgress, acceptPolicy, resetEvent, setError],
   );
   useEffect(() => {
-    if (!autoRefresh || autoRefreshDisabled || !event || event.status === 'finished' || tab === 'admin') return;
+    if (autoRefreshDisabled || !event || event.status === 'finished' || tab === 'admin') return;
     const interval = event.jungleCup ? 3000 : (event.audienceRefreshSeconds ?? (event.gameMode === 'chicago' ? 10 : 30)) * 1000;
     const isActive = () => document.visibilityState === 'visible' && document.hasFocus();
     let active = isActive();
@@ -251,7 +244,7 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
         const status = (error as { status?: number }).status;
         if (status === 401 || status === 403 || status === 404) return;
         failures++;
-        setError(!alive || policy.current.disabled ? '更新失敗，保留上次成績。請手動更新。'
+        setError(!alive || policy.current.disabled ? '更新失敗，保留上次成績。'
           : '更新失敗，保留上次成績。連線恢復後會重試。');
       }
       if (alive && !signal.aborted) timer = setTimeout(tick, Math.min(120000, interval * 2 ** failures));
@@ -279,8 +272,8 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
       window.removeEventListener('focus', onActivityChange);
       window.removeEventListener('blur', onActivityChange);
     };
-  }, [autoRefresh, autoRefreshDisabled, event?.id, event?.status, event?.gameMode, event?.teamFormat, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
+  }, [autoRefreshDisabled, event?.id, event?.status, event?.gameMode, event?.teamFormat, event?.audienceRefreshSeconds, tab, refreshEvent, setError]);
 
   return { event, progressRevision: snapshot?.progressRevision ?? 0,
-    resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, fetching, autoRefresh, setAutoRefresh, autoRefreshDisabled };
+    resetEvent, clearSession, invalidateRequests, refreshEvent, applyConflictSnapshot, fetching, autoRefreshDisabled };
 }
