@@ -326,6 +326,7 @@ function describe(entry: Audit, location: Locations): Summary {
     case '芝加哥計分設定': return director('儲存芝加哥設定', note('儲存芝加哥設定'));
     case '隊伍賽員名單': return director('更新隊伍賽員名單', note());
     case '修改淘汰賽輪次名稱':
+    case '退掉全部平板':
     case '公開全部成績與牌型':
     case '匯入成績':
     case '匯入賽程編排':

@@ -91,7 +91,7 @@ async function review(page: Page) {
 }
 
 for (const legacy of [false, true]) {
-  test(`${legacy ? 'legacy' : 'modern'} tablet reload after release returns to its code by link`, async ({ page, browser }) => {
+  test(`${legacy ? 'legacy' : 'modern'} tablet reload after release returns automatically to its code`, async ({ page, browser }) => {
     const { id } = await setupStage(page);
     await using tablet = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     await tablet.route('https://**/*', route => route.abort());
@@ -114,14 +114,19 @@ for (const legacy of [false, true]) {
     await dispatch('assign');
     await expect(card).toBeVisible({ timeout: 20000 });
     await expect(back).toHaveCount(0);
+    // Keep returning the revoked assignment until the code is visible.
+    const lease = new URL(tablet.url()).hash.split('.')[1];
+    await tablet.route('**/api/tablet', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), assignment: { id, lease } } });
+    });
     await dispatch('release');
     await tablet.reload();
-    await expect(tablet.locator('main')).toContainText('已被裁判退掉');
-    await expect(back).toHaveAttribute('href', '/t');
-    await back.click();
     await expect(tablet.locator('#tablet-code')).toHaveText(code);
     await expect(tablet.locator('#tablet-qr')).toBeVisible();
-    await expect(tablet).toHaveURL(origin + (legacy ? '/t-legacy.html' : '/t'));
+    await expect(tablet).toHaveURL(origin + (legacy ? '/t-legacy.html' : '/t') + '#retired');
+    await expect(tablet.getByRole('button', { name: '返回收分卡' })).toBeHidden();
+    await tablet.unroute('**/api/tablet');
 
     // The card can also fail while /api/tablet still reports the same assignment.
     await dispatch('assign');
@@ -139,6 +144,63 @@ for (const legacy of [false, true]) {
     await expect(card).toBeVisible({ timeout: 20000 });
   });
 }
+
+test('director can cancel or confirm release-all, then reassign modern and legacy tablets', async ({ page, browser }) => {
+  const { id } = await setupStage(page);
+  const viewport = { width: 1024, height: 768 };
+  await using modern = await browser.newPage({ viewport });
+  await using legacy = await browser.newPage({ viewport });
+  for (const tablet of [modern, legacy]) await tablet.route('https://**/*', route => route.abort());
+  const one = await entry(modern);
+  const two = await entry(legacy, true);
+  await page.goto('/?event=' + id + '&view=standings');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('登入身分：裁判').click();
+  await page.locator('.identity-menu').click();
+  await button('圈次與裝置收分').click();
+  const panel = page.getByRole('region', { name: '平板派機' });
+  const release = panel.getByRole('button', { name: '全部退掉' });
+  const first = '第 1 桌 · 開室';
+  const second = '第 1 桌 · 閉室';
+  async function assign(table: string, code: string) {
+    await button(table).click();
+    await panel.getByLabel('裝置短碼').fill(code);
+    await panel.getByRole('button', { name: '指派', exact: true }).click();
+    await expect(button(table)).toContainText(code);
+  }
+  await expect(panel).toBeVisible();
+  await expect(release).toBeHidden();
+  await assign(first, one.code);
+  await assign(second, two.code);
+  await expect(modern.locator('main')).toContainText(first, { timeout: 20000 });
+  await expect(legacy.locator('#card')).toContainText(second, { timeout: 20000 });
+
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/tablets')) writes.push(request.postDataJSON().action);
+  });
+  page.once('dialog', dialog => dialog.dismiss());
+  await release.click();
+  expect(writes).toEqual([]);
+  await expect(button(first)).toContainText(one.code);
+  await expect(button(second)).toContainText(two.code);
+  page.once('dialog', dialog => dialog.accept());
+  await release.click();
+  await expect(release).toBeHidden();
+  expect(writes).toEqual(['release-all']);
+  for (const [tablet, path, code] of [[modern, '/t', one.code], [legacy, '/t-legacy.html', two.code]] as const) {
+    await expect(tablet).toHaveURL(origin + path + '#retired', { timeout: 20000 });
+    await expect(tablet.locator('#tablet-code')).toHaveText(code);
+    await expect(tablet.locator('#tablet-qr')).toBeVisible();
+  }
+  await assign(first, two.code);
+  await assign(second, one.code);
+  await expect(modern.locator('main')).toContainText(second, { timeout: 20000 });
+  await expect(legacy.locator('#card')).toContainText(first, { timeout: 20000 });
+  await button('操作紀錄').click();
+  await expect(page.getByText('裁判退掉全部平板')).toBeVisible();
+  await expect(page.getByText('共 2 台')).toBeVisible();
+});
 
 test('a reissued single-table link still follows retirement after a reload', async ({ page, browser }) => {
   const { id, configure, link } = await setupStage(page);
@@ -312,6 +374,7 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await expect.poll(async () => (await stage()).results['r1m1o:1']?.level).toBe(0);
     for (const theme of ['light', 'sepia', 'nord', 'dracula', 'forest']) {
       await phone.evaluate(t => document.documentElement.dataset.theme = t, theme);
+      await expect(button('全部退掉')).toBeEnabled();
       expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
     }
     await panel.evaluate(el => el.scrollIntoView({ block: 'center' }));

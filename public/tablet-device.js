@@ -26,9 +26,9 @@ tabletDevice.remember = function (lease) {
   } catch (e) { /* The open card still keeps the lease in memory. */ }
 };
 
-// A reissued table link can fail while the device is still assigned.
-tabletDevice.showCodeOnReturn = function () {
-  try { window.sessionStorage.setItem('valet:tablet-return', '1'); } catch (e) {}
+// A manual return shows the current QR. Automatic retirement skips only the old lease.
+tabletDevice.showCodeOnReturn = function (lease) {
+  try { window.sessionStorage.setItem('valet:tablet-return', typeof lease === 'string' ? lease : '1'); } catch (e) {}
 };
 
 // The entry page and a card whose single-table link expired both need to

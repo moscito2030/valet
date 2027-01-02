@@ -17,6 +17,7 @@ export interface Tablets {
   list(id: string): Promise<TabletStatus[]>;
   assign(target: Destination, code: string): Promise<void>;
   release(id: string, key: string, code: string): Promise<void>;
+  releaseAll(id: string): Promise<void>;
   claim(target: Destination, hash: string): Promise<TabletGrant>;
   verify(id: string, hash: string, lease: string, touch?: boolean): Promise<TabletGrant>;
 }
@@ -68,8 +69,8 @@ export function localTablets(
   directory: string,
   lock: <T>(fn: () => Promise<T>) => Promise<T>,
   active: (id: string, key: string) => Promise<boolean>,
-): Tablets & {
-  removeStages(ids: Set<string>, release?: Release): Promise<void>;
+): Omit<Tablets, 'releaseAll'> & {
+  removeStages(ids: Set<string>, release?: Release): Promise<number>;
 } {
   const file = path.join(directory, 'tablets.json');
   async function read(): Promise<Device[]> {
@@ -112,10 +113,14 @@ export function localTablets(
   return {
     // The event write already holds the local lock.
     removeStages: (ids, release = 'all') => update(rows => {
+      let count = 0;
       for (const row of rows) {
-        if (row.binding && ids.has(row.binding.id) && (release === 'all' || release.includes(row.binding.key)))
+        if (row.binding && ids.has(row.binding.id) && (release === 'all' || release.includes(row.binding.key))) {
           delete row.binding;
+          count++;
+        }
       }
+      return count;
     }),
     register: hash => change(async rows => {
       const { code, binding } = await ensure(rows, hash);
@@ -273,6 +278,21 @@ export function sqlTablets(sql: Sql): Tablets {
         WHERE event_id = ${id} AND device_key = ${key} AND code = ${code} RETURNING code`;
       const [, rows] = await commitSql(sql, cap.batches);
       if (!rows.length) throw changed();
+    },
+    async releaseAll(id) {
+      const cap = captureSql();
+      cap.sql`SELECT pg_advisory_xact_lock(hashtextextended(${id}, 0))`;
+      cap.sql`SELECT pg_advisory_xact_lock(74951, 1)`;
+      cap.sql`WITH released AS (
+          UPDATE bridge_tablets SET event_id = NULL, device_key = NULL, device_label = NULL,
+            movement_size = NULL, lease = NULL, last_seen = NULL WHERE event_id = ${id} RETURNING 1
+        )
+        INSERT INTO bridge_audit(event_id, seq, document)
+        SELECT s.id, nextval('bridge_data_version'), jsonb_build_object(
+          'at', ${new Date().toISOString()}::text, 'action', '退掉全部平板', 'reason', '退掉全部平板',
+          'revision', s.revision, 'detail', concat('共 ', count(*), ' 台'))
+        FROM bridge_stages s CROSS JOIN released WHERE s.id = ${id} GROUP BY s.id`;
+      await commitSql(sql, cap.batches);
     },
     async claim(target, hash) {
       const { code } = await register(hash);

@@ -318,7 +318,20 @@ export function createLocalRepository(directory: string): EventRepository & {
     });
   }
   return {
-    tablets,
+    tablets: {
+      ...tablets,
+      releaseAll: id => localLock(async () => {
+        const data = await localRead();
+        const stage = data.filter(isStage).find(s => s.event.id === id);
+        if (!stage) return;
+        const count = await tablets.removeStages(new Set([id]));
+        if (!count) return;
+        const action = '退掉全部平板';
+        stage.event.audit.push({ at: new Date().toISOString(), action, reason: action,
+          revision: stage.event.revision, detail: `共 ${count} 台` });
+        await localSave(data);
+      }),
+    },
     listEvents,
     listEventIndex,
     async readClubStatus(id, validator, correctionId = null, reviewId = null) {

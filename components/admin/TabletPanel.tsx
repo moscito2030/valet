@@ -112,19 +112,20 @@ export function TabletPanel({ id, devices, disabled }: {
     return () => { version.current++; clearInterval(timer); };
   }, [url]);
 
-  async function change(action: 'assign' | 'release', key: string, code: string) {
+  async function change(command: { action: 'assign' | 'release'; key: string; code: string } | { action: 'release-all' }) {
     if (locked || writing.current) return;
+    if (command.action === 'release-all' && !window.confirm('確定退掉本賽段所有已派的平板？')) return;
     writing.current = true;
     setBusy(true);
     setError('');
     const request = ++version.current;
     try {
-      const data = await api<Status>(url, { method: 'POST', body: JSON.stringify({ action, key, code }) });
+      const data = await api<Status>(url, { method: 'POST', body: JSON.stringify(command) });
       if (request !== version.current) return;
       setStatus(data.tablets);
       setReadError('');
-      if (action === 'assign') {
-        last.current = code;
+      if (command.action === 'assign') {
+        last.current = command.code;
         setInput('');
         const next = tables[tables.indexOf(current) + 1];
         if (next) select(next.key);
@@ -144,14 +145,18 @@ export function TabletPanel({ id, devices, disabled }: {
   return <section className="tablet-panel" aria-label="平板派機">
     <div className="round-workflow-heading">
       <h4>平板派機</h4>
-      <button type="button" className={scanning ? 'button subtle' : 'button primary'}
-        disabled={locked && !scanning} onClick={() => {
-          setError('');
-          last.current = '';
-          setScanning(!scanning);
-        }}>
-        <ScanLine size={17} aria-hidden="true" />{scanning ? '停止掃描' : '開始掃描'}
-      </button>
+      <div className="button-row">
+        {status.length > 0 && <button type="button" className="button subtle" disabled={locked}
+          onClick={() => void change({ action: 'release-all' })}>全部退掉</button>}
+        <button type="button" className={scanning ? 'button subtle' : 'button primary'}
+          disabled={locked && !scanning} onClick={() => {
+            setError('');
+            last.current = '';
+            setScanning(!scanning);
+          }}>
+          <ScanLine size={17} aria-hidden="true" />{scanning ? '停止掃描' : '開始掃描'}
+        </button>
+      </div>
     </div>
     {scanning && <Scanner onError={() => {
       setScanning(false);
@@ -159,10 +164,10 @@ export function TabletPanel({ id, devices, disabled }: {
     }} onCode={code => {
       if (locked || writing.current || code === last.current) return;
       last.current = code;
-      if (code) void change('assign', current.key, code);
+      if (code) void change({ action: 'assign', key: current.key, code });
     }} />}
     <p className="tablet-target" role="status">{current.label}{occupied && ' · 將替換 ' + occupied.code}</p>
-    <form onSubmit={e => { e.preventDefault(); void change('assign', current.key, input); }}>
+    <form onSubmit={e => { e.preventDefault(); void change({ action: 'assign', key: current.key, code: input }); }}>
       <input aria-label="裝置短碼" placeholder="裝置短碼" autoCapitalize="characters" autoComplete="off"
         maxLength={6} value={input} disabled={locked} onChange={e => setInput(e.target.value.trim().toUpperCase())} />
       <button type="submit" className="button subtle" disabled={locked || input.length !== 6}>
@@ -184,7 +189,7 @@ export function TabletPanel({ id, devices, disabled }: {
         </button>
         {tablet && <button type="button" className="button subtle" disabled={locked}
           aria-label={'退掉' + label + ' ' + tablet.code}
-          onClick={() => void change('release', key, tablet.code)}>退掉</button>}
+          onClick={() => void change({ action: 'release', key, code: tablet.code })}>退掉</button>}
       </div>;
     })}
   </section>;
