@@ -69,6 +69,11 @@ export function RoundsView({
       </section>
     );
   const name = (pid: string) => event?.participants.find((p) => p.id === pid)?.name ?? pid;
+  function openBoard(board: number, assignmentId: string) {
+    setBoard(board);
+    setSelectedResult(assignmentId);
+    setTab('boards');
+  }
   const pairMethod = event?.pairMethod ?? 'mp';
   const selectedRoundMatches =
     event?.projection.matches.filter((m) =>
@@ -98,15 +103,7 @@ export function RoundsView({
     <section className="panel round-panel">
       {picker}
       {event.teamMovement === 'interleaved' && (
-        <InterleavedRound
-          event={event}
-          round={round}
-          onBoard={(b, a) => {
-            setBoard(b);
-            setSelectedResult(a);
-            setTab('boards');
-          }}
-        />
+        <InterleavedRound event={event} round={round} onBoard={openBoard} />
       )}
       {unpaired > 0 && <p className="footnote team-bye-note">尚有 {unpaired} 隊未排入本圈</p>}
       {byes.map((b) => (
@@ -119,6 +116,7 @@ export function RoundsView({
         <div className="match-grid">
           {!selectedRoundMatches.length && <div className="empty compact">本圈賽程尚未公布</div>}
           {selectedRoundMatches.map((m) => {
+            const open = event.assignments.find((a) => a.matchId === m.id && a.room === 'open');
             const openTeam = (id: string) => {
               setPerson(id);
               setPlayerRound(round);
@@ -134,13 +132,13 @@ export function RoundsView({
                 title={
                   event.teamMovement === 'interleaved'
                     ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
-                    : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`
+                    : `第 ${open?.table ?? '—'} 桌`
                 }
                 progress={matchStatus(event, m, round)}
                 bottom={
                   <>
                     <MatchVpScale event={event} match={m} started={started} />
-                    <MatchResultsLink onClick={() => openTeam(m.a)} />
+                    {open && <MatchResultsLink onClick={() => openBoard(open.boards[0], open.id)} />}
                   </>
                 }
               >

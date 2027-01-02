@@ -2068,14 +2068,17 @@ test('finish-review button submits a valid audited command without a score corre
   assert.deepEqual(updated.event.results, raw.results);
   assert.equal(updated.event.audit.at(-1)?.reason, '完成覆核並結束賽段');
 });
-test('league cards lead with VP, keep IMP below and open the home team in the selected round', async () => {
+test('league cards open the first board in the open room and team names open team scores', async () => {
   const raw = createEvent({name:'導覽測試',kind:'teams',date:'2026-10-20',venue:'',names:['甲','乙','丙','丁'],rounds:2,boardsPerRound:2});
   const event = audienceEvent(raw, project(raw));
-  let person = '', selectedRound = 0, tab = '';
+  const match = event.projection.matches.find(m => m.round === 2)!;
+  const open = event.assignments.find(a => a.matchId === match.id && a.room === 'open')!;
+  let person = '', selectedRound = 0, tab = '', board = 0, assignment = '';
   await withRenderedView(async ({ render, button }) => {
     await render(createElement(RoundsView, {
-      event, round: 2, setRound: noop, setSelectedResult: noop,
-      setBoard: () => { throw new Error('Must not open board view'); },
+      event, round: 2, setRound: noop,
+      setSelectedResult: (v) => { assignment = String(v); },
+      setBoard: (v) => { board = Number(v); },
       setPerson: (v) => { person = String(v); },
       setPlayerRound: (v) => { selectedRound = Number(v); },
       setTab: (v) => { tab = String(v); },
@@ -2083,9 +2086,11 @@ test('league cards lead with VP, keep IMP below and open the home team in the se
     const card = document.querySelector('.match-card')!;
     assert.deepEqual(Array.from(card.querySelectorAll('.match-team b'), b => b.textContent), ['—', '—']);
     assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP — : —/);
-    await act(async () => button('本場成績')!.click());
+    await act(async () => button('查看逐副成績')!.click());
+    assert.deepEqual([tab, board, assignment], ['boards', open.boards[0], open.id]);
+    await act(async () => card.querySelector<HTMLButtonElement>('.match-team-link')!.click());
   });
-  assert.equal(person, event.projection.matches.find(m=>m.round===2)!.a);
+  assert.equal(person, match.a);
   assert.equal(selectedRound,2);
   assert.equal(tab,'players');
 });
@@ -2773,6 +2778,20 @@ test('interleaved results display box numbers but open the serial board in eithe
     }
     for (const button of rows[0].querySelectorAll('button')) button.click();
     assert.deepEqual(selected, [[33, open.id], [33, closed.id]]);
+
+    const view = audienceEvent(event);
+    let board = 0, assignment = '', tab = '';
+    await render(createElement(RoundsView, {
+      event: view, round: closed.round, setRound: noop, setPerson: noop, setPlayerRound: noop,
+      setBoard: v => { board = Number(v); },
+      setSelectedResult: v => { assignment = String(v); },
+      setTab: v => { tab = String(v); },
+    }));
+    const card = [...document.querySelectorAll('.match-card')].find(card =>
+      card.querySelector('.team-home strong')?.textContent === view.participants.find(p => p.id === open.ns)!.name &&
+      card.querySelector('.team-away strong')?.textContent === view.participants.find(p => p.id === open.ew)!.name)!;
+    await act(async () => card.querySelector<HTMLButtonElement>('.match-results-link')!.click());
+    assert.deepEqual([tab, board, assignment], ['boards', 33, open.id]);
   });
 });
 

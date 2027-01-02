@@ -139,7 +139,7 @@ export function ScorePanel({
               onChange={(e) => {
                 const a = event.assignments.find((a) => a.id === e.target.value)!;
                 setAssignment(a.id);
-                setBoard(a.boards[0]);
+                if (!a.boards.includes(board)) setBoard(a.boards[0]);
               }}
             >
               {event.assignments

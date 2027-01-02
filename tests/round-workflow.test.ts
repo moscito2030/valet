@@ -500,6 +500,22 @@ test('last tablet confirmations reveal recovery but settlement requires the refr
   }, before);
 });
 
+test('score correction keeps the selected board when switching rooms', async t => {
+  const s = setup('table', 'teams');
+  await withReviewAdmin(t, s, true, async ({ click, container }) => {
+    await click('裁判更正成績');
+    const [table, board] = container.querySelectorAll<HTMLSelectElement>('.score-selection select');
+    for (const select of [board, table]) {
+      await act(async () => {
+        select.selectedIndex = 1;
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+      });
+    }
+    assert.equal(table.selectedIndex, 1);
+    assert.equal(board.value, '2');
+  });
+});
+
 test('director sees the original recorder per board after a rename, but downloads omit it', async t => {
   const s = setup('table');
   s.start(1);
