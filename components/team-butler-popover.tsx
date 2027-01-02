@@ -181,7 +181,7 @@ export function TeamButlerPopover({ event, teamId, inline = false }: Props) {
                 )}
               </div>
             </div>
-            {selectedTeam && <section className="team-butler-roster" aria-label="隊伍成員資訊">
+            {!boards && selectedTeam && <section className="team-butler-roster" aria-label="隊伍成員資訊">
               <strong>{selectedTeam.name}</strong>
               <dl>
                 <div><dt>隊長</dt><dd>{selectedTeam.captain || '尚未提供'}</dd></div>

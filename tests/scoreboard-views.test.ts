@@ -2163,6 +2163,7 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
     assert.deepEqual(tabs.map(t => t.textContent), ['個人', '搭檔', '單副']);
     assert.doesNotMatch(dialog.textContent!, /Individual|Pair/);
     assert.equal(tabs[0].getAttribute('aria-pressed'), 'true');
+    assert.equal(dialog.querySelector('.team-butler-roster strong')?.textContent, '甲隊');
     const scope = '已納入第 1、2 圈 · 共 2 圈';
     assert.ok(dialog.textContent!.includes(scope));
     const picker = dialog.querySelector('select')!;
@@ -2174,7 +2175,7 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
     await act(async () => tabs[2].click());
     assert.equal(picker.value, 't1');
     assert.equal(tabs[2].getAttribute('aria-pressed'), 'true');
-    assert.equal(dialog.querySelector('.team-butler-notes, .team-butler-scope, .even-round'), null);
+    assert.equal(dialog.querySelector('.team-butler-roster, .team-butler-notes, .team-butler-scope, .even-round'), null);
     const round = dialog.querySelectorAll('select')[1];
     assert.deepEqual([...round.options].map(o => o.text), ['第 1 圈', '第 2 圈']);
     assert.equal(round.value, '2');
@@ -2207,6 +2208,7 @@ test('single-board Butler uses the selected team, completed rounds and scheduled
     assert.equal(dialog.querySelector('.score-value')?.getAttribute('aria-label'), '−3');
     await act(async () => tabs[1].click());
     assert.equal(tabs[1].getAttribute('aria-pressed'), 'true');
+    assert.equal(dialog.querySelector('.team-butler-roster strong')?.textContent, '丁隊');
     assert.ok(dialog.textContent!.includes(scope));
     assert.equal(dialog.querySelectorAll('select').length, 1);
     assert.equal(picker.value, 't4');

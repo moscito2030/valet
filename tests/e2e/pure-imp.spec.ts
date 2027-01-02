@@ -711,6 +711,7 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
     }
   };
   await tabs.getByRole('button', { name: '單副' }).click();
+  await expect(dialog.locator('.team-butler-roster')).toHaveCount(0);
   const team = dialog.getByRole('combobox', { name: '查看隊伍' });
   const round = dialog.getByRole('combobox', { name: '查看圈次' });
   await expectFramedPicker(team, '8px');
@@ -729,7 +730,9 @@ test('team scorecard labels both IMP columns and leaves Butler in statistics', a
   const viewport = page.viewportSize()!;
   for (const width of viewport.width === 390 ? [390, 320] : [viewport.width]) {
     await page.setViewportSize({ ...viewport, width });
-    expect((await team.boundingBox())!.y).toBeCloseTo((await round.boundingBox())!.y);
+    const roundBox = (await round.boundingBox())!;
+    expect((await team.boundingBox())!.y).toBeCloseTo(roundBox.y);
+    expect((await dialog.locator('.team-butler-scroll').boundingBox())!.y).toBeGreaterThan(roundBox.y + roundBox.height);
     for (const table of [card, dialog.locator('.team-butler-boards')]) {
       // The scorecard button can be centered while its digits are offset.
       const centers = await table.locator(':scope > :is(thead, tbody) > tr > :first-child').evaluateAll(cells =>
