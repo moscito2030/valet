@@ -16,6 +16,11 @@ const view = {
   names: { ns: '山嵐聯隊', ew: '海風俱樂部' },
 } satisfies WaitingPreview['view'];
 
+const teams = [
+  { side: '南北', name: view.names.ns, players: ['林初晴', '何雲澈', '蘇曉岳', '方庭松', '葉青禾', '陸映川'] },
+  { side: '東西', name: view.names.ew, players: ['余沐洋', '江晴帆', '許晨汐', '周予澄'] },
+];
+
 function WaitingCard() {
   return (
     <section className="panel club-section club-team-card waiting-card">
@@ -24,14 +29,15 @@ function WaitingCard() {
         <MatchStatus state="尚未開始" badge />
       </div>
       <div className="club-matchup">
-        <div>
-          <span className="club-seat-label">南北</span>
-          <strong><PairDisplayName name={view.names.ns} /></strong>
-        </div>
-        <div>
-          <span className="club-seat-label">東西</span>
-          <strong><PairDisplayName name={view.names.ew} /></strong>
-        </div>
+        {teams.map(({ side, name, players }) => (
+          <div key={side}>
+            <span className="club-seat-label">{side}</span>
+            <strong><PairDisplayName name={name} /></strong>
+            <ul className="waiting-roster">
+              {players.map(player => <li key={player}>{player}</li>)}
+            </ul>
+          </div>
+        ))}
       </div>
     </section>
   );

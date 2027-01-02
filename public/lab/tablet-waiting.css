@@ -39,3 +39,16 @@
   padding: 10px 12px;
   border-radius: 8px;
 }
+.waiting-card .waiting-roster {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--theme-muted, var(--text-primary));
+}
+.waiting-card .team .waiting-roster { margin-top: 6px; }
+@media (max-width: 560px) {
+  .waiting-card .waiting-roster { font-size: 12px; }
+}
