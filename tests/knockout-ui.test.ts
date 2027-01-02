@@ -273,6 +273,7 @@ test('midway public bracket and details include carryover and penalty before any
   ]);
   assert.deepEqual(texts(detail, 'tfoot td'), ['18.10', '35.85']);
   assert.equal(detail.querySelector('.compact-imp'), null);
+  for (const board of e.boards) board.publishedContract = true;
   const team = dom(
     createElement(PlayersView, {
       ...props(e),
@@ -283,9 +284,10 @@ test('midway public bracket and details include carryover and penalty before any
       setTravellerSide: noop,
     }),
   );
-  const popup = team.querySelector('#player-preround-summary')!;
-  assert.deepEqual(texts(popup, 'tbody th'), ['第 1 節', '第 2 節']);
-  assert.deepEqual(texts(popup, 'tfoot td'), ['−18', '+18']);
+  assert.equal(team.querySelector('.player-round-context button, #player-preround-summary'), null);
+  assert.deepEqual(texts(team, '.team-imp-labels > span'), ['T1', 'T2']);
+  assert.deepEqual(texts(team, '.team-match-summary .mono > span'), ['12', '6']);
+  assert.doesNotMatch(team.textContent!, /帶分|罰分|調整/);
 });
 
 test('segment breaks, partial publication and a released final use one public score window', () => {
@@ -629,7 +631,7 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
   assert.equal(audienceEvent(e).projection.standings[0].score, 10);
 });
 
-test('round cards and team results deduct each penalty once through the selected round', () => {
+test('round cards deduct each penalty once without changing the match VP in team results', () => {
   const e = createEvent({
     kind: 'teams', name: '逐圈判罰', venue: '', date: '2026-12-24',
     rounds: 16, boardsPerRound: 1, names: ['甲', '乙', '丙', '丁'],
@@ -646,11 +648,11 @@ test('round cards and team results deduct each penalty once through the selected
   const card = (round: number) => texts(rounds(e, round), '.match-team-link small').find(s => s.startsWith('T1 '));
   const player = (playerRound: number) => dom(createElement(PlayersView, {
     ...props(e), person: 't1', playerRound, playerSort: 'board', setPlayerSort: noop, setTravellerSide: noop,
-  })).querySelector('#player-preround-summary .mono')!.textContent;
+  })).querySelector('.team-match-summary [aria-label="查看 VP 換算表"] span')!.textContent;
   assert.equal(card(14), 'T1 / 139.75 VP / #4');
   assert.equal(card(15), 'T1 / 146.75 VP / #4');
-  assert.equal(player(15), '139.75 → 146.75 VP');
-  assert.equal(player(16), '146.75 → 156.75 VP');
+  assert.equal(player(15), '10.00');
+  assert.equal(player(16), '10.00');
   const row = audienceEvent(e).projection.standings.find(row => row.id === 't1')!;
   assert.equal(row.score, 156.75);
   assert.equal(card(16), `T1 / ${row.score} VP / #${row.rank}`);
@@ -801,12 +803,13 @@ test('team results retain open then closed order for both teams and a native rou
     });
   const scores = (person: string, selector: string) =>
     [...dom(view(person)).querySelectorAll(selector)].map((node) => node.textContent);
-  assert.deepEqual(scores(open.ns, '.team-player-results > thead th'), [
-    '牌號',
-    '公開',
-    '關閉',
-    'IMP',
+  assert.deepEqual(scores(open.ns, '.team-player-results > thead th:not(:last-child)'), [
+    '牌號', '開室', '閉室',
   ]);
+  assert.deepEqual(scores(open.ns, '.team-imp-labels > span'), ['T1', 'T4']);
+  assert.deepEqual(scores(open.ew, '.team-imp-labels > span'), ['T4', 'T1']);
+  assert.deepEqual(scores(open.ns, '.team-imp-columns > span'), ['9', '—']);
+  assert.deepEqual(scores(open.ew, '.team-imp-columns > span'), ['—', '9']);
   assert.deepEqual(scores(open.ns, '.team-raw-score'), ['+420', '0']);
   assert.deepEqual(scores(open.ew, '.team-raw-score'), ['−420', '0']);
   assert.equal(dom(view(open.ns)).querySelector('.round-picker, .team-round-results'), null);

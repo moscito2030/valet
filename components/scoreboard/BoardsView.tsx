@@ -389,7 +389,7 @@ export function BoardsView({
                 aria-pressed={awayPerspective}
                 onClick={() => setAwayPerspective((value) => !value)}
               >
-                {awayPerspective ? '切換主隊視角' : '切換客隊視角'}
+                {awayPerspective ? '改看主隊' : '改看客隊'}
               </button>
             )}
           </div>

@@ -26,7 +26,7 @@
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
-.player-round-context small {
+.match-context-label {
   color: var(--muted);
 }
 .player-results .panel-heading > div:first-child > p {
@@ -268,13 +268,13 @@ table a:focus-visible {
   min-width: 2.5ch;
   text-align: right;
 }
-.player-results .score-low {
+:is(.player-results, .team-butler-boards) .score-low {
   color: var(--score-negative);
 }
-.player-results .score-high {
+:is(.player-results, .team-butler-boards) .score-high {
   color: var(--score-positive);
 }
-.player-results .score-neutral {
+:is(.player-results, .team-butler-boards) .score-neutral {
   color: var(--theme-text, #27332f);
 }
 @media (min-width: 561px) and (max-width: 1000px) {
@@ -370,7 +370,7 @@ table a:focus-visible {
   row-gap: 8px;
   font-size: 12px;
 }
-.team-match-summary > .contract-link:nth-child(odd) {
+.team-match-summary > :is(button, span):nth-child(odd) {
   text-align: right;
   padding-right: 16px;
   color: var(--muted);
@@ -461,7 +461,7 @@ table a:focus-visible {
 }
 @media (max-width: 560px) {
   .player-results .team-player-results {
-    --team-score-width: 5rem;
+    --team-score-width: 6rem;
   }
   .player-results table tr > :nth-child(n) {
     padding: 12px 3px;
@@ -529,41 +529,27 @@ table a:focus-visible {
 }
 .movement-session-note p { margin: .5rem 0 0; }
 
-/* Team result controls: selection, display preferences, then match context. */
+/* Team selection and match context. */
 .player-results .team-results-heading {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 14px;
 }
-.team-results-heading .team-result-intro { width: auto; }
-.team-results-heading .participant-picker { color: var(--muted); font-weight: 400; }
-.team-results-heading .participant-picker-trigger {
+.player-result-filters:not(.pairs-result-filters) .participant-picker { color: var(--muted); font-weight: 400; }
+.player-result-filters:not(.pairs-result-filters) .participant-picker-trigger {
   border-color: var(--border-default);
   border-radius: 8px;
 }
-.butler-display-toggle, .team-perspective-switch {
+.team-perspective-switch {
   display: inline-flex; align-items: center; gap: 8px; min-height: 40px;
-  padding: 6px 0; border: 0; background: transparent; color: var(--muted);
+  padding: 6px 0; border: 0; background: transparent; color: var(--forest);
+  flex-shrink: 0; white-space: nowrap;
   font: inherit; font-size: 12px; cursor: pointer;
 }
-.butler-toggle-track { width: 30px; height: 18px; border-radius: 12px; background: var(--switch-off); padding: 3px; box-sizing: border-box; flex-shrink: 0; }
-.butler-toggle-track > span { display: block; height: 12px; width: 12px; border-radius: 50%; background: var(--switch-thumb); transition: transform .15s; }
-.butler-display-toggle[aria-checked='true'] .butler-toggle-track { background: var(--forest); }
-.butler-display-toggle[aria-checked='true'] .butler-toggle-track > span { transform: translateX(12px); }
-.team-results-heading .player-round-context { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0; }
-.match-perspective-action { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-.match-perspective-action .team-perspective-switch, .match-perspective-action .team-perspective-switch:hover { margin-left: 0; color: var(--muted); text-decoration: none; }
-.match-context-trigger { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-width: 0; min-height: 40px; padding: 8px 0; border: 0; background: transparent; color: var(--forest); font: inherit; font-size: 12px; line-height: 24px; text-align: left; cursor: pointer; }
-.match-context-label, .match-context-separator { color: var(--muted); white-space: nowrap; }
-.match-context-opponent { overflow-wrap: anywhere; }
-.match-context-trigger:hover .match-context-opponent { text-decoration: underline; text-underline-offset: 3px; }
-.match-context-trigger:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; border-radius: 4px; }
-.team-perspective-switch { color: var(--forest); flex-shrink: 0; white-space: nowrap; }
 .team-perspective-switch:hover { text-decoration: underline; text-underline-offset: 3px; }
-.butler-display-toggle:focus-visible, .team-perspective-switch:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; border-radius: 4px; }
+.team-perspective-switch:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; border-radius: 4px; }
 @media (max-width: 600px) {
-  .team-results-heading .player-round-context { flex-wrap: wrap; padding: 0; }
   .team-perspective-switch { margin-left: auto; }
 }
 .match-bottom .match-vp-trigger { font-size: 14px; min-height: 32px; padding-block: 6px; box-sizing: border-box; cursor: pointer; border-radius: 4px; align-items: baseline; }
@@ -576,25 +562,21 @@ table a:focus-visible {
 .match-vp-dialog .modal-heading h2 { font-size: 18px; margin: 0; }
 .match-vp-dialog table tr > :nth-child(n) { padding: 7px 8px; font-size: 12px; }
 
-.team-results-heading .team-result-intro { flex-wrap: nowrap; gap: 12px; align-items: flex-start; }
 .team-result-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .team-result-title-action { display: inline-flex; align-items: baseline; gap: 8px; }
 .team-butler-title-link { border: 0; background: transparent; padding: 4px 0; color: var(--muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .team-butler-title-link:hover { color: var(--forest); }
 .team-butler-title-link:focus-visible { outline: 2px solid var(--forest); outline-offset: 3px; border-radius: 4px; }
-.team-imp-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; width: 100%; text-align: center; }
-.interleaved-round .team-imp-columns { min-width: max-content; }
-.team-imp-labels { font-size: 10px; margin-top: 4px; }
+.team-imp-columns, .team-imp-labels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; width: 100%; text-align: center; }
+.interleaved-round :is(.team-imp-columns, .team-imp-labels) { min-width: max-content; }
 .team-imp-neutral { display: block; text-align: center; font-size: 11px; white-space: nowrap; }
 
-.team-results-heading .team-result-intro { flex-wrap: wrap; }
-.team-result-intro > .butler-display-toggle { flex-shrink: 0; margin-left: auto; white-space: nowrap; }
 /* Compact two-line team scores without changing text size or column widths. */
 .player-results .team-player-results > tbody > tr > td:nth-child(n) {
   padding-top: 8px;
   padding-bottom: 8px;
 }
-.team-player-results .team-raw-score { margin-top: 2px; }
+:is(.team-player-results, .team-butler-boards) .team-raw-score { margin-top: 2px; }
 
 
 .team-imp-columns { font-size: 15px; font-weight: 400; }
@@ -697,13 +679,19 @@ table a:focus-visible {
   border-radius: 4px;
 }
 /* Board links use the same readable, neutral treatment in team and pair results. */
-.player-results tbody .text-button {
+.player-results tbody .text-button,
+.team-butler-boards tbody td:first-child {
   color: var(--forest);
+  font-weight: 600;
+}
+.player-results tbody .text-button {
   justify-content: flex-end;
   width: min(100%, 4ch);
   min-width: 2ch;
-  font-weight: 600;
   cursor: pointer;
+}
+.team-player-results tbody .text-button {
+  justify-content: center;
 }
 .player-results tbody .text-button:focus-visible {
   outline: 2px solid var(--forest);
@@ -713,7 +701,7 @@ table a:focus-visible {
 .player-results .team-player-results > tfoot > tr > td:nth-child(n) { padding-left: 0; padding-right: 0; }
 .team-match-summary > :nth-child(even) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px; padding-inline: 8px; }
 @media (max-width: 1000px) { .team-match-summary > :nth-child(even) { padding-inline: 5px; } }
-@media (max-width: 560px) { .team-match-summary > :nth-child(even) { padding-inline: 3px; font-size: 10px; } }
+@media (max-width: 560px) { .team-match-summary > :nth-child(even) { padding-inline: 3px; font-size: 13px; } }
 .team-match-summary > :nth-child(even) > span:last-child { font-weight: 400; }
 .compact-imp { white-space: nowrap; }
 .compact-imp-fraction { display: inline-block; font-size: .7em; font-weight: 400; position: relative; top: -.15em; transform: scaleX(.9); transform-origin: left center; margin-right: -.2ch; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }

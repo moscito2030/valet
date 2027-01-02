@@ -336,8 +336,8 @@ tbody tr.followed {
   margin-right: 2px;
   color: var(--theme-muted, #a0a78e);
 }
-/* Reserve the sign and four digits, independent of the contract above. */
-.block.team-raw-score {
+/* Only the comparison tables reserve a sign and four digits for raw scores. */
+:is(.board-results, .interleaved-round) .team-raw-score {
   display: grid;
   grid-template-columns: 5ch;
   justify-content: center;
