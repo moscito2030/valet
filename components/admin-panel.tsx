@@ -456,6 +456,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress }: AdminProp
             {...jungle}
             section={section}
             snapshot={event}
+            progressRevision={progress?.revision}
             showScores={() => setSection('score')}
             onSaved={onSaved}
             save={save}

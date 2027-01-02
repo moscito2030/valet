@@ -30,6 +30,8 @@ type BoardEdit = {
   saved?: PublicEvent['results'][string];
 };
 
+const loadingScores = <p role="status">載入成績中…</p>;
+
 function BoardEditor({
   event,
   edit,
@@ -41,7 +43,7 @@ function BoardEditor({
 }: {
   event: PublicEvent;
   edit: BoardEdit;
-  data: DirectorData;
+  data?: DirectorData;
   settled: boolean;
   busy: boolean;
   onClose: () => void;
@@ -59,6 +61,13 @@ function BoardEditor({
   const room = event.assignments.find((a) => a.id === draft.assignmentId)!;
   const other = event.assignments.find((a) => a.matchId === room.matchId && a.id !== room.id)!;
   const title = `第 ${room.round} 圈 · 牌 ${slot.number}`;
+  // Keep both rooms' drafts mounted while waiting to check their versions.
+  if (!data)
+    return (
+      <Modal key={room.id} title={title} onClose={onClose}>
+        {loadingScores}
+      </Modal>
+    );
   // A new deal advances both cells even if neither room has a result yet.
   const changed = [room, other].some(
     (a) => (data.scoreVersions[resultKey(a.id, board)] ?? 0) > edit.revision,
@@ -246,6 +255,7 @@ function Scoring({
 export default function JungleAdmin({
   event,
   snapshot,
+  progressRevision = event.revision,
   section,
   showScores,
   refresh,
@@ -259,6 +269,7 @@ export default function JungleAdmin({
 }: {
   event: PublicEvent;
   snapshot: AdminEvent;
+  progressRevision?: number;
   section: string;
   showScores: () => void;
   refresh: (signal?: AbortSignal, force?: boolean) => Promise<void>;
@@ -307,9 +318,12 @@ export default function JungleAdmin({
     };
   }, [url, event.revision, snapshot.revision, refresh, reload, onAccessLost, setError]);
 
-  // Results, score versions and the public round must describe the same revision.
-  const disabled =
-    busy || data?.revision !== event.revision || snapshot.revision !== event.revision;
+  // Progress can announce a newer revision before the standings arrive.
+  const synced =
+    data?.revision === snapshot.revision &&
+    event.revision === snapshot.revision &&
+    progressRevision <= snapshot.revision;
+  const disabled = busy || !synced;
   async function act(input: JungleAdminInput, draftRevision?: number) {
     if (disabled) return;
     setBusy(true);
@@ -349,7 +363,12 @@ export default function JungleAdmin({
         busy={disabled}
         save={save}
         jungleScoring={
-          <Scoring key={JSON.stringify(cup.settings)} cup={cup} busy={disabled} act={act} />
+          <Scoring
+            key={JSON.stringify([cup.settings, cup.playerCount])}
+            cup={cup}
+            busy={disabled}
+            act={act}
+          />
         }
       />
     );
@@ -382,7 +401,10 @@ export default function JungleAdmin({
           setError={setError}
           act={act}
         />
-        <ExportPanel event={snapshot} jungle={{ settings: cup.settings, roster: data.roster }} />
+        <ExportPanel
+          event={snapshot}
+          jungle={disabled ? undefined : { settings: cup.settings, roster: data.roster }}
+        />
       </>
     );
 
@@ -390,34 +412,38 @@ export default function JungleAdmin({
   const round = selectedRound ?? current;
   const { results } = snapshot;
   function edit(assignmentId: string, board: number) {
+    if (disabled || finished) return;
     setEditor({
       assignmentId,
       board,
-      revision: event.revision,
-      saved: results[resultKey(assignmentId, board)],
+      revision: snapshot.revision,
+      saved: snapshot.results[resultKey(assignmentId, board)],
     });
   }
   if (section === 'score') {
+    if (!synced && !editor) return loadingScores;
     if (!cup.playerCount) return <p className="footnote">尚未分隊</p>;
     if (!current) return <p className="footnote">尚未安排桌次</p>;
     const first = event.assignments.find((a) => a.round === round && a.room === 'open');
     const target = editor && event.assignments.find((a) => a.id === editor.assignmentId);
     return (
       <div className="jungle">
-        <JungleBoards
-          event={{ ...event, results }}
-          round={round}
-          rounds={current}
-          setRound={setRound}
-          team={team ?? first?.ns ?? event.participants[0].id}
-          selectTeam={setTeam}
-          onEdit={finished ? undefined : edit}
-        />
+        {synced && (
+          <JungleBoards
+            event={{ ...event, results }}
+            round={round}
+            rounds={current}
+            setRound={setRound}
+            team={team ?? first?.ns ?? event.participants[0].id}
+            selectTeam={setTeam}
+            onEdit={finished || busy ? undefined : edit}
+          />
+        )}
         {editor && target && !finished && (
           <BoardEditor
             event={event}
             edit={editor}
-            data={data}
+            data={synced ? data : undefined}
             settled={!!snapshot.club?.finalized.includes(target.round)}
             busy={disabled}
             onClose={() => setEditor(undefined)}

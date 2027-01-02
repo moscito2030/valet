@@ -400,11 +400,17 @@ export function ExportPanel({ event, pbnOpen, dealSetId, jungle }: {
 }) {
   const special = !!event.chicago || event.teamFormat === 'jungle';
   if (special && !event.canDirect) return null;
+  // Jungle supplies its roster and settings only once all reads cover the same save.
+  const disabled = event.teamFormat === 'jungle' && !jungle;
   const hasDeals = !event.chicago && (event.teamFormat !== 'jungle' || event.boards.some(hasCompleteDeal));
 
   function csv(label: string, name: string, contents: () => string) {
     return (
-      <button className="button subtle" onClick={() => download(`${event.id}-${name}.csv`, contents(), 'text/csv')}>
+      <button
+        className="button subtle"
+        disabled={disabled}
+        onClick={() => download(`${event.id}-${name}.csv`, contents(), 'text/csv')}
+      >
         <ArrowDownToLine size={16} />
         {label} CSV
       </button>
@@ -432,15 +438,16 @@ export function ExportPanel({ event, pbnOpen, dealSetId, jungle }: {
         {csv('賽程編排', 'movement', () => event.chicago ? chicagoMovementCsv(event) : exportMovement(event as BridgeEvent))}
         {hasDeals && (
           <>
-            <button className="button subtle" onClick={downloadDeals}>
+            <button className="button subtle" disabled={disabled} onClick={downloadDeals}>
               <ArrowDownToLine size={16} />
               {event.knockout && pbnOpen ? '所選牌組 PBN' : '牌型 PBN'}
             </button>
-            <DirectorDealSheetDownload key={event.id} event={event} />
+            <DirectorDealSheetDownload key={event.id} event={event} disabled={disabled} />
           </>
         )}
         <button
           className="button subtle"
+          disabled={disabled}
           onClick={() =>
             download(
               `${event.id}-backup.json`,
