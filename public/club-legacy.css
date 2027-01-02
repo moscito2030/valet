@@ -166,7 +166,14 @@ button:enabled:active, button[aria-pressed="true"] {
 .split-contracts { display: block; position: relative; padding-left: 16px; }
 .split-contracts > svg { position: absolute; top: 0; left: 0; color: var(--text-muted); }
 .split-contract { display: block; }
-.split-contract small { display: inline; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
 @media (min-width: 561px) {
   .split-contract { white-space: nowrap; }
 }

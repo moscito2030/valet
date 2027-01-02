@@ -19,6 +19,7 @@ import { createLocalRepository } from '../lib/storage/local';
 import { tableDeviceKey } from '../lib/table-device';
 import { seatTable } from '../lib/table-seating';
 import { loadRoute } from './helpers/club-route';
+import { assertSplitContract } from './helpers/split-contract';
 import { insertTestStage } from './helpers/insert-stage';
 import { apply } from './helpers/knockout';
 
@@ -770,13 +771,7 @@ test('cancelled, adjusted, split and locked boards cannot be edited, confirmatio
   view.boards[3].result!.lead = 'Ｓ１０';
   ui.take().respond(view);
   const checkSplit = () => {
-    const fork = ui.row(3).querySelector('.split-contracts > svg:first-child')!;
-    assert.equal(fork.querySelector('path')?.namespaceURI, 'http://www.w3.org/2000/svg');
-    assert.equal(fork.getAttribute('aria-hidden'), 'true');
-    assert.equal(fork.getAttribute('stroke'), 'currentColor');
-    assert.deepEqual([...ui.row(3).querySelectorAll('.split-contract')].map(line => line.textContent), [
-      '南北 1NT 北 = / ♠︎T', '東西 1NT 北 +1 / ♠︎T',
-    ]);
+    assertSplitContract(ui.row(3).querySelector('.split-contracts')!, ['1NT 北 = / ♠︎T', '1NT 北 +1 / ♠︎T']);
     assert.deepEqual([...ui.row(3).querySelectorAll('.score')].map(el => el.textContent), ['+90*', '−120*']);
     assert.equal(ui.row(4).querySelector('svg'), null);
   };

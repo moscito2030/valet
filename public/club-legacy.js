@@ -678,26 +678,9 @@
     }
   }
 
-  function splitFork(parent) {
-    var ns = 'http://www.w3.org/2000/svg';
-    var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('width', '12');
-    svg.setAttribute('height', '100%');
-    svg.setAttribute('viewBox', '0 0 12 40');
-    svg.setAttribute('preserveAspectRatio', 'none');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    var path = document.createElementNS(ns, 'path');
-    path.setAttribute('d', 'M0 20H5 M12 10H8Q5 10 5 13V27Q5 30 8 30H12');
-    path.setAttribute('vector-effect', 'non-scaling-stroke');
-    svg.appendChild(path);
-    parent.appendChild(svg);
-  }
-
   function splitContract(parent, side, r) {
     var line = add(parent, 'span', 'split-contract');
-    add(line, 'small', '', directions[side] + ' ');
+    add(line, 'span', 'sr-only', directions[side] + ' ');
     addContract(line, r);
   }
 
@@ -708,7 +691,7 @@
       add(parent, 'span', '', '調整分 南北 ' + r.adjusted.ns + ' / 東西 ' + r.adjusted.ew);
     } else if (r.split) {
       var contracts = add(parent, 'span', 'split-contracts');
-      splitFork(contracts);
+      contracts.appendChild(document.getElementById('split-fork').content.cloneNode(true));
       splitContract(contracts, 'ns', r.split.ns);
       splitContract(contracts, 'ew', r.split.ew);
     } else addContract(parent, r);
