@@ -1634,7 +1634,7 @@ test('team board comparison orders contracts by the first team’s seating direc
   delete raw.publicTiming;
   const open = raw.assignments.find((a) => a.room === 'open')!;
   const closed = raw.assignments.find((a) => a.room === 'closed')!;
-  Object.assign(raw.boards[0], { published: true, publishedContract: true, publishedVp: true });
+  Object.assign(raw.boards[0], { published: true, publishedContract: true });
   raw.results[resultKey(open.id, 1)] = {
     assignmentId: open.id, board: 1, level: 1, strain: 'NT', declarer: 'W',
     doubled: 1, tricks: 8, lead: '', nsScore: -120, updatedAt: raw.updatedAt,
@@ -2643,7 +2643,7 @@ function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names
   return { change, play, player, get raw() { return event; } };
 }
 
-test('team scorecards and board comparisons show only VP-counted IMPs without hidden contracts or Datum', () => {
+test('with contracts withheld, team scorecards and comparisons show only VP-counted IMPs and no Datum', () => {
   const scores = scoreViewFixture('teams', 3, ['甲隊', '乙隊']);
   const [open, closed] = scores.raw.assignments;
   scores.change({ action: 'results', results: [
@@ -2676,11 +2676,35 @@ test('team scorecards and board comparisons show only VP-counted IMPs without hi
     assert.deepEqual([...row.querySelectorAll('.team-raw-score')].map(s => s.textContent), ['未公開', '未公開']);
     assert.equal(row.querySelector('.butler-imp, .contract'), null);
   }
-  scores.raw.boards[0].publishedVp = false;
+});
+
+test('two public contracts show board IMPs even when only another board counts toward public VP', () => {
+  const scores = scoreViewFixture('teams', 3, ['甲隊', '乙隊']);
+  const [open, closed] = scores.raw.assignments;
+  scores.change({ action: 'results', results: [
+    scores.play(open.id, 1), scores.play(closed.id, 1, 0),
+    scores.play(open.id, 2, 1), scores.play(closed.id, 2, 0),
+    scores.play(open.id, 3),
+  ] });
   scores.raw.boards[0].publishedContract = true;
-  assert.equal(scores.player(open.ns).querySelector('.team-imp-columns'), null);
-  const board = JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, boardViewProps(scores.raw))));
-  assert.equal(board.querySelector('.board-results tbody td.accent')?.textContent, '—');
+  scores.raw.boards[1].publishedVp = true;
+  scores.raw.boards[2].publishedContract = true;
+  const props = teamBoardViewProps(scores.raw, true);
+  const player = scores.player(open.ns);
+  const cross = JSDOM.fragment(renderToStaticMarkup(createElement(InterleavedRound, {
+    event: props.event, teamId: open.ns, round: 1, onBoard: noop,
+  })));
+  for (const view of [player, cross]) {
+    assert.deepEqual([...view.querySelectorAll('tbody tr .team-imp-columns > span')].map(s => s.textContent),
+      ['9', '—', '3', '—']);
+    assert.ok(view.querySelector('tbody tr:last-child .team-imp-neutral'));
+  }
+  assert.deepEqual([...player.querySelectorAll('.team-match-summary span.mono > span')].map(s => s.textContent), ['+3', '−3']);
+  assert.match(cross.querySelector('section p')!.textContent!, /IMP 合計 \+3 : −3/);
+  const imp = (board: number) => JSDOM.fragment(renderToStaticMarkup(createElement(BoardsView, { ...props, board })))
+    .querySelector('.board-results tbody td.accent')?.textContent;
+  assert.equal(imp(1), '+9');
+  assert.equal(imp(3), '—');
 });
 
 test('F7 double A+ shows both IMP margins from either team only with VP', () => {
@@ -2689,8 +2713,9 @@ test('F7 double A+ shows both IMP margins from either team only with VP', () => 
   scores.change({ action: 'adjusted-score', assignmentId: open.id, board: 1, award: { ns: 'A+', ew: 'A+' } });
   scores.change({ action: 'board-publication', item: 'contract', board: 1, published: true });
   assert.equal(audienceEvent(scores.raw).projection.matches[0].vpA, null);
-  const hidden = scores.player(open.ns).querySelectorAll('.team-match-summary span.mono > span');
-  assert.deepEqual([...hidden].map(node => node.textContent), ['—', '—']);
+  const hidden = scores.player(open.ns).querySelector('.team-match-summary')!;
+  assert.equal(hidden.firstElementChild?.textContent, 'IMP 合計');
+  assert.deepEqual([...hidden.querySelectorAll('span.mono > span')].map(node => node.textContent), ['—', '—']);
   scores.change({ action: 'board-publication', item: 'vp', board: 1, published: true });
   for (const id of [open.ns, open.ew]) {
     const summary = scores.player(id).querySelector('.team-match-summary')!;

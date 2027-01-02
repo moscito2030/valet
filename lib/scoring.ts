@@ -58,6 +58,20 @@ export function teamBoardPoints(
     ? bamBoardPoints(open, closed, event)
     : teamBoardImps(open, closed, event);
 }
+export function displayedTeamBoardPoints(
+  event: TeamScoring,
+  match: MatchScore | undefined,
+  board: number,
+  open: Result | undefined,
+  closed: Result | undefined,
+) {
+  if (event.teamMethod === 'bam') return match?.bamBoards?.[board];
+  const counted = match?.boardImps?.[board];
+  if (counted) return counted;
+  // Both room results can be public before this board counts toward VP.
+  if (!open || !closed || open.status === 'cancelled' || closed.status === 'cancelled') return;
+  return teamBoardImps(open, closed, event);
+}
 export function trimScores(values: number[], trim: Trim = 'none') {
   const ordered = [...values].sort((a, b) => a - b);
   const n =

@@ -12,7 +12,7 @@ import { getBoardDatums } from '@/lib/datum';
 
 import type { Assignment, Board, PublicEvent, Result } from '@/lib/model';
 import { resultKey } from '@/lib/model';
-import { awardedResult, imps, teamBoardPoints } from '@/lib/scoring';
+import { awardedResult, displayedTeamBoardPoints, imps, teamBoardPoints } from '@/lib/scoring';
 import { tableNames } from '@/lib/table-names';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
@@ -421,7 +421,7 @@ export function BoardsView({
                       const match = event.projection.matches.find(m => m.id === a.matchId);
                       const points = privatePreview || event.knockout
                         ? x && y ? teamBoardPoints(x, y, event) : undefined
-                        : (event.teamMethod === 'bam' ? match?.bamBoards : match?.boardImps)?.[selectedBoard.number];
+                        : displayedTeamBoardPoints(event, match, selectedBoard.number, x, y);
                       const score = points?.[awayPerspective ? 1 : 0];
                       const nsTable = awayPerspective ? closed : a;
                       const contracts = [

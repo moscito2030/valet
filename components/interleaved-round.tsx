@@ -4,6 +4,7 @@ import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigatio
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
+import { displayedTeamBoardPoints } from '@/lib/scoring';
 import { matchVp } from './match-vp-scale';
 import { number, signed } from './scoreboard-shared';
 import { DecimalScore } from './score-value';
@@ -97,7 +98,7 @@ export function InterleavedRound({
                       const displayNumber = displayedBoardNumber(board, event);
                       const x = event.results[resultKey(open.id, board)],
                         y = event.results[resultKey(closed.id, board)];
-                      const points = (event.teamMethod === 'bam' ? m.bamBoards : m.boardImps)?.[board];
+                      const points = displayedTeamBoardPoints(event, m, board, x, y);
                       const sides = teamImpSides(points, teamId === m.a);
                       const awarded = !!x?.split || !!y?.split || x?.status === 'adjusted' || y?.status === 'adjusted';
                       return (

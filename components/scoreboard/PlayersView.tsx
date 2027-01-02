@@ -9,7 +9,7 @@ import { directionalDatum, getBoardDatums } from '@/lib/datum';
 import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { awardedResult, canEstimateVp, imps, provisionalWithoutScores, teamBoardImps, vp } from '@/lib/scoring';
+import { awardedResult, canEstimateVp, displayedTeamBoardPoints, imps, provisionalWithoutScores, vp } from '@/lib/scoring';
 import { bamScaleText } from '@/lib/team-method';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
@@ -56,7 +56,6 @@ export function PlayersView({
   );
   const opponentId = playerMatch && (playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns);
   const playerMatchScore = event.projection.matches.find(match => match.id === playerMatch?.matchId);
-  const boardPoints = event.teamMethod === 'bam' ? playerMatchScore?.bamBoards : playerMatchScore?.boardImps;
   const slots = event.knockout ? knockoutSlots(event.knockout, playerId) : [];
   const slot = slots[playerRound - 1];
   const knockoutBye = slot && !slot.overtime && slot.round.matches.some(
@@ -89,12 +88,7 @@ export function PlayersView({
       );
       const openResult = event?.results[resultKey(a.id, b)];
       const closedResult = closed ? event?.results[resultKey(closed.id, b)] : undefined;
-      const points = !event.knockout
-        ? boardPoints?.[b]
-        : openResult && closedResult &&
-          openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
-          ? teamBoardImps(openResult, closedResult, event)
-          : undefined;
+      const points = displayedTeamBoardPoints(event, playerMatchScore, b, openResult, closedResult);
       const sides = teamImpSides(points, a.ns === playerId);
       const split = !event.knockout && !!sides && (!!openResult?.split || !!closedResult?.split || sides[0] + sides[1] !== 0);
       const awarded = split || openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
@@ -137,7 +131,7 @@ export function PlayersView({
     .flatMap((row) => row.opponentButlers)
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
-  const split = teamPlayerRows.some(row => row.split);
+  const split = teamPlayerRows.some(row => row.split && playerMatchScore?.boardImps?.[row.b]);
   const homeFirst = playerMatchScore?.a === playerId;
   const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
   let matchTotals: (number | string)[] = ['—', '—'];
