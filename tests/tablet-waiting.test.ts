@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { clubView } from '../lib/club-view';
 import { createEvent } from '../lib/events';
-import { deviceAssignment, tableDeviceKey } from '../lib/table-device';
-import { decide, fixture as knockout, play } from './helpers/knockout';
+import { tableDeviceKey } from '../lib/table-device';
+import { apply, decide, fixture as knockout, play } from './helpers/knockout';
 
 function table() {
   const event = createEvent({
@@ -40,7 +40,7 @@ test('開圈前只提供本裝置桌室的兩隊名單，不開放入座或收�
   assert.equal(clubView({ ...event, club: { ...event.club!, mode: 'pair' } }, open.ns).waiting, undefined);
 });
 
-test('開圈後保留入座與收分卡，結算後顯示本桌下一圈', () => {
+test('開圈後保留入座與收分卡，結算後顯示本圈兩組搭檔的去向', () => {
   const { event, key, open } = table();
   event.currentRound = 1;
   event.roundPhase = 'break';
@@ -53,12 +53,30 @@ test('開圈後保留入座與收分卡，結算後顯示本桌下一圈', () =>
   event.club!.finalized.push(1);
   const card = clubView(event, key);
   assert.equal(card.assignment?.id, open.id);
-  assert.equal(card.waiting?.status, '兩圈之間');
-  assert.equal(card.waiting?.roundLabel, '第 2 圈');
-  const next = deviceAssignment(event, key, 2)!;
-  assert.deepEqual(card.waiting?.teams.map(t => t.number), [next.ns, next.ew].map(id => id.toUpperCase()));
+  assert.equal(card.waiting, undefined);
+  assert.equal(card.tableGuide, null);
+  assert.equal(card.nextRoundLabel, '2');
+  assert.deepEqual(card.departures, [
+    { side: 'ns', name: '甲隊', kind: 'move', table: 1, room: 'open', direction: 'NS' },
+    { side: 'ew', name: '丁隊', kind: 'move', table: 2, room: 'open', direction: 'EW' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(card), /乙隊|丙隊|乙一|甲一|"deal"/);
   event.assignments = event.assignments.filter(a => a.round === 1);
-  assert.deepEqual(clubView(event, key).waiting, { status: '等待本桌下一圈安排', roundLabel: '第 2 圈', teams: [] });
+  assert.deepEqual(clubView(event, key).departures?.map(d => d.kind), ['pending', 'pending']);
+});
+
+test('搭檔已預排換向時，依同隊兩人下一圈的座位指路，不傳送下圈名單', () => {
+  const { event, key, open } = table();
+  event.currentRound = 1;
+  event.club!.finalized.push(1);
+  open.playerNames = { N: '甲一', S: '甲二' };
+  const next = event.assignments.find(a => a.round === 2 && a.ew === open.ns)!;
+  next.playerNames = { E: '甲二', W: '甲一', N: '預排對手' };
+  const card = clubView(event, key);
+  assert.deepEqual(card.departures?.[0], {
+    side: 'ns', name: '甲隊', kind: 'move', table: 1, room: 'closed', direction: 'EW',
+  });
+  assert.doesNotMatch(JSON.stringify(card), /預排對手/);
 });
 
 test('輪詢依已篩選的桌室和交錯循環圈名顯示，缺桌不改用其他排程', () => {
@@ -73,11 +91,30 @@ test('輪詢依已篩選的桌室和交錯循環圈名顯示，缺桌不改用�
   assert.equal(clubView({ ...event, status: 'finished' }, key).waiting?.status, '賽段已結束');
 });
 
-test('淘汰賽待機畫面不透露尚未公開的晉級隊伍', () => {
-  const event = decide(decide(play(play(knockout(), 'r1m1'), 'r1m2'), 'r1m1'), 'r1m2');
+test('淘汰賽同輪換節立即指路，晉級與季軍賽等勝負公開才指路', () => {
+  const split = knockout(2, [[1, 1]]);
+  split.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [1] };
+  split.currentRound = 1;
+  assert.deepEqual(clubView(split, tableDeviceKey(split, split.assignments[1])).departures?.map(
+    d => 'room' in d && [d.table, d.room, d.direction]), [[1, 'closed', 'NS'], [1, 'closed', 'EW']]);
+
+  let event = decide(decide(play(play(knockout(4, [[1], [1]], true), 'r1m1'), 'r1m2'), 'r1m1'), 'r1m2');
   event.club = { enabled: true, mode: 'table', tokens: {}, confirmations: {}, finalized: [1] };
   event.currentRound = 1;
   event.roundPhase = 'break';
-  const final = event.assignments.find(a => a.round === 2)!;
-  assert.deepEqual(clubView(event, tableDeviceKey(event, final)).waiting?.teams, []);
+  const key = tableDeviceKey(event, event.assignments[0]);
+  const card = () => clubView(event, key);
+  assert.equal(card().waiting, undefined);
+  assert.deepEqual(card().matchTotals, [{ label: 'IMP 合計', scores: ['9', '0'] }]);
+  assert.equal(card().tableGuide, null);
+  for (const matchId of ['r1m1', 'r1m2']) {
+    assert.deepEqual(card().departures?.map(d => d.kind), ['pending', 'pending']);
+    event = apply(event, { action: 'knockout-release', matchId, published: true });
+  }
+  assert.deepEqual(card().departures?.map(d => 'room' in d && [d.table, d.room, d.direction]),
+    [[1, 'open', 'NS'], [2, 'closed', 'EW']]);
+  event.currentRound = 2;
+  event.club!.finalized.push(2);
+  assert.equal(card().tableGuide?.kind, 'complete');
+  assert.equal(card().departures, undefined);
 });

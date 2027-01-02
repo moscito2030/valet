@@ -1,8 +1,9 @@
 import { seatNames } from './club-seats';
 import { chicagoStandings } from './chicago';
-import { rankStandings } from './scoring';
+import { rankStandings, teamMatchScores } from './scoring';
+import { formatScore, signed } from './score-format';
 import { seatSide, seatingOptions, teamNames } from './table-seating';
-import { sides } from './table-names';
+import { directions, sides } from './table-names';
 import { participantNumber } from './participant-number';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
@@ -15,7 +16,7 @@ import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
 import { withoutRecorder } from './public-event';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
-import { roundLabel } from './team-movement';
+import { roundLabel, teamByes } from './team-movement';
 export { audienceEvent } from './read-models/public-event';
 
 // Keep the upcoming matchup separate from the assignment used for scoring and replay.
@@ -31,8 +32,7 @@ function tabletWaiting(event: BridgeEvent, current: Assignment | undefined, next
   if (current) {
     if (event.status !== 'live' || event.roundPhase !== 'break') return;
     // A pause during play must leave the existing scorecard available.
-    if (settled && !between) return;
-    if (paused && (current.seating || current.boards.some(b => event.results[resultKey(current.id, b)]))) return;
+    if (current.seating || current.boards.some(b => event.results[resultKey(current.id, b)])) return;
   }
 
   function waiting(status: string, number: number, table?: Assignment) {
@@ -73,12 +73,37 @@ function tableDepartures(
   isNextBye: (id: string) => boolean,
 ) {
   const names = new Map(event.participants.map(({ id, name }) => [id, name]));
+  if (event.kind === 'teams') {
+    // Swiss tables are created by swiss-publish. Knockout tables can exist before
+    // the director releases the results that determined their participants.
+    const visible = event.knockout && publicBracket(event.knockout).visible;
+    const tables = visible ? nextTables.filter(a => visible.has(matchOf(a))) : nextTables;
+    const byes = teamByes(event);
+    return sides.map(side => {
+      const id = assignment[side];
+      const team = { side, name: names.get(id) ?? id };
+      if (byes.some(b => b.round === nextRound && b.participantId === id))
+        return { ...team, kind: 'bye' as const, round: nextRound };
+
+      // Follow the same partnership by direction unless the next lineup
+      // explicitly seats both players on the other axis.
+      const other = side === 'ns' ? 'ew' : 'ns';
+      const players = directions[side].map(s => assignment.playerNames?.[s]);
+      const switched = tables.find(a => a[other] === id &&
+        players.every(name => name && directions[other].some(s => a.playerNames?.[s] === name)));
+      const seat = switched ?? tables.find(a => a[side] === id);
+      if (!seat) return { ...team, kind: 'pending' as const };
+      return { ...team, kind: 'move' as const, table: seat.table,
+        room: event.teamMovement ? undefined : seat.room,
+        direction: seat.ns === id ? 'NS' as const : 'EW' as const };
+    });
+  }
   const playableTables = nextTables.filter(({ ns, ew }) => ns !== ew && names.has(ns) && names.has(ew));
   const tableCount = new Set(playableTables.map(({ table }) => String(table))).size;
   // A partial round does not establish destinations, even for a pair already listed.
   const ready = tableCount >= Math.floor(names.size / 2) && !roundStartProblem(event, nextRound);
 
-  return (['ns', 'ew'] as const).map((side) => {
+  return sides.map((side) => {
     const id = assignment[side];
     const pair = { side, name: names.get(id) ?? id };
     const pending = { ...pair, kind: 'pending' as const };
@@ -102,6 +127,27 @@ function tableDepartures(
     const kind = side === (direction === 'NS' ? 'ns' : 'ew') ? 'stay' as const : 'turn' as const;
     return { ...details, kind };
   });
+}
+
+// Return only the two totals in this table's NS/EW order, never the other room's card.
+function matchTotals(event: BridgeEvent, table: Assignment) {
+  const peer = event.assignments.find(a => a.matchId === table.matchId && a.room !== table.room);
+  if (!peer || !(clubAssignmentFinalized(event, peer) || clubAccepted(event, peer))) return;
+  const [match] = teamMatchScores({ ...event, assignments: [table, peer] }).matches;
+  if (match.completed < match.total) return;
+  const row = (label: string, a: string, b: string) => ({
+    label, scores: table.ns === match.a ? [a, b] : [b, a],
+  });
+  if (event.teamMethod === 'bam')
+    return [row('BAM VP 合計', formatScore(match.bamA), formatScore(match.bamB))];
+  const rows = [match.split
+    ? row('IMP 淨差', signed(match.marginA), signed(match.marginB))
+    : match.hasComparedScore
+      ? row('IMP 合計', String(match.impsA), String(match.impsB))
+      : row('IMP 合計', '—', '—')];
+  if (match.vpA !== null && match.vpB !== null)
+    rows.push(row('換算 VP', formatScore(match.vpA), formatScore(match.vpB)));
+  return rows;
 }
 
 // The SQL poller can cache this across pairs, never their private scorecards.
@@ -152,7 +198,7 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   const next = tableMode
     ? device ? device.next : deviceAssignment(event, pair, nextRound)
     : event.assignments.find((a) => a.round === nextRound && (a.ns === pair || a.ew === pair));
-  const waiting = tabletWaiting(event, assignment, next, nextRound, device);
+  const waiting = accepted ? undefined : tabletWaiting(event, assignment, next, nextRound, device);
   const nextTables = event.assignments.filter((a) => a.round === nextRound);
   const scheduledPairs = new Set(nextTables.flatMap((a) => [a.ns, a.ew]));
   const complete = event.status === 'finished' || (event.rounds > 0 && nextRound > event.rounds);
@@ -200,15 +246,19 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
   return {
     mode: tableMode ? ('table' as const) : ('pair' as const),
     ...(waiting && { waiting }),
-    ...(event.kind === 'pairs' && tableMode && accepted && assignment && !complete
-      ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye) }
+    ...(tableMode && event.kind === 'teams' && accepted && assignment && {
+      matchTotals: matchTotals(event, assignment),
+    }),
+    ...(tableMode && accepted && assignment && !complete
+      ? { departures: tableDepartures(event, assignment, nextRound, nextTables, isNextBye),
+          nextRoundLabel: device?.nextRoundLabel ?? roundLabel(event, nextRound) }
       : {}),
     ...(boardPassing ? { boardPassing } : {}),
     deviceLabel: tableMode
       ? device?.label ?? (tableDevices(event).find((d) => d.key === pair)?.label ?? '桌次收分')
       : null,
     tableGuide:
-      !tableMode || !showGuide || !!event.knockout
+      !tableMode || !showGuide || (!complete && (accepted || !!event.knockout))
         ? null
         : complete
           ? { kind: 'complete' as const }

@@ -296,8 +296,15 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   await handle(lock);
   card = await read();
   assert.ok(card.locked);
+  assert.equal(ui.document.querySelector('.team-match-summary'), null);
   assert.match(ui.text(), /已鎖定，更正請找裁判/);
-  assert.match(ui.text(), /下一圈 · 第 2 圈/);
+  const guide = ui.document.querySelector('.club-departures')!;
+  assert.ok(guide.nextElementSibling?.querySelector('.board'));
+  assert.deepEqual([...guide.children].map(row => row.textContent), [
+    '下一圈 · 第 2 圈',
+    '南北 T1 測試隊0 → 第 1 桌 開室 南北',
+    '東西 T10 測試隊9 → 第 2 桌 開室 東西',
+  ]);
   assert.ok(!ui.find('確認並鎖定') && !ui.find('更改入座'));
   for (const action of [
     { action: 'club-finalize', round: 1, force: true },
@@ -607,6 +614,38 @@ for (const gameMode of ['bridge', 'minibridge', 'chicago'] as const)
     assert.equal(ui.document.querySelector('button, input, form'), null);
   });
 
+test('舊版兩室鎖定才在最後一副下顯示雙方 IMP 與 VP，不平衡裁定沿用淨差與負號', t => {
+  const ui = browser(t);
+  const { e, table } = fixture('teams', 1);
+  const [open, closed] = e.assignments;
+  const result = { assignmentId: open.id, board: 1, level: 3, strain: 'NT', declarer: 'N', doubled: 1, tricks: 9, lead: '' };
+  const scores = apply(e, { action: 'results', results: [result, { ...result, assignmentId: closed.id }] });
+  const event = apply(scores, { action: 'split-contract', assignmentId: open.id, board: 1,
+    contracts: { ns: { ...result, tricks: 8 }, ew: { ...result, tricks: 10 } } });
+  event.club!.finalized = [1];
+  const view = clubView(event, table);
+  ui.take().respond(view);
+  const footer = ui.document.querySelector('.board + .team-match-summary')!;
+  assert.deepEqual([...footer.children].map(line => [...line.children].map(el => el.textContent)), [
+    ['', 'T1', 'T10'], ['IMP 淨差', '−10', '−1'], ['換算 VP', ...view.matchTotals![1].scores],
+  ]);
+});
+
+test('舊版雙人賽鎖定後，去向由待公布隨輪詢更新，換向不顯示開閉室', t => {
+  const ui = browser(t);
+  const { e, table } = fixture('pairs');
+  e.club!.finalized = [1];
+  e.roundPhase = 'break';
+  const rows = () => [...ui.document.querySelectorAll('.club-departures p')].map(p => p.textContent);
+  ui.take().respond(clubView({ ...e, assignments: e.assignments.filter(a => a.round === 1) }, table));
+  assert.ok(ui.document.querySelector('.club-departures + .panel .board'));
+  assert.deepEqual(rows(), ['南北 P1 甲0/乙0 → 桌次待公布', '東西 P4 甲3/乙3 → 桌次待公布']);
+  ui.tick();
+  ui.take().respond(clubView(e, table));
+  assert.deepEqual(rows(), ['南北 P1 甲0/乙0 → 第 1 桌 東西', '東西 P4 甲3/乙3 → 第 2 桌 南北']);
+  assert.equal(ui.document.querySelector('.guide'), null);
+});
+
 test('waiting and inactive views do not permit scoring and stop polling only when finished', t => {
   const ui = browser(t);
   const view = { ...seated(), v: '', assignment: null, boards: [] };
@@ -617,7 +656,8 @@ test('waiting and inactive views do not permit scoring and stop polling only whe
   assert.match(ui.text(), /等待本桌下一圈安排/);
   ui.tick();
   ui.take().respond({ ...seated(), v: '', status: 'review', tableGuide: { kind: 'complete' } });
-  assert.match(ui.text(), /成績覆核中.*沒有下一圈/);
+  assert.equal(ui.document.querySelector('.club-departures')?.textContent, '本賽段結束');
+  assert.ok(ui.document.querySelector('.club-departures + .panel .board'));
   assert.equal(ui.row(1).tagName, 'DIV');
   ui.tick();
   ui.take().respond({ ...view, status: 'finished' });

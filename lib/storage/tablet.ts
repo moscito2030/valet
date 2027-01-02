@@ -35,6 +35,7 @@ async function directHead(sql: Sql, id: string, hash: string, director: boolean,
   const [row] =
     await sql`SELECT sw.mode, sw.per_table_at, s.id, s.revision, s.current_round, s.club_enabled, s.table_mode,
       s.archived OR c.archived AS archived, t.device_key, t.movement_size, t.device_label, a.assignment_id, a.version,
+      peer.assignment_id AS peer_id, peer.version AS peer_version,
       CASE WHEN ${withRankings}::boolean THEN greatest(0,
         (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id),
         (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) END AS ranking_version
@@ -48,10 +49,15 @@ async function directHead(sql: Sql, id: string, hash: string, director: boolean,
       SELECT ${tablet?.key ?? null}::text, ${tablet?.size ?? null}::int, ${tablet?.label ?? null}::text
         WHERE ${hash === 'tablet' && !!tablet} AND s.table_mode
     ) t ON true
-    LEFT JOIN LATERAL (SELECT assignment_id, version FROM (SELECT assignment_id, ordinal, version, count(*) OVER () AS seats FROM bridge_assignments
+    LEFT JOIN LATERAL (SELECT * FROM (SELECT assignment_id, ordinal, version, match_id, room, round, accepted,
+        count(*) OVER () AS seats FROM bridge_assignments
       WHERE event_id = s.id AND round = coalesce(${round ?? null}::bigint, s.current_round) AND
         (CASE WHEN s.table_mode THEN device_key = t.device_key ELSE ns = t.device_key OR ew = t.device_key END)
       ) seats WHERE NOT s.table_mode OR seats.seats = 1 ORDER BY ordinal LIMIT 1) a ON true
+    LEFT JOIN bridge_assignments peer ON s.table_mode AND a.room <> 'pairs'
+      AND peer.event_id = s.id AND peer.match_id = a.match_id AND peer.room <> a.room
+      AND (a.accepted OR s.finalized_rounds @> to_jsonb(a.round))
+      AND (peer.accepted OR s.finalized_rounds @> to_jsonb(peer.round))
     WHERE sw.id = 1`.catch(missingStorage);
   assertNormalizedMode(row);
   if (!row.id || (row.archived && !director)) throw new DomainError('找不到賽事', 404);
@@ -77,9 +83,10 @@ async function tabletHead(sql: Sql, id: string, hash: string, director: boolean,
     pair: String(row.device_key),
     revision: Number(row.revision),
     assignmentId: row.assignment_id as string | null,
+    peerId: row.peer_id as string | null,
     version: Number(row.version),
     rankingVersion: rankingVersion(row.revision, row.ranking_version),
-    v: row.assignment_id ? `${row.revision}.${row.version}` : String(row.revision),
+    v: [row.revision, row.version, row.peer_version].filter(n => n != null).join('.'),
   };
 }
 
@@ -112,12 +119,14 @@ function tabletEvent(
   return event;
 }
 
-async function tableCards(sql: Sql, id: string, assignment?: Assignment) {
+async function tableCards(sql: Sql, id: string, assignment?: Assignment, peerId?: string | null) {
   if (!assignment) return { boards: [], scores: [] };
   const [boards, scores] = await Promise.all([
     sql`SELECT document_json FROM bridge_boards WHERE event_id = ${id} AND board_number IN (
       SELECT value::int FROM jsonb_array_elements_text(${JSON.stringify(assignment.boards)}::jsonb)) ORDER BY ordinal`,
-    sql`SELECT document FROM bridge_results WHERE event_id = ${id} AND assignment_id = ${assignment.id}`,
+    peerId
+      ? sql`SELECT document FROM bridge_results WHERE event_id = ${id} AND assignment_id IN (${assignment.id}, ${peerId})`
+      : sql`SELECT document FROM bridge_results WHERE event_id = ${id} AND assignment_id = ${assignment.id}`,
   ]);
   return { boards: boards.map((row) => JSON.parse(String(row.document_json)) as Board), scores };
 }
@@ -130,7 +139,7 @@ export async function pollTablet(
   director: boolean,
   tablet?: TabletGrant,
 ): Promise<{ unchanged: true } | (ClubView & { v: string })> {
-  // Only Chicago cards depend on other tables. The version prefix lets an
+  // Only Chicago cards depend on the full standings. The version prefix lets an
   // unchanged poll check scalar columns without reading the stage document.
   const withRankings = !v || v.startsWith('c');
   const head = await tabletHead(sql, id, hash, director, undefined, withRankings, tablet);
@@ -161,7 +170,7 @@ export async function pollTablet(
     await sql`SELECT document - 'scoreVersions' - 'identityVersion' AS document,
       document -> 'identityVersion' AS identity_version, document -> 'scoreVersions' AS score_versions,
       confirmation, device_key FROM bridge_assignments
-    WHERE event_id = ${id} AND round IN (${round}, ${nextRound}) ORDER BY ordinal`;
+    WHERE event_id = ${id} AND (round IN (${round}, ${nextRound}) OR assignment_id = ${head.peerId}) ORDER BY ordinal`;
   const mine = (r: number) => {
     const seats = rows.filter((row) => {
       const a = row.document as Assignment;
@@ -183,7 +192,7 @@ export async function pollTablet(
     settings.status !== 'finished' && nextRound === round + 1 && nextRound <= settings.rounds &&
     (current?.confirmation || clubAssignmentFinalized(settings, assignment));
   const [{ scores, boards }, passingRows, history] = await Promise.all([
-    tableCards(sql, id, assignment),
+    tableCards(sql, id, assignment, head.peerId),
     needsPassingSchedule
       ? sql`SELECT round, table_label, document -> 'boards' AS boards FROM bridge_assignments
         WHERE event_id = ${id}`

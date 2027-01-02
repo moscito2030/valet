@@ -18,9 +18,10 @@
 [data-scrolls] > .scrolling-name { display: inline-block; }
 .club-section { padding: 20px; margin-bottom: 16px; }
 .club-section p { line-height: 1.7; }
-.club-departures { overflow-wrap: anywhere; }
+.club-departures { overflow-wrap: anywhere; padding: 12px 14px; font-size: 16px; }
+.club-departures h2 { margin: 0; font-size: 18px; }
+.club-departures p { margin-top: 6px; line-height: 1.45; }
 .club-departure-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: start; }
-.club-departure-grid + p { margin-top: 8px; }
 @media (max-width: 600px) { .club-departure-grid { grid-template-columns: minmax(0, 1fr); } }
 .club-board-list { display: grid; gap: 10px; margin: 16px 0; }
 .club-board-list > button { display: flex; justify-content: space-between; flex-wrap: wrap; min-height: 52px; }
@@ -253,6 +254,12 @@
 .club-team-card .club-matchup strong + strong { font-size: 12px; font-weight: 400; }
 .club-board-meta { text-align: right; font-size: 12px; padding: 0 2px; }
 .club-team-card .club-board-list { gap: 0; margin: 0; }
+.club-section .team-match-summary {
+  --team-score-width: 7rem;
+  padding: 10px 0;
+  background: var(--surface-table-heading);
+  border-top: 1px solid var(--border-default);
+}
 .club-team-card .club-board-result { padding: 0; border: 0; border-radius: 0; gap: 0 4px; }
 .club-team-card .club-board-result + .club-board-result,
 .club-team-review { border-top: 1px solid var(--border-default); }
@@ -291,6 +298,7 @@
 .club-unscored svg, .club-unscored .club-board-score { opacity: .75; }
 @media (min-width: 561px) {
   .club-team-page > .club-page-heading,
+  .club-team-page > .club-departures,
   .club-team-card {
     max-width: 560px;
     margin-inline: auto;
