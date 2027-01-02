@@ -33,21 +33,13 @@
         color: var(--theme-text, #344b2c);
         box-shadow: 0 1px 4px rgba(19, 41, 27, .07);
       }
-      .waiting-after main { max-width: 720px; padding: 24px 16px 48px; font-size: 14px; line-height: normal; }
       .club-page-heading .eyebrow {
         font: 600 10px "DM Sans", "Noto Sans TC", sans-serif;
         color: var(--text-muted);
         letter-spacing: .18em;
       }
-      .club-page-heading h1 { margin: 8px 0 4px; font-size: 28px; font-weight: 600; line-height: 1.3; letter-spacing: -1px; }
       .waiting-card { border-radius: 8px; box-shadow: 0 2px 4px var(--theme-shadow, rgba(47, 65, 48, .012)); }
       .waiting-card .heading .badge { flex: none; }
-      .waiting-card .club-seat-label { color: var(--theme-muted, var(--text-muted)); font-size: 13px; font-weight: 600; }
-      .waiting-card .matchup strong { font-size: 16px; font-weight: 600; line-height: 1.6; margin: 2px 0 0; }
-      @media (max-width: 560px) {
-        .waiting-card .club-seat-label { font-size: 12px; }
-        .waiting-card .matchup strong { font-size: 14px; }
-      }
       #theme {
         position: fixed;
         right: 18px;
@@ -83,10 +75,9 @@
             <h2>主盃初賽</h2>
             <span class="badge match-status" data-state="尚未開始">尚未開始</span>
           </div>
-          <div class="row matchup club-matchup">
-            <div class="team">
-              <span class="club-seat-label">南北</span>
-              <strong>山嵐聯隊</strong>
+          <div class="matchup club-matchup">
+            <section class="waiting-team">
+              <h3><span class="club-seat-label">南北</span>山嵐聯隊</h3>
               <ul class="waiting-roster">
                 <li>林初晴</li>
                 <li>何雲澈</li>
@@ -95,17 +86,18 @@
                 <li>葉青禾</li>
                 <li>陸映川</li>
               </ul>
-            </div>
-            <div class="team">
-              <span class="club-seat-label">東西</span>
-              <strong>海風俱樂部</strong>
+            </section>
+            <section class="waiting-team">
+              <h3><span class="club-seat-label">東西</span>海風俱樂部</h3>
               <ul class="waiting-roster">
                 <li>余沐洋</li>
                 <li>江晴帆</li>
                 <li>許晨汐</li>
                 <li>周予澄</li>
+                <li>沈映潮</li>
+                <li>杜海禾</li>
               </ul>
-            </div>
+            </section>
           </div>
         </section>
         <button type="button" class="device-qr" aria-disabled="true">裝置 QR</button>

@@ -18,7 +18,7 @@ const view = {
 
 const teams = [
   { side: '南北', name: view.names.ns, players: ['林初晴', '何雲澈', '蘇曉岳', '方庭松', '葉青禾', '陸映川'] },
-  { side: '東西', name: view.names.ew, players: ['余沐洋', '江晴帆', '許晨汐', '周予澄'] },
+  { side: '東西', name: view.names.ew, players: ['余沐洋', '江晴帆', '許晨汐', '周予澄', '沈映潮', '杜海禾'] },
 ];
 
 function WaitingCard() {
@@ -30,13 +30,15 @@ function WaitingCard() {
       </div>
       <div className="club-matchup">
         {teams.map(({ side, name, players }) => (
-          <div key={side}>
-            <span className="club-seat-label">{side}</span>
-            <strong><PairDisplayName name={name} /></strong>
+          <section className="waiting-team" key={side}>
+            <h3>
+              <span className="club-seat-label">{side}</span>
+              <PairDisplayName name={name} />
+            </h3>
             <ul className="waiting-roster">
               {players.map(player => <li key={player}>{player}</li>)}
             </ul>
-          </div>
+          </section>
         ))}
       </div>
     </section>

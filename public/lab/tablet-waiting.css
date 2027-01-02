@@ -6,27 +6,57 @@
   min-height: 44px;
   font-size: 14px;
 }
-.waiting-after .club-page-heading {
+.waiting-after {
+  --waiting-player-size: 24px;
+  --waiting-space: 12px;
+}
+@media (min-width: 561px) and (min-height: 1080px) {
+  .waiting-after { --waiting-player-size: 28px; --waiting-space: 16px; }
+}
+@media (max-height: 949px) {
+  .waiting-after { --waiting-player-size: 21px; --waiting-space: 8px; }
+}
+@media (max-height: 839px), (max-width: 399px) {
+  .waiting-after { --waiting-player-size: 18px; --waiting-space: 6px; }
+}
+@media (max-height: 759px) {
+  .waiting-after { --waiting-player-size: 17px; --waiting-space: 4px; }
+}
+.waiting-after main {
+  max-width: 720px;
+  padding: var(--waiting-space) 16px 0;
+  font-size: 14px;
+  line-height: normal;
+}
+.waiting-after main .club-page-heading {
   max-width: 560px;
-  margin: 0 auto 8px;
-  padding: 4px 0 8px;
+  margin: 0 auto var(--waiting-space);
+  padding: 0;
   border: 0;
+}
+.waiting-after .club-page-heading h1 {
+  margin: 2px 0 0;
+  font-size: calc(var(--waiting-player-size) + 12px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -1px;
 }
 .waiting-after .waiting-card {
   max-width: 560px;
-  margin: 0 auto 16px;
-  padding: 16px;
+  margin: 0 auto var(--waiting-space);
+  padding: var(--waiting-space) 16px;
 }
 .waiting-card .round-workflow-heading h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: calc(var(--waiting-player-size) + 4px);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.25;
+  letter-spacing: normal;
 }
 .waiting-card .round-workflow-heading .badge {
-  padding: 5px 12px;
-  font-size: 14px;
-  line-height: 1.5;
+  padding: 4px 12px;
+  font-size: 18px;
+  line-height: 1.3;
   font-weight: 500;
   color: var(--action-secondary);
   background: var(--theme-surface-muted, var(--mini-score-selected-bg));
@@ -35,20 +65,39 @@
   white-space: nowrap;
 }
 .waiting-card.club-team-card .club-matchup {
-  margin: 14px 0 0;
-  padding: 10px 12px;
+  display: block;
+  margin: var(--waiting-space) 0 0;
+  padding: 0 var(--waiting-space);
   border-radius: 8px;
+}
+.waiting-team {
+  padding: var(--waiting-space) 0;
+  text-align: center;
+}
+.waiting-team + .waiting-team { border-top: 1px solid var(--border-control); }
+.waiting-team h3 {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  font-size: calc(var(--waiting-player-size) + 18px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+.waiting-card .waiting-team .club-seat-label {
+  flex: none;
+  margin-right: 12px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--theme-muted, var(--text-muted));
 }
 .waiting-card .waiting-roster {
   list-style: none;
   margin: 4px 0 0;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--waiting-player-size);
   font-weight: 400;
-  line-height: 1.65;
+  line-height: 1.3;
   color: var(--theme-muted, var(--text-primary));
-}
-.waiting-card .team .waiting-roster { margin-top: 6px; }
-@media (max-width: 560px) {
-  .waiting-card .waiting-roster { font-size: 12px; }
 }
