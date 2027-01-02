@@ -21,6 +21,8 @@ const body = z.strictObject({
     ),
 });
 const reasons = {
+  roster: '儲存叢林盃名單',
+  scoring: '儲存叢林盃計分設定',
   schedule: '儲存叢林盃賽程',
   draw: '分隊與簽發個人連結',
   issue: '重發個人連結',
@@ -82,9 +84,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     if (!(await isDirector())) throw new DomainError('僅限裁判操作', 403);
     const { event, scoreVersions } = await getEvent((await params).id);
     if (!event.jungle) throw new DomainError('找不到叢林盃賽段', 404);
+    // Only expose whether restoring a settled board would leave a room empty.
+    const incomplete = new Set<string>();
+    for (const entry of event.audit) {
+      for (const change of entry.changes ?? []) {
+        if (change.after?.status === 'cancelled' && !change.before) incomplete.add(change.key);
+        else incomplete.delete(change.key);
+      }
+    }
     return Response.json(
       {
         revision: event.revision,
+        incomplete: [...incomplete],
+        roster: event.jungle.roster,
         players: event.jungle.players,
         spies: event.jungle.spies,
         results: event.results,

@@ -6,7 +6,7 @@ import { boardRange } from '@/lib/board-groups';
 import { seatNames } from '@/lib/board-labels';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import type { ClubView } from '@/lib/club-view';
-import type { Seat, SeatingSubmission } from '@/lib/model';
+import type { ScoreRecorder, Seat, SeatingSubmission } from '@/lib/model';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide, type Side } from '@/lib/table-seating';
 
@@ -37,6 +37,16 @@ function initialPicks(view: ClubView, options: Options, pending?: SeatingSubmiss
     });
   }
   return picks;
+}
+
+export function selectedRecorder(view: ClubView, pending?: SeatingSubmission): ScoreRecorder | undefined {
+  const options = view.seating;
+  const seat = pending?.recorderSeat ?? (options?.completed && options.recorderSeat);
+  if (!options || !seat) return;
+  const index = initialPicks(view, options, pending)[seat];
+  const names = options[seatSide(seat)].map(p => p.name);
+  const name = index == null ? undefined : names[index];
+  return { seat, sortedIndex: name ? names.sort().indexOf(name) : null };
 }
 
 // A poll can take someone off the list or free them up. Preserve other picks.

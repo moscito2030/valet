@@ -1,6 +1,14 @@
 import { boardsStillInPlay } from './board-in-play';
 import { teamBoardPublication } from './board-publication';
-import type { BridgeEvent } from './model';
+import type { BridgeEvent, Result } from './model';
+
+export function withoutRecorder({ recorderName, ...result }: Result) {
+  return result;
+}
+
+export function resultsWithoutRecorder(entries: [string, Result][]) {
+  return Object.fromEntries(entries.map(([key, result]) => [key, withoutRecorder(result)]));
+}
 
 export function publicBoards(
   event: BridgeEvent,

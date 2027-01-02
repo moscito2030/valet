@@ -91,13 +91,14 @@ function checkContract(result: ResultInput) {
   if (result.miniBridge || !validJungleLead(result)) throw new DomainError('請核對合約與首引');
 }
 
-function saveScore({ event, at, changes }: MutationContext, result: ResultInput) {
+function saveScore({ event, at, changes }: MutationContext, result: ResultInput, playerName?: string) {
   checkContract(result);
   const key = resultKey(result.assignmentId, result.board);
   const before = event.results[key] ?? null;
   if (isCancelled(before)) throw new DomainError('此副已取消，請由裁判恢復', 403);
   const board = event.boards.find((b) => b.number === result.board)!;
-  const after = { ...scoredInput(result, event, board), updatedAt: at };
+  const recorderName = playerName ?? before?.recorderName;
+  const after = { ...scoredInput(result, event, board), updatedAt: at, ...(recorderName && { recorderName }) };
   event.results[key] = after;
   changes.push({ key, before, after });
 }
@@ -139,10 +140,19 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
       !table.boards.includes(result.board)
     )
       throw new DomainError('僅本圈本桌南北可登分', 403);
-    return saveScore(context, result);
+    return saveScore(context, result, player.name);
   }
   const { input, hashes } = command;
   switch (input.type) {
+    case 'roster':
+      if (cup.players.length) throw new DomainError('已完成分隊，名單已鎖定。');
+      cup.roster = input.names;
+      context.detail = `共 ${input.names.length} 人`;
+      return;
+    case 'scoring':
+      if (cup.players.length) throw new DomainError('已完成分隊，計分已鎖定。');
+      setJungleScoring(event, input.settings);
+      return;
     case 'schedule':
       if (cup.players.length) throw new DomainError('已完成分隊，賽程已鎖定。');
       setJungleSchedule(event, input);
@@ -156,7 +166,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         const missing = event.boards.filter(b => !imported.has(b.number)).map(b => b.number);
         throw new DomainError(`請先補齊牌型（牌號 ${boardRange(missing)}）再分隊。`);
       }
-      setJungleScoring(event, input.settings);
+      delete cup.roster;
       cup.players = shuffle([...input.names]).map((name, i) => ({
         id: 'p' + (i + 1),
         name,
@@ -218,6 +228,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
             tricks: 0,
             lead: '',
           };
+          if (before?.recorderName) after.recorderName = before.recorderName;
           event.results[key] = after;
           context.changes.push({ key, before: before ?? null, after });
         } else {

@@ -29,6 +29,7 @@ function PendingReview({ reload, revision }: { reload: Reload; revision: number 
 }
 
 export function ClubAdmin({
+  deskCount,
   children,
   event,
   status,
@@ -43,6 +44,7 @@ export function ClubAdmin({
   onBusyChange,
   onPublished,
 }: {
+  deskCount?: number;
   children?: ReactNode;
   save?: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
   event: AdminEvent;
@@ -192,12 +194,12 @@ export function ClubAdmin({
       : event.assignments.filter((a) => a.round === forceRound && !isAccepted(a));
   const unsettled = unsettledRoundsBefore(event, round);
   const replay = event.knockout && event.roundPhase === 'break' ? unsettled[0] : undefined;
-  if (event.chicago && !event.club?.seats && !event.participants.length) return <p>請先至「參賽名單」設定至少兩對搭檔。</p>;
+  if (event.chicago && deskCount === undefined && !event.club?.seats && !event.participants.length) return <p>請先至「賽程與牌局管理」設定至少兩對搭檔。</p>;
   if (!event.chicago && (!event.participants.length || !event.assignments.length))
     return (
       <>
         {stageRefresh}
-        {save && <RoundControlPanel busy={busy} event={event} save={save} />}
+        {save && <RoundControlPanel deskCount={deskCount} busy={busy} event={event} save={save} />}
         <p>請先在「賽程與牌局管理」完成參賽名單及編排，再設定圈次與裝置收分。</p>
         {children}
         {emptyLeadList}
@@ -209,6 +211,7 @@ export function ClubAdmin({
       {reviewPublication.dialog}
       {save && (
         <RoundControlPanel
+          deskCount={deskCount}
           key={stageRefresh ? 'refreshing' : event.revision}
           busy={busy}
           event={event}
@@ -554,7 +557,7 @@ export function ClubAdmin({
                 {notice}
               </p>
             )}
-            {event.chicago || event.club?.seats ? <p>每對搭檔共用一個專屬連結，換圈後沿用。南北輸入，東西確認。</p> : <>
+            {event.chicago || event.club?.seats || deskCount !== undefined ? <p>每對搭檔共用一個專屬連結，換圈後沿用。南北輸入，東西確認。</p> : <>
             {event.kind === 'teams' ? (
               <p>
                 {!event.teamMovement && '開室、閉室各用一個專屬連結。'}

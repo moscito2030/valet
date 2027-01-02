@@ -71,7 +71,7 @@ export function ScorePanel({
   setReason,
 }: Props) {
   const selected = event.assignments.find((a) => a.id === assignment);
-  const recorder = event.canDirect && selected && recorderName(event, selected);
+  const recorder = event.canDirect && selected && (existing?.recorderName ?? recorderName(event, selected));
   const round = selected?.round ?? 1;
   const rounds = [...new Set(event.assignments.map((a) => a.round))].sort((a, b) => a - b);
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];

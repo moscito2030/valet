@@ -9,12 +9,16 @@ import { isWriteConflict } from './write-conflict';
 type Issued = Pick<ClubSeat, 'number' | 'issueVersion'> & { path: string };
 type Printed = Pick<ClubSeat, 'number' | 'issueVersion'> & { qr: string };
 
-async function renderCard({ number, issueVersion, path }: Issued): Promise<Printed> {
+export async function clubQr(path: string) {
   const qr = await QRCode.toDataURL(path, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
   const image = new window.Image();
   image.src = qr;
   await image.decode();
-  return { number, issueVersion, qr };
+  return qr;
+}
+
+async function renderCard({ number, issueVersion, path }: Issued): Promise<Printed> {
+  return { number, issueVersion, qr: await clubQr(path) };
 }
 
 export function ClubSeatCards({

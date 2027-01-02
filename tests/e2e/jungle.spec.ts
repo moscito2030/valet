@@ -327,7 +327,7 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
     const admin = '/api/admin/club/' + id + '/jungle';
     const url = '/api/club/' + id + '/jungle';
     const { revision } = await (await page.request.get(admin)).json();
-    const input = { type: 'draw', names: jungleNames.slice(0, 8), settings: {} };
+    const input = { type: 'draw', names: jungleNames.slice(0, 8) };
     const draw = await page.request.post(admin, { headers: { origin }, data: { revision, input } });
     const { links } = await draw.json();
     const { spies } = await (await page.request.get(admin)).json();
@@ -475,6 +475,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(page.getByText('尚未分隊')).toBeVisible({ timeout: 30000 });
   const id = new URL(page.url()).searchParams.get('event')!;
   await openAdmin(page);
+  await button(page, '賽程與牌局管理').click();
   const roster = page.locator('textarea[name=names]');
   await expect(roster).toHaveCSS('user-select', 'text');
   if (page.viewportSize()!.width === 390) await expect(roster).toHaveCSS('font-size', '16px');
@@ -489,6 +490,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   );
   await draw.click();
   const links: Record<string, string> = (await (await issuing).json()).links;
+  await button(page, '圈次與裝置收分').click();
   await button(page, '個人連結').first().click();
   await expect(dialog.getByRole('img', { name: '個人收分 QR 碼' })).toBeVisible();
   expect((await dialog.locator('input').inputValue()) === origin + links.p1).toBe(true);
@@ -512,6 +514,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   // A fresh director visit must not recover previously issued credentials.
   await page.reload();
   await openAdmin(page);
+  await button(page, '圈次與裝置收分').click();
   await expect(button(page, '重發連結')).toHaveCount(8);
   expect(await answerConfirm(button(page, '重發連結').first(), false)).toContain('舊連結將立即失效');
   await expect(dialog).toHaveCount(0);
@@ -548,10 +551,12 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     face: 'agent',
   });
   expect((await (await page.request.get(directorUrl)).json()).revision).toBe(revision);
-  await expect(page.locator('.jungle-section .footnote')).toHaveText('重發後舊連結失效');
+  await expect(page.getByText('重發後舊連結失效')).toBeVisible();
+  await button(page, '身分與指認').click();
   await button(page, '查看身分').click();
   await expect(dialog).toContainText(openSpy.team + ' · ' + openSpy.player.name);
   await button(page, '關閉').click();
+  await button(page, '圈次與裝置收分').click();
   await goto(closedSpy);
   const spyBack = await holdIdentity(phone, '間諜');
   await goto(open);
@@ -749,6 +754,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await expect(publicPage.locator('.deal-panel')).toContainText('牌型尚未公開');
   await fits(publicPage);
   await expect(button(page, '結束本圈並公開成績')).toBeEnabled({ timeout: 15000 });
+  await button(page, '裁判更正成績').click();
   await button(page, '開室牌 1 更正').click();
   await expect(dialog.getByRole('radio', { name: '超 1 墩，8 墩' })).toBeChecked();
   await expect(dialog.getByRole('radio', { name: '首引 T' })).toBeChecked();
@@ -765,6 +771,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await button(page, '儲存 1NT 北 = · +90').click();
   await expect(page.locator('.jungle-boards')).toContainText('+90');
   await expect(detail).not.toContainText(/開室|閉室|BAM|淨差|1NT/);
+  await button(page, '圈次與裝置收分').click();
   await advance(page, '結束本圈並公開成績');
   await expect(page.getByRole('heading', { name: '第 1 圈 · 圈間休息' })).toBeVisible();
   await expect(boardRows.locator('.accent')).toHaveText('5', { timeout: 12000 });
@@ -869,6 +876,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
         expect(response.ok()).toBe(true);
       }
     }
+    if (round === 3) await button(page, '身分與指認').click();
     const finish = button(page, round === 2 ? '結束本圈並公開成績' : '結束本圈並開放指認投票');
     await expect(finish).toBeEnabled({ timeout: 15000 });
     await expect(first).toContainText('Pass', { timeout: 12000 });
@@ -959,6 +967,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   });
   await page.reload();
   await openAdmin(page);
+  await button(page, '身分與指認').click();
   for (const [i, voter] of openSpy.teammates.entries()) {
     await button(page, '揭曉結果').click();
     await expect(dialog).toContainText(`尚有 ${7 - i} 人未投票`);
@@ -1020,6 +1029,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await fits(publicPage);
   await page.reload();
   await openAdmin(page);
+  await button(page, '身分與指認').click();
   await button(page, '揭曉結果').click();
   await expect(dialog).toContainText('尚有 4 人未投票');
   await expect(button(page, '確認揭曉')).toHaveCount(0);
@@ -1155,7 +1165,6 @@ test('match links select the round’s first shared board and director can still
   await direct({
     type: 'draw',
     names: jungleNames.slice(0, 20),
-    settings: {},
   });
   await direct({ type: 'next' });
   const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();
@@ -1217,6 +1226,7 @@ test('match links select the round’s first shared board and director can still
   await fits(page);
 
   await openAdmin(page);
+  await button(page, '裁判更正成績').click();
   const select = async (team: string) => {
     const trigger = button(page, '選擇參賽者');
     await trigger.click();
@@ -1246,27 +1256,36 @@ test('director saves the Jungle schedule before generating deals and drawing tea
   });
   await page.goto('/?event=' + id);
   await openAdmin(page);
-  const names = Array.from({ length: 8 }, (_, i) => '測試選手' + (i + 1));
-  await page.locator('textarea[name=names]').fill(names.join('\n'));
   await button(page, '賽程與牌局管理').click();
-  await button(page, '隨機發牌').click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('每圈副數').fill('12');
+  const names = Array.from({ length: 8 }, (_, i) => '測試選手' + (i + 1));
+  const roster = page.locator('textarea[name=names]');
+  await roster.fill(names.slice(0, 7).join('\n'));
+  const registration = page.waitForResponse(r => r.url().endsWith('/jungle') && r.request().method() === 'POST');
+  await button(page, '儲存名單').click();
+  expect((await (await registration).json()).links).toEqual({});
+  await page.reload();
+  await openAdmin(page);
+  await button(page, '賽程與牌局管理').click();
+  await expect(roster).toHaveValue(names.slice(0, 7).join('\n'));
+  await button(page, '隨機分 4 人隊並暗抽間諜').click();
+  await expect(page.getByText(/無法成隊/)).toBeVisible();
+  await roster.fill(names.join('\n'));
+  const panel = page.locator('.admin-panel');
+  await panel.getByLabel('每圈副數').fill('12');
   await expect(button(page, '產生隨機牌局')).toBeDisabled();
   await button(page, '儲存賽程').click();
-  await expect(dialog).toContainText('共 36 副');
+  await expect(panel).toContainText('共 36 副');
   await button(page, '產生隨機牌局').click();
-  await expect(dialog).toContainText('已產生 36 副牌');
+  await expect(panel).toContainText('已產生 36 副牌');
   await button(page, '確認套用到本賽段').click();
   await expect(button(page, '牌型 PBN')).toBeEnabled();
-  await button(page, '關閉').click();
   await button(page, '隨機分 4 人隊並暗抽間諜').click();
   await expect(page.getByText('分隊完成')).toBeVisible();
   await page.reload();
   await openAdmin(page);
-  await button(page, '牌局管理').click();
-  await expect(dialog.getByLabel('每圈副數')).toHaveCount(0);
-  await expect(dialog).toContainText('已匯入 1-36');
+  await button(page, '賽程與牌局管理').click();
+  await expect(panel.getByLabel('每圈副數')).toBeDisabled();
+  await expect(panel).toContainText('已匯入 1-36');
 });
 
 test('a random redeal expires open director and phone drafts for the same board', async ({ page, browser }) => {
@@ -1289,13 +1308,14 @@ test('a random redeal expires open director and phone drafts for the same board'
   await button(page, '驗證並預覽').click();
   await button(page, '確認匯入').click();
   await expect(page.getByLabel('或貼上內容')).toHaveValue('');
-  await button(page, '關閉').click();
   const names = Array.from({ length: 8 }, (_, i) => '測試選手' + (i + 1));
   await page.locator('textarea[name=names]').fill(names.join('\n'));
   const draw = page.waitForResponse(r => r.url().endsWith(admin) && r.request().method() === 'POST');
   await button(page, '隨機分 4 人隊並暗抽間諜').click();
   const { links } = await (await draw).json();
+  await button(page, '圈次與裝置收分').click();
   await advance(page, '產生下一圈（瑞士配對）');
+  await button(page, '裁判更正成績').click();
   await button(page, '開室牌 1 登分').click();
 
   const view: PublicEvent = await (await page.request.get(url)).json();
@@ -1332,8 +1352,7 @@ test('a random redeal expires open director and phone drafts for the same board'
   await disableHotReload(second);
   await second.goto('/?event=' + id);
   await openAdmin(second);
-  await button(second, '牌局管理').click();
-  await button(second, '隨機發牌').click();
+  await button(second, '賽程與牌局管理').click();
   await button(second, '產生隨機牌局').click();
   await second.getByRole('checkbox', { name: /我確認替換已匯入/ }).check();
   const replaced = second.waitForResponse(r => r.url().endsWith(url) && r.request().method() === 'PATCH');
@@ -1384,7 +1403,6 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   const { links } = await direct({
     type: 'draw',
     names: jungleNames.slice(0, 8),
-    settings: {},
   });
   await direct({ type: 'next' });
   const view: PublicEvent = await (await page.request.get('/api/events/' + id)).json();
@@ -1427,8 +1445,10 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await expect(phone.locator('#club-score-editor')).toBeVisible();
   await page.goto('/?event=' + id);
   await openAdmin(page);
+  await button(page, '身分與指認').click();
   const finish = button(page, '結束本圈並開放指認投票');
   await expect(finish).toBeDisabled();
+  await button(page, '裁判更正成績').click();
   const modal = page.getByRole('dialog');
   const directorRow = page.locator('.jungle-boards tbody tr').first();
   async function cancel() {
@@ -1442,7 +1462,9 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
     await expect(pass).toBeChecked();
     await answerConfirm(trigger);
     await expect(directorRow.locator('td')).toHaveText(['1', '取消', '取消', '0']);
+    await button(page, '身分與指認').click();
     await expect(finish).toBeEnabled();
+    await button(page, '裁判更正成績').click();
   }
   await cancel();
   await directorRow.evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -1464,20 +1486,24 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   // A fresh director session must see the ruling and be able to undo it.
   await page.reload();
   await openAdmin(page);
+  await button(page, '裁判更正成績').click();
   await button(page, '開室牌 1 已取消').click();
   await expect(modal).toContainText('已取消');
   await capture(page, 'director-restore');
   await button(page, '恢復取消前狀態').click();
   await expect(directorRow.locator('td')).toHaveText(['1', /[+]120/, '登分', '']);
+  await button(page, '身分與指認').click();
   await expect(finish).toBeDisabled();
   await expect(phoneDetail).toContainText('+120', { timeout: 12000 });
   await expect(phoneDetail).toContainText(/♠.*K/);
   await button(phone, '關閉').click();
+  await button(page, '裁判更正成績').click();
   await cancel();
   await direct({ type: 'finish' });
   const reviewed = phone.locator('.jungle-boards tbody tr').first();
   await expect(reviewed.locator('td')).toHaveText(['1', '取消', '取消', '0'], { timeout: 12000 });
   await expect(phone.locator('.jungle-ballot')).toHaveCount(0);
+  await button(page, '身分與指認').click();
   await advance(page, '開放指認投票');
   await expect(page.getByText('已投票 0 / 8 人')).toBeVisible();
   await expect(publicRow.locator('.cancelled-contract')).toHaveCount(2, { timeout: 12000 });
@@ -1488,7 +1514,9 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await reviewed.click();
   await expect(phoneDetail).toHaveCount(0);
 
+  await button(page, '裁判更正成績').click();
   await button(page, '開室牌 1 已取消').click();
+  await expect(button(page, '恢復取消前狀態')).toHaveCount(0);
   await button(page, '重新登記').click();
   const pass = modal.getByRole('radio', { name: 'Pass' });
   await expect(pass).not.toBeChecked();
@@ -1496,10 +1524,10 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   await button(page, '下一步：閉室').click();
   await expect(pass).not.toBeChecked();
   // An unrelated vote must not discard the first room during re-entry.
+  const revision = (await (await page.request.get(url)).json()).revision;
   await answerConfirm(phone.locator('.jungle-ballot button').first());
-  await expect(page.locator('.jungle-section h3').first()).toHaveText('已投票 1 / 8 人', {
-    timeout: 12000,
-  });
+  await expect.poll(async () => Number(await page.locator('.admin-panel').getAttribute('data-revision')),
+    { timeout: 12000 }).toBeGreaterThan(revision);
   const save = button(page, '儲存兩室成績 · +90');
   for (const name of ['1 階', '無將', '北', '剛好完成，7 墩'])
     await modal.getByRole('radio', { name, exact: true }).click();
@@ -1518,6 +1546,7 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   const second = players.find((p) => p.id !== north.id)!;
   await phone.goto(links[second.id]);
   await expect(phone.locator('h1')).toContainText(second.name);
+  await button(page, '身分與指認').click();
   await button(page, '揭曉結果').click();
   await expect(button(page, '例外強制揭曉')).toBeVisible();
   await answerConfirm(phone.locator('.jungle-ballot button').last());
@@ -1534,6 +1563,8 @@ test('director voids both rooms, restores and re-enters scores, then reveals a f
   );
   await answerConfirm(button(page, '揭曉結果'));
   await expect(page.getByRole('heading', { name: '已揭曉結果' })).toBeVisible();
+  await button(page, '裁判更正成績').click();
+  await expect(directorRow).toBeVisible();
   await expect(directorRow.getByRole('button', { name: /登分|更正/ })).toHaveCount(0);
   await viewer.close();
 });
@@ -1596,24 +1627,27 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   const id = new URL(page.url()).searchParams.get('event')!;
   const admin = '/api/admin/club/' + id + '/jungle';
   await openAdmin(page);
+  await button(page, '賽程與牌局管理').click();
   await page.locator('textarea[name=names]').fill(predealNames.join('\n'));
   const draw = page.waitForResponse(r => r.url().endsWith(admin) && r.request().method() === 'POST');
   await button(page, '隨機分 4 人隊並暗抽間諜').click();
   const links: Record<string, string> = (await (await draw).json()).links;
+  await button(page, '圈次與裝置收分').click();
   await expect(button(page, '個人連結')).toHaveCount(24);
-  await button(page, '牌局管理').click();
+  await button(page, '賽程與牌局管理').click();
+  const panel = page.locator('.admin-panel');
   const pbn = exportPbn({ boards: predeals });
-  await dialog.locator('input[type=file][accept=".pbn"]').setInputFiles({
+  await panel.locator('input[type=file][accept=".pbn"]').setInputFiles({
     name: '冬季叢林盃.pbn', mimeType: 'text/plain', buffer: Buffer.from(pbn),
   });
-  await expect(dialog.getByLabel('或貼上內容')).toHaveValue(pbn);
+  await expect(panel.getByLabel('或貼上內容')).toHaveValue(pbn);
   await button(page, '驗證並預覽').click();
-  await expect(dialog).toContainText('本次新增 1-18');
+  await expect(panel).toContainText('本次新增 1-18');
   await predealShot(page, 'director-import');
   await button(page, '確認匯入').click();
-  await expect(dialog).toContainText('已匯入 1-18');
+  await expect(panel).toContainText('已匯入 1-18');
   await expect(button(page, '牌型 PBN')).toBeEnabled();
-  await button(page, '關閉').click();
+  await button(page, '圈次與裝置收分').click();
 
   const viewer = await browser.newContext({
     baseURL: origin, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
@@ -1700,6 +1734,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
       }
     }
 
+    if (round === 3) await button(page, '身分與指認').click();
     const finish = round === 3 ? '結束本圈並開放指認投票' : '結束本圈並公開成績';
     await expect(button(page, finish)).toBeEnabled({ timeout: 15000 });
     const blackout = await snapshot();
@@ -1721,6 +1756,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
       const dashboard = spectator.locator('[aria-controls="event-dashboard"]');
       if (await dashboard.getAttribute('aria-expanded') === 'true') await dashboard.click();
       await predealShot(spectator, 'blackout-mobile');
+      await button(page, '裁判更正成績').click();
       await button(page, '開室牌 8 更正').click();
       await expect(dialog).toContainText('第 2 圈 · 開室 · 牌 8');
       await expect(dialog.getByRole('radio', { name: '首引紅心' })).toBeChecked();
@@ -1732,6 +1768,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
       await expect(dialog).toHaveCount(0);
       await expect(button(page, '開室牌 8 更正')).toContainText(change.startsWith('超 1') ? '+450' : '+480');
       await expect(rows.locator('.contract')).toHaveCount(0);
+      await button(page, '圈次與裝置收分').click();
     }
     await advance(page, finish);
     await expect(rows.locator('.contract')).toHaveCount(6, { timeout: 15000 });
@@ -1741,15 +1778,13 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
     await checkHands(settled, start);
     await expect(deal).toHaveCount(0);
 
-    await button(page, '牌局管理').click();
-    const hands = dialog.getByRole('group', { name: '牌型', exact: true });
-    await expect(dialog.locator('.publication-panel .round-picker')).toHaveCount(0);
+    if (round === 3) await button(page, '圈次與裝置收分').click();
+    const hands = page.getByRole('group', { name: '牌型', exact: true });
+    await expect(page.locator('.publication-panel .round-picker')).toHaveCount(0);
     await expect(hands.getByRole('button')).toHaveCount(3);
     const range = numbers[0] + '-' + numbers[5];
     await hands.getByRole('button', { name: range + ' · 隱藏中' }).click();
     await expect(hands).toContainText(range + ' · 已公開');
-    await expect(button(page, '牌型公開')).toBeEnabled();
-    await button(page, '關閉').click();
     await checkHands(await snapshot(), round * 6);
     await expect(deal).toBeVisible({ timeout: 15000 });
     await expect(rows.locator('.contract')).toHaveCount(6);
@@ -1794,6 +1829,7 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
     await expect(target).toHaveAttribute('aria-pressed', 'true');
     await expect(target).toBeDisabled();
   }
+  await button(page, '身分與指認').click();
   await expect(page.getByText('已投票 24 / 24 人')).toBeVisible({ timeout: 15000 });
   expect((await snapshot()).jungleCup?.reveal).toBeUndefined();
   await answerConfirm(button(page, '揭曉結果'));

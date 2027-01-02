@@ -24,7 +24,8 @@ import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-mode
 import { jungleCard, jungleIdentity, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { makeBoard } from '../lib/domain/board-factory';
-import { exportPbn } from '../lib/imports';
+import { exportPbn, parseCsv } from '../lib/imports';
+import { directorResultsCsv, directorStageData } from '../lib/director-exports';
 import { exportPublicPbn } from '../lib/public-pbn';
 import { discussionPublished } from '../lib/discussion';
 import { jungleNames } from './helpers/jungle-names';
@@ -53,11 +54,9 @@ function command(event: BridgeEvent, input: JungleAdminInput) {
   }).event;
 }
 function draw(n: number, settings = jungleSettings.parse({})) {
-  const { totalRounds, boardsPerRound, ...scoring } = settings;
-  return command(createEvent({ ...base, names: [], jungle: { totalRounds, boardsPerRound } }), {
+  return command(createEvent({ ...base, names: [], jungle: settings }), {
     type: 'draw',
     names: jungleNames.slice(0, n),
-    settings: scoring,
   });
 }
 function complete(event: BridgeEvent) {
@@ -208,8 +207,48 @@ test('3 × 6 shared deals, Swiss avoids rematches, all partnerships and continuo
   }
 });
 
+test('Jungle saves scoring independently, exports both rooms and never exports ballots or personal links', () => {
+  const settings = jungleScoring.parse({
+    winPoints: 9, tiePoints: 4, lossPoints: 1, correctAccusationBonus: 21,
+    spyMultiplier0: 99, spyMultiplier1: 82, spyMultiplier2: 58, spyMultiplier3: 7,
+  });
+  const names = Array.from({ length: 8 }, (_, i) => '選手' + (8 - i));
+  const stage = createEvent({ ...base, names: [], jungle: { totalRounds: 1, boardsPerRound: 2 } });
+  const registered = command(stage, { type: 'roster', names: names.slice(0, 7) });
+  const scored = command(registered, { type: 'scoring', settings });
+  assert.deepEqual(directorStageData(scored, scored.jungle).jungle?.roster, names.slice(0, 7));
+  const drawn = command(scored, { type: 'draw', names });
+  assert.equal(drawn.participants.length, 2);
+  assert.deepEqual(drawn.jungle!.settings, { ...settings, totalRounds: 1, boardsPerRound: 2 });
+  for (const team of drawn.participants) {
+    const members = drawn.jungle!.players.filter(p => p.team === team.id);
+    assert.equal(members.length, 4);
+    assert.ok(members.some(p => p.id === drawn.jungle!.spies[team.id]));
+  }
+  let event = command(drawn, { type: 'next' });
+  assert.ok(parseCsv(directorResultsCsv(event)).every(r => r.status === 'missing' && !r.nsBam));
+  event = collect(event);
+  event = command(event, { type: 'cancel', assignmentId: event.assignments[0].id, board: 2 });
+  assert.ok(Object.values(event.results).every(r => r.recorderName));
+  const csv = directorResultsCsv(event);
+  assert.doesNotMatch(csv, /recorderName|選手/);
+  const rows = parseCsv(csv);
+  assert.deepEqual(rows.map(r => [r.round, r.table, r.room, r.board, r.status, r.nsBam, r.ewBam]), [
+    ['1', '1', 'open', '1', 'played', '9', '1'], ['1', '1', 'open', '2', 'cancelled', '0', '0'],
+    ['1', '1', 'closed', '1', 'played', '1', '9'], ['1', '1', 'closed', '2', 'cancelled', '0', '0'],
+  ]);
+  const voting = command(command(event, { type: 'open' }), { type: 'proxy', playerId: 'p1', target: 'p2' });
+  for (const stage of [voting, command(voting, { type: 'reveal', forceReveal: true })]) {
+    const before = structuredClone(stage);
+    const json = JSON.stringify(directorStageData(stage, stage.jungle));
+    assert.doesNotMatch(json, /private|hashes|spies|votes|voting|cards|reveal|tokens|audit|links|recorderName/);
+    assert.equal(directorResultsCsv(stage), csv);
+    assert.deepEqual(stage, before);
+  }
+});
+
 test('saving a Jungle schedule resizes the deal inventory before dealing and drawing teams', async () => {
-  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8), settings: jungleScoring.parse({ tiePoints: 3 }) } as const;
+  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8) } as const;
   assert.equal(jungleAdminInput.safeParse({ ...drawTeams, settings: { boardsPerRound: 6 } }).success, false);
   const schedule = { type: 'schedule', totalRounds: 3, boardsPerRound: 12 } as const;
   for (const totalRounds of [1, 3]) {
@@ -225,6 +264,7 @@ test('saving a Jungle schedule resizes the deal inventory before dealing and dra
     e = applyMutation(storedWithProjection(e, []), {
       action: 'pbn', pbn: exportPbn({ boards }), revision: e.revision, requestId: randomUUID(), reason: '測試',
     }).event;
+    e = command(e, { type: 'scoring', settings: jungleScoring.parse({ tiePoints: 3 }) });
     const drawn = command(e, drawTeams);
     assert.deepEqual(drawn.boards, e.boards);
     assert.equal(importedNumbers(drawn.boards).length, count);
@@ -240,7 +280,7 @@ test('expanding a prepared Jungle schedule retains deals and requires the missin
     action: 'pbn', pbn: exportPbn({ boards: boards.map(b => makeBoard(b.number)) }),
     revision: e.revision, requestId: randomUUID(), reason: '測試',
   }).event;
-  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8), settings: jungleScoring.parse({}) } as const;
+  const drawTeams = { type: 'draw', names: jungleNames.slice(0, 8) } as const;
   e = prepare(e.boards);
   const prepared = e.boards;
   e = command(e, { type: 'schedule', totalRounds: 3, boardsPerRound: 12 });
@@ -266,7 +306,7 @@ test('native PBN preflight and publication cannot override the round blackout', 
   assert.throws(() => command(e, {
     type: 'schedule', totalRounds: 2, boardsPerRound: 6,
   }), /移除已匯入/);
-  e = command(e, { ...drawTeams, settings: jungleScoring.parse({}) });
+  e = command(e, drawTeams);
   assert.equal(exportPbn(e), pbn);
   assert.throws(() => apply({ ...release, confirmEarly: true }), /結算後/);
   e = collect(command(e, { type: 'next' }));
@@ -416,6 +456,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
   assert.throws(() => command(e, cancel), /已取消/);
   for (const room of [open, closed]) {
     const result = e.results[resultKey(room.id, board)];
+    assert.equal(result.recorderName, room.playerNames!.N);
     assert.equal(result.status, 'cancelled');
     assert.equal(result.lead, '');
     assert.equal(result.nsScore, 0);
@@ -426,6 +467,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
   assert.ok(hidden.projection.matches.every((m) => m.vpA === null && !m.bamBoards));
   e = command(e, { type: 'open' });
   const view = publicSnapshot(e);
+  assert.doesNotMatch(JSON.stringify(view), /recorderName/);
   const match = view.projection.matches.find((m) => m.id === open.matchId)!;
   assert.deepEqual(match.bamBoards, { [board]: [0, 0], [kept]: [5, 1] });
   assert.deepEqual([match.completed, match.vpA, match.vpB], [2, 5, 1]);
@@ -440,6 +482,7 @@ test('cancelling a disputed board affects just that match, both rooms and both l
     assert.equal(card.totalBam, p.team === open.ns ? 5 : 1);
   }
   const restored = command(e, restore);
+  assert.equal(restored.results[resultKey(open.id, board)].recorderName, open.playerNames!.N);
   assert.equal(restored.results[resultKey(open.id, board)].lead, 'HT');
   assert.equal(restored.results[resultKey(closed.id, board)].lead, 'C7');
   assert.equal(publicSnapshot(restored).projection.matches[0].vpA, 10);
@@ -589,8 +632,11 @@ function directorControls(t: TestContext) {
   const confirm = t.mock.method(window, 'confirm', () => false);
   const writes: { revision: number; draftRevision?: number; input: JungleAdminInput }[] = [];
   let event: BridgeEvent;
+  type Sources = { snapshot?: BridgeEvent; standings?: BridgeEvent; progressRevision?: number };
   const refresh = t.mock.fn(async () => {});
-  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+  const save = t.mock.fn(async (_payload: Record<string, unknown>) => true);
+  const showScores = t.mock.fn(() => {});
+  const request = t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
     if (options.method === 'POST') {
       const body = JSON.parse(String(options.body));
       writes.push(body);
@@ -598,23 +644,193 @@ function directorControls(t: TestContext) {
       return Response.json({ links });
     }
     const { players, spies, votes } = event.jungle!;
+    const scoreVersions = Object.fromEntries(event.audit.flatMap(({ revision, changes }) =>
+      changes?.map(({ key }) => [key, revision]) ?? []));
     return Response.json({
-      revision: event.revision, results: event.results, scoreVersions: {},
-      players, spies, submitted: Object.keys(votes),
+      revision: event.revision, results: event.results, scoreVersions,
+      players, spies, incomplete: [], roster: event.jungle!.roster, submitted: Object.keys(votes),
     });
   });
-  function Controls() {
+  function Controls({
+    section, snapshot = event, standings = event, progressRevision,
+  }: Sources & { section: string }) {
     const [busy, setBusy] = useState(false);
     return createElement(JungleAdmin, {
-      event: audienceEvent(event), refresh, onAccessLost: noop, busy, setBusy, onSaved: noop,
+      event: audienceEvent(standings), progressRevision, refresh, onAccessLost: noop, onSaved: noop, busy, setBusy, section,
+      snapshot: { ...snapshot, canDirect: true, projection: storedWithProjection(snapshot, []).projection },
+      reload: async () => ({ ...event, projection: storedWithProjection(event, []).projection }),
+      setError: noop, save, showScores,
     });
   }
-  const view = (next: BridgeEvent) => {
+  const view = (next: BridgeEvent, section = 'club', sources: Sources = {}) => {
     event = next;
-    return createElement(Controls);
+    return createElement(Controls, { section, ...sources });
   };
-  return { view, confirm, writes, refresh };
+  return { view, confirm, writes, refresh, save, showScores, request };
 }
+
+test('Jungle corrections wait for the full score and keep the original draft revision on a same-board update', async (t) => {
+  const start = command(draw(8), { type: 'next' });
+  const room = start.assignments.find(a => a.room === 'open')!;
+  const player = start.jungle!.players.find(p => p.name === room.playerNames!.N)!;
+  const score = (event: BridgeEvent, tricks: number) => applyMutation(storedWithProjection(event, []), {
+    action: 'jungle-player', tokenHash: event.jungle!.hashes[player.id],
+    requestId: randomUUID(), revision: event.revision, reason: '測試',
+    input: { type: 'score', result: {
+      assignmentId: room.id, board: 1, level: 1, strain: 'NT', declarer: 'N', doubled: 1, lead: 'HT', tricks,
+    } },
+  }).event;
+  const first = score(start, 7);
+  const second = score(first, 8);
+  const third = score(second, 9);
+  await withRenderedView(async ({ render, button }) => {
+    const { view, writes } = directorControls(t);
+    const cell = () => document.querySelector<HTMLButtonElement>('[aria-label="開室牌 1 更正"]');
+    await render(view(first, 'score'));
+    assert.match(cell()!.textContent!, /\+90/);
+    await render(view(second, 'score', { snapshot: first }));
+    assert.doesNotMatch(document.body.textContent!, /\+90/);
+    assert.equal(document.querySelector('.jungle-boards button.contract-link'), null);
+    await render(view(second, 'score'));
+    assert.match(cell()!.textContent!, /\+120/);
+    await act(async () => cell()!.click());
+    assert.ok(button('儲存 1NT 北 +1 · +120'));
+
+    await render(view(second, 'score', { progressRevision: third.revision }));
+    assert.doesNotMatch(document.body.textContent!, /\+120/);
+    await render(view(third, 'score', { snapshot: second }));
+    assert.equal(button('儲存'), undefined);
+    await render(view(third, 'score'));
+    assert.match(document.querySelector('dialog [role="alert"]')!.textContent!, /進度已變更/);
+    assert.equal(button('儲存'), undefined);
+    assert.equal(writes.length, 0);
+    await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
+    await act(async () => cell()!.click());
+    await act(async () => button('儲存 1NT 北 +2 · +150')!.click());
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].revision, third.revision);
+    assert.equal(writes[0].draftRevision, third.revision);
+    assert.ok(writes[0].input.type === 'score' && writes[0].input.result.tricks === 9);
+  });
+});
+
+test('Jungle downloads wait for the saved roster and schedule before exporting the same revision', async (t) => {
+  const names = Array.from({ length: 8 }, (_, i) => '選手' + (i + 1));
+  const stage = createEvent({ ...base, names: [], jungle: { totalRounds: 2, boardsPerRound: 2 } });
+  stage.boards[0] = makeBoard(1);
+  const seven = command(stage, { type: 'roster', names: names.slice(0, 7) });
+  const eight = command(seven, { type: 'roster', names });
+  const expanded = command(eight, { type: 'schedule', totalRounds: 3, boardsPerRound: 2 });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, request } = directorControls(t);
+    const downloads: Blob[] = [];
+    t.mock.method(URL, 'createObjectURL', (blob: Blob) => { downloads.push(blob); return 'blob:test'; });
+    t.mock.method(window.HTMLAnchorElement.prototype, 'click', () => {});
+    const backup = () => button('賽段資料匯出')!;
+    const checkPending = () => {
+      assert.equal(document.querySelectorAll('.export-row button:disabled').length, 8);
+      backup().click();
+      assert.equal(downloads.length, 0);
+    };
+    const checkDownload = async (event: BridgeEvent) => {
+      assert.equal(document.querySelectorAll('.export-row button:enabled').length, 8);
+      backup().click();
+      const file = JSON.parse(await downloads.shift()!.text());
+      assert.equal(file.revision, event.revision);
+      assert.deepEqual(file.jungle.roster, names);
+      assert.deepEqual(file.jungle.settings, event.jungle!.settings);
+      assert.equal(file.rounds, file.jungle.settings.totalRounds);
+      assert.equal(file.boardsPerRound, file.jungle.settings.boardsPerRound);
+      assert.equal(file.boards.length, file.rounds * file.boardsPerRound);
+    };
+    await render(view(seven, 'import'));
+    assert.ok(!backup().disabled);
+    document.querySelector<HTMLTextAreaElement>('textarea[name="names"]')!.value = names.join('\n');
+    const reply = Promise.withResolvers<Response>();
+    request.mock.mockImplementationOnce(() => reply.promise);
+    await act(async () => button('儲存名單')!.click());
+    checkPending();
+    await act(async () => reply.resolve(Response.json({ links: {} })));
+    await render(view(seven, 'import', { snapshot: eight, standings: eight }));
+    checkPending();
+    await render(view(eight, 'import'));
+    await checkDownload(eight);
+    await render(view(expanded, 'import', { standings: eight }));
+    checkPending();
+    await render(view(expanded, 'import'));
+    await checkDownload(expanded);
+  });
+});
+
+test('a remote Jungle draw replaces all eight unsaved scoring fields with the locked settings', async (t) => {
+  const names = Array.from({ length: 8 }, (_, i) => '選手' + (i + 1));
+  const settings = jungleScoring.parse({ correctAccusationBonus: 21, spyMultiplier3: 7 });
+  const stage = createEvent({ ...base, names: [], jungle: settings });
+  const registered = command(stage, { type: 'roster', names });
+  const drawn = command(registered, { type: 'draw', names });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, writes } = directorControls(t);
+    const fields = () => Array.from(document.querySelectorAll<HTMLInputElement>('.jungle-fields input'));
+    await render(view(registered, 'publish'));
+    assert.equal(fields().length, 8);
+    for (const field of fields()) field.value = '11';
+    await render(view(drawn, 'publish'));
+    assert.equal(button('儲存計分設定'), undefined);
+    assert.ok(fields().every(field => field.disabled));
+    assert.deepEqual(Object.fromEntries(fields().map(field => [field.name, field.valueAsNumber])), settings);
+    assert.equal(writes.length, 0);
+  });
+});
+
+test('round checks open the selected room and board in the correction tab', async (t) => {
+  const event = command(draw(16, jungleSettings.parse({ boardsPerRound: 2 })), { type: 'next' });
+  const room = event.assignments.find(a => a.room === 'closed' && a.table === 2)!;
+  event.boards[0] = makeBoard(1);
+  const scored = command(event, { type: 'score', result: {
+    assignmentId: room.id, board: 1, level: 1, strain: 'NT', declarer: 'W',
+    doubled: 1, lead: event.boards[0].deal.S[0], tricks: 7,
+  } });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, showScores } = directorControls(t);
+    for (const [index, number] of [2, 1].entries()) {
+      await render(view(scored));
+      const target = '第 1 圈 · 第 2 桌 · 閉室 · 牌 ' + number;
+      await act(async () => button(target)!.click());
+      assert.equal(showScores.mock.callCount(), index + 1);
+      await render(view(scored, 'score'));
+      assert.ok(document.querySelector('dialog[open]')?.textContent?.includes('第 1 圈 · 閉室 · 牌 ' + number));
+      await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
+    }
+    const cancelled = command(scored, { type: 'cancel', assignmentId: room.id, board: 1 });
+    await render(view(cancelled));
+    assert.equal(button('第 2 桌 · 閉室 · 牌 1'), undefined);
+    assert.doesNotMatch(document.body.textContent!, /首引不符/);
+  });
+});
+
+test('round publication buttons target only the settled group and never publish on settlement', async (t) => {
+  const event = command(draw(8, jungleSettings.parse({ boardsPerRound: 2 })), { type: 'next' });
+  await withRenderedView(async ({ render, button }) => {
+    const { view, save } = directorControls(t);
+    await render(view(event));
+    assert.ok(button('1, 2 · 未匯入')?.disabled);
+    event.boards = event.boards.map(b => makeBoard(b.number));
+    await render(view(event));
+    assert.ok(button('1, 2 · 待結算')?.disabled);
+    const settled = complete(event);
+    await render(view(settled));
+    assert.equal(save.mock.callCount(), 0);
+    assert.ok(button('3, 4 · 待結算')?.disabled);
+    await act(async () => button('1, 2 · 隱藏中')!.click());
+    for (const b of settled.boards.slice(0, 2)) b.published = true;
+    await render(view(settled));
+    await act(async () => button('1, 2 · 已公開')!.click());
+    assert.deepEqual(save.mock.calls.map(({ arguments: [payload] }) => {
+      const { action, item, board, published } = payload;
+      return { action, item, board, published };
+    }), [true, false].map(published => ({ action: 'board-publication', item: 'hands', board: 1, published })));
+  });
+});
 
 test('director uses native confirmations to reissue a link and advance, but keeps the private link dialog', async (t) => {
   const event = draw(8, jungleSettings.parse({ totalRounds: 2, boardsPerRound: 1 }));
@@ -645,7 +861,7 @@ test('director uses native confirmations to reissue a link and advance, but keep
       [last, '結束本圈並開放指認投票', 'open'],
       [command(last, { type: 'finish' }), '開放指認投票', 'open'],
     ] as const) {
-      await render(view(state));
+      await render(view(state, type === 'open' ? 'identity' : 'club'));
       await act(async () => button(label)!.click());
       assert.equal(confirm.mock.calls.at(-1)!.arguments[0], label);
       assert.equal(writes.length, 0);
@@ -662,13 +878,18 @@ test('dismissing a disputed board keeps the entry draft and confirming sends bot
     const { view, confirm, writes } = directorControls(t);
     await render(view(event));
     assert.ok(button('結束本圈並公開成績')!.disabled);
+    await render(view(event, 'score'));
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="開室牌 1 登分"]')!.click());
     await act(async () => button('Pass')!.click());
     await act(async () => button('取消爭議牌')!.click());
     assert.equal(confirm.mock.calls[0].arguments[0], '第 1 圈 · 牌 1 · 取消爭議牌\n開室、閉室一併取消，雙方 BAM 均為 0 分。');
     assert.equal(writes.length, 0);
     assert.equal(button('Pass')!.getAttribute('aria-checked'), 'true');
-    await render(view({ ...event, revision: event.revision + 1 }));
+    const updated = { ...event, revision: event.revision + 1 };
+    await render(view(updated, 'score', { snapshot: event }));
+    assert.equal(button('Pass'), undefined);
+    await render(view(updated, 'score'));
+    assert.equal(button('Pass')!.getAttribute('aria-checked'), 'true');
     confirm.mock.mockImplementationOnce(() => true);
     await act(async () => button('取消爭議牌')!.click());
     assert.deepEqual(writes, [{
@@ -684,12 +905,12 @@ test('pending ballots require the versioned list and proxy controls before nativ
   await withRenderedView(async ({ render, button }) => {
     const { view, confirm, writes } = directorControls(t);
     const reveal = () => act(async () => button('揭曉結果')!.click());
-    await render(view(event));
+    await render(view(event, 'identity'));
     await reveal();
     assert.equal(document.querySelectorAll('dialog[open] .jungle-row button').length, 4);
     assert.equal(confirm.mock.callCount(), 0);
     event = command(event, { type: 'proxy', playerId: 'p1', target: 'p2' });
-    await render(view(event));
+    await render(view(event, 'identity'));
     assert.match(document.querySelector('dialog [role="alert"]')!.textContent!, /進度已變更/);
     assert.equal(button('例外強制揭曉'), undefined);
     await act(async () => document.querySelector<HTMLButtonElement>('dialog [aria-label="關閉"]')!.click());
@@ -704,7 +925,7 @@ test('pending ballots require the versioned list and proxy controls before nativ
 
     for (const playerId of ['p2', 'p3', 'p4'])
       event = command(event, { type: 'proxy', playerId, target: 'p1' });
-    await render(view(event));
+    await render(view(event, 'identity'));
     await reveal();
     assert.equal(confirm.mock.calls.at(-1)!.arguments[0], '揭曉結果\n已投票 4 / 4 人。揭曉後公開身分與指認，無法更改。');
     assert.equal(writes.length, 0);
@@ -812,6 +1033,7 @@ test('only finalized rounds contribute to totals, including byes and direct roun
       );
       for (const p of e.jungle!.players) {
         const card = jungleCard(e, e.jungle!.hashes[p.id]);
+        assert.doesNotMatch(JSON.stringify(card), /recorderName/);
         assert.equal(
           card.totalBam,
           view.projection.standings.find((s) => s.id === p.team)!.score ?? undefined,
@@ -825,10 +1047,10 @@ test('only finalized rounds contribute to totals, including byes and direct roun
         assert.equal(card.published, published);
         if (!card.table) assert.equal(card.byePoints, published ? 4 : undefined);
         else {
+          const table = e.assignments.find((a) => a.id === card.table!.id)!;
           assert.equal('otherPairs' in card.table, published);
           assert.equal('roundBam' in card.table, published);
           if (published) {
-            const table = e.assignments.find((a) => a.id === card.table!.id)!;
             const peer = e.assignments.find((a) => a.matchId === table.matchId && a.id !== table.id)!;
             const { N, S, E, W } = peer.playerNames!;
             assert.deepEqual(card.table.otherPairs, {
@@ -838,7 +1060,8 @@ test('only finalized rounds contribute to totals, including byes and direct roun
             if (card.previous.length < card.round - 1) assert.equal(card.byePoints, 4);
           }
           for (const b of card.table.boards) {
-            assert.deepEqual(b.result, e.results[resultKey(card.table.id, b.number)]);
+            assert.deepEqual(b.result && { ...b.result, recorderName: table.playerNames!.N },
+              e.results[resultKey(table.id, b.number)]);
             assert.equal('peer' in b, published);
             assert.equal('comparison' in b, published);
           }

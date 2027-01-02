@@ -54,7 +54,10 @@ export function clubDevice(event: BridgeEvent, tokenHash: string, tablet?: Table
   if (tablet && !fixedTables(event)) return;
   if (tablet && tokenHash === 'tablet') return tablet.key;
   const key = Object.entries(event.club?.tokens ?? {}).find(([, hash]) => hash === tokenHash)?.[0];
-  return !tablet || key === tablet.key ? key : undefined;
+  if (tablet) return key === tablet.key ? key : undefined;
+  if (key || event.club?.mode !== 'pair') return key;
+  const linked = event.club.openRegistration?.members.find(m => m.tokenHash === tokenHash)?.participantId;
+  return linked && event.club.tokens[linked] ? linked : undefined;
 }
 
 export function deviceAssignment(event: Schedule, key: string, round: number) {

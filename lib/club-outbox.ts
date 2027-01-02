@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { displayedBoardNumber } from './board-navigation';
 import type { ClubView } from './club-view';
 import { seatSide } from './table-seating';
-import { resultSchema, seats, seatingSubmission, type SeatingSubmission, type Assignment, type Result, type ResultInput } from './model';
+import { resultSchema, scoreRecorder, seats, seatingSubmission, type SeatingSubmission, type Assignment, type Result, type ResultInput } from './model';
 import { isPlayed } from './result-status';
 import { miniGameLevel } from './scoring';
 
@@ -15,6 +15,7 @@ const submissionSchema = z.object({
   requestId: z.string().uuid(),
   round: z.number().int().positive(),
   baseVersion: z.number().int().nonnegative(),
+  recorder: scoreRecorder.optional(),
   result: resultSchema.refine(r => !r.miniBridge ||
     (r.doubled === 1 && (r.level === 1 || r.level === miniGameLevel(r.strain)))),
 });

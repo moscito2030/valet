@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { clubTokenHash } from '@/lib/club-token';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isDirector } from '@/lib/auth';
@@ -10,7 +10,7 @@ import { DomainError } from '@/lib/domain-error';
 import { clubDevice, fixedTables, tableDevices } from '@/lib/table-device';
 import { interleavedSize } from '@/lib/team-movement';
 import { deviceHash, revoked, type Destination } from '@/lib/storage/tablets';
-import { registrationSubmission, resultSchema, seatingSubmission, type BridgeEvent } from '@/lib/model';
+import { registrationSubmission, resultSchema, scoreRecorder, seatingSubmission, type BridgeEvent } from '@/lib/model';
 import { clubView } from '@/lib/club-view';
 import { recordClubConfirmationFailure } from '@/lib/club-submit';
 export const dynamic = 'force-dynamic';
@@ -21,12 +21,13 @@ const bodySchema = z.object({
   localRevision: z.number().int().positive().optional(),
   reviewVersion: z.string().max(32000).optional(),
   baseVersion: z.number().int().nonnegative().optional(),
+  recorder: scoreRecorder.optional(),
   result: resultSchema.optional(),
 }).strict();
 function hash(request: Request) {
   const token = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? '';
   if (token === 'tablet' && request.headers.has('x-valet-lease')) return token;
-  return /^[a-f0-9]{64}$/.test(token) ? createHash('sha256').update(token).digest('hex') : null;
+  return /^[a-f0-9]{64}$/.test(token) ? clubTokenHash(token) : null;
 }
 // Link claims are GET-only. A POST must carry the lease from a successful
 // read, even when the table has since become vacant or returned to this device.

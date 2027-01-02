@@ -19,7 +19,9 @@ import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
-import { Seating } from './seating';
+import { ClubFooterLinks } from './footer-links';
+import { PairActions, useRegistration } from './registration';
+import { Seating, selectedRecorder } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
 import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
@@ -193,6 +195,7 @@ export default function ClubPage() {
 
 function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   const [data, setData] = useState<Scorecard | null>(null);
+  const signup = useRegistration(!!data?.round, message => onDenied({ message }));
   const latestCard = useRef<Scorecard | null>(null);
   const outbox = useClubOutbox();
   const { entries, discarded, replays, replacedScores, seating, seatingDiscarded } = outbox.box;
@@ -293,6 +296,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     const query = version.current && !choosingTeam.current ? `?v=${encodeURIComponent(version.current)}` : '';
     const { response, body } = await fetchClub(`/api/club/${encodeURIComponent(id)}${query}`, { headers: cardHeaders(link), cache: 'no-store' });
     if (context.current !== link) return;
+    // Only a first, unclaimed link can be a public QR or an unpaired phone.
+    // A tablet must keep its lease and follow the normal retirement flow.
+    if (response.status === 403 && body?.code === 'club-link-invalid' && !link.lease &&
+        !latestCard.current && signup.enter(id, link.token)) return;
     if (isAccessDenied(response.status)) return revokeLink(body?.error, body?.code);
     if (!response.ok) throw new CardReadError(serverMessage(body?.error) || readFailed);
     if (!body?.unchanged && !Array.isArray(body?.boards)) throw new Error(connectionFailed);
@@ -308,6 +315,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       return latestCard.current;
     }
     const view = body as Scorecard;
+    if (view.hasOpenRegistration && !latestCard.current) signup.enter(id, link.token, true);
     if (view.lease && (!link.lease || !latestCard.current)) {
       if (!link.lease) tabletDevice.remember(view.lease);
       link.lease = view.lease;
@@ -323,6 +331,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     version.current = body.v ?? '';
     // Reject a stale review even before React renders the poll response.
     latestReviewVersion.current = view.reviewVersion;
+    if (view.registration?.registrationClosed) setEditingNames(undefined);
     if (!view.registration || view.registration.names) autoFollow.current(view);
     finished.current = view.status === 'finished';
     latestCard.current = view;
@@ -350,6 +359,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     }
   }
   useEffect(() => {
+    if (!signup.ready) return;
     if (process.env.NODE_ENV === 'development' && new URLSearchParams(location.search).get('preview') === 'minibridge') {
       preview.current = true;
       void import('@/lib/mini-club-preview').then(({miniClubPreview}) => {
@@ -374,7 +384,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       window.removeEventListener('online', online);
       clearInterval(timer);
     };
-  }, []);
+  }, [signup.ready]);
   useLayoutEffect(() => {
     // Reconcile before showing new rows beside an old form. Wait for the POST
     // because a poll can see this tablet's own write before the response.
@@ -487,7 +497,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         reviewVersion: data.reviewVersion, localRevision: data.localRevision });
     } else if (result && editor) {
       void send(editor.failure?.retry ?? { confirm: false, requestId: crypto.randomUUID(), round: editor.round, result,
-        baseVersion: editor.baseVersion });
+        baseVersion: editor.baseVersion, recorder: selectedRecorder(data, pendingSeats) });
     }
   }
   async function send(submission: Submission) {
@@ -508,7 +518,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   async function register(names: [string, string]) {
     const link = context.current;
     const registration = data?.registration;
-    if (submitting.current || !link.token || !registration ||
+    if (submitting.current || !link.token || !registration || registration.registrationClosed ||
         latestCard.current?.registration?.nameVersion !== registration.nameVersion) return;
     submitting.current = true;
     setBusy(true);
@@ -812,18 +822,20 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       </div>}
     </section>;
   const registration = data?.registration;
-  if (registration && (!registration.names || editingNames === registration.nameVersion)) {
+  if (signup.screen) return signup.screen;
+  if (registration && (!registration.names || (!registration.registrationClosed && editingNames === registration.nameVersion))) {
     return <main className="club-page club-seating">
       <header className="club-page-heading">
         <h1>位子 {registration.number}</h1>
         <p className="club-event-name">{data.name}</p>
       </header>
       {error && <div className="alert error" role="alert">{error.message}</div>}
+      {registration.registrationClosed ? <h2 role="status">已截止報名</h2> :
       <ClubSeatNames key={registration.nameVersion} names={registration.names} busy={busy}
         player onSave={register} onCancel={registration.names ? () => {
           setError(null);
           setEditingNames(undefined);
-        } : undefined} />
+        } : undefined} />}
     </main>;
   }
   return <main data-game-mode={chicago ? data.gameMode : undefined} className={showSeats ? 'club-page club-seating' : teamCard ? 'club-page club-team-page' : 'club-page'}>
@@ -833,7 +845,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       <h1>{teamCard && !showSeats ? data.name : showSeats && data.mode === 'pair' ? `第 ${data.assignment!.table} 桌` : data?.deviceLabel ?? (
         data?.pairName ? <a className="club-results-link" href={participantResultsLink(data.id, data.pair, data.round)}
           target="_blank" rel="noopener noreferrer" title={chicago ? '查看搭檔成績（另開分頁）' : '查看個別成績（另開分頁）'}>
-          <PairDisplayName name={data.pairName} />
+          <PairDisplayName name={signup.pair?.pairName ?? data.pairName} />
         </a> : '裝置收分'
       )}</h1>
       {(!teamCard || showSeats) && <div className="club-heading-meta">
@@ -844,6 +856,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         </>}
       </div>}
     </header>
+    {signup.warning}
     {!!replaced.length && data?.assignment && (
       <section className="alert club-substitution" role="alert">
         <strong>已換牌 · 舊牌離線成績未補送</strong>
@@ -948,7 +961,8 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         : teamCard ? 'panel club-section club-team-card' : data.mode === 'pair' ? 'club-section club-pair-round'
         : tableRoundActive ? 'panel club-section club-round-start' : 'panel club-section'}>
         {!card && changeSeating}
-        {registration && <button type="button" className="button subtle club-change-seating" disabled={busy}
+        {registration?.registrationClosed && <p role="status">已截止報名</p>}
+        {registration && !registration.registrationClosed && <button type="button" className="button subtle club-change-seating" disabled={busy}
           onClick={() => { setError(null); setEditingNames(registration.nameVersion); }}>更改姓名</button>}
         {card ? <ChicagoCardHeader view={data} card={card} pending={pendingCount > 0} /> : (
           <h2 className={data.segmentLabel ? 'club-segment' : undefined}>
@@ -1061,6 +1075,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
           {confirmation}
         </> : <p>{data.round ? data.mode === 'table' ? '本桌本圈尚無可收分安排，請等待裁判。' : '本圈輪空，無需輸入或確認。' : '等待裁判指定目前圈數。'}</p>}
       </section>
+      {data.mode === 'pair' && <PairActions
+        registration={signup} busy={busy}
+        onRename={() => { version.current = ''; void poll(); }}
+      />}
       {chicago && scoreForm && board ? (
         <Modal title={`牌 ${displayBoardNumber(board.number)} · ${seatNames[board.dealer]}發牌 · ${vulNames[board.vulnerability]}`}
           onClose={() => setDraft(null)}>
@@ -1075,13 +1093,6 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       <div className="club-footer-links">
         <button className="button subtle" type="button" onClick={() => location.replace('/t#qr.' + data.lease)}>裝置 QR</button>
       </div>}
-    {data && (!showSeats || chicago) && <nav className="club-footer-links" aria-label="收分參考工具">
-      <a href={`/?event=${encodeURIComponent(data.id)}&view=standings`} target="_blank" rel="noopener noreferrer">
-        公開記分板<span aria-hidden>{'↗\uFE0E'}</span>
-      </a>
-      {!showSeats && <a href="/manual/players.html" target="_blank" rel="noopener noreferrer">
-        收分操作手冊<span aria-hidden>{'↗\uFE0E'}</span>
-      </a>}
-    </nav>}
+    {data && (!showSeats || chicago) && <ClubFooterLinks eventId={data.id} showManual={!showSeats} />}
   </main>;
 }

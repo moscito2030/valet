@@ -17,7 +17,9 @@
   var lease = link[1] || tabletDevice.remember();
   var device = tabletDevice();
   var endpoint = '/api/club/' + encodeURIComponent(eventId);
+  var registrationEndpoint = endpoint + '/registration';
   var timer, request, view, seating, editor, retry, savedResult;
+  var registrationVersion = '';
   var stopped = false;
   var busy = false;
   var correcting = false;
@@ -83,6 +85,7 @@
     messages.textContent = '';
     var confirmButton = document.getElementById('confirm');
     if (confirmButton) confirmButton.disabled = busy || !!readError || !!retry;
+    if (registrationVersion) add(messages, 'div', 'notice', '請用手機掃碼報名，或請裁判代辦');
     if (needsRegistration()) add(messages, 'div', 'notice', '請用手機掃描位子卡登錄姓名，或請裁判代填');
     if (notice) add(messages, 'div', 'notice', notice);
     if (writeError) {
@@ -108,6 +111,7 @@
 
   function deny(message) {
     stop();
+    registrationVersion = '';
     clearWrite();
     view = seating = editor = null;
     root.textContent = '';
@@ -156,6 +160,12 @@
         button(root, '返回登錄頁', function () { location.replace('/t-legacy.html'); }, false, 'full');
         return;
       }
+      // An unpaired member or public QR is not a scorecard yet. Only probe
+      // on the initial read, never on a revoked card or a failed submission.
+      if (status === 403 && data.code === 'club-link-invalid' && !view && !lease && !body && url === endpoint) {
+        readRegistration();
+        return;
+      }
       if (status === 401 || status === 403 || status === 404 ||
           data.code === 'club-link-invalid' || data.code === 'event-archived') {
         deny(data.error);
@@ -175,6 +185,7 @@
       xhr.open(body ? 'POST' : 'GET', url, true);
       xhr.timeout = 20000;
       xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+      if (url.indexOf(registrationEndpoint) === 0) xhr.setRequestHeader('X-Valet-Club-Entry', 'legacy');
       if (device) xhr.setRequestHeader('X-Valet-Device', device);
       if (lease) xhr.setRequestHeader('X-Valet-Lease', lease);
       if (body) xhr.setRequestHeader('Content-Type', 'application/json');
@@ -184,8 +195,22 @@
     }
   }
 
+  function readRegistration() {
+    var query = registrationVersion ? '?v=' + encodeURIComponent(registrationVersion) : '';
+    send(registrationEndpoint + query, null, function (status, data, error) {
+      root.textContent = '';
+      readError = error;
+      if (!error && !data.unchanged) {
+        registrationVersion = data.status === 'pair' ? '' : data.v;
+        if (data.status === 'pair') read(true);
+      }
+      showMessages();
+    });
+  }
+
   function read(full) {
     if (stopped || request) return;
+    if (registrationVersion) return readRegistration();
     // Another room's seating can change without incrementing this table's version.
     var version = !full && view && !(seating && view.kind === 'teams') && view.v;
     var url = endpoint + (version ? '?v=' + encodeURIComponent(version) : '');
@@ -361,6 +386,15 @@
       picks: picks, backups: {},
       recorder: recorder && picks[recorder] !== undefined ? { seat: recorder, index: picks[recorder] } : null
     };
+  }
+
+  function selectedRecorder() {
+    if (!view.seating || !view.seating.completed) return;
+    var recorder = initialSeats().recorder;
+    if (!recorder) return;
+    var names = view.seating[sideOf(recorder.seat)].map(function (p) { return p.name; });
+    var name = names[recorder.index];
+    return { seat: recorder.seat, sortedIndex: name ? names.sort().indexOf(name) : null };
   }
 
   // null means no player is available. undefined still requires a roster choice.
@@ -1027,7 +1061,8 @@
     button(panel, '', function () {
       post({
         requestId: uuid(), round: view.round, confirm: false,
-        baseVersion: row.scoreVersion, result: resultInput()
+        baseVersion: row.scoreVersion, result: resultInput(),
+        recorder: selectedRecorder()
       });
     }, true, 'primary full').id = 'save';
     updateSave();

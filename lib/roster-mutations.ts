@@ -44,6 +44,8 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     pair.name = command.name;
     const seat = e.club?.seats?.find(s => s.participantId === pair.id);
     if (seat) seat.nameVersion = e.revision + 1;
+    const registration = e.club?.openRegistration;
+    if (registration) (registration.nameVersions ??= {})[pair.id] = e.revision + 1;
   } else if (command.action === 'lineups-import') {
     try {
       const updates = parseLineups(command.csv, e);

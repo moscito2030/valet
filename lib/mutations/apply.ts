@@ -1,4 +1,5 @@
 import { seatPairingProblem } from '../club-seats';
+import { registrationRestored } from './club-registration';
 import { checkKnockoutWrite } from './knockout';
 import { knockoutRoundReady } from '../knockout';
 import { DomainError } from '../domain-error';
@@ -33,6 +34,7 @@ export function applyMutation(
   clientRevision = command.revision,
 ): StoredEvent {
   if (stored.requests.includes(command.requestId)) return stored;
+  if (command.action === 'club-signup' && registrationRestored(stored.event, command)) return stored;
   if (stored.event.jungle &&
     !['jungle', 'jungle-player', 'stage-archive', 'pbn', 'penalty', 'revoke-penalty'].includes(command.action) &&
     !jungleInformationChange(command, stored.event.status) &&
@@ -96,7 +98,7 @@ export function applyMutation(
   if(e.participants.length < (e.kind==='teams'?2:4) && ['movement-plan','movement','swiss-config','knockout-config','round-control'].includes(command.action))throw new DomainError('請先在賽程與牌局管理完成參賽名單');
   dispatchMutation(context, command);
   // A later withdrawal of round one must not reopen player registration.
-  if (e.club?.seats && !e.club.firstRoundPaired && e.assignments.some(a => a.round === 1))
+  if (e.kind === 'pairs' && e.club?.mode === 'pair' && !e.club.firstRoundPaired && e.assignments.some(a => a.round === 1))
     e.club.firstRoundPaired = true;
   checkKnockoutWrite(context,command.action);
   detail = context.detail;
@@ -187,6 +189,15 @@ export function applyMutation(
       'club-seats-setup': '設定位子數',
       'club-seat-fill': '代填位子姓名',
       'club-register': '位子登錄姓名',
+      'club-signup': '選手自由報名',
+      'club-issue': '簽發報名或搭檔連結',
+      'club-registration': '報名設定',
+      'registration-limit': '調整最大搭檔數',
+      'desk-add': '裁判代加單人',
+      'desk-rename': '裁判更正配對區姓名',
+      'desk-remove': '裁判移出配對區',
+      'remove-pair': '裁判移除搭檔',
+      'revoke-pair': '撤銷搭檔收分卡',
       'issue-seats': '簽發位子連結',
       'club-config': '裝置收分設定',
       'pair-name': '修改搭檔名稱',

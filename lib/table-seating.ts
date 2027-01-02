@@ -1,6 +1,6 @@
 import { seatNames } from './board-labels';
 import { DomainError } from './domain-error';
-import { resultKey, type Assignment, type BridgeEvent, type Participant, type Seat, type SeatingSubmission } from './model';
+import { resultKey, type Assignment, type BridgeEvent, type Participant, type ScoreRecorder, type Seat, type SeatingSubmission } from './model';
 import { tableDeviceLabel } from './table-device';
 import { directions, pairNames, sides } from './table-names';
 import { validateInterleavedLineups } from './team-movement';
@@ -8,6 +8,10 @@ import { validateInterleavedLineups } from './team-movement';
 export type Side = typeof sides[number];
 export const seatSide = (seat: Seat) => seat === 'N' || seat === 'S' ? 'ns' : 'ew';
 export type Candidate = { name: string; occupied?: string };
+
+function teamNames(team: Participant) {
+  return team.players.split('、').map(s => s.trim()).filter(Boolean);
+}
 
 function teamPlayers(event: BridgeEvent, a: Assignment, team: Participant): Candidate[] {
   const occupied = new Map<string, string>();
@@ -21,8 +25,7 @@ function teamPlayers(event: BridgeEvent, a: Assignment, team: Participant): Cand
       }
     }
   }
-  return team.players.split('、').map(s => s.trim()).filter(Boolean)
-    .map(name => ({ name, occupied: occupied.get(name) }));
+  return teamNames(team).map(name => ({ name, occupied: occupied.get(name) }));
 }
 
 // Pair phones share the table identity for lineup changes, but each advances
@@ -130,14 +133,18 @@ export function updateLineup(a: Assignment, names: Record<Seat, string>) {
   a.playerNames = names;
 }
 
-export function recorderName(event: Pick<BridgeEvent, 'kind' | 'participants'>, a: Assignment) {
-  const seat = a.seating?.recorderSeat;
+export function recorderName(event: Pick<BridgeEvent, 'kind' | 'participants'>, a: Assignment, submitted?: ScoreRecorder) {
+  const seat = submitted?.seat ?? a.seating?.recorderSeat;
   if (!seat) return;
   const side = seatSide(seat);
   const participant = event.participants.find(p => p.id === a[side]);
-  const first = directions[side][0] === seat;
-  const name = event.kind === 'pairs' && participant
-    ? pairNames(participant)[first !== !!a.seating?.[side]?.swapped ? 0 : 1]
-    : a.playerNames?.[seat];
+  let name = a.playerNames?.[seat];
+  if (submitted && participant) {
+    const roster = event.kind === 'pairs' ? pairNames(participant) : teamNames(participant);
+    name = submitted.sortedIndex === null ? undefined : roster.sort()[submitted.sortedIndex];
+  } else if (event.kind === 'pairs' && participant) {
+    const first = directions[side][0] === seat;
+    name = pairNames(participant)[first !== !!a.seating?.[side]?.swapped ? 0 : 1];
+  }
   return name || `未登記（${seatNames[seat]}）`;
 }

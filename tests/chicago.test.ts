@@ -9,6 +9,8 @@ import {
   chicagoScore,
   chicagoStandings,
 } from '../lib/chicago';
+import { chicagoMovementCsv, directorResultsCsv, directorStageData } from '../lib/director-exports';
+import { parseCsv } from '../lib/imports';
 import { chicagoHistory, chicagoSettlements } from '../lib/chicago-history';
 import { chicagoSchema } from '../lib/chicago-schema';
 import { audienceEvent, clubView } from '../lib/club-view';
@@ -60,6 +62,38 @@ const hearts: ResultInput = {
   lead: '',
   hcp: { N: 13, E: 9, S: 11, W: 7 },
 };
+
+test('Chicago exports table board numbers, a bye, Pass HCP, paid deltas and no club credentials', () => {
+  const names = ['甲', '乙', '丙', '丁', '=測試'];
+  let event = change(createEvent({ ...input, names, chicago: { boardsPerRound: 2 } }), next);
+  event = change(event, {
+    action: 'results',
+    results: [{ ...hearts, level: 0, board: 1, tricks: 0 }, { ...hearts, assignmentId: 'r1t2', board: 4 }],
+  });
+  event.club!.tokens.p1 = 'private';
+  event.club!.seats = [{ number: 1, participantId: 'p1', issueVersion: 9, nameVersion: 1 }];
+  const key = resultKey('r1t1', 1);
+  event.results[key].recorderName = '測試記錄人';
+  const before = structuredClone(event);
+  const csv = directorResultsCsv(event);
+  assert.doesNotMatch(csv, /recorderName|測試記錄人/);
+  const rows = parseCsv(csv);
+  assert.deepEqual(rows.map(r => [r.round, r.table, r.board, r.status, r.contract]), [
+    ['1', '1', '1', 'played', 'Pass'], ['1', '1', '2', 'missing', ''],
+    ['1', '2', '1', 'missing', ''], ['1', '2', '2', 'played', '4H'],
+  ]);
+  const { hcpN, hcpE, hcpS, hcpW, nsDelta, ewDelta } = rows[0];
+  assert.deepEqual([hcpN, hcpE, hcpS, hcpW, nsDelta, ewDelta], ['13', '9', '11', '7', '-1000', '1000']);
+  const movement = parseCsv(chicagoMovementCsv(event));
+  assert.deepEqual(movement.map(r => [r.table, r.base, r.boards, r.byeName]), [
+    ['1', '250', '1;2', ''], ['2', '250', '1;2', ''], ['', '', '', '=測試'],
+  ]);
+  const json = directorStageData(event);
+  assert.equal(json.jackpot?.pot, 1000);
+  assert.equal('recorderName' in json.results[key], false);
+  assert.doesNotMatch(JSON.stringify(json), /private|tokens|seats|issueVersion|audit|confirmations|測試記錄人/);
+  assert.deepEqual(event, before);
+});
 
 test('Chicago defaults, strict settings, limits and club-only commands', () => {
   assert.deepEqual(config, {
