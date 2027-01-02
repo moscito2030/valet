@@ -9,7 +9,7 @@ import { directionalDatum, getBoardDatums } from '@/lib/datum';
 import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { awardedResult, canEstimateVp, imps, provisionalWithoutScores, teamBoardImps, vp } from '@/lib/scoring';
+import { awardedResult, canEstimateVp, displayedTeamBoardPoints, imps, provisionalWithoutScores, vp } from '@/lib/scoring';
 import { bamScaleText } from '@/lib/team-method';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
@@ -55,6 +55,7 @@ export function PlayersView({
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
   );
   const opponentId = playerMatch && (playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns);
+  const playerMatchScore = event.projection.matches.find(match => match.id === playerMatch?.matchId);
   const slots = event.knockout ? knockoutSlots(event.knockout, playerId) : [];
   const slot = slots[playerRound - 1];
   const knockoutBye = slot && !slot.overtime && slot.round.matches.some(
@@ -87,12 +88,7 @@ export function PlayersView({
       );
       const openResult = event?.results[resultKey(a.id, b)];
       const closedResult = closed ? event?.results[resultKey(closed.id, b)] : undefined;
-      const points = event.teamMethod === 'bam'
-        ? event.projection.matches.find((match) => match.id === a.matchId)?.bamBoards?.[b]
-        : openResult && closedResult &&
-          openResult.status !== 'cancelled' && closedResult.status !== 'cancelled'
-          ? teamBoardImps(openResult, closedResult, event)
-          : undefined;
+      const points = displayedTeamBoardPoints(event, playerMatchScore, b, openResult, closedResult);
       const sides = teamImpSides(points, a.ns === playerId);
       const split = !event.knockout && !!sides && (!!openResult?.split || !!closedResult?.split || sides[0] + sides[1] !== 0);
       const awarded = split || openResult?.status === 'adjusted' || closedResult?.status === 'adjusted';
@@ -121,9 +117,8 @@ export function PlayersView({
         b,
         closed,
         sides,
-        split,
         awarded,
-        datums,
+        datums: event.teamMethod === 'bam' || (openResult && closedResult) ? datums : null,
         butlers: event.teamMethod === 'bam' ? calculateButlers() : [],
         opponentButlers: event.teamMethod === 'bam' ? calculateButlers(true) : [],
       };
@@ -135,10 +130,7 @@ export function PlayersView({
     .flatMap((row) => row.opponentButlers)
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
-  const split = teamPlayerRows.some(row => row.split);
-  const playerMatchScore = event?.projection.matches.find(
-    (match) => match.id === playerMatch?.matchId,
-  );
+  const split = playerMatchScore?.split && !!playerMatchScore.runningImps;
   const homeFirst = playerMatchScore?.a === playerId;
   const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
   let matchTotals: (number | string)[] = ['—', '—'];
@@ -149,7 +141,10 @@ export function PlayersView({
     matchTotals = [0, 1].map(side =>
       teamPlayerRows.reduce((sum, row) => sum + Math.max(0, row.sides?.[side] ?? 0), 0));
   } else if (playerMatchScore?.runningImps) {
-    matchTotals = teamImpSides(playerMatchScore.runningImps, homeFirst)!.map(signed);
+    const { marginA, marginB, runningImps } = playerMatchScore;
+    matchTotals = split
+      ? teamImpSides([marginA, marginB], homeFirst)!.map(signed)
+      : teamImpSides(runningImps, homeFirst)!;
   }
   const totalScores = matchTotals.map((value, index) => <span key={index}>{value}</span>);
   const playerVpMargin = playerMatchScore
@@ -329,20 +324,20 @@ export function PlayersView({
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}
                         popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
                         {sides ? <DecimalScore text={signed(sides[0])} /> : '—'}
-                      </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={(content, side) => (
+                      </button> : <TeamImpColumns scores={sides} awarded={awarded} renderSide={datums ? (content, side) => (
                         <button type="button" className="contract-link team-imp-average-trigger"
                           title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum（${side === 0 ? '我方' : '對手'} IMP）`}
                           popoverTarget={averageId} onClick={(e) => positionDetail(e.currentTarget)}>
                           {content}
                         </button>
-                      )} />}
-                      <div id={averageId} popover="auto" className="player-detail-popover datum-popover">
+                      ) : undefined} />}
+                      {datums && <div id={averageId} popover="auto" className="player-detail-popover datum-popover">
                         <strong>牌號 {displayBoardNumber(b)} · Datum</strong>
                         {(['ns', 'ew'] as const).map((side) => <div key={side}>
                           {side === 'ns' ? '南北' : '東西'}：<span className="mono">{datums[side].datum === null ? '—' : signed(datums[side].datum)}</span>
                         </div>)}
                         <small className="muted">{datums.valid} 桌有效結果</small>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 );

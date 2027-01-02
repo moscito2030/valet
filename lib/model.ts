@@ -931,7 +931,8 @@ export type MatchScore = {
   impsB: number;
   marginA: number;
   marginB: number;
-  // Margins used for the displayed VP, even when contracts are hidden.
+  // Public IMPs used for the displayed VP, even when contracts are hidden.
+  boardImps?: Record<number, [number, number]>;
   runningImps?: [number, number];
   split: boolean;
   // Present when split: compared IMPs without the uneven boards, and what those boards gave each side.

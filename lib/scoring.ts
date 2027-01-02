@@ -58,6 +58,20 @@ export function teamBoardPoints(
     ? bamBoardPoints(open, closed, event)
     : teamBoardImps(open, closed, event);
 }
+export function displayedTeamBoardPoints(
+  event: TeamScoring,
+  match: MatchScore | undefined,
+  board: number,
+  open: Result | undefined,
+  closed: Result | undefined,
+) {
+  if (event.teamMethod === 'bam') return match?.bamBoards?.[board];
+  const counted = match?.boardImps?.[board];
+  if (counted) return counted;
+  // Both room results can be public before this board counts toward VP.
+  if (!open || !closed || open.status === 'cancelled' || closed.status === 'cancelled') return;
+  return teamBoardImps(open, closed, event);
+}
 export function trimScores(values: number[], trim: Trim = 'none') {
   const ordered = [...values].sort((a, b) => a - b);
   const n =
@@ -220,7 +234,7 @@ type ProjectionInput = Pick<
   | 'currentRound'
   | 'swiss'
   | 'knockout'
-> & Pick<PublicEvent, 'penalties'> & { boards: { number: number }[] };
+> & Pick<PublicEvent, 'penalties'> & { boards: { number: number }[]; includeBoardImps?: boolean };
 
 export function pairStandingsBeforeRound(event: ProjectionInput, round: number): Standing[] {
   const assignments = event.assignments.filter((a) => a.round < round);
@@ -260,6 +274,7 @@ export function teamMatchScores(e: ProjectionInput) {
       vpB: null as number | null,
     };
     const pending = e.provisionalVp?.[match.id];
+    const boardImps: MatchScore['boardImps'] = e.includeBoardImps ? {} : undefined;
     let cancelled = 0;
     const ruling: NonNullable<MatchScore['ruling']> = { imps: [0, 0], awards: [0, 0] };
     for (const board of open.boards) {
@@ -273,7 +288,9 @@ export function teamMatchScores(e: ProjectionInput) {
       }
       // The public projection uses VP-visible results, independently of visible contracts.
       match.hasComparedScore = true;
-      const [imp, otherImp] = teamBoardImps(x, y, e);
+      const points = teamBoardImps(x, y, e);
+      const [imp, otherImp] = points;
+      if (boardImps) boardImps[board] = points;
       if (e.teamMethod === 'bam') {
         const [a, b] = bamBoardPoints(x, y, e);
         (match.bamBoards ??= {})[board] = [a, b];
@@ -308,6 +325,10 @@ export function teamMatchScores(e: ProjectionInput) {
     } else if (partial && provisionalVp) {
       [match.vpA, match.vpB] = provisionalVp;
       match.provisional = true;
+    }
+    if (boardImps && !provisionalWithoutScores(match) && (match.vpA !== null || canEstimateVp(match))) {
+      match.boardImps = boardImps;
+      match.runningImps = match.ruling?.imps ?? [match.impsA, match.impsB];
     }
     matches.push(match);
   }
