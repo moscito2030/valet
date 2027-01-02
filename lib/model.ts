@@ -394,6 +394,12 @@ const stageCommand = {
   reason: z.string().trim().min(2).max(200),
 };
 
+export const maxBoardNumberSchema = z.number().int().min(0);
+const confirmBoardNumber = z.strictObject({
+  revision: stageCommand.revision,
+  maxBoardNumber: maxBoardNumberSchema,
+}).optional();
+
 const memberId = z.string().regex(/^m[1-9]\d*$/);
 const memberVersion = z.number().int().positive().optional();
 const singleName = z.string().trim().min(1).max(56);
@@ -505,6 +511,7 @@ export const mutationSchema = z.discriminatedUnion('action', [
       requestId: z.string().uuid(),
       reason: z.string().trim().max(200).optional().transform(value => value || '匯入賽前設定'),
       csv: z.string().min(1).max(200000),
+      confirmBoardNumber,
     })
     .strict(),
   z
@@ -840,11 +847,8 @@ export const mutationSchema = z.discriminatedUnion('action', [
       neuberg: z.boolean().optional(),
       adjustedSession: z.boolean().optional(),
       trim: z.enum(['none', 'one', 'ten-percent']).optional(),
-      maxBoardNumber: z.number().int().min(0).optional(),
-      confirmBoardNumber: z.object({
-        revision: z.number().int().positive(),
-        maxBoardNumber: z.number().int().nonnegative(),
-      }).strict().optional(),
+      maxBoardNumber: maxBoardNumberSchema.optional(),
+      confirmBoardNumber,
       removeProvisionalVp: z.string().min(1).max(100).optional(),
       awardPlacesNS: z.number().int().min(0).max(32).optional(),
       awardPlacesEW: z.number().int().min(0).max(32).optional(),

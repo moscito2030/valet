@@ -91,8 +91,11 @@ export function ImportPanel({
     setPreview('');
     try {
       if (importType === 'team-setup') {
-        const { rosters, movement, times } = planTeamSetup(event as BridgeEvent, text);
-        setPreview(`${rosters.length} 隊，${times.length} 圈，每圈 ${movement?.boardsPerRound ?? event.boardsPerRound} 副，${movement ? '更新賽程' : '賽程不變'}`);
+        const { rosters, movement, times, maxBoardNumber } = planTeamSetup(event as BridgeEvent, text);
+        setPreview(
+          `${rosters.length} 隊，${times.length} 圈，每圈 ${movement?.boardsPerRound ?? event.boardsPerRound} 副，` +
+          `最大牌號 ${maxBoardNumber || '無上限'}，${movement ? '更新賽程' : '賽程不變'}`,
+        );
       } else if (importType === 'rosters') {
         const rows = parseRosters(text, event);
         setPreview(
