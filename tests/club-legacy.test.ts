@@ -769,15 +769,24 @@ test('cancelled, adjusted, split and locked boards cannot be edited, confirmatio
   split.result!.split = { ns: { ...split.result! }, ew: { ...split.result!, lead: 'S 10', nsScore: 120, tricks: 8 } };
   view.boards[3].result!.lead = 'Ｓ１０';
   ui.take().respond(view);
-  assert.deepEqual([...ui.row(3).querySelectorAll('.split-contract')].map(line => line.textContent), [
-    '南北 1NT 北 = 裁判 / ♠︎T', '東西 1NT 北 +1 裁判 / ♠︎T',
-  ]);
-  assert.deepEqual([...ui.row(3).querySelectorAll('.score')].map(el => el.textContent), ['+90*', '−120*']);
+  const checkSplit = () => {
+    const fork = ui.row(3).querySelector('.split-contracts > svg:first-child')!;
+    assert.equal(fork.querySelector('path')?.namespaceURI, 'http://www.w3.org/2000/svg');
+    assert.equal(fork.getAttribute('aria-hidden'), 'true');
+    assert.equal(fork.getAttribute('stroke'), 'currentColor');
+    assert.deepEqual([...ui.row(3).querySelectorAll('.split-contract')].map(line => line.textContent), [
+      '南北 1NT 北 = / ♠︎T', '東西 1NT 北 +1 / ♠︎T',
+    ]);
+    assert.deepEqual([...ui.row(3).querySelectorAll('.score')].map(el => el.textContent), ['+90*', '−120*']);
+    assert.equal(ui.row(4).querySelector('svg'), null);
+  };
+  checkSplit();
   ui.click('有誤，返回更正');
   assert.equal(ui.document.querySelectorAll('button.board').length, 0);
   assert.match(ui.row(1).textContent!, /取消/);
   assert.match(ui.row(2).textContent!, /調整分 南北 A\+ \/ 東西 A−/);
-  assert.match(ui.row(3).textContent!, /南北 1NT 北 = 裁判 .*東西 1NT 北 \+1 裁判 .*已收分\+90\*−120\*/);
+  checkSplit();
+  assert.equal(ui.row(3).querySelector('.status')?.textContent, '已收分');
   assert.match(ui.row(4).textContent!, /♠︎T/);
   assert.match(ui.row(4).textContent!, /已鎖定/);
   ui.click('返回核對', '確認並鎖定');

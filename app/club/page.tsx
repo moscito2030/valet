@@ -43,9 +43,12 @@ import { participantResultsLink } from '@/lib/scoreboard-link';
 
 function TeamSplitContract({ split }: { split: NonNullable<Result['split']> }) {
   return <span className="club-board-split">
+    <svg aria-hidden="true" width="12" height="100%" viewBox="0 0 12 40" preserveAspectRatio="none" fill="none" stroke="currentColor">
+      <path d="M0 20H5 M12 10H8Q5 10 5 13V27Q5 30 8 30H12" vectorEffect="non-scaling-stroke" />
+    </svg>
     {sides.map(side => <span key={side}>
       <small className="club-split-label">{side === 'ns' ? '南北' : '東西'}</small>{' '}
-      <Contract result={split[side]} labels={sideNames} /> <small className="club-split-label">裁判</small>
+      <Contract result={split[side]} labels={sideNames} />
       <TeamLead result={split[side]} />
     </span>)}
   </span>;

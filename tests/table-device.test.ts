@@ -1050,8 +1050,12 @@ test('team card follows the recorder for split awards and defaults to NS without
   await render();
   check('南北原始分', '+430*');
   const split = container.querySelector('.club-board-row > .club-board-split')!;
-  assert.deepEqual([...split.children].map(line => line.textContent), [
-    '南北 3NT 北 +1 裁判 / ♣\uFE0ET', '東西 3NT 北 −1 裁判 / ♦\uFE0EK',
+  const fork = split.querySelector('svg:first-child')!;
+  assert.ok(fork.querySelector('path'));
+  assert.equal(fork.getAttribute('aria-hidden'), 'true');
+  assert.equal(fork.getAttribute('stroke'), 'currentColor');
+  assert.deepEqual([...split.querySelectorAll(':scope > span')].map(line => line.textContent), [
+    '南北 3NT 北 +1 / ♣\uFE0ET', '東西 3NT 北 −1 / ♦\uFE0EK',
   ]);
   assert.deepEqual([...split.querySelectorAll('.contract')].map(el => el.textContent), ['3NT 北 +1', '3NT 北 −1']);
   assert.deepEqual([...split.querySelectorAll('[role="img"]')].map(el => el.getAttribute('aria-label')), ['首引 ♣\uFE0ET', '首引 ♦\uFE0EK']);
@@ -1191,8 +1195,10 @@ test('scorecard uses Chinese directions for vulnerability, raw scores and direct
   await tick();
   const rows = container.querySelectorAll('.club-board-result');
   assert.deepEqual([...rows[0].querySelectorAll('.club-board-split > span')].map(line => line.textContent), [
-    '南北 3NT 北 = 裁判', '東西 3NT 北 −1 裁判',
+    '南北 3NT 北 =', '東西 3NT 北 −1',
   ]);
+  assert.ok(rows[0].querySelector('.club-board-split > svg path'));
+  assert.equal(rows[1].querySelector('svg'), null);
   assert.equal(rows[0].querySelector(':scope > small')?.textContent, `南北 +${result.nsScore}*`);
   assert.match(rows[1].textContent, /調整分 南北 A\+ \/ 東西 A−/);
 });
