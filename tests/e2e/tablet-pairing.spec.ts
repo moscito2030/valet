@@ -90,7 +90,7 @@ async function review(page: Page) {
   return dialog;
 }
 
-test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser }) => {
+test('fixed tablet entry, camera dispatch, takeover, old links and retired offline scores', async ({ page: phone, browser, browserName }) => {
   test.setTimeout(180000);
   await phone.setViewportSize({ width: 390, height: 844 });
   const errors: string[] = [];
@@ -198,7 +198,9 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await frame(phone, three.image);
     await expect(target).toHaveText('第 2 桌 · 閉室');
     await frame(phone, '');
-    await button('停止掃描').click();
+    // WebKit's second canvas stream can stay at 0 × 0. Keep scanning blank
+    // frames there, and exercise the camera restart in Chromium.
+    if (browserName !== 'webkit') await button('停止掃描').click();
     // A and B may have opened their first cards mid-scan. Each new lease
     // resets lastSeen, so wait for three check-ins before using the cards.
     await expect(panel.locator('time')).toHaveCount(3, { timeout: 32000 });
@@ -226,11 +228,13 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await b.getByRole('button', { name: '裝置 QR' }).click();
     await expect(b.locator('#tablet-code')).toHaveText(two.code);
     await button(first).click();
-    await button('開始掃描').click();
+    if (browserName !== 'webkit') await button('開始掃描').click();
+    await waitForScans(phone);
     await frame(phone, (await b.locator('#tablet-qr').getAttribute('src'))!);
     await expect(button(first)).toContainText(two.code);
     await expect(button(second)).not.toContainText(two.code);
     await button('停止掃描').click();
+    await expect(panel.locator('video')).toHaveCount(0);
     await expect(a.locator('#tablet-code')).toHaveText(one.code, { timeout: 20000 });
     await expect(a.getByText('已被裁判退掉')).toBeVisible();
     await screenshot(a, '05-tablet-retired');

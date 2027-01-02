@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import type { BridgeEvent } from '../../lib/model';
 import { finalAdjustments, result } from '../helpers/knockout';
 
+const numericFont = /^(["']?)IBM Plex Sans\1(?:,|$)/;
+
 async function get(request: APIRequestContext, id: string): Promise<BridgeEvent> {
   const response = await request.get(`/api/admin/events/${id}`);
   expect(response.ok(), await response.text()).toBeTruthy();
@@ -660,7 +662,7 @@ test('director review aligns rank, deduction and total for one- and two-digit va
   for (const selector of ['td:first-child', 'td:nth-child(3) .score-value', 'td:last-child .score-value']) {
     const column = table.locator(selector);
     await expect(column).toHaveCount(12);
-    await expect(column.first()).toHaveCSS('font-family', /^"IBM Plex Sans"/);
+    await expect(column.first()).toHaveCSS('font-family', numericFont);
     await expect(column.first()).toHaveCSS('font-variant-numeric', /tabular-nums/);
     const edges = await column.evaluateAll(cells => cells.map(cell => {
       const range = document.createRange();
@@ -703,11 +705,20 @@ test('cumulative VP stays aligned when the team on a bye has no provisional scor
   }
 });
 
-async function expectFramedPicker(picker: Locator, radius: string) {
+async function expectFramedPicker(picker: Locator, radius: string, kind: 'button' | 'select') {
   await expect(picker).toHaveCSS('border-width', '1px');
   await expect(picker).toHaveCSS('border-radius', radius);
-  await expect(picker).toHaveCSS('padding', '9px 12px');
   await expect(picker).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  if (kind === 'button') {
+    await expect(picker).toHaveCSS('padding', '9px 12px');
+    await expect(picker.locator('.lucide-chevron-down')).toBeVisible();
+  } else {
+    await expect(picker).toHaveJSProperty('tagName', 'SELECT');
+    await expect(picker).toHaveCSS('appearance', 'none');
+    await expect(picker).toHaveCSS('padding', '9px 26px 9px 12px');
+    await expect(picker).toHaveCSS('background-image', /linear-gradient\(45deg,.*linear-gradient\(135deg,/);
+    await expect(picker).toHaveCSS('background-repeat', /^no-repeat(?:, no-repeat)?$/);
+  }
 }
 
 for (const kind of ['teams', 'pairs'] as const) {
@@ -840,12 +851,10 @@ for (const kind of ['teams', 'pairs'] as const) {
 
     await page.getByRole('button', { name: team ? '隊伍成績' : '搭檔成績', exact: true }).click();
     const trigger = page.getByRole('button', { name: '選擇參賽者' });
-    await expectFramedPicker(trigger, team ? '8px' : '6px');
-    await expect(trigger.locator('.lucide-chevron-down')).toBeVisible();
+    await expectFramedPicker(trigger, team ? '8px' : '6px', 'button');
     if (team) {
       const round = page.getByLabel('選擇成績圈次');
-      await expectFramedPicker(round, '8px');
-      await expect(round).toHaveCSS('appearance', 'auto');
+      await expectFramedPicker(round, '8px', 'select');
     }
     const options = page.locator('.participant-options:visible button');
     await trigger.press('Enter');
@@ -867,8 +876,7 @@ for (const kind of ['teams', 'pairs'] as const) {
     if (team) {
       await page.locator('.team-butler-title-link').click();
       const picker = page.getByRole('combobox', { name: '查看隊伍' });
-      await expectFramedPicker(picker, '6px');
-      await expect(picker).toHaveCSS('appearance', 'auto');
+      await expectFramedPicker(picker, '6px', 'select');
       await picker.selectOption('t2');
       await expect(page.locator('.team-butler-roster strong')).toHaveText(names[1]);
     }
@@ -889,8 +897,16 @@ test('director adds two penalties for one round and revokes only the chosen entr
   await expect(form.locator('[name=participantId]')).toHaveCSS('font-size', mobile ? '16px' : '12px');
   await expect(form.locator('[name=round]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
   await expect(form.locator('[name=amount]')).toHaveCSS('font-size', mobile ? '14px' : '12px');
-  await expect(form.locator('[name=round]')).toHaveCSS('font-family', /^"IBM Plex Sans"/);
+  await expect(form.locator('[name=round]')).toHaveCSS('font-family', numericFont);
   await expect(form.locator('[name=round]')).toHaveCSS('font-variant-numeric', /tabular-nums/);
+  for (const name of ['participantId', 'round', 'direction']) {
+    const select = form.locator(`select[name=${name}]`);
+    await expectFramedPicker(select, '5px', 'select');
+    expect(await select.evaluate(el => {
+      const style = getComputedStyle(el);
+      return el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) >= parseFloat(style.lineHeight);
+    })).toBe(true);
+  }
   for (const [amount, reason, count] of [['3', '程序違規', 1], ['0.25', '遲到', 2]] as const) {
     await form.locator('[name=round]').selectOption('2');
     await form.locator('[name=amount]').fill(amount);

@@ -237,6 +237,8 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await expect(second.getByText(/本圈輪空/)).toBeVisible();
   await expect(button(second, '更改姓名')).toHaveCount(0);
   await button(first, '入座完成').click();
+  // The pending seating banner moves the scorecard when the server confirms the seats.
+  await expect(first.getByText('入座待送')).toBeHidden();
   await first.locator('.club-board-list button').first().click();
   for (const seat of ['北', '東', '南', '西']) await first.getByLabel(seat + '家大牌點').fill('10');
   await first.getByRole('radio', { name: 'Pass' }).click();
@@ -244,6 +246,7 @@ test('Chicago seat cards support registration, printing, removal, pairing and re
   await expect(first.getByText('待對方確認')).toBeVisible();
   await scan(second, urls[1]);
   await button(second, '入座完成').click();
+  await expect(second.getByText('入座待送')).toBeHidden();
   second.once('dialog', (d) => d.accept());
   await button(second, '確認並鎖定').click();
   await expect(second.getByText('本圈已結算')).toBeVisible();
