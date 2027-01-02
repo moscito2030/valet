@@ -76,11 +76,13 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
       detail = updates
         .map((u) => {
           const team = e.participants.find((p) => p.id === u.participantId)!;
+          const name = team.name === u.teamName ? team.name : `${team.name} → ${u.teamName}`;
           const before = JSON.stringify({ players: team.players, captain: team.captain ?? '' });
+          team.name = u.teamName;
           team.players = u.players.join('、');
           team.captain = u.captain;
           return (
-            team.name +
+            name +
             '：' +
             before +
             ' → ' +

@@ -354,7 +354,7 @@ export function ImportPanel({
         {preview && <pre className="import-preview">{preview}</pre>}
         {importType !== 'pbn' && <p className="footnote">
           {importType === 'rosters'
-            ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
+            ? '每隊一列，以 teamId 對應現有隊伍。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
             : importType === 'lineups'
               ? '欄位：assignmentId,N,E,S,W。名單外的姓名經確認後加入所屬隊伍。空白座位表示清除，未列出的桌次保持不變。'
               : importType === 'round-times'

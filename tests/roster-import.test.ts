@@ -67,3 +67,19 @@ test('semicolon-separated rosters normalize names and retain duplicate and seate
   assert.doesNotThrow(() => parseRosters(csv, stored.event));
   assert.throws(() => parseRosters(`teamId,captain,players\n${id},,乙;丙`, stored.event), /入座名單/);
 });
+
+test('roster CSV renames teams by id and preserves schedule, boards, scores and tablet assignments', () => {
+  const original = setup();
+  const before = structuredClone(original.event);
+  const csv = 'teamId,teamName,captain,players\nt1,山嵐聯隊,隊長,甲、乙\nt2,,隊長二,丙、丁';
+  const next = applyMutation(original, mutationSchema.parse({ action: 'rosters-import', revision: 1, requestId: randomUUID(), csv }));
+  assert.equal(next.event.participants[0].id, 't1');
+  assert.equal(next.event.participants[0].name, '山嵐聯隊');
+  assert.equal(next.event.participants[1].name, before.participants[1].name);
+  assert.deepEqual(next.event.assignments, before.assignments);
+  assert.deepEqual(next.event.results, before.results);
+  for (const key of Object.keys(before) as (keyof typeof before)[]) {
+    if (['participants', 'audit', 'revision', 'updatedAt'].includes(key)) continue;
+    assert.deepEqual(next.event[key], before[key], key);
+  }
+});
