@@ -12,11 +12,12 @@
   color: var(--secondary);
   opacity: 1;
 }
+.club-seating:not([data-game-mode="chicago"]) > section.seating-panel { padding-top: 0; }
 .seating-rows { margin: 10px 0 18px; }
+.seating-rows:first-child { margin-top: 0; }
 .seating-row { padding: 14px 0 16px; border-bottom: 1px solid var(--line); }
 .seating-row h2 { font-size: 15px; color: var(--secondary); font-weight: 500; margin-bottom: 8px; }
 .seating-row b { color: var(--ink); font-weight: 600; margin-left: 2px; }
-.seating-team-name { font-size: 28px; line-height: 1.3; }
 .seating-places {
   --seat-gap: 6px;
   --middle-width: 48px;
@@ -79,7 +80,6 @@
   min-width: 0;
   min-height: 46px;
   padding: 4px 0;
-  border-color: var(--text-muted);
   flex-direction: column;
   gap: 0;
   white-space: normal;
@@ -87,7 +87,7 @@
 }
 .seating-roster[data-columns="2"] button { flex-basis: calc((100% - 8px) / 2); }
 .seating-roster .seating-player { font-size: 17px; }
-.seating-roster button:disabled { color: var(--secondary); opacity: 1; background: transparent; }
+.seating-roster button:disabled { color: var(--text-muted); opacity: 1; }
 .seating-roster .button[aria-pressed=true] { color: var(--secondary); background: var(--surface-control-hover); }
 @media (hover: hover) {
   .seating-seat:enabled:hover .seating-player, .seating-middle:hover span, .seating-roster button:enabled:hover .seating-player {

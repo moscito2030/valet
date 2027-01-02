@@ -486,8 +486,9 @@
     var label = directions[side];
     var isTeam = view.kind === 'teams';
     var name = isTeam || !roster.some(function (p) { return p.name; }) ? view.names[side] : '';
-    var heading = add(section, 'h2', '', label + '　' + view.assignment[side].toUpperCase());
-    if (name) add(heading, 'span', isTeam ? 'team-name' : '', ' ' + name);
+    var heading = add(section, 'h2', isTeam ? 'seating-team-heading' : '');
+    add(heading, 'span', '', label + '　' + view.assignment[side].toUpperCase());
+    if (name) add(heading, 'span', isTeam ? 'seating-team-name' : '', ' ' + name);
     var row = add(section, 'div', 'row');
     seatButton(row, side, left);
     if (view.seating.swapped) {
@@ -677,8 +678,12 @@
     }
   }
 
+  function isTeamTablet() {
+    return view.kind === 'teams' && !view.knockout && view.mode === 'table';
+  }
+
   function recorderSide() {
-    if (view.kind !== 'teams' || view.knockout || view.mode !== 'table') return;
+    if (!isTeamTablet()) return;
     var recorder = view.seating && view.seating.recorderSeat;
     return recorder ? sideOf(recorder) : view.recorderSide;
   }
@@ -727,7 +732,9 @@
     var line = add(element, 'span', 'row line');
     add(line, 'strong', 'number', '牌 ' + number);
     var description = add(line, 'span', 'description');
-    describeResult(description, r);
+    if (!r && editable && isTeamTablet()) {
+      description.appendChild(document.getElementById('score-pencil').content.cloneNode(true));
+    } else describeResult(description, r);
     var protectedBoard = (view.assignment.lockedBoards || []).indexOf(row.number) >= 0;
     var status = locked() || protectedBoard ? '已鎖定' : r ? '已收分' : '未收分';
     add(line, 'span', 'status', status);
@@ -1094,8 +1101,9 @@
         var team = waiting.teams[i];
         var row = add(card, 'section', 'seating-row');
         row.setAttribute('aria-label', directions[team.side]);
-        var title = add(row, 'h2', '', directions[team.side] + ' ');
-        add(title, 'b', '', team.number);
+        var title = add(row, 'h2', 'seating-team-heading');
+        var prefix = add(title, 'span', '', directions[team.side] + ' ');
+        add(prefix, 'b', '', team.number);
         if (team.name) {
           title.appendChild(document.createTextNode(' '));
           add(title, 'b', 'seating-team-name', team.name);

@@ -172,7 +172,9 @@ function WaitingTeams({ teams }: Pick<NonNullable<ClubView['waiting']>, 'teams'>
     {teams.map(({ side, number, name, players }) => {
       const label = side === 'ns' ? '南北' : '東西';
       return <section className="seating-row" key={side} aria-label={label}>
-        <h2>{label} <b>{number}</b> {name && <b className="seating-team-name">{name}</b>}</h2>
+        <h2 className="seating-team-heading">
+          <span>{label} <b>{number}</b></span> {name && <b className="seating-team-name">{name}</b>}
+        </h2>
         {players && <p className="waiting-roster">{players}</p>}
       </section>;
     })}
