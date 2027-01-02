@@ -90,11 +90,7 @@
 .seating-roster[data-columns="2"] button { flex-basis: calc((100% - 8px) / 2); }
 .seating-roster .seating-player { font-size: 17px; }
 .seating-roster button:disabled { color: var(--secondary); opacity: 1; background: transparent; }
-.seating-roster .button[aria-pressed=true] {
-  color: var(--action-secondary);
-  background: var(--mini-score-selected-bg);
-  border-color: var(--action-secondary);
-}
+.seating-roster .button[aria-pressed=true] { color: var(--secondary); background: transparent; border-color: transparent; }
 @media (hover: hover) {
   .seating-seat:enabled:hover .seating-player, .seating-middle:hover span, .seating-roster button:enabled:hover .seating-player {
     text-decoration: underline;

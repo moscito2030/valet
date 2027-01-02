@@ -861,6 +861,27 @@ test('a stage change blocks correction through timeout and 503 until a full retr
   });
 });
 
+test('pending table review shows only the selected table’s loaded seats without another request', async t => {
+  const s = setup('table', 'teams');
+  s.start(1);
+  const [first, second] = s.state.event.assignments;
+  first.playerNames = { E: '別桌賽員' };
+  second.playerNames = { N: '測甲', E: '', S: '測丙', W: '測丁' };
+  let reads = 0;
+  await withReviewAdmin(t, s, true, async ({ click, container }) => {
+    await click('圈次與裝置收分');
+    await click('待處理 4');
+    const before = reads;
+    await click('第 1 桌 · 閉室 成績核對');
+    assert.equal(reads, before);
+    assert.deepEqual(Array.from(container.querySelectorAll('.table-score-review-seats > span'), el => el.textContent),
+      ['北 測甲', '東 —', '南 測丙', '西 測丁']);
+  }, undefined, async (_target, response) => {
+    reads++;
+    return response;
+  });
+});
+
 test('stage refresh shares one bounded retry budget with open review while status keeps polling', async t => {
   const { s, change } = stageChangeFixture();
   let reads = 0, polls = 0;

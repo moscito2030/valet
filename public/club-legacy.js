@@ -391,7 +391,7 @@
     fillUnregistered(picks);
     var recorder = options.recorderSeat;
     return {
-      picks: picks, backups: {},
+      picks: picks,
       recorder: recorder && picks[recorder] !== undefined ? { seat: recorder, index: picks[recorder] } : null
     };
   }
@@ -468,7 +468,6 @@
     var node = button(parent, player.name, function () {
       var seat = selected || (picks[pair[0]] === undefined ? pair[0] : pair[1]);
       picks[seat] = selected ? undefined : index;
-      if (picks[pair[0]] !== undefined && picks[pair[1]] !== undefined) delete seating.backups[side];
       changeSeats();
     }, player.occupied);
     if (player.occupied) add(node, 'small', '', player.occupied);
@@ -490,7 +489,6 @@
     if (name) add(heading, 'span', isTeam ? 'team-name' : '', ' ' + name);
     var row = add(section, 'div', 'row');
     seatButton(row, side, left);
-    var backup = seating.backups[side];
     if (view.seating.swapped) {
       button(row, '對調', function () {
         var first = picks[left];
@@ -498,19 +496,13 @@
         picks[right] = first;
         changeSeats();
       }, false, 'middle').setAttribute('aria-label', label + '對調');
-    } else if (roster.length && !occupied && (!choosing || backup)) {
-      button(row, backup ? '取消' : '重選', function () {
-        if (backup) {
-          picks[left] = backup.first;
-          picks[right] = backup.second;
-          seating.recorder = backup.recorder;
-          delete seating.backups[side];
-        } else {
-          seating.backups[side] = { first: picks[left], second: picks[right], recorder: seating.recorder };
-          picks[left] = picks[right] = undefined;
-        }
+    } else if (roster.length && !occupied && !choosing) {
+      button(row, '重選', function () {
+        picks[left] = picks[right] = undefined;
         changeSeats();
-      }, false, 'middle').setAttribute('aria-label', (backup ? '取消' : '') + label + '重選');
+      }, false, 'middle').setAttribute('aria-label', label + '重選');
+    } else if (choosing) {
+      add(row, 'span', 'middle').setAttribute('aria-hidden', 'true');
     }
     seatButton(row, side, right);
     if (choosing || occupied) {
