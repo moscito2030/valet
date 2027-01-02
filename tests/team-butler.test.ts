@@ -77,7 +77,10 @@ test('Cancelled counts toward round completion but not Butler or MP, missing nam
   assert.ok(stats.individual.every((r) => r.names[0]));
   assert.equal(stats.individual.find((r) => r.teamId === 't1' && r.names[0] === '甲t1')!.boards, 1);
   for (const a of e.assignments.slice(1)) e.results[resultKey(a.id, 1)].status = 'cancelled';
-  assert.equal(teamButlerStats(e).pairs.length, 0);
+  const unopposed = teamButlerStats(e);
+  assert.equal(unopposed.pairs.length, 0);
+  assert.equal(unopposed.boardImps.ns.size, 0);
+  assert.equal(unopposed.boardImps.ew.size, 0);
 });
 test('split contracts use independent awards; partnership seat order and names on different teams remain distinct', () => {
   const e = fixture();
@@ -90,6 +93,9 @@ test('split contracts use independent awards; partnership seat order and names o
   };
   r.split = { ns: award(-100), ew: award(200) };
   const stats = teamButlerStats(e);
+  const key = resultKey(e.assignments[0].id, 1);
+  assert.equal(stats.boardImps.ns.get(key), -2);
+  assert.equal(stats.boardImps.ew.get(key), -5);
   assert.equal(stats.pairs.find((r) => r.teamId === 't1')!.total, 8);
   assert.equal(stats.pairs.find((r) => r.teamId === 't4')!.total, -13);
   assert.equal(stats.pairs.filter((r) => r.teamId === 't1').length, 1);

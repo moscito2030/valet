@@ -47,10 +47,11 @@ function rank(
 
 export function teamButlerStats(event: Source) {
   const rounds: number[] = [];
+  const boardImps = { ns: new Map<string, number>(), ew: new Map<string, number>() };
   const individual = new Map<string, ButlerRow>(),
     pairs = new Map<string, ButlerRow>();
   let missingNames = 0;
-  if (event.kind !== 'teams') return { rounds, individual: [], pairs: [], missingNames };
+  if (event.kind !== 'teams') return { rounds, boardImps, individual: [], pairs: [], missingNames };
   for (let round = 1; round <= event.rounds; round++) {
     const tables = event.assignments.filter((a) => a.round === round);
     if (
@@ -125,6 +126,7 @@ export function teamButlerStats(event: Source) {
           const direction = side === 'ns' ? 1 : -1;
           const score = awardedResult(r, side)!.nsScore * direction;
           const imp = imps(score - datums[side].datum!);
+          boardImps[side].set(resultKey(a.id, board), imp);
           // Compare each side's award to the other tables in that direction; exclude its own table.
           const mp = entries
             .filter((entry) => entry.a.id !== a.id)
@@ -165,5 +167,5 @@ export function teamButlerStats(event: Source) {
     rank(rows, (r) => r.mpPercent, 'mpRank');
     return rows.sort((a, b) => a.averageRank - b.averageRank || a.key.localeCompare(b.key));
   };
-  return { rounds, individual: finish(individual), pairs: finish(pairs), missingNames };
+  return { rounds, boardImps, individual: finish(individual), pairs: finish(pairs), missingNames };
 }

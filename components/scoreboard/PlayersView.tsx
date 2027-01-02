@@ -2,26 +2,24 @@ import { ChicagoPairResults } from '../chicago-pair-results';
 import { isPlayed } from '@/lib/result-status';
 import { useState } from 'react';
 import { DecimalScore, PairScoreValue } from '../score-value';
-import { TeamImpColumns, teamImpSides } from '../team-imp-columns';
+import { TeamImpColumns, TeamImpHeader, teamImpSides } from '../team-imp-columns';
 import { knockoutSlots } from '@/lib/knockout-display';
 import { displayedBoardNumber } from '@/lib/board-navigation';
 import { directionalDatum, getBoardDatums } from '@/lib/datum';
 import type { Assignment, PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
-import { KnockoutMatchSummary } from '../knockout-match-summary';
-import { awardedResult, canEstimateVp, displayedTeamScore, imps, provisionalWithoutScores, teamBoardImps, teamStandingsThroughRound, vp } from '@/lib/scoring';
+import { awardedResult, canEstimateVp, imps, provisionalWithoutScores, teamBoardImps, vp } from '@/lib/scoring';
 import { bamScaleText } from '@/lib/team-method';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
+import { TeamRoomResult } from '../team-room-result';
 import { PairScoreChart } from './PairScoreChart';
 import { ParticipantPicker, positionDetail } from './PlayerDetail';
 
 type Props = {
-  showContractButler?: boolean;
-  setShowContractButler?: (show: boolean) => void;
   event: PublicEvent;
   person: string;
   playerRound: number;
@@ -36,8 +34,6 @@ type Props = {
   setTravellerSide: React.Dispatch<React.SetStateAction<'ns' | 'ew'>>;
 };
 export function PlayersView({
-  showContractButler = false,
-  setShowContractButler,
   event,
   person,
   playerRound,
@@ -57,15 +53,12 @@ export function PlayersView({
   const playerMatch = event?.assignments.find(
     (a) => a.round === playerRound && a.room === 'open' && (a.ns === playerId || a.ew === playerId),
   );
+  const opponentId = playerMatch && (playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns);
   const slots = event.knockout ? knockoutSlots(event.knockout, playerId) : [];
   const slot = slots[playerRound - 1];
   const knockoutBye = slot && !slot.overtime && slot.round.matches.some(
     (m) => m.decision?.method === 'bye' && m.decision.winner === playerId,
   );
-  const previousStandings =
-    event?.kind === 'teams' && playerRound > 1
-      ? teamStandingsThroughRound(event, playerRound - 1)
-      : [];
   let playerBand = 0;
   const playerRows = (event?.assignments ?? [])
     .filter((a) => a.ns === playerId || a.ew === playerId)
@@ -130,8 +123,8 @@ export function PlayersView({
         split,
         awarded,
         datums,
-        butlers: calculateButlers(),
-        opponentButlers: calculateButlers(true),
+        butlers: event.teamMethod === 'bam' ? calculateButlers() : [],
+        opponentButlers: event.teamMethod === 'bam' ? calculateButlers(true) : [],
       };
     });
   const playerButlers = teamPlayerRows
@@ -141,8 +134,6 @@ export function PlayersView({
     .flatMap((row) => row.opponentButlers)
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
-  const cumulativePlayerStandings =
-    event?.kind === 'teams' ? teamStandingsThroughRound(event, playerRound) : [];
   const split = teamPlayerRows.some(row => row.split);
   const impTotals = [0, 1].map(side => {
     const total = teamPlayerRows.reduce((sum, row) => {
@@ -162,6 +153,7 @@ export function PlayersView({
           .map((value) => number(value ?? null))
       : ['—', '—']
     : teamPlayerRows.some(row => row.sides) ? impTotals : ['—', '—'];
+  const totalScores = matchTotals.map((value, index) => <span key={index}>{value}</span>);
   const playerVpMargin = playerMatchScore
     ? playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB
     : 0;
@@ -232,19 +224,12 @@ export function PlayersView({
     <section className="panel player-results" aria-label={event.kind === 'teams' ? '隊伍個別成績' : '搭檔個別成績'}>
       {event.kind === 'pairs' && <div className="panel-heading pair-results-mobile-heading"><h3>搭檔個別成績</h3><div className="player-result-filters pairs-result-filters">{participantPicker('participant-options-mobile')}</div></div>}
       {event.kind === 'teams' && <div className="panel-heading team-results-heading">
-        <div className="team-result-intro">
-          <div>
-            <div className="team-result-title-row">
-              <h3>{event.kind === 'teams' ? '隊伍' : '搭檔'}個別成績</h3>
-              {event.kind === 'teams' && <span className="team-result-title-action"><span className="muted" aria-hidden="true">·</span><TeamButlerPopover event={event} teamId={playerId} inline /></span>}
-            </div>
-          </div>
-          {event.kind === 'teams' && !event.teamMovement && (
-            <button type="button" className="butler-display-toggle" role="switch" aria-checked={showContractButler} onClick={() => setShowContractButler?.(!showContractButler)}>
-              <span className="butler-toggle-track" aria-hidden="true"><span /></span>
-              顯示單副 Butler
-            </button>
-          )}
+        <div className="team-result-title-row">
+          <h3>隊伍個別成績</h3>
+          <span className="team-result-title-action">
+            <span className="muted" aria-hidden="true">·</span>
+            <TeamButlerPopover event={event} teamId={playerId} inline />
+          </span>
         </div>
         <div
           className={`player-result-filters${event.kind === 'teams' ? '' : ' pairs-result-filters'}`}
@@ -271,47 +256,10 @@ export function PlayersView({
         </div>
         {event.kind === 'teams' && !event.teamMovement && (
           <div className="player-round-context">
-            {playerMatch ? (
+            {playerMatch && opponentId ? (
               <>
-                <button
-                  type="button"
-                  className="match-context-trigger"
-                  title={event.knockout ? '查看淘汰對局累積 IMP' : '查看賽前與賽後累積 VP'} popoverTarget="player-preround-summary"
-                  onClick={(e) => positionDetail(e.currentTarget)}
-                >
-                  <span className="match-context-label">第 {playerMatch.table} 桌</span>
-                  <span className="match-context-separator" aria-hidden="true">·</span>
-                  <span className="match-context-opponent">對手 {name(playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns)}</span>
-                </button>
-                <span className="match-perspective-action">
-                  <span className="muted" aria-hidden="true">·</span>
-                  <button type="button" className="team-perspective-switch" onClick={() => setPerson(playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns)}>
-                    切換視角
-                  </button>
-                </span>
-                <div
-                  key={`${playerId}-${playerRound}`}
-                  id="player-preround-summary"
-                  popover="auto"
-                  className="player-detail-popover"
-                >
-                  {event.knockout ? <KnockoutMatchSummary event={event} matchId={playerMatchScore?.id} teamResults /> : <>
-                  <strong>第 {roundLabel(event, playerRound)} 圈 · 累積 VP</strong>
-                  <p>賽前 → {playerMatchScore?.provisional ? '暫定' : playerMatchScore?.vpA != null ? '賽後' : '目前已結算'}</p>
-                  {[playerId!, playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns].map(
-                    (id, i) => {
-                      const standing = previousStandings.find((s) => s.id === id);
-                      const after = cumulativePlayerStandings.find((s) => s.id === id);
-                      return (
-                        <div key={id}>
-                          {i === 0 ? '我方' : '對手'} · {name(id)}：
-                          <span className="mono">{number(displayedTeamScore(event, id, playerRound === 1 ? 0 : standing?.score, playerRound - 1))} → {number(displayedTeamScore(event, id, after?.score, playerRound))} VP</span>
-                        </div>
-                      );
-                    },
-                  )}
-                  <small className="muted">計入已完成對戰與已結算輪空的 VP。</small></>}
-                </div>
+                <span className="match-context-label">第 {playerMatch.table} 桌 · </span>
+                對手 {name(opponentId)}
               </>
             ) : (
               <div>
@@ -343,13 +291,17 @@ export function PlayersView({
             <thead>
               <tr>
                 <th>牌號</th>
-                <th>公開</th>
-                <th>關閉</th>
-                <th>{event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
+                <th>開室</th>
+                <th>閉室</th>
+                <th>
+                  {event.teamMethod === 'bam' ? 'VP' : opponentId ? (
+                    <TeamImpHeader teamId={playerId} opponentId={opponentId} />
+                  ) : 'IMP'}
+                </th>
               </tr>
             </thead>
             <tbody>
-              {teamPlayerRows.map(({ a, b, closed, sides, awarded, butlers, datums }) => {
+              {teamPlayerRows.map(({ a, b, closed, sides, awarded, datums }) => {
                 const averageId = `team-board-average-${a.id}-${b}`;
                 const openBoard = (assignment?: Assignment) => {
                   setSelectedResult(assignment?.id ?? '');
@@ -363,47 +315,20 @@ export function PlayersView({
                         {displayBoardNumber(b)}
                       </button>
                     </td>
-                    {[a, closed].map((assignment, index) => {
-                      const result = assignment
-                        ? awardedResult(
-                            event.results[resultKey(assignment.id, b)],
-                            assignment.ns === playerId ? 'ns' : 'ew',
-                          )
-                        : undefined;
-                      const ownScore =
-                        isPlayed(result) && assignment
-                          ? result.nsScore * (assignment.ns === playerId ? 1 : -1)
-                          : null;
-                      const butler = butlers[index];
-                      return (
-                        <td key={index}>
-                          <button
-                            className="contract-link full"
-                            aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '公開' : '關閉'}室成績`}
-                            title="查看牌局" onClick={() => openBoard(assignment)}
-                          >
-                            <Contract result={result} />
-
-                            <small className="block mono team-raw-score">
-                              <span>
-                                {result?.status === 'cancelled' || ownScore === null
-                                  ? '—'
-                                  : signed(ownScore)}
-                              </span>
-                              {showContractButler && butler !== null && (
-                                <span
-                                  className="muted butler-imp"
-                                  title="Butler IMP（我方視角）"
-                                  aria-label={`Butler IMP ${signed(butler)}`}
-                                >
-                                  ({signed(butler)})
-                                </span>
-                              )}
-                            </small>
-                          </button>
-                        </td>
-                      );
-                    })}
+                    {[a, closed].map((assignment, index) => (
+                      <td key={index}>
+                        <button
+                          className="contract-link full"
+                          aria-label={`查看牌號 ${displayBoardNumber(b)} ${index === 0 ? '開' : '閉'}室成績`}
+                          title="查看牌局" onClick={() => openBoard(assignment)}
+                        >
+                          <TeamRoomResult
+                            result={assignment && event.results[resultKey(assignment.id, b)]}
+                            side={assignment?.ns === playerId ? 'ns' : 'ew'}
+                          />
+                        </button>
+                      </td>
+                    ))}
                     <td>
                       {event.teamMethod === 'bam' ? <button type="button" className="contract-link team-imp-average-trigger"
                         title="查看本牌 Datum" aria-label={`查看牌號 ${displayBoardNumber(b)} Datum`}
@@ -432,23 +357,32 @@ export function PlayersView({
               <tr>
                 <td colSpan={4}>
                   <div className="team-match-summary" aria-label="本圈比數，我方在左、對手在右">
-                    <button
-                      type="button"
-                      className="contract-link"
-                      title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
-                      onClick={(e) => positionDetail(e.currentTarget)}
-                    >
-                      {event.teamMethod === 'bam' ? 'BAM VP 合計' : split ? 'IMP 淨差' : 'IMP 合計'}
-                    </button>
-                    <button
-                      type="button"
-                      className="contract-link mono"
-                      aria-label="查看本圈雙方 Butler IMP"
-                      title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
-                      onClick={(e) => positionDetail(e.currentTarget)}
-                    >
-                      {matchTotals.map((value, index) => <span key={index}>{value}</span>)}
-                    </button>
+                    {event.teamMethod === 'bam' ? (
+                      <>
+                        <button
+                          type="button"
+                          className="contract-link"
+                          title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
+                          onClick={(e) => positionDetail(e.currentTarget)}
+                        >
+                          BAM VP 合計
+                        </button>
+                        <button
+                          type="button"
+                          className="contract-link mono"
+                          aria-label="查看本圈雙方 Butler IMP"
+                          title="查看本圈雙方 Butler IMP" popoverTarget="player-butler-summary"
+                          onClick={(e) => positionDetail(e.currentTarget)}
+                        >
+                          {totalScores}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span>{split ? 'IMP 淨差' : 'IMP 合計'}</span>
+                        <span className="mono">{totalScores}</span>
+                      </>
+                    )}
                     {!event.knockout && <><button
                       type="button"
                       className="contract-link"
@@ -467,7 +401,7 @@ export function PlayersView({
                       <span>{number(playerMatchVp)}</span><span>{number(opponentMatchVp)}</span>
                     </button></>}
                   </div>
-                  <div
+                  {event.teamMethod === 'bam' && <div
                     key={`${playerId}-${playerRound}-butler`}
                     id="player-butler-summary"
                     popover="auto"
@@ -481,17 +415,13 @@ export function PlayersView({
                       </span>
                     </div>
                     <div>
-                      對手 ·{' '}
-                      {playerMatch
-                        ? name(playerMatch.ns === playerId ? playerMatch.ew : playerMatch.ns)
-                        : '—'}
-                      ：
+                      對手 · {opponentId ? name(opponentId) : '—'}：
                       <span className="butler-total">
                         {playerButlers.length ? signed(opponentButlerTotal) : '—'}
                       </span>
                     </div>
                     <small className="muted">加總本圈兩室已收的有效成績；取消牌不計入。</small>
-                  </div>
+                  </div>}
                   {!event.knockout && <div
                     key={`${playerId}-${playerRound}-${playerVpBoards}`}
                     id="player-vp-scale"
@@ -623,13 +553,7 @@ export function PlayersView({
                         {displayBoardNumber(b)}
                       </button>
                     </td>
-                    <td>
-                      {event.kind === 'teams'
-                        ? a.room === 'open'
-                          ? '公開'
-                          : '關閉'
-                        : direction}
-                    </td>
+                    <td>{direction}</td>
                     {event.kind !== 'teams' && (
                       <td>
                         {opponent(ns ? a.ew : a.ns, popupId)}

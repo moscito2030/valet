@@ -775,7 +775,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     '5',
   ]);
   for (const c of cards) await expect(boardRows).not.toContainText(c.player.name);
-  await button(publicPage, '切換客隊視角').click();
+  await button(publicPage, '改看客隊').click();
   await expect(boardRows.locator('td')).toHaveText([
     new RegExp(closed.team + '.*' + open.team),
     /Pass/,
@@ -1763,9 +1763,10 @@ test('Jungle Cup predeal across three Swiss rounds with native board comparison'
   if (await dashboard.getAttribute('aria-expanded') === 'true') await dashboard.click();
   const home = await rows.locator('.accent').allTextContents();
   expect(home.toSorted()).toEqual(['0', '2', '5']);
-  await button(spectator, '切換客隊視角').click();
+  await button(spectator, '改看客隊').click();
   await expect(rows.locator('.accent')).toHaveText(home.map(score => score === '0' ? '5' : score === '5' ? '0' : '2'));
-  await button(spectator, '切換主隊視角').click();
+  await button(spectator, '改看主隊').click();
+  await expect(button(spectator, '改看客隊')).toBeVisible();
   await predealShot(spectator, 'boards-mobile');
   await rows.first().click();
   await expect(rows.first()).toHaveClass(/selected-result/);

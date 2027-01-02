@@ -1,5 +1,5 @@
 import { isPlayed } from '@/lib/result-status';
-import { TeamImpColumns, teamImpSides } from './team-imp-columns';
+import { TeamImpColumns, TeamImpHeader, teamImpSides } from './team-imp-columns';
 import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
@@ -57,6 +57,7 @@ export function InterleavedRound({
       </div>
       {teamId &&
         matches.map((m) => {
+          const opponentId = teamId === m.a ? m.b : m.a;
           const open = event.assignments.find((a) => a.matchId === m.id && a.room === 'open')!;
           const closed = event.assignments.find((a) => a.matchId === m.id && a.room === 'closed')!;
           const own = teamId === m.a ? open : closed,
@@ -64,9 +65,9 @@ export function InterleavedRound({
           return (
             <section key={m.id}>
               <h4>
-                {name(teamId)} vs {name(teamId === m.a ? m.b : m.a)}
+                {name(teamId)} vs {name(opponentId)}
               </h4>
-              {onSwapTeam && <button type="button" className="team-perspective-switch" onClick={() => onSwapTeam(teamId === m.a ? m.b : m.a)}>
+              {onSwapTeam && <button type="button" className="team-perspective-switch" onClick={() => onSwapTeam(opponentId)}>
                 <ArrowLeftRight size={15} />交換視角
               </button>}
               <p>
@@ -84,7 +85,7 @@ export function InterleavedRound({
                       <th>
                         我方東西：第 {roundLabel(event, other.round)} 圈 / {other.table} 桌
                       </th>
-                      <th>{event.teamMethod === 'bam' ? 'VP' : 'IMP'}</th>
+                      <th>{event.teamMethod === 'bam' ? 'VP' : <TeamImpHeader teamId={teamId} opponentId={opponentId} />}</th>
                     </tr>
                   </thead>
                   <tbody>

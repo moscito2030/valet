@@ -17,22 +17,15 @@ export function KnockoutMatchSummary({
   event,
   matchId,
   totals,
-  teamResults = false,
 }: {
   event: PublicEvent;
   matchId?: string;
   totals?: ReturnType<typeof bracketTotals>;
-  teamResults?: boolean;
 }) {
   const ko = event.knockout;
   const match = ko && matchId && matches(ko).find((m) => m.id === matchOf(matchId));
   if (!ko || !match) return null;
-  // The team results popover keeps its pre-release, unadjusted margins.
-  const scoringMatch =
-    teamResults && !match.decision?.published
-      ? { ...match, carryover: undefined, adjustment: undefined }
-      : match;
-  const { decision, carryover, adjustment } = scoringMatch;
+  const { decision, carryover, adjustment } = match;
   const slots = knockoutSlots(ko).flatMap((slot) =>
     slot.items
       .filter((s) => s.match === match)
@@ -41,8 +34,8 @@ export function KnockoutMatchSummary({
         score: event.projection.matches.find((x) => x.id === s.id),
       })),
   );
-  const score = knockoutScore(scoringMatch, event.projection);
-  // Team results and the director's review retain their signed-margin table.
+  const score = knockoutScore(match, event.projection);
+  // The director's review retains its signed-margin table.
   const name = (id: string | null | undefined) => teamName(event, id);
   const penalty = totals && adjustment && adjustment.a <= 0 && adjustment.b <= 0;
   const outcome = decision?.winner
