@@ -2,9 +2,8 @@
 
 import { useState } from 'react';
 import ClubPage from '@/app/club/page';
+import { ClubFooterLinks } from '@/app/club/footer-links';
 import { ScorecardPreview, type WaitingPreview } from '@/app/club/scorecard-preview';
-import { MatchStatus } from '@/components/competition-widgets';
-import { PairDisplayName } from '@/components/pair-display-name';
 import '@/public/lab/tablet-waiting.css';
 
 const view = {
@@ -16,32 +15,34 @@ const view = {
   names: { ns: '山嵐聯隊', ew: '海風俱樂部' },
 } satisfies WaitingPreview['view'];
 
+const assignment = { ns: 't1', ew: 't7' };
 const teams = [
-  { side: '南北', name: view.names.ns, players: ['林初晴', '何雲澈', '蘇曉岳', '方庭松', '葉青禾', '陸映川'] },
-  { side: '東西', name: view.names.ew, players: ['余沐洋', '江晴帆', '許晨汐', '周予澄', '沈映潮', '杜海禾'] },
-];
+  { side: 'ns', label: '南北', players: ['林初晴', '何雲澈', '蘇曉岳', '方庭松', '葉青禾', '陸映川'] },
+  { side: 'ew', label: '東西', players: ['余沐洋', '江晴帆', '許晨汐', '周予澄', '沈映潮', '杜海禾'] },
+] as const;
 
-function WaitingCard() {
+function WaitingScreen() {
   return (
-    <section className="panel club-section club-team-card waiting-card">
-      <div className="round-workflow-heading">
-        <h2>{view.name}</h2>
-        <MatchStatus state="尚未開始" badge />
-      </div>
-      <div className="club-matchup">
-        {teams.map(({ side, name, players }) => (
-          <section className="waiting-team" key={side}>
-            <h3>
-              <span className="club-seat-label">{side}</span>
-              <PairDisplayName name={name} />
-            </h3>
-            <ul className="waiting-roster">
-              {players.map(player => <li key={player}>{player}</li>)}
-            </ul>
-          </section>
-        ))}
-      </div>
-    </section>
+    <main className="club-page">
+      <header className="club-page-heading">
+        <h1>{view.deviceLabel}</h1>
+        <p className="club-event-name">{view.name} · 第 1 圈 · 尚未開始</p>
+      </header>
+      <section className="panel seating-panel waiting-card">
+        <div className="seating-rows">
+          {teams.map(({ side, label, players }) => (
+            <section className="seating-row" key={side} aria-label={label}>
+              <h2>
+                {label} <b>{assignment[side].toUpperCase()}</b> <b className="seating-team-name">{view.names[side]}</b>
+              </h2>
+              <p className="waiting-roster">{players.join('、')}</p>
+            </section>
+          ))}
+        </div>
+      </section>
+      <button type="button" className="button subtle device-qr" aria-disabled="true">裝置 QR</button>
+      <ClubFooterLinks eventId={undefined} />
+    </main>
   );
 }
 
@@ -55,9 +56,11 @@ export default function TabletWaitingPage() {
         <button type="button" className={after ? 'selected' : ''} aria-pressed={after}
           onClick={() => setAfter(true)}>修改後</button>
       </div>
-      <ScorecardPreview.Provider value={{ view, card: after ? <WaitingCard /> : undefined }}>
-        <ClubPage />
-      </ScorecardPreview.Provider>
+      {after ? <WaitingScreen /> : (
+        <ScorecardPreview.Provider value={{ view }}>
+          <ClubPage />
+        </ScorecardPreview.Provider>
+      )}
     </div>
   );
 }

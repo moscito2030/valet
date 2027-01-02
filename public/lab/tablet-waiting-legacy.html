@@ -33,13 +33,6 @@
         color: var(--theme-text, #344b2c);
         box-shadow: 0 1px 4px rgba(19, 41, 27, .07);
       }
-      .club-page-heading .eyebrow {
-        font: 600 10px "DM Sans", "Noto Sans TC", sans-serif;
-        color: var(--text-muted);
-        letter-spacing: .18em;
-      }
-      .waiting-card { border-radius: 8px; box-shadow: 0 2px 4px var(--theme-shadow, rgba(47, 65, 48, .012)); }
-      .waiting-card .heading .badge { flex: none; }
       #theme {
         position: fixed;
         right: 18px;
@@ -67,40 +60,26 @@
           <div class="row heading"><h2>第 1 桌 · 開室 · 尚未開始</h2></div>
         </section>
         <header class="club-page-heading" data-view="after">
-          <span class="eyebrow">TABLE SCORECARD</span>
           <h1>第 1 桌 · 開室</h1>
+          <p class="club-event-name">主盃初賽 · 第 1 圈 · 尚未開始</p>
         </header>
-        <section class="panel club-section club-team-card waiting-card" data-view="after">
-          <div class="row heading round-workflow-heading">
-            <h2>主盃初賽</h2>
-            <span class="badge match-status" data-state="尚未開始">尚未開始</span>
-          </div>
-          <div class="matchup club-matchup">
-            <section class="waiting-team">
-              <h3><span class="club-seat-label">南北</span>山嵐聯隊</h3>
-              <ul class="waiting-roster">
-                <li>林初晴</li>
-                <li>何雲澈</li>
-                <li>蘇曉岳</li>
-                <li>方庭松</li>
-                <li>葉青禾</li>
-                <li>陸映川</li>
-              </ul>
+        <section class="panel seating-panel waiting-card" data-view="after">
+          <div class="seating-rows">
+            <section class="seating-row" aria-label="南北">
+              <h2>南北 <b>T1</b> <b class="seating-team-name">山嵐聯隊</b></h2>
+              <p class="waiting-roster">林初晴、何雲澈、蘇曉岳、方庭松、葉青禾、陸映川</p>
             </section>
-            <section class="waiting-team">
-              <h3><span class="club-seat-label">東西</span>海風俱樂部</h3>
-              <ul class="waiting-roster">
-                <li>余沐洋</li>
-                <li>江晴帆</li>
-                <li>許晨汐</li>
-                <li>周予澄</li>
-                <li>沈映潮</li>
-                <li>杜海禾</li>
-              </ul>
+            <section class="seating-row" aria-label="東西">
+              <h2>東西 <b>T7</b> <b class="seating-team-name">海風俱樂部</b></h2>
+              <p class="waiting-roster">余沐洋、江晴帆、許晨汐、周予澄、沈映潮、杜海禾</p>
             </section>
           </div>
         </section>
         <button type="button" class="device-qr" aria-disabled="true">裝置 QR</button>
+        <nav class="club-footer-links" aria-label="收分參考工具" data-view="after">
+          <a target="_blank" rel="noopener noreferrer">公開記分板<span aria-hidden="true">↗&#xFE0E;</span></a>
+          <a href="/manual/players.html" target="_blank" rel="noopener noreferrer">收分操作手冊<span aria-hidden="true">↗&#xFE0E;</span></a>
+        </nav>
         <section class="panel guide" data-view="before"><p>等待裁判開放下一圈</p></section>
       </div>
     </main>
