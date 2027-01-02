@@ -163,7 +163,7 @@ button:enabled:active, button[aria-pressed="true"] {
 .line .number { flex: 0 0 3em; font-size: 18px; }
 .line .score { font-size: 18px; }
 .line .status { flex: 0 0 auto; }
-.split-contract { display: block; line-height: 1.3; }
+.split-contract { display: block; }
 .split-contract small { display: inline; }
 @media (min-width: 561px) {
   .split-contract { white-space: nowrap; }
