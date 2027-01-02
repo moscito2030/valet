@@ -7,11 +7,13 @@ import { seatNameProblem } from '@/lib/club-seats';
 import type { Mutation } from '@/lib/model';
 import type { PlayerRegistration } from '@/lib/read-models/club-registration';
 import { splitPairNames } from '@/lib/table-names';
+import { JungleRegistration } from './jungle-registration';
+import { pendingEntry, type JungleReply } from './jungle-entry';
 import { ClubFooterLinks } from './footer-links';
 
 type Signup = Extract<Mutation, { action: 'club-signup' }>['input'];
 type View = PlayerRegistration & { pairToken?: string; memberToken?: string };
-type Reply = View | { unchanged: true } | { status: 'withdrawn' } | { status: 'card' };
+type Reply = View | JungleReply | { unchanged: true } | { status: 'withdrawn' } | { status: 'card' };
 type Desk = Extract<PlayerRegistration, { status: 'desk' }>;
 type FormActions = { busy: boolean; submit: (action: Signup) => Promise<boolean> };
 type Link = { url: string; token: string; public: boolean; pendingKey: string };
@@ -43,6 +45,7 @@ function request(
 
 export function useRegistration(playing: boolean, deny: (message: string) => void) {
   const [eventId, setEventId] = useState('');
+  const [jungle, setJungle] = useState<JungleReply>();
   const [view, setView] = useState<PlayerRegistration | 'card' | 'withdrawn' | undefined>('card');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,6 +69,7 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     if (!current || seq !== generation.current) return;
     setConnection('');
     if ('unchanged' in reply) return;
+    if ('jungle' in reply) return setJungle(reply);
     if (reply.status === 'card') return setView('card');
     setError('');
     if (reply.status === 'withdrawn') {
@@ -95,7 +99,7 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     if (!current || writing.current) return;
     const seq = ++generation.current;
     try {
-      const pending = !version.current || current.public ? pendingSignup(current) : undefined;
+      const pending = !version.current || current.public ? pendingEntry(current) : undefined;
       const reply =
         !version.current || pending
           ? await request(current, { action: 'resume', pending })
@@ -214,7 +218,9 @@ export function useRegistration(playing: boolean, deny: (message: string) => voi
     ) : null;
   const actions = { busy, submit };
   const screen =
-    view === 'withdrawn' ? (
+    jungle && link.current ? (
+      <JungleRegistration id={eventId} token={link.current.token} initial={jungle} deny={deny} />
+    ) : view === 'withdrawn' ? (
       <main className="club-page">
         <h1>已取消報名</h1>
       </main>

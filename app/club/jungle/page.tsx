@@ -22,6 +22,7 @@ import { ContractEntry } from '@/components/contract-entry';
 import { ScorePencil, TeamLead } from '@/components/club-contract';
 import { ScoreSaveButton } from '@/components/score-entry';
 import { api, Contract, OpeningLead, responseError, signed } from '@/components/scoreboard-shared';
+import { jungleEntry, rememberEntry } from '../jungle-entry';
 import { IdentityCard } from './IdentityCard';
 
 type Table = NonNullable<JungleCard['table']>;
@@ -182,6 +183,7 @@ function PhoneCard({ id, token }: Link) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
+  const [memoryWarning, setMemoryWarning] = useState('');
   const [editor, setEditor] = useState<{ draft: ScoreFormState; revision: number }>();
   const revision = useRef(0);
   const url = `/api/club/${encodeURIComponent(id)}/jungle`;
@@ -232,7 +234,11 @@ function PhoneCard({ id, token }: Link) {
           return;
         }
         if (!response.ok) throw await responseError(response);
-        const next = await response.json();
+        const next: JungleCard = await response.json();
+        if (active && !revision.current && next.sharedRegistration) {
+          const memory = await rememberEntry(jungleEntry(id, token));
+          if (active) setMemoryWarning(memory.warning);
+        }
         if (active) accept(next);
       } catch (err) {
         if (active) failure(err as Error);
@@ -280,6 +286,7 @@ function PhoneCard({ id, token }: Link) {
   }
   const alert = (
     <>
+      {memoryWarning && <p role="status">{memoryWarning}</p>}
       {offline && <p role="status">連線中斷，重新連線中…</p>}
       {error && (
         <p role="alert" className="alert error">

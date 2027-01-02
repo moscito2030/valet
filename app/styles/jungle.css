@@ -283,3 +283,18 @@
   .jungle-lineup .jungle-spy { padding-inline: 1px; }
   .jungle-boards .contract small, .jungle-lead { font-size: 11px; }
 }
+
+.jungle-changes {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  background: var(--surface-soft);
+}
+.jungle-changes .checkbox-label { display: flex; min-height: 44px; align-items: center; }
+.jungle-settings-heading {
+  margin: 22px 0 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-default);
+}
+.jungle-scoring .button-row { margin-top: 14px; }

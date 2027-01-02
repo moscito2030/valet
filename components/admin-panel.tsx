@@ -459,7 +459,7 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
       {/* Keep issued personal links in memory while the director checks penalties or the audit. */}
       {jungle && event.canDirect && (
         <div hidden={section !== 'jungle'}>
-          <JungleAdmin {...jungle} busy={busy} setBusy={setBusy} onSaved={refreshSnapshot} />
+          <JungleAdmin key={eventId} {...jungle} initialRegistration={initialRegistration} busy={busy} setBusy={setBusy} onSaved={refreshSnapshot} />
         </div>
       )}
       <div className="admin-content" hidden={section === 'jungle' && !error}>

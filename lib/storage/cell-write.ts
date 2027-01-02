@@ -163,6 +163,10 @@ export function applyVersionedMutation(
 ) {
   if (stored.requests.includes(command.requestId)) {
     // A receipt prevents a second write. It cannot grant access after card rotation.
+    if (stored.event.jungle && command.action === 'club-signup' &&
+        command.input.action !== 'register-jungle' &&
+        !stored.event.jungle.registration?.rows.some(row => row.tokenHash === command.tokenHash))
+      invalidClubLink();
     if ((command.action === 'club-seat' || command.action === 'club-play' || command.action === 'club-register') &&
         (!stored.event.club?.enabled || !clubDevice(stored.event, command.tokenHash, command.tablet)))
       invalidClubLink();

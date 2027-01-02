@@ -1,4 +1,4 @@
-import { jungleSettings, type JungleState, type JungleCommand } from './jungle';
+import { jungleSettings, type JungleSignup, type JungleState, type JungleCommand } from './jungle';
 import { knockoutCommands, MAX_KNOCKOUT_TEAMS, type Bracket } from './knockout-schema';
 import { MAX_PLAYER_BOARDS, playerBoardError } from './schedule-limits';
 import { z } from 'zod';
@@ -257,6 +257,7 @@ export const createSchema = z
     kind: z.enum(['teams', 'pairs']),
     seatCount: z.number().optional(),
     clubOpenRegistrationMaxPairs: maxPairs.optional(),
+    jungleOpenRegistration: z.literal(true).optional(),
     gameMode: z.enum(['bridge', 'minibridge', 'chicago']).optional(),
     chicago: chicagoSchema.optional(),
     teamMethod: z.enum(['imp', 'bam']).optional(),
@@ -281,6 +282,8 @@ export const createSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.jungleOpenRegistration && (v.kind !== 'teams' || v.teamFormat !== 'jungle'))
+      ctx.addIssue({ code: 'custom', message: '共用 QR 自助登錄僅適用叢林盃' });
     if (v.clubOpenRegistrationMaxPairs !== undefined &&
         (v.kind !== 'pairs' || v.seatCount !== undefined || v.names.length || v.rounds || v.boardsPerRound || v.movementPlan))
       ctx.addIssue({ code: 'custom', path: ['clubOpenRegistrationMaxPairs'], message: '請在未設定位子的空白雙人賽段啟用自由報名' });
@@ -413,7 +416,7 @@ export const registrationIssues = z.discriminatedUnion('action', [
 // Only the dedicated routes can attach credentials. Never accept hashes via PATCH.
 type RegistrationCommand = { requestId: string; revision: number; reason: string } & (
   | { action: 'club-issue'; input: z.infer<typeof registrationIssues>; tokenHash: string }
-  | { action: 'club-signup'; input: z.infer<typeof playerRegistrationSchema>;
+  | { action: 'club-signup'; input: z.infer<typeof playerRegistrationSchema> | JungleSignup;
       tokenHash: string; cookieHash?: string; newTokenHash?: string }
 );
 

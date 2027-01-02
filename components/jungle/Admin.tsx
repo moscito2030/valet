@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { isAccessDenied } from '@/lib/access-response';
 import QRCode from 'qrcode';
-import { jungleRoster, type JungleAdminInput, type JunglePlayer } from '@/lib/jungle';
+import type { JungleAdminInput, JunglePlayer } from '@/lib/jungle';
 import { resultKey, type PublicEvent, type ResultInput } from '@/lib/model';
 import { isCancelled } from '@/lib/result-status';
 import { emptyScoreForm, parsedResult, scoreFormFromResult } from '@/lib/contract-choice';
@@ -12,7 +12,9 @@ import { ScoreSaveButton } from '../score-entry';
 import { JungleBoards } from './Scoreboard';
 import { Modal } from '../event-dialogs';
 import { api } from '../scoreboard-shared';
-import { JungleFields, readScoring } from './Settings';
+import type { RegistrationLink } from '../admin/registration-link';
+import type { DirectorJungleRoster } from '@/lib/read-models/jungle-registration';
+import { JungleRoster, PublicJungleQr, ScoringForm } from './Roster';
 
 const Deals = dynamic(() => import('./Deals'));
 
@@ -184,7 +186,9 @@ export default function JungleAdmin({
   busy,
   setBusy,
   onSaved,
+  initialRegistration,
 }: {
+  initialRegistration?: RegistrationLink;
   event: PublicEvent;
   refresh: (signal?: AbortSignal, force?: boolean) => Promise<void>;
   onAccessLost: () => void;
@@ -193,18 +197,25 @@ export default function JungleAdmin({
   onSaved: () => void;
 }) {
   const { settings, playerCount, voted, voting } = event.jungleCup!;
-  const [players, setPlayers] = useState<JunglePlayer[]>([]);
-  const [spies, setSpies] = useState<Record<string, string>>({});
+  const [roster, setRoster] = useState<DirectorJungleRoster>();
+  const [publicLink, setPublicLink] = useState(initialRegistration);
+  const [showQr, setShowQr] = useState(!!initialRegistration);
+  const [scoringDirty, setScoringDirty] = useState(false);
   const [showSpies, setShowSpies] = useState(false);
   const [error, setError] = useState('');
-  const [submitted, setSubmitted] = useState<string[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<JunglePlayer>();
   const [ballot, setBallot] = useState<
     | { type: 'proxy'; player: JunglePlayer; revision: number }
     | { type: 'pending'; revision: number }
   >();
-  const [scores, setScores] = useState<Scores>();
+  type Snapshot = Scores & DirectorJungleRoster & {
+    players: JunglePlayer[];
+    spies: Record<string, string>;
+    submitted: string[];
+  };
+  const [scores, setScores] = useState<Snapshot>();
+  const { players = [], spies = {}, submitted = [] } = scores ?? {};
   const [selectedRound, setRound] = useState<number>();
   const [team, setTeam] = useState<string>();
   const [editor, setEditor] = useState<BoardEdit>();
@@ -212,23 +223,23 @@ export default function JungleAdmin({
   const url = `/api/admin/club/${encodeURIComponent(event.id)}/jungle`;
   const finished = event.status === 'finished';
 
+  function acceptRoster(data: DirectorJungleRoster) {
+    setRoster(old => old && old.revision > data.revision ? old : data);
+  }
+
+  function accept(data: Snapshot) {
+    setScores(old => old && old.revision > data.revision ? old : data);
+    acceptRoster(data);
+  }
+
   useEffect(() => {
     let active = true;
     async function poll() {
       if (document.hidden) return;
       try {
-        const data = await api<Scores & {
-          players: JunglePlayer[];
-          spies: Record<string, string>;
-          submitted: string[];
-        }>(url, {
-          cache: 'no-store',
-        });
+        const data = await api<Snapshot>(url, { cache: 'no-store' });
         if (!active) return;
-        setScores((old) => old && old.revision > data.revision ? old : data);
-        setPlayers(data.players);
-        setSpies(data.spies);
-        setSubmitted(data.submitted);
+        accept(data);
         if (data.revision > event.revision) await refresh(undefined, true);
       } catch (e) {
         if (!active) return;
@@ -246,20 +257,28 @@ export default function JungleAdmin({
     };
   }, [url, refresh, event.revision, onAccessLost]);
 
-  async function act(input: JungleAdminInput, draftRevision?: number) {
+  async function act(input: JungleAdminInput, draftRevision?: number, revision = event.revision) {
     setBusy(true);
     setError('');
     try {
-      const data = await api<{ links: Record<string, string> }>(url, {
+      const data = await api<DirectorJungleRoster & {
+        links: Record<string, string>; path?: string; issueVersion?: number;
+      }>(url, {
         method: 'POST',
-        body: JSON.stringify({ revision: event.revision, draftRevision, input }),
+        body: JSON.stringify({ revision, draftRevision, input }),
       });
+      acceptRoster(data);
+      if (data.path && data.issueVersion) {
+        setPublicLink({ id: event.id, path: data.path, issueVersion: data.issueVersion });
+        setShowQr(true);
+      }
       setLinks((old) => ({ ...old, ...data.links }));
       if (input.type === 'reveal') setLinks({});
       setEditor(undefined);
       setBallot(undefined);
       onSaved();
-      await refresh();
+      await refresh().catch(() => setError('已儲存，重新載入失敗，請手動更新。'));
+      return true;
     } catch (e) {
       const { status, message } = e as Error & { status: number };
       if (status === 403 || status === 401) return onAccessLost();
@@ -267,7 +286,14 @@ export default function JungleAdmin({
       setEditor(undefined);
       setBallot(undefined);
       setError(message);
-      if (status === 409) await refresh().catch(() => setError('重新載入失敗，請手動更新。'));
+      if (status === 409) {
+        try {
+          accept(await api<Snapshot>(url, { cache: 'no-store' }));
+          await refresh(undefined, true);
+        } catch {
+          setError('重新載入失敗，請手動更新。');
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -296,44 +322,42 @@ export default function JungleAdmin({
       onClose={() => setManageDeals(false)}
     />
   );
+  const save = (input: JungleAdminInput, revision: number) => act(input, undefined, revision);
+  const qr = roster?.registration && (
+    <PublicJungleQr
+      stageName={event.stageName}
+      path={publicLink?.id === event.id && publicLink.issueVersion === roster.registration.issueVersion ? publicLink.path : undefined}
+      open={showQr}
+      setOpen={setShowQr}
+      busy={busy}
+      error={error}
+      issue={() => {
+        setPublicLink(undefined);
+        return save({ type: 'issue-registration' }, roster.revision);
+      }}
+    />
+  );
   if (!playerCount)
     return (
       <>
         {deals}
-        <form
-          className="panel jungle-section"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            const roster = jungleRoster.safeParse(
-              String(form.get('names'))
-                .split(/\r?\n/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            );
-            if (!roster.success) return setError(roster.error.issues[0].message);
-            try {
-              void act({ type: 'draw', names: roster.data, settings: readScoring(form) });
-            } catch (err) {
-              setError((err as Error).message);
-            }
-          }}
-        >
-          <div className="round-workflow-heading">
+        <div className="admin-content">
+          {roster && <JungleRoster
+            data={roster}
+            qr={qr}
+            save={save}
+            busy={busy || roster.revision < event.revision}
+            scoringDirty={scoringDirty}
+            alert={alert}
+          />}
+          {!roster && alert}
+          <div className="round-workflow-heading jungle-settings-heading">
             <h3>叢林盃設定</h3>
             {dealsButton}
           </div>
-          <JungleFields section="scoring" settings={settings} />
-          <label className="field">
-            報名選手（每行一人）
-            <textarea name="names" rows={8} required />
-          </label>
-          {alert}
-          <p className="footnote">每 4 人一隊。分隊後鎖定名單與設定。</p>
-          <button className="button primary" disabled={busy}>
-            隨機分 4 人隊並暗抽間諜
-          </button>
-        </form>
+          <ScoringForm settings={settings} busy={busy} onDirty={setScoringDirty}
+            save={input => act(input)} />
+        </div>
       </>
     );
 
@@ -381,7 +405,7 @@ export default function JungleAdmin({
                   ? `第 ${event.currentRound} 圈 · ${!playing ? '圈間休息' : complete ? '成績已收齊' : '收分中'}`
                   : '分隊完成'}
           </h3>
-          {dealsButton}
+          <div className="button-row">{!finished && qr}{dealsButton}</div>
         </div>
         {alert}
         {!finished &&

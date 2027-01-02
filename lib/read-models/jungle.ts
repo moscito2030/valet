@@ -110,6 +110,7 @@ export function jungleCard(event: BridgeEvent, hash: string, scoreVersions?: Rec
     round,
     player,
     identitySeen: !!cup.cards?.[player.id],
+    ...(cup.registration && { sharedRegistration: true }),
     team: teamName(player.team),
     partner: seat?.partner.name,
     voting: cup.voting,

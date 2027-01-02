@@ -14,6 +14,9 @@ export async function readRegistration(
         (SELECT max(version) FROM bridge_penalties WHERE event_id = s.id)) AS revision,
       s.archived OR c.archived AS archived, s.settings->>'kind' AS kind,
       s.settings->>'stageName' AS name, s.settings->'club' AS club,
+      CASE WHEN s.settings #> '{jungle,registration}' IS NOT NULL THEN
+        jsonb_build_object('registration', s.settings #> '{jungle,registration}',
+                           'hashes', s.settings #> '{jungle,hashes}') END AS jungle,
       (SELECT jsonb_agg(document - 'identityVersion' ORDER BY ordinal)
         FROM bridge_participants WHERE event_id = s.id) AS participants,
       (SELECT jsonb_object_agg(device_key, token_hash)
@@ -33,6 +36,7 @@ export async function readRegistration(
     stageName: String(row.name),
     revision: Number(row.revision),
     participants: (row.participants ?? []) as RegistrationStage['participants'],
+    ...(!!row.jungle && { jungle: row.jungle as RegistrationStage['jungle'] }),
     club,
   };
 }

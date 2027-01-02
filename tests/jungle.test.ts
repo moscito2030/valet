@@ -21,6 +21,7 @@ import { importedNumbers } from '../lib/pbn-import';
 import { createSchema, mutationSchema, resultKey, type BridgeEvent } from '../lib/model';
 import { applyMutation } from '../lib/mutations/apply';
 import { audienceEvent, audienceScoring, publicSnapshot } from '../lib/read-models/public-event';
+import { stageExport } from '../lib/read-models/club-registration';
 import { jungleCard, jungleIdentity, comparison } from '../lib/read-models/jungle';
 import { storedWithProjection } from '../lib/scoring';
 import { makeBoard } from '../lib/domain/board-factory';
@@ -39,16 +40,12 @@ const base = {
   names: [],
 } as const;
 function command(event: BridgeEvent, input: JungleAdminInput) {
-  const hashes =
-    input.type === 'draw'
-      ? Object.fromEntries(input.names.map((_, i) => ['p' + (i + 1), 'private' + (i + 1)]))
-      : {};
   return applyMutation(storedWithProjection(event, []), {
     action: 'jungle',
     requestId: randomUUID(),
     revision: event.revision,
     input,
-    hashes,
+    issueHash: randomUUID,
     reason: '測試',
   }).event;
 }
@@ -728,7 +725,13 @@ test('a complete ballot remains private until the director reveals it', () => {
   const cup = publicSnapshot(e).jungleCup!;
   assert.equal(cup.voted, cup.playerCount);
   assert.equal(cup.reveal, undefined);
-  assert.ok(publicSnapshot(command(e, { type: 'reveal' })).jungleCup?.reveal);
+  const revealed = command(e, { type: 'reveal' });
+  assert.ok(publicSnapshot(revealed).jungleCup?.reveal);
+  for (const stage of [e, revealed]) {
+    const data = stageExport(stage);
+    assert.deepEqual(data.jungle, { settings: stage.jungle!.settings });
+    assert.doesNotMatch(JSON.stringify(data), /spies|votes|cards|hashes|registration|reveal|recoveryKey/i);
+  }
 });
 
 test('published pairs hide seat order and private IDs, even after reveal', () => {

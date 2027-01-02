@@ -113,7 +113,10 @@ export function CreateStageDialog({
         }),
         ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
           kind: kind === 'jungle' ? 'teams' : kind,
-          ...(kind === 'jungle' ? { teamFormat: 'jungle', jungle: readSettings(form) } : {}),
+          ...(kind === 'jungle' ? {
+            teamFormat: 'jungle', jungle: readSettings(form),
+            ...(form.get('jungleEntry') === 'open' && { jungleOpenRegistration: true }),
+          } : {}),
           ...(kind === 'teams' ? teamScoringPayload(form) : {}),
           ...(kind === 'pairs' ? { rankingMode } : {}),
           pairMethod: kind === 'pairs' ? method : 'mp',
@@ -305,9 +308,16 @@ export function CreateStageDialog({
             <input name="maxPairs" type="number" required min={1} max={80} defaultValue={20} />
           </label>}
         </>}
-        {(!pairs || registration === 'manual') && <p className="footnote">
+        {kind === 'jungle' && !pairs && (
+          <label className="field">登錄方式
+            <select name="jungleEntry" defaultValue="manual">
+              <option value="manual">裁判輸入名單</option>
+              <option value="open">共用 QR 自助登錄</option>
+            </select>
+          </label>
+        )}
+        {kind !== 'jungle' && (!pairs || registration === 'manual') && <p className="footnote">
           {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。'
-            : kind === 'jungle' ? '建立後至裁判後台輸入名單、分隊並簽發個人收分連結。'
             : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}
         </p>}
         {error && (
