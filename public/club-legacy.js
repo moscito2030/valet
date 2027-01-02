@@ -1078,26 +1078,6 @@
   function leaveWaiting() {
     if (!root.parentNode.classList.contains('club-waiting')) return;
     root.parentNode.classList.remove('club-waiting');
-    document.documentElement.removeAttribute('data-theme');
-  }
-
-  function waitingTheme() {
-    var select = add(root, 'select', 'waiting-theme');
-    select.setAttribute('aria-label', '選擇外觀主題');
-    var themes = { forest: '生成式藝術', light: '傷眼睛', sepia: '租屋補助', nord: '知識藍', dracula: 'ドパガキ' };
-    var choice;
-    try { choice = window.localStorage.getItem('valet-theme'); } catch (e) {}
-    if (choice === 'system') choice = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'nord' : 'forest';
-    for (var key in themes) {
-      var option = add(select, 'option', '', themes[key]);
-      option.value = key;
-      option.selected = choice === key;
-    }
-    document.documentElement.setAttribute('data-theme', select.value);
-    select.onchange = function () {
-      document.documentElement.setAttribute('data-theme', select.value);
-      try { window.localStorage.setItem('valet-theme', select.value); } catch (e) {}
-    };
   }
 
   function renderWaiting(waiting) {
@@ -1135,7 +1115,6 @@
     }
     reference('公開記分板', '/?event=' + encodeURIComponent(view.id) + '&view=standings');
     reference('收分操作手冊', '/manual/players.html');
-    waitingTheme();
   }
 
   function render() {

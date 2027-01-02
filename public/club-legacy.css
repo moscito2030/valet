@@ -96,19 +96,6 @@ button:enabled:active, button[aria-pressed="true"] {
 }
 .club-footer-links a:first-child { margin-right: 20px; }
 .club-footer-links span { margin-left: 4px; }
-.waiting-theme {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  min-height: 44px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 12px;
-  border: 1px solid var(--border-control);
-  border-radius: 24px;
-  background: var(--surface-bg);
-  color: var(--ink);
-}
 .row { display: flex; }
 .row > * { flex: 1 1 0%; min-width: 0; }
 .row > * + * { margin-left: 6px; }
