@@ -95,6 +95,11 @@
     if (readError) {
       var error = add(messages, 'div', 'error', readError);
       if (!stopped) button(error, '重試', function () { read(true); });
+      if (!view) {
+        var entry = add(messages, 'a', 'tablet-return', '回到平板登錄頁');
+        entry.href = '/t';
+        entry.onclick = tabletDevice.showCodeOnReturn;
+      }
     }
   }
 
@@ -135,6 +140,7 @@
     function back() { location.replace('/t-legacy.html#retired'); }
     if (line && !tabletDevice.saveReview(lease, pending.requestId, line)) {
       // If storage stopped working, don't navigate away from the only copy.
+      messages.querySelector('a').target = '_blank';
       var panel = add(root, 'section', 'panel');
       add(panel, 'strong', '', '以下成績未確認送達，已停止補送。請裁判核對並補登。');
       add(panel, 'p', '', line);
@@ -151,13 +157,12 @@
     function finish(status, data, error) {
       if (request !== xhr) return;
       request = null;
-      if (data.code === 'tablet-revoked') return retireCard(body);
+      if (data.code === 'tablet-revoked') return view ? retireCard(body) : deny(data.error);
       if (lease && data.code === 'club-link-invalid') return retireCard(body, data.error);
       if (data.code === 'table-occupied') {
         busy = false;
         deny(data.error);
         button(root, '重試', function () { location.reload(); }, false, 'primary full');
-        button(root, '返回登錄頁', function () { location.replace('/t-legacy.html'); }, false, 'full');
         return;
       }
       // An unpaired member or public QR is not a scorecard yet. Only probe

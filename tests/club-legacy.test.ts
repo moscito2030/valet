@@ -482,8 +482,10 @@ test('network retry uses the original request ID, no duplicate writes or polling
   const ui = browser(t);
   ui.take().ontimeout();
   assert.match(ui.text(), /連線逾時/);
+  assert.equal(ui.document.querySelector('a[href="/t"]')?.textContent, '回到平板登錄頁');
   ui.click('重試');
   ui.take().respond(seated());
+  assert.equal(ui.document.querySelector('a[href="/t"]'), null);
   ui.row(1).click();
   ui.click('Pass');
   const first = ui.save();
@@ -503,6 +505,7 @@ test('network retry uses the original request ID, no duplicate writes or polling
     card.take().respond({ error: '無效連結 <b>測試</b>' }, status);
     assert.ok(card.stopped());
     assert.match(card.text(), /無效連結 <b>測試<\/b>/);
+    assert.equal(card.document.querySelector('a[href="/t"]')?.textContent, '回到平板登錄頁');
     card.tick();
     assert.equal(card.requests.length, 0);
   }
@@ -557,6 +560,7 @@ test('舊版只輪詢報名狀態，提示不重複，連結撤銷即停止', t 
   ui.take('GET', endpoint + '/registration?v=2.m1').respond({ code: 'club-link-invalid' }, 403);
   assert.ok(ui.stopped());
   assert.doesNotMatch(ui.text(), /請用手機掃碼報名/);
+  assert.equal(ui.document.querySelector('a[href="/t"]')?.textContent, '回到平板登錄頁');
 });
 
 for (const gameMode of ['bridge', 'minibridge', 'chicago'] as const)
@@ -807,5 +811,6 @@ test('legacy retirement keeps the only copy visible if storage has become unavai
   post.respond({ error: '已被裁判退掉', code: 'tablet-revoked' }, 403);
   assert.deepEqual(ui.redirects, []);
   assert.match(ui.text(), /已被裁判退掉.*停止補送.*牌 1 · Pass/s);
+  assert.equal(ui.document.querySelector('a[href="/t"]')?.getAttribute('target'), '_blank');
   assert.ok(ui.find('已核對，返回登錄頁'));
 });

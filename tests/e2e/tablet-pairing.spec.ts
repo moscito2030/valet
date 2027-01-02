@@ -90,6 +90,56 @@ async function review(page: Page) {
   return dialog;
 }
 
+for (const legacy of [false, true]) {
+  test(`${legacy ? 'legacy' : 'modern'} tablet reload after release returns to its code by link`, async ({ page, browser }) => {
+    const { id } = await setupStage(page);
+    await using tablet = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+    await tablet.route('https://**/*', route => route.abort());
+    const { code } = await entry(tablet, legacy);
+    const dispatch = async (action: 'assign' | 'release') => {
+      const response = await page.request.post('/api/admin/club/' + id + '/tablets', {
+        headers: { origin }, data: { action, key: '["1","open"]', code },
+      });
+      expect(response.ok()).toBe(true);
+    };
+    const back = tablet.getByRole('link', { name: '回到平板登錄頁' });
+    const card = tablet.getByRole('button', { name: '裝置 QR' });
+    if (legacy) {
+      await tablet.route('**/api/tablet', route => route.abort(), { times: 1 });
+      await tablet.reload();
+      await expect(back).toHaveAttribute('href', '/t');
+      await back.click();
+      await expect(tablet.locator('#tablet-code')).toHaveText(code);
+    }
+    await dispatch('assign');
+    await expect(card).toBeVisible({ timeout: 20000 });
+    await expect(back).toHaveCount(0);
+    await dispatch('release');
+    await tablet.reload();
+    await expect(tablet.locator('main')).toContainText('已被裁判退掉');
+    await expect(back).toHaveAttribute('href', '/t');
+    await back.click();
+    await expect(tablet.locator('#tablet-code')).toHaveText(code);
+    await expect(tablet.locator('#tablet-qr')).toBeVisible();
+    await expect(tablet).toHaveURL(origin + (legacy ? '/t-legacy.html' : '/t'));
+
+    // The card can also fail while /api/tablet still reports the same assignment.
+    await dispatch('assign');
+    await expect(card).toBeVisible({ timeout: 20000 });
+    await tablet.route('**/api/club/' + id, route => route.fulfill({
+      status: 404, json: { error: '找不到賽事' },
+    }), { times: 1 });
+    await tablet.reload();
+    await expect(tablet.locator('main')).toContainText('找不到賽事');
+    await expect(back).toHaveAttribute('href', '/t');
+    await back.click();
+    await expect(tablet.locator('#tablet-code')).toHaveText(code);
+    await expect(tablet.locator('#tablet-qr')).toBeVisible();
+    await dispatch('assign');
+    await expect(card).toBeVisible({ timeout: 20000 });
+  });
+}
+
 test('a reissued single-table link still follows retirement after a reload', async ({ page, browser }) => {
   const { id, configure, link } = await setupStage(page);
   await using tablet = await browser.newPage();
@@ -120,6 +170,7 @@ test('a reissued single-table link still follows retirement after a reload', asy
   await configure({ action: 'issue-table', deviceKey: key });
   await tablet.reload();
   await expect(tablet.locator('main').getByRole('alert')).toContainText('連結已失效');
+  await expect(tablet.getByRole('link', { name: '回到平板登錄頁' })).toHaveAttribute('href', '/t');
   const released = await page.request.post(endpoint, {
     headers: { origin }, data: { action: 'release', key, code },
   });
@@ -282,6 +333,7 @@ test('fixed tablet entry, camera dispatch, takeover, old links and retired offli
     await expect(b.getByRole('button', { name: /更正牌 1/ })).toBeVisible({ timeout: 20000 });
     await a.goto(origin + link);
     await expect(a.locator('main').getByRole('alert')).toContainText(first + '已有其他裝置使用');
+    await expect(a.getByRole('link', { name: '回到平板登錄頁' })).toHaveAttribute('href', '/t');
     await expect(a.locator('main')).not.toContainText(/演練|Pass|入座|南北|東西/);
     await screenshot(a, '06-link-occupied');
     await button('退掉' + first + ' ' + two.code).click();
@@ -408,6 +460,7 @@ test('legacy tablet follows release after link rotation and keeps only a local r
     await configure({ action: 'issue-table', deviceKey: key });
     await context.setOffline(false);
     await expect(legacy.locator('#messages')).toContainText('連結已失效', { timeout: 20000 });
+    await expect(legacy.getByRole('link', { name: '回到平板登錄頁' })).toHaveAttribute('href', '/t');
     await expect(legacy.locator('#card')).toBeEmpty();
     await dispatch('release');
     await waitingWithScores(legacy, code);
