@@ -1112,17 +1112,6 @@
       }
     }
     deviceQr(add(root, 'div', 'club-footer-links'));
-    var nav = add(root, 'nav', 'club-footer-links');
-    nav.setAttribute('aria-label', '收分參考工具');
-    function reference(label, href) {
-      var link = add(nav, 'a', '', label);
-      link.href = href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      add(link, 'span', '', '↗\uFE0E').setAttribute('aria-hidden', 'true');
-    }
-    reference('公開記分板', '/?event=' + encodeURIComponent(view.id) + '&view=standings');
-    reference('收分操作手冊', '/manual/players.html');
   }
 
   function render() {
