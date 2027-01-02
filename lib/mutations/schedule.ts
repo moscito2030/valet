@@ -7,6 +7,8 @@ import { exportMovement, parseMovement } from '../imports';
 import { type BridgeEvent, type Mutation, type SwissConfig } from '../model';
 import { buildMovement } from '../movement-plans';
 import { participantNumber } from '../participant-number';
+import { applyRosterUpdates } from '../roster-mutations';
+import { planTeamSetup } from '../team-setup';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
 import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
@@ -14,6 +16,7 @@ import { isInterleaved } from '../team-movement';
 import { nextScheduledRound, previousScheduledRound, roundHasActivity, unsettledRoundsBefore } from '../round-workflow';
 import { readyBoardGroups } from '../board-publication-ready';
 import { boardRange } from '../board-groups';
+import { applyBoardNumber } from './board-number';
 import type { MutationContext } from './context';
 
 function defaultSwissDescription(mode: SwissConfig['mode']) {
@@ -36,6 +39,7 @@ export function applyScheduleCommand(
     {
       action:
         | 'round-control'
+        | 'team-setup-import'
         | 'round-times-import'
         | 'round-timing'
         | 'swiss-config'
@@ -93,19 +97,38 @@ export function applyScheduleCommand(
     }
     e.currentRound = command.round;
     e.roundPhase = command.phase;
-  } else if (command.action === 'round-times-import') {
+  } else if (command.action === 'round-times-import' || command.action === 'team-setup-import') {
     try {
-      const rows = parseRoundTimes(command.csv, e);
+      let rows;
+      if (command.action === 'team-setup-import') {
+        const setup = planTeamSetup(e, command.csv);
+        if (setup.movement) {
+          setRoundCount(e, setup.movement.rounds);
+          Object.assign(e, setup.movement);
+        }
+        const previous = e.maxBoardNumber;
+        const summary = applyBoardNumber(context, setup.maxBoardNumber, command.confirmBoardNumber);
+        if (setup.byeVp !== undefined) e.byeVp = setup.byeVp;
+        e.participants = setup.participants;
+        applyRosterUpdates(e, setup.rosters);
+        e.roundTimes = {};
+        rows = setup.times;
+        detail = `${setup.rosters.length} 隊，${e.rounds} 圈，每圈 ${e.boardsPerRound} 副`;
+        if (previous !== setup.maxBoardNumber) detail += `；${summary}`;
+      } else {
+        rows = parseRoundTimes(command.csv, e);
+        detail = rows
+          .map((row) => `第 ${row.round} 圈：${row.startAt ?? '清除'} — ${row.endAt ?? '清除'}`)
+          .join('；');
+      }
       e.roundTimes ??= {};
       for (const row of rows) {
         if (row.startAt && row.endAt)
           e.roundTimes[row.round] = { startAt: row.startAt, endAt: row.endAt };
         else delete e.roundTimes[row.round];
       }
-      detail = rows
-        .map((row) => `第 ${row.round} 圈：${row.startAt ?? '清除'} — ${row.endAt ?? '清除'}`)
-        .join('；');
     } catch (error) {
+      if (error instanceof DomainError) throw error;
       throw new DomainError((error as Error).message);
     }
   } else if (command.action === 'round-timing') {

@@ -72,22 +72,7 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     }
   } else if (command.action === 'rosters-import') {
     try {
-      const updates = parseRosters(command.csv, e);
-      detail = updates
-        .map((u) => {
-          const team = e.participants.find((p) => p.id === u.participantId)!;
-          const before = JSON.stringify({ players: team.players, captain: team.captain ?? '' });
-          team.players = u.players.join('、');
-          team.captain = u.captain;
-          return (
-            team.name +
-            '：' +
-            before +
-            ' → ' +
-            JSON.stringify({ players: team.players, captain: team.captain })
-          );
-        })
-        .join('；');
+      detail = applyRosterUpdates(e, parseRosters(command.csv, e));
     } catch (error) {
       throw new DomainError((error as Error).message);
     }
@@ -130,4 +115,16 @@ export function applyRosterMutation(e: BridgeEvent, command: RosterMutation) {
     detail = `${a.id}：${before} → ${JSON.stringify(a.playerNames)}`;
   }
   return detail;
+}
+
+export function applyRosterUpdates(e: BridgeEvent, updates: ReturnType<typeof parseRosters>) {
+  return updates.map(u => {
+    const team = e.participants.find(p => p.id === u.participantId)!;
+    const name = team.name === u.teamName ? team.name : `${team.name} → ${u.teamName}`;
+    const before = JSON.stringify({ players: team.players, captain: team.captain ?? '' });
+    team.name = u.teamName;
+    team.players = u.players.join('、');
+    team.captain = u.captain;
+    return name + '：' + before + ' → ' + JSON.stringify({ players: team.players, captain: team.captain });
+  }).join('；');
 }

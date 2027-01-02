@@ -317,14 +317,19 @@ test('team roster excludes other rooms, allows a partial lineup, reselect and re
   const { e, table } = fixture();
   const a = e.assignments[0];
   const other = e.assignments[1];
-  e.participants.find(p => p.id === a.ns)!.players = '測甲、測乙、測丙、測丁';
+  e.participants.find(p => p.id === a.ns)!.players = '測甲、測乙、測丙、測丁、測己';
   e.participants.find(p => p.id === a.ew)!.players = '測戊';
   other.playerNames = { E: '測甲' };
   const ui = browser(t, true);
   ui.take().respond({ ...clubView(e, table), v: '1.1' });
   assert.equal(ui.find('測甲第 1 桌 · 閉室')?.disabled, true);
-  ui.click('測乙', '測丙', '北家 測乙，指定為輸入者', '測戊', '南北重選', '取消南北重選');
-  assert.ok(ui.find('北家 測乙，輸入者'));
+  ui.click('測乙', '測丙', '北家 測乙，指定為輸入者', '測戊', '南北重選');
+  assert.equal(ui.find('取消南北重選'), undefined);
+  assert.ok(ui.document.querySelector('.lineup .row > span.middle[aria-hidden="true"]'));
+  assert.equal(ui.document.querySelectorAll('.roster.three button').length, 5);
+  ui.click('測丙', '測乙');
+  assert.ok(ui.find('南北重選'));
+  assert.ok(ui.find('南家 測乙，輸入者'));
   ui.tick();
   // Another room can change its lineup without bumping this tablet's version.
   other.playerNames.W = '測乙';
@@ -333,7 +338,7 @@ test('team roster excludes other rooms, allows a partial lineup, reselect and re
   ui.click('測丁', '東家 測戊，指定為輸入者', '入座完成');
   const body = seatingSubmission.parse(ui.take('POST').json());
   assert.equal(body.recorderSeat, 'E');
-  assert.deepEqual(body.seating, { players: { N: 3, S: 2, E: 0, W: null } });
+  assert.deepEqual(body.seating, { players: { N: 2, S: 3, E: 0, W: null } });
   assert.match(body.requestId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]/);
 });
 

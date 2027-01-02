@@ -24,7 +24,8 @@ export function auditBoardHistory(event: Numbering, audit: readonly Audit[]) {
 
     // Only occupied boards with a new dealer or vulnerability get a structured
     // change. The recorded limits also cover cleared results and identical boxes.
-    const limits = entry.action === '發布設定' && entry.detail?.match(/(?:^|；)最大牌號 (無上限|\d+) → (無上限|\d+)/);
+    const limits = (entry.action === '發布設定' || entry.action === '匯入賽前設定') &&
+      entry.detail?.match(/(?:^|；)最大牌號 (無上限|\d+) → (無上限|\d+)/);
     if (!limits && !entry.boardNumberChanges?.length) continue;
     history.push({
       revision: entry.revision,

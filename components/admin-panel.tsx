@@ -464,9 +464,13 @@ function AdminEditor({ eventId, onSaved, resource, jungle, progress, initialRegi
             event={event}
             preview={boardChange.preview}
             onClose={() => setBoardChange(null)}
-            onConfirm={() => {
+            onConfirm={async () => {
               setBoardChange(null);
-              void save({ ...boardChange.payload, confirmBoardNumber: boardChange.preview.confirmation });
+              const saved = await save({ ...boardChange.payload, confirmBoardNumber: boardChange.preview.confirmation });
+              if (saved && boardChange.payload.action === 'team-setup-import') {
+                setText('');
+                setImportReason('');
+              }
             }}
           />
         )}

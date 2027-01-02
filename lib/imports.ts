@@ -13,7 +13,7 @@ import {
   seats,
   Vulnerability,
 } from './model';
-export function parseCsv(text: string): Record<string, string>[] {
+export function csvRows(text: string) {
   if (text.length > 200000) throw new Error('CSV 超過 200 KB 上限');
   const rows: string[][] = [];
   let row: string[] = [],
@@ -41,6 +41,10 @@ export function parseCsv(text: string): Record<string, string>[] {
   if (quote) throw new Error('CSV 引號未閉合');
   row.push(cell.trim());
   if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+export function parseCsv(text: string): Record<string, string>[] {
+  const rows = csvRows(text);
   if (rows.length < 2) throw new Error('CSV 需包含標題與至少一筆資料');
   const header = rows.shift()!;
   if (new Set(header).size !== header.length) throw new Error('CSV 標題不可重複');

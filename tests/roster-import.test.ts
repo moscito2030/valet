@@ -67,3 +67,30 @@ test('semicolon-separated rosters normalize names and retain duplicate and seate
   assert.doesNotThrow(() => parseRosters(csv, stored.event));
   assert.throws(() => parseRosters(`teamId,captain,players\n${id},,乙;丙`, stored.event), /入座名單/);
 });
+
+test('roster CSV renames scheduled teams by id and leaves other stage data unchanged', () => {
+  const original = setup();
+  const before = structuredClone(original.event);
+  const csv = 'teamId,teamName,captain,players\nt1,山嵐聯隊,隊長,甲、乙\nt2,,隊長二,丙、丁';
+  const next = applyMutation(original, mutationSchema.parse({ action: 'rosters-import', revision: 1, requestId: randomUUID(), csv }));
+  assert.equal(next.event.participants[0].id, 't1');
+  assert.equal(next.event.participants[0].name, '山嵐聯隊');
+  assert.equal(next.event.participants[1].name, before.participants[1].name);
+  assert.deepEqual(next.event.assignments, before.assignments);
+  assert.deepEqual(next.event.results, before.results);
+  for (const key of Object.keys(before) as (keyof typeof before)[]) {
+    if (['participants', 'audit', 'revision', 'updatedAt'].includes(key)) continue;
+    assert.deepEqual(next.event[key], before[key], key);
+  }
+});
+
+test('before scheduling, names are trimmed, optional and unique across all teams', () => {
+  const event = createEvent({ name: '測試名單', kind: 'teams', date: '2026-10-17', venue: '', names: ['A', 'B', 'C'] });
+  const csv = 'teamId,teamName,captain,players\nt2, 新隊名 ,,\nt1,  ,,';
+  const next = applyMutation({ event, projection: project(event), requests: [] },
+    mutationSchema.parse({ action: 'rosters-import', revision: 1, requestId: randomUUID(), csv }));
+  assert.deepEqual(next.event.participants.map(p => p.name), ['A', '新隊名', 'C']);
+  assert.equal(parseRosters('teamId,captain,players\nt2,,', next.event)[0].teamName, '新隊名');
+  assert.throws(() => parseRosters(csv.replace('新隊名', 'C'), event), /重複/);
+  assert.throws(() => parseRosters(csv.replace('新隊名', 'A'.repeat(61)), event), /60/);
+});

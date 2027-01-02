@@ -72,6 +72,7 @@ export function dispatchMutation(context: MutationContext, command: Mutation) {
       return applyCollectionCommand(context, command);
     case 'round-control':
     case 'round-times-import':
+    case 'team-setup-import':
     case 'round-timing':
     case 'swiss-config':
     case 'swiss-publish':

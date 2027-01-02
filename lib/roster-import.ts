@@ -10,15 +10,17 @@ export function exportRosters(event: Source) {
 }
 export function parseRosters(csv: string, event: Source) {
   if (event.kind !== 'teams') throw new Error('隊伍賽員名單僅適用隊制賽');
-  const seen = new Set<string>();
-  return parseCsv(csv).map(row => {
+  const namesById = new Map<string, string>();
+  const updates = parseCsv(csv).map(row => {
     if (!['teamId', 'captain', 'players'].every(key => Object.hasOwn(row, key)))
       throw new Error('欄位須包含 teamId,captain,players');
     const id = row.teamId;
     const team = event.participants.find(p => p.id === id);
     if (!team) throw new Error(`找不到隊伍：${id}`);
-    if (seen.has(id)) throw new Error(`隊伍 ${id} 不可重複`);
-    seen.add(id);
+    if (namesById.has(id)) throw new Error(`隊伍 ${id} 不可重複`);
+    const teamName = row.teamName?.trim() || team.name;
+    if (teamName.length > 60) throw new Error('隊名最多 60 字元');
+    namesById.set(id, teamName);
     const captain = row.captain.trim();
     const players = row.players.split(/[、;；\r\n]+/).map(n => n.trim()).filter(Boolean);
     if (captain.length > 80 || /[\r\n]/.test(captain)) throw new Error('隊長最多 80 字元，不可包含換行');
@@ -31,6 +33,9 @@ export function parseRosters(csv: string, event: Source) {
         if (name && !players.includes(name)) throw new Error(`${team.name}：請先更新使用 ${name} 的入座名單`);
       }
     }
-    return { participantId: id, teamName: team.name, captain, players };
+    return { participantId: id, teamName, captain, players };
   });
+  const names = event.participants.map(p => namesById.get(p.id) ?? p.name);
+  if (new Set(names).size !== names.length) throw new Error('名稱不可重複');
+  return updates;
 }
