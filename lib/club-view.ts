@@ -3,7 +3,7 @@ import { chicagoStandings } from './chicago';
 import { rankStandings, teamMatchScores } from './scoring';
 import { formatScore, signed } from './score-format';
 import { seatSide, seatingOptions, teamNames } from './table-seating';
-import { directions, sides } from './table-names';
+import { sides } from './table-names';
 import { participantNumber } from './participant-number';
 import { nextScheduledRound, roundStartProblem } from './round-workflow';
 import { boardPassingGuides, type BoardPassingAssignment } from './board-passing';
@@ -85,17 +85,12 @@ function tableDepartures(
       if (byes.some(b => b.round === nextRound && b.participantId === id))
         return { ...team, kind: 'bye' as const, round: nextRound };
 
-      // Follow the same partnership by direction unless the next lineup
-      // explicitly seats both players on the other axis.
-      const other = side === 'ns' ? 'ew' : 'ns';
-      const players = directions[side].map(s => assignment.playerNames?.[s]);
-      const switched = tables.find(a => a[other] === id &&
-        players.every(name => name && directions[other].some(s => a.playerNames?.[s] === name)));
-      const seat = switched ?? tables.find(a => a[side] === id);
+      // Both rooms have the same table and opponent. Only interleaved play
+      // has a separate matchup for each side of a team.
+      const seat = tables.find(a => event.teamMovement ? a[side] === id : a.ns === id || a.ew === id);
       if (!seat) return { ...team, kind: 'pending' as const };
-      return { ...team, kind: 'move' as const, table: seat.table,
-        room: event.teamMovement ? undefined : seat.room,
-        direction: seat.ns === id ? 'NS' as const : 'EW' as const };
+      const opponentId = seat.ns === id ? seat.ew : seat.ns;
+      return { ...team, kind: 'move' as const, table: seat.table, opponentId, opponentName: names.get(opponentId) ?? opponentId };
     });
   }
   const playableTables = nextTables.filter(({ ns, ew }) => ns !== ew && names.has(ns) && names.has(ew));
@@ -115,17 +110,11 @@ function tableDepartures(
       return { ...pair, kind: 'bye' as const, round: nextRound };
     if (seats.length !== 1 || seat.ns === seat.ew) return pending;
 
-    const direction = seat.ns === id ? 'NS' as const : 'EW' as const;
-    const opponentName = names.get(direction === 'NS' ? seat.ew : seat.ns);
-    const nextTable = String(seat.table);
-    if (opponentName === undefined || nextTables.some((row) => row !== seat && String(row.table) === nextTable))
+    const opponentId = seat.ns === id ? seat.ew : seat.ns;
+    const opponentName = names.get(opponentId);
+    if (opponentName === undefined || nextTables.some((row) => row !== seat && String(row.table) === String(seat.table)))
       return pending;
-    const details = { ...pair, direction, opponentName, boards: [...seat.boards] };
-    if (nextTable !== String(assignment.table)) {
-      return { ...details, kind: 'move' as const, table: seat.table };
-    }
-    const kind = side === (direction === 'NS' ? 'ns' : 'ew') ? 'stay' as const : 'turn' as const;
-    return { ...details, kind };
+    return { ...pair, kind: 'move' as const, table: seat.table, opponentId, opponentName };
   });
 }
 

@@ -302,8 +302,8 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   assert.ok(guide.nextElementSibling?.querySelector('.board'));
   assert.deepEqual([...guide.children].map(row => row.textContent), [
     '下一圈 · 第 2 圈',
-    '南北 T1 測試隊0 → 第 1 桌 開室 南北',
-    '東西 T10 測試隊9 → 第 2 桌 開室 東西',
+    '南北 T1「測試隊0」 → 第 1 桌 vs T9「測試隊8」',
+    '東西 T10「測試隊9」 → 第 2 桌 vs T8「測試隊7」',
   ]);
   assert.ok(!ui.find('確認並鎖定') && !ui.find('更改入座'));
   for (const action of [
@@ -631,7 +631,7 @@ test('舊版兩室鎖定才在最後一副下顯示雙方 IMP 與 VP，不平衡
   ]);
 });
 
-test('舊版雙人賽鎖定後，去向由待公布隨輪詢更新，換向不顯示開閉室', t => {
+test('舊版雙人賽鎖定後，輪詢更新下一圈桌次和對手，換向也不指定方位', t => {
   const ui = browser(t);
   const { e, table } = fixture('pairs');
   e.club!.finalized = [1];
@@ -639,10 +639,13 @@ test('舊版雙人賽鎖定後，去向由待公布隨輪詢更新，換向不�
   const rows = () => [...ui.document.querySelectorAll('.club-departures p')].map(p => p.textContent);
   ui.take().respond(clubView({ ...e, assignments: e.assignments.filter(a => a.round === 1) }, table));
   assert.ok(ui.document.querySelector('.club-departures + .panel .board'));
-  assert.deepEqual(rows(), ['南北 P1 甲0/乙0 → 桌次待公布', '東西 P4 甲3/乙3 → 桌次待公布']);
+  assert.deepEqual(rows(), ['南北 P1「甲0/乙0」 → 桌次待公布', '東西 P4「甲3/乙3」 → 桌次待公布']);
   ui.tick();
   ui.take().respond(clubView(e, table));
-  assert.deepEqual(rows(), ['南北 P1 甲0/乙0 → 第 1 桌 東西', '東西 P4 甲3/乙3 → 第 2 桌 南北']);
+  assert.deepEqual(rows(), [
+    '南北 P1「甲0/乙0」 → 第 1 桌 vs P3「甲2/乙2」',
+    '東西 P4「甲3/乙3」 → 第 2 桌 vs P2「甲1/乙1」',
+  ]);
   assert.equal(ui.document.querySelector('.guide'), null);
 });
 

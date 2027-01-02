@@ -2,8 +2,9 @@
 .seating-team-heading { display: flex; align-items: baseline; }
 .seating-team-heading > :first-child { flex: none; white-space: nowrap; margin-right: 4px; }
 .seating-team-name { min-width: 0; word-wrap: break-word; font-size: 28px; line-height: 1.3; }
-.club-departures .seating-team-name { font-size: inherit; line-height: inherit; }
-.club-departures strong { display: inline-block; max-width: 100%; font-weight: 600; }
+.club-departures .seating-team-name { font-size: inherit; line-height: inherit; word-break: break-all; }
+.club-departures .departure-prefix, .club-departures strong { white-space: nowrap; }
+.club-departures strong { font-weight: 600; }
 
 main.club-waiting {
   max-width: 544px;
