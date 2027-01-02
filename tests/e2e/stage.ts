@@ -62,4 +62,10 @@ export async function loginLocalDirector({ page }: { page: Page }) {
     data: { password: 'local-e2e-director-2026' },
   });
   expect(login.ok(), await login.text()).toBeTruthy();
+  // WebKit won't send next start's Secure cookie over the worker's HTTP loopback URL.
+  if (test.info().project.use.browserName === 'webkit') {
+    const context = page.context();
+    const session = (await context.cookies()).find(cookie => cookie.name === 'bridge_admin')!;
+    await context.addCookies([{ ...session, secure: false }]);
+  }
 }

@@ -265,10 +265,13 @@
   width: 100%;
   border: 1px solid var(--theme-border, #dce4d4);
   border-radius: 5px;
-  padding: 10px 12px;
-  background: var(--surface-bg);
+  background-color: var(--surface-bg);
   color: var(--theme-text, #31432b);
   min-width: 0;
+}
+.field input,
+.field textarea {
+  padding: 10px 12px;
 }
 .signed-number {
   position: relative;
@@ -429,7 +432,7 @@
   gap: 12px;
 }
 .penalty-form .field { min-width: 0; margin: 0; }
-.penalty-form select { text-overflow: ellipsis; cursor: pointer; }
+.penalty-form select { cursor: pointer; }
 .penalty-form :is(select, input, button) { height: 44px; }
 .penalty-panel .modal p { overflow-wrap: anywhere; }
 .penalty-list {
@@ -462,7 +465,8 @@
 }
 @container (max-width: 310px) {
   .penalty-form { grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1.1fr); column-gap: 6px; }
-  .penalty-form :is(select, input) { padding-inline: 6px; }
+  .penalty-form select { padding-left: 6px; }
+  .penalty-form input { padding-inline: 6px; }
 }
 .seating-note {
   display: flex;

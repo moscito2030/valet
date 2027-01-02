@@ -82,6 +82,32 @@ async function capture(page: Page, name: string) {
   }
 }
 
+async function cardTouches(card: Locator) {
+  const page = card.page();
+  const cdp = page.context().browser()?.browserType().name() === 'chromium'
+    ? await page.context().newCDPSession(page)
+    : undefined;
+  const events = { touchStart: 'pointerdown', touchMove: 'pointermove', touchEnd: 'pointerup', touchCancel: 'pointercancel' };
+  type Finger = { x: number; y: number; id: number };
+  let active: Finger[] = [];
+  return {
+    async send(type: keyof typeof events, touchPoints: Finger[] = []) {
+      if (cdp) return cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      // Playwright only supports taps across engines. Send the card's touch pointers
+      // directly, including moves outside the card while it has pointer capture.
+      const changed = touchPoints.length ? touchPoints.slice(-1) : active;
+      for (const { x, y, id } of changed) {
+        await card.dispatchEvent(events[type], {
+          pointerType: 'touch', pointerId: id, isPrimary: id === 1,
+          clientX: x, clientY: y, button: type === 'touchMove' ? -1 : 0, buttons: touchPoints.length ? 1 : 0,
+        });
+      }
+      active = touchPoints;
+    },
+    detach: () => cdp?.detach(),
+  };
+}
+
 async function deniableCard(
   phone: Page,
   visit: (card: JungleCard) => Promise<void>,
@@ -91,21 +117,20 @@ async function deniableCard(
   const card = phone.locator('.jungle-card');
   const face = card.locator('.jungle-face:not(.spy)');
   const real = card.locator('.jungle-face.spy');
-  const touch = test.info().project.use.hasTouch;
-  const cdp = touch && (await phone.context().newCDPSession(phone));
+  const touch = test.info().project.use.hasTouch && await cardTouches(card);
   const hold = async () => {
     await card.scrollIntoViewIfNeeded();
-    if (!cdp) {
+    if (!touch) {
       await card.hover();
       return phone.mouse.down();
     }
     const box = (await card.boundingBox())!;
     const finger = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [finger] });
+    await touch.send('touchStart', [finger]);
     return finger;
   };
   const release = async () => {
-    if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    if (touch) await touch.send('touchEnd');
     else await phone.mouse.up();
     await expect(card).toHaveAccessibleName('按住看身分');
     await expect(face).toHaveCSS('opacity', '0');
@@ -125,11 +150,8 @@ async function deniableCard(
   async function swipe(dx: number, seen: boolean) {
     const before = await card.screenshot();
     const finger = await hold();
-    if (cdp && finger) {
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ ...finger, x: finger.x + dx }],
-      });
+    if (touch && finger) {
+      await touch.send('touchMove', [{ ...finger, x: finger.x + dx }]);
     } else {
       const box = (await card.boundingBox())!;
       await phone.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2);
@@ -157,6 +179,10 @@ async function deniableCard(
     if (req.method() === 'PATCH') writes.push(req.postDataJSON().type);
   };
   phone.on('request', record);
+  if (touch) {
+    await card.tap();
+    await expect(card).toHaveAccessibleName('按住看身分');
+  }
   await hold();
   await expect(real).toHaveAttribute('data-active', 'true');
   await expect(real).toHaveCSS('opacity', '0');
@@ -169,11 +195,8 @@ async function deniableCard(
   expect(writes).toEqual([]);
   const finger = await hold();
   const original = await inspect('spy-real-card', '間諜');
-  if (cdp && finger) {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [finger, { ...finger, id: 2, x: finger.x + 100 }],
-    });
+  if (touch && finger) {
+    await touch.send('touchStart', [finger, { ...finger, id: 2, x: finger.x + 100 }]);
     await expect(card).toHaveAccessibleName('間諜');
   }
   await release();
@@ -190,11 +213,8 @@ async function deniableCard(
   await hold();
   const shown = await inspect('spy-destroyed-card', '探員');
   expect(shown.image.equals(original.image)).toBe(false);
-  if (cdp && finger) {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ ...finger, y: finger.y + 150 }],
-    });
+  if (touch && finger) {
+    await touch.send('touchMove', [{ ...finger, y: finger.y + 150 }]);
     await expect(card).toHaveAccessibleName('探員');
   }
   await release();
@@ -218,7 +238,7 @@ async function deniableCard(
     expect(a.html).toBe(b.html);
     expect(a.image.equals(b.image)).toBe(true);
   }
-  if (cdp) await cdp.detach();
+  if (touch) await touch.detach();
 }
 
 async function holdIdentity(phone: Page, role: string) {
@@ -271,27 +291,25 @@ async function holdIdentity(phone: Page, role: string) {
   await phone.keyboard.press('Tab');
   await hidden();
   await phone.keyboard.up('Space');
-  if (await phone.evaluate(() => navigator.maxTouchPoints > 0)) {
-    const cdp = await phone.context().newCDPSession(phone);
+  // WebKit reports zero maxTouchPoints even in the touch-enabled project.
+  if (test.info().project.use.hasTouch) {
+    const touch = await cardTouches(card);
     await card.scrollIntoViewIfNeeded();
     const box = (await card.boundingBox())!;
     const x = box.x + box.width / 2;
-    const touchPoints = [{ x, y: box.y + box.height / 2 }];
+    const touchPoints = [{ x, y: box.y + box.height / 2, id: 1 }];
     for (const type of ['touchEnd', 'touchCancel'] as const) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+      await touch.send('touchStart', touchPoints);
       await phone.waitForTimeout(650);
       await shown();
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x, y: box.y + box.height + 48 }],
-      });
+      await touch.send('touchMove', [{ x, y: box.y + box.height + 48, id: 1 }]);
       // Hold outside for longer than the fade-out before releasing the finger.
       await phone.waitForTimeout(400);
       await shown();
-      await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: [] });
+      await touch.send(type);
       await hidden();
     }
-    await cdp.detach();
+    await touch.detach();
   }
   return back;
 }
@@ -386,7 +404,20 @@ for (const scenario of ['delayed seen', 'one 503', 'reload during outage']) {
     await page.mouse.up();
     await Promise.all(failed);
     if (delayed || offline) await page.reload();
-    else await page.waitForResponse((r) => r.url().endsWith(url) && r.status() === 304);
+    else {
+      // WebKit can omit 304s from Playwright's response events. Observe the poll in the page.
+      await page.evaluate(url => new Promise<void>(resolve => {
+        const send = window.fetch;
+        window.fetch = async (...args) => {
+          const response = await send(...args);
+          if (response.url.endsWith(url) && response.status === 304) {
+            window.fetch = send;
+            resolve();
+          }
+          return response;
+        };
+      }), url);
+    }
     if (delayed) {
       await expect.poll(serverFace).toEqual({ face: 'agent' });
       const late = await page.request.patch(url, { headers, data: JSON.parse(delayed) });

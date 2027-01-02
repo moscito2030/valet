@@ -87,7 +87,7 @@
 .calendar-heading, .calendar-month { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .calendar-heading { margin-bottom: 16px; }
 .calendar-heading button, .calendar-month button { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: inherit; }
-.calendar-month select { min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; padding: 8px; }
+.calendar-month select { min-width: 0; border: 0; background-color: transparent; color: inherit; font: inherit; font-weight: 600; padding-block: 8px; padding-left: 8px; }
 .calendar-week, .calendar-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; text-align: center; }
 .calendar-week { margin: 14px 0 10px; color: var(--theme-muted, #7b877e); font-size: 12px; }
 .calendar-days button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; aspect-ratio: 1; padding: 0; border: 2px solid transparent; border-radius: 50%; font: inherit; font-size: 14px; background: transparent; }

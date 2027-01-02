@@ -40,10 +40,9 @@
   width: 100%;
   min-width: 0;
   min-height: 42px;
-  padding: 9px 12px;
   border: 1px solid var(--participant-picker-border);
   border-radius: 6px;
-  background: var(--surface-bg);
+  background-color: var(--surface-bg);
   color: var(--action-secondary);
   cursor: pointer;
   text-align: left;
@@ -53,13 +52,14 @@
   line-height: 1.4;
 }
 button.participant-picker-trigger {
+  padding: 9px 12px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
   gap: 6px;
 }
 .participant-picker-trigger:is(:hover, :focus-visible, :active) {
-  background: var(--surface-control-hover);
+  background-color: var(--surface-control-hover);
 }
 .participant-picker-trigger option {
   background: var(--surface-bg);
