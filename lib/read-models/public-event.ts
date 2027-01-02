@@ -110,7 +110,9 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
   if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
   const projection = publicTeamTotals(event, projected);
   // Matches in the projection always have both rooms, possibly in different rounds.
-  if (event.club) {
+  if (event.status === 'finished') {
+    for (const match of projection.matches) match.confirmed = true;
+  } else if (event.club) {
     const pending = new Set(event.assignments.filter(a =>
       !clubAssignmentFinalized(event, a) && !clubAccepted(event, a),
     ).map(a => a.matchId));

@@ -603,6 +603,9 @@ test('infers Swiss and double round robin from encounters, and preserves publish
   assert.deepEqual(data.format.pairFrequency, { 0: 4, 2: 2 });
   assert.deepEqual(data.differences, []);
   assert.equal(data.event.status, 'finished');
+  const view = audienceEvent(data.event);
+  assert.equal(view.projection.matches.length, 4);
+  assert.ok(view.projection.matches.every(match => match.confirmed));
   assert.deepEqual(
     data.event.swiss?.publications.map((publication) => publication.pairs),
     [

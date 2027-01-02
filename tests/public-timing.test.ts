@@ -132,6 +132,24 @@ test('match status follows the selected round and both current room approvals', 
   assert.equal(status(), '已比對 2 / 2 副');
 });
 
+for (const mode of ['absent', 'disabled']) {
+  test(`director finalization confirms every match with club collection ${mode}`, () => {
+    const event = fixture();
+    if (mode === 'absent') delete event.club;
+    else event.club!.enabled = false;
+    for (const board of event.boards) board.publishedVp = true;
+    const scored = apply(event, {
+      action: 'results',
+      results: event.assignments.flatMap(row => row.boards.map(board => play(row, board).result!)),
+    });
+    const review = publicSnapshot(scored);
+    assert.equal(review.status, 'review');
+    assert.ok(review.projection.matches.every(match => matchStatus(review, match) === '已比對 2 / 2 副'));
+    const final = publicSnapshot(apply(scored, { action: 'settings', status: 'finished' }));
+    assert.ok(final.projection.matches.every(match => matchStatus(final, match) === '已確認'));
+  });
+}
+
 test('direct scoring starts just the affected round even before collection opens', () => {
   const event = fixture('teams', 2);
   event.currentRound = 0;
