@@ -158,10 +158,11 @@
     print-color-adjust: exact;
   }
   .sheets .score-sheet {
-    /* Fit the SVG to the page area after print scaling and pixel rounding. */
-    max-width: 210mm;
-    max-height: 100vh;
-    margin: 0;
+    /* Leave room for print rounding even at 100%. WebKit can resolve vh against the window. */
+    width: 99%;
+    max-width: 208mm;
+    max-height: 294mm;
+    margin: 0 auto;
     break-inside: avoid;
   }
   .score-sheet + .score-sheet {
