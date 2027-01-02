@@ -5,6 +5,7 @@ import { makeBoard } from '../lib/domain/board-factory';
 import { buildMovement } from '../lib/movement-plans';
 import { resultKey, type BridgeEvent, type Result } from '../lib/model';
 import { audienceEvent } from '../lib/read-models/public-event';
+import { pairScoreHistory } from '../lib/pair-score-history';
 import { project } from '../lib/scoring';
 
 function howell(): BridgeEvent {
@@ -64,6 +65,9 @@ test('settled Howell results stay hidden while a later round still plays that bo
   assert.ok(stored.standings.some((row) => row.played > 0));
   const pub = audienceEvent(event, stored);
   assert.equal(pub.results[resultKey(early.id, board)], undefined);
+  const history = pairScoreHistory(pub, early.ns);
+  assert.equal(history.find(p => p.board === board)?.placeholder, '未公開');
+  assert.equal(history.find(p => p.board !== board)?.placeholder, '待收分');
   assert.equal(pub.enteredBoards[early.id], 1);
   assert.equal(JSON.stringify(pub.results).includes('"lead":"HK"'), false);
   assert.equal(JSON.stringify(pub.projection).includes('"lead":"HK"'), false);

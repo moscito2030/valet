@@ -123,6 +123,7 @@ export function BoardsView({
       : selectedBoard;
   const privatePreview = displayBoard !== selectedBoard ? privateDeal : null;
   const boardResults = privatePreview?.results ?? event?.results ?? {};
+  const hasResult = privatePreview ? undefined : event.hasResult;
   const boardPairScores = privatePreview?.pairScores ?? event?.projection.pairScores ?? {};
   const neighbor = (id: number, step: 1 | -1) => event.knockout ? schedule[schedule.indexOf(id) + step] : neighboringBoard(event.boards.map(b => b.number), id, step);
   const boardRound =
@@ -480,7 +481,7 @@ export function BoardsView({
                                   }
                                 }}
                               >
-                                {blackout ? <span className="muted">未公開</span> : <Contract result={awarded} />}
+                                <Contract result={awarded} hasResult={blackout || hasResult?.[resultKey(table.id, selectedBoard.number)]} />
                                 <small className="block mono team-raw-score">
                                   {isPlayed(awarded)
                                       ? signed(side === 'ns' ? awarded.nsScore : -awarded.nsScore)
@@ -579,7 +580,7 @@ export function BoardsView({
                             </span>
                           </td>
                           <td>
-                            <Contract result={r} />
+                            <Contract result={r} hasResult={hasResult?.[key]} />
                           </td>
                           <td className={`mono${pairMethod !== 'mp' ? ` ${scoreTone}` : ''}`}>
                             {isPlayed(r)

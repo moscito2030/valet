@@ -90,7 +90,7 @@ export function MatchVpScale({ event, match, started = false }: { event: PublicE
             </b>
           </>
         ) : (
-          <MatchImps match={match} shown={started || match.completed > 0} />
+          <MatchImps match={match} shown={vpA !== null || (started && !match.completed)} />
         )}
       </button>
       <dialog

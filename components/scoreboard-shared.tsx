@@ -4,7 +4,7 @@ import { seatNames, sideNames } from '@/lib/board-labels';
 import { formatCardText } from '@/lib/card-text';
 import { stageVenue } from '@/lib/competitions';
 import { normalizeLead } from '@/lib/lead-mismatches';
-import { displayScoreError, formatScore, pairScoreFormat, signed } from '@/lib/score-format';
+import { displayScoreError, formatScore, pairScoreFormat, resultPlaceholder, signed } from '@/lib/score-format';
 import { SuitSymbol } from './suit-symbol';
 import type { Audit, Board, BridgeEvent, Kind, PublicEvent, Result, ResultInput } from '@/lib/model';
 export { seatNames, vulNames } from '@/lib/board-labels';
@@ -125,7 +125,11 @@ export function OpeningLead({ lead }: { lead?: string }) {
 type ContractResult = Pick<Result, 'level' | 'strain' | 'doubled' | 'declarer' | 'tricks' | 'status' | 'adjusted'> & {
   split?: Result['split'] | boolean;
 };
-export function Contract({ result, labels = sideNames }: { result?: Result | ContractResult; labels?: typeof sideNames }) {
+export function Contract({ result, hasResult, labels = sideNames }: {
+  result?: Result | ContractResult;
+  hasResult?: boolean;
+  labels?: typeof sideNames;
+}) {
   const adjustment = adjustedLabel(result, labels);
   if (adjustment) return <span className="adjusted-contract">{adjustment}</span>;
   if (result?.status === 'cancelled') return <span className="cancelled-contract">取消</span>;
@@ -144,6 +148,6 @@ export function Contract({ result, labels = sideNames }: { result?: Result | Con
       </small>
     </span>
   ) : (
-    <span className="muted">待收分</span>
+    <span className="muted">{resultPlaceholder(hasResult)}</span>
   );
 }
