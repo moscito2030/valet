@@ -13,6 +13,7 @@ import { awardedResult, canEstimateVp, imps, provisionalWithoutScores, teamBoard
 import { bamScaleText } from '@/lib/team-method';
 import { isInterleaved, roundLabel } from '@/lib/team-movement';
 import { InterleavedRound } from '../interleaved-round';
+import { matchVp } from '../match-vp-scale';
 import { Contract, number, pairTone, signed, Tab } from '../scoreboard-shared';
 import { TeamButlerPopover } from '../team-butler-popover';
 import { TeamRoomResult } from '../team-room-result';
@@ -135,35 +136,28 @@ export function PlayersView({
     .reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const playerButlerTotal = playerButlers.reduce((sum, value) => sum + value, 0);
   const split = teamPlayerRows.some(row => row.split);
-  const impTotals = [0, 1].map(side => {
-    const total = teamPlayerRows.reduce((sum, row) => {
-      const value = row.sides?.[side] ?? 0;
-      return sum + (split ? value : Math.max(0, value));
-    }, 0);
-    return split ? signed(total) : total;
-  });
   const playerMatchScore = event?.projection.matches.find(
     (match) => match.id === playerMatch?.matchId,
   );
   const homeFirst = playerMatchScore?.a === playerId;
   const awaitingScores = playerMatchScore && provisionalWithoutScores(playerMatchScore);
-  const matchTotals = awaitingScores ? ['—', '—'] : event.teamMethod === 'bam'
-    ? playerMatchScore
-      ? (homeFirst ? [playerMatchScore.bamA, playerMatchScore.bamB] : [playerMatchScore.bamB, playerMatchScore.bamA])
-          .map((value) => number(value ?? null))
-      : ['—', '—']
-    : teamPlayerRows.some(row => row.sides) ? impTotals : ['—', '—'];
+  let matchTotals: (number | string)[] = ['—', '—'];
+  if (event.teamMethod === 'bam' && playerMatchScore && !awaitingScores) {
+    const { bamA, bamB } = playerMatchScore;
+    matchTotals = (homeFirst ? [bamA, bamB] : [bamB, bamA]).map(value => number(value ?? null));
+  } else if (event.knockout && teamPlayerRows.some(row => row.sides)) {
+    matchTotals = [0, 1].map(side =>
+      teamPlayerRows.reduce((sum, row) => sum + Math.max(0, row.sides?.[side] ?? 0), 0));
+  } else if (playerMatchScore?.runningImps) {
+    matchTotals = teamImpSides(playerMatchScore.runningImps, homeFirst)!.map(signed);
+  }
   const totalScores = matchTotals.map((value, index) => <span key={index}>{value}</span>);
   const playerVpMargin = playerMatchScore
     ? playerMatchScore.a === playerId ? playerMatchScore.marginA : playerMatchScore.marginB
     : 0;
   const provisionalVp = !event.knockout && !!playerMatchScore && canEstimateVp(playerMatchScore);
-  const vpA = awaitingScores ? null : playerMatchScore && provisionalVp
-    ? event.teamMethod === 'bam' ? playerMatchScore.bamA ?? null : vp(playerMatchScore.marginA, playerMatchScore.total)
-    : playerMatchScore?.vpA ?? null;
-  const vpB = awaitingScores ? null : playerMatchScore && provisionalVp
-    ? event.teamMethod === 'bam' ? playerMatchScore.bamB ?? null : vp(playerMatchScore.marginB, playerMatchScore.total)
-    : playerMatchScore?.vpB ?? null;
+  const [vpA, vpB] = playerMatchScore && !event.knockout && !awaitingScores
+    ? matchVp(event, playerMatchScore) : [null, null];
   const playerMatchVp = playerMatchScore
     ? playerMatchScore.a === playerId
       ? vpA
@@ -324,6 +318,7 @@ export function PlayersView({
                         >
                           <TeamRoomResult
                             result={assignment && event.results[resultKey(assignment.id, b)]}
+                            hasResult={assignment && event.hasResult?.[resultKey(assignment.id, b)]}
                             side={assignment?.ns === playerId ? 'ns' : 'ew'}
                           />
                         </button>
@@ -512,10 +507,11 @@ export function PlayersView({
             </thead>
             <tbody>
               {playerRows.map(({ a, b, shaded }) => {
-                const r = event.results[resultKey(a.id, b)],
+                const key = resultKey(a.id, b),
+                  r = event.results[key],
                   ns = a.ns === (person || event.participants[0].id),
                   direction = ns ? '南北' : '東西',
-                  mp = event.projection.pairScores[resultKey(a.id, b)],
+                  mp = event.projection.pairScores[key],
                   value = mp ? (ns ? mp.ns : mp.ew) : null;
                 const scores = event.assignments
                   .filter((other) => other.boards.includes(b))
@@ -530,7 +526,7 @@ export function PlayersView({
                   setTab('boards');
                 };
                 return (
-                  <tr key={resultKey(a.id, b)} className={shaded ? 'even-round' : undefined}
+                  <tr key={key} className={shaded ? 'even-round' : undefined}
                     onMouseEnter={() => setHoveredRow({ playerId, board: b })}
                     onMouseLeave={() => setHoveredRow(null)}>
                     {event.kind !== 'teams' && (
@@ -566,7 +562,7 @@ export function PlayersView({
                         aria-label={`查看牌號 ${displayBoardNumber(b)} 的逐副成績`}
                         title="查看牌局" onClick={openBoard}
                       >
-                        <Contract result={r} />
+                        <Contract result={r} hasResult={event.hasResult?.[key]} />
                       </button>
                     </td>
                     <td className="mono">

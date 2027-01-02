@@ -9,12 +9,17 @@ import { resultKey } from './model';
 // confirmation is not required, and the count carries no contract or score.
 export function enteredBoardCounts(
   event: { assignments: Pick<Assignment, 'id' | 'boards'>[]; results: Record<string, unknown> },
+  hasResult?: Record<string, true>,
 ): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const assignment of event.assignments) {
     let entered = 0;
-    for (const board of assignment.boards)
-      if (event.results[resultKey(assignment.id, board)]) entered++;
+    for (const board of assignment.boards) {
+      const key = resultKey(assignment.id, board);
+      if (!event.results[key]) continue;
+      entered++;
+      if (hasResult) hasResult[key] = true;
+    }
     if (entered) counts[assignment.id] = entered;
   }
   return counts;
@@ -108,12 +113,14 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
     const {visible} = publicBracket(event.knockout);
     event = {...event,assignments:event.assignments.filter(a => visible.has(matchOf(a)))};
   }
-  const enteredBoards = enteredBoardCounts(event);
+  const hasResult: Record<string, true> | undefined =
+    event.gameMode === 'chicago' || event.teamFormat === 'jungle' ? undefined : {};
+  const enteredBoards = enteredBoardCounts(event, hasResult);
   const receivedByParticipant: Record<string, number> = {};
   const progress = collectionProgress(event, enteredBoards, exempt);
   // Chicago seating belongs to the private pair cards, including for slow tables.
   if (event.gameMode === 'chicago') return {
-    enteredBoards: {}, receivedByParticipant,
+    enteredBoards: {}, hasResult, receivedByParticipant,
     collectionProgress: { ...progress, slowest: [] },
     resultCounts: dashboardResultCounts(event),
   };
@@ -132,7 +139,7 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
       receivedByParticipant[id] = (receivedByParticipant[id] ?? 0) + played;
   }
   return {
-    enteredBoards, receivedByParticipant, collectionProgress: progress,
+    enteredBoards, hasResult, receivedByParticipant, collectionProgress: progress,
     // Jungle cancellation counts must follow the published results, not live receipts.
     // Knockouts use the visible bracket and its exempt assignments instead.
     resultCounts: event.knockout || event.teamFormat === 'jungle' ? undefined : dashboardResultCounts(event),
@@ -140,11 +147,11 @@ export function eventProgress<A extends Omit<Assignment, 'table' | 'playerNames'
 }
 
 export function mergeEventProgress(snapshot: PublicEvent, progress: ReturnType<typeof eventProgress>): PublicEvent {
-  const { enteredBoards, receivedByParticipant, collectionProgress } = progress;
+  const { enteredBoards, hasResult, receivedByParticipant, collectionProgress } = progress;
   const assignments = new Map(snapshot.assignments.map(a => [a.id, a]));
   const slowest = collectionProgress.slowest.flatMap(table => {
     const assignment = assignments.get(table.assignment.id);
     return assignment ? [{ ...table, assignment }] : [];
   });
-  return { ...snapshot, enteredBoards, receivedByParticipant, resultCounts: progress.resultCounts, collectionProgress: { ...collectionProgress, slowest } };
+  return { ...snapshot, enteredBoards, hasResult, receivedByParticipant, resultCounts: progress.resultCounts, collectionProgress: { ...collectionProgress, slowest } };
 }

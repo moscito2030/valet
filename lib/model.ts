@@ -929,6 +929,8 @@ export type MatchScore = {
   impsB: number;
   marginA: number;
   marginB: number;
+  // Public IMP/VP matches only. Includes comparisons not yet used for VP.
+  runningImps?: [number, number];
   split: boolean;
   // Present when split: compared IMPs without the uneven boards, and what those boards gave each side.
   ruling?: { imps: [number, number]; awards: [number, number] };
@@ -966,6 +968,8 @@ export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRo
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club
   // entries. Values are counts only; contracts stay in `results`.
   enteredBoards?: Record<string, number>;
+  // A receipt per scheduled cell, independent of contract publication.
+  hasResult?: Record<string, true>;
   // Those stored boards totaled per participant, using the standings 完成 rule.
   // Counts only. Ranking and scores stay on the published projection.
   receivedByParticipant?: Record<string, number>;

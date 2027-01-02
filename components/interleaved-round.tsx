@@ -1,11 +1,11 @@
-import { isPlayed } from '@/lib/result-status';
 import { TeamImpColumns, TeamImpHeader, teamImpSides } from './team-imp-columns';
+import { TeamRoomResult } from './team-room-result';
 import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
-import { awardedResult, teamBoardImps } from '@/lib/scoring';
-import { Contract, number, signed } from './scoreboard-shared';
+import { teamBoardImps } from '@/lib/scoring';
+import { number, signed } from './scoreboard-shared';
 import { DecimalScore } from './score-value';
 import { ArrowLeftRight } from 'lucide-react';
 
@@ -62,6 +62,7 @@ export function InterleavedRound({
           const closed = event.assignments.find((a) => a.matchId === m.id && a.room === 'closed')!;
           const own = teamId === m.a ? open : closed,
             other = teamId === m.a ? closed : open;
+          const imps = teamImpSides(m.runningImps, teamId === m.a);
           return (
             <section key={m.id}>
               <h4>
@@ -72,7 +73,9 @@ export function InterleavedRound({
               </button>}
               <p>
                 VP {number(teamId === m.a ? m.vpA : m.vpB)} :{' '}
-                {number(teamId === m.a ? m.vpB : m.vpA)} · 已比對 {m.completed} / {m.total} 副
+                {number(teamId === m.a ? m.vpB : m.vpA)}
+                {m.vpA !== null && imps && ` · IMP 合計 ${signed(imps[0])} : ${signed(imps[1])}`}
+                {' '}· 已比對 {m.completed} / {m.total} 副
               </p>
               <div className="table-scroll">
                 <table>
@@ -105,10 +108,7 @@ export function InterleavedRound({
                         <tr key={board}>
                           <td>{displayNumber}</td>
                           {[own, other].map((a, index) => {
-                            const r = awardedResult(
-                              event.results[resultKey(a.id, board)],
-                              index === 0 ? 'ns' : 'ew',
-                            );
+                            const key = resultKey(a.id, board);
                             return (
                               <td key={a.id}>
                                 <button
@@ -116,12 +116,8 @@ export function InterleavedRound({
                                   aria-label={`查看第 ${roundLabel(event, a.round)} 圈 ${a.table} 桌牌號 ${displayNumber}`}
                                   title="查看牌局" onClick={() => onBoard(board, a.id)}
                                 >
-                                  <Contract result={r} />
-                                  <small className="block mono team-raw-score">
-                                    {!isPlayed(r)
-                                      ? '—'
-                                      : signed(r.nsScore * (index === 0 ? 1 : -1))}
-                                  </small>
+                                  <TeamRoomResult result={event.results[key]} hasResult={event.hasResult?.[key]}
+                                    side={index === 0 ? 'ns' : 'ew'} />
                                 </button>
                               </td>
                             );

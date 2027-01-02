@@ -101,10 +101,10 @@ export function useEventResource(id: string, tab: Tab, setError: (message: strin
     const coversCompetition = merged.competition
       ? incoming.event.competition?.revision === merged.competition.revision
       : coversStage;
-    const { enteredBoards, receivedByParticipant, collectionProgress, resultCounts } = incoming.event;
+    const { enteredBoards, hasResult, receivedByParticipant, collectionProgress, resultCounts } = incoming.event;
     if (enteredBoards && receivedByParticipant && collectionProgress &&
         (!receipts.current || incoming.progressRevision > receipts.current.revision))
-      receipts.current = { revision: incoming.progressRevision, data: { enteredBoards, receivedByParticipant, collectionProgress, resultCounts } };
+      receipts.current = { revision: incoming.progressRevision, data: { enteredBoards, hasResult, receivedByParticipant, collectionProgress, resultCounts } };
     // Remap raw receipts to the chosen assignments even when they arrived
     // before the standings that introduced those assignments.
     const next = receipts.current ? mergeEventProgress(merged, receipts.current.data) : merged;

@@ -9,7 +9,7 @@ import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards, resultsWithoutRecorder, staffBoards } from '../public-event';
 import { eventProgress } from '../round-progress';
 import { stagePhase } from '../stage-lifecycle';
-import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
+import { canEstimateVp, displayedTeamScore, project, provisionalWithoutScores, rankStandings, teamMatchScores } from '../scoring';
 export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const { club } = event;
   const finalized = new Set(club?.finalized ?? []);
@@ -105,6 +105,19 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
   const projected = project({ ...event, results: scores, provisionalVp });
   if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
   const projection = publicTeamTotals(event, projected);
+  if (!event.knockout && event.teamMethod !== 'bam') {
+    // A match can show VP while another table is still playing some of its boards.
+    // Keep the VP calculation and standings on the released boards.
+    const hasUnreleasedScores = Object.keys(scores).length < results.length;
+    let all: ReturnType<typeof teamMatchScores> | undefined;
+    projection.matches.forEach((match, index) => {
+      if (provisionalWithoutScores(match) || (match.vpA === null && !canEstimateVp(match))) return;
+      const total = hasUnreleasedScores && match.completed < match.total
+        ? (all ??= teamMatchScores({ ...event, results: Object.fromEntries(results) })).matches[index]
+        : match;
+      match.runningImps = [total.marginA, total.marginB];
+    });
+  }
   if (!event.knockout && publication.timing.vp !== 'round') {
     const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
     const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));

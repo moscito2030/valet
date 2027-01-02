@@ -16,6 +16,10 @@ export function signed(value: number) {
   return value > 0 ? `+${value}` : displayNumber(value);
 }
 
+export function resultPlaceholder(hasResult?: boolean) {
+  return hasResult ? '未公開' : '待收分';
+}
+
 // Knockout validation can return a signed numeric limit.
 export function displayScoreError(message: string) {
   return message.replace(

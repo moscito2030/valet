@@ -11,8 +11,10 @@ import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../lib/model';
 import { canMutate } from '../lib/mutation-permissions';
 import { isCurrentSnapshotTag, publicVersion } from '../lib/public-version';
-import { publicSnapshot } from '../lib/read-models/public-event';
-import { project, teamMatchScores, vp } from '../lib/scoring';
+import { audienceEvent, publicSnapshot } from '../lib/read-models/public-event';
+import { mergeEventProgress } from '../lib/round-progress';
+import { resultPlaceholder, signed } from '../lib/score-format';
+import { canEstimateVp, project, teamMatchScores, vp } from '../lib/scoring';
 import type { Sql } from '../lib/storage/neon';
 import { createNormalizedRepository, readAdmin, readScoreboard } from '../lib/storage/normalized';
 import { readProgress } from '../lib/storage/progress';
@@ -105,6 +107,53 @@ test('explicit timings act independently', () => {
   assert.deepEqual(items.map(item => visible(publicSnapshot(event), item)), [true, true, true]);
 });
 
+test('room receipts distinguish missing, withheld and published contracts without exposing scores', () => {
+  const event = fixture();
+  const [open, closed] = event.assignments;
+  const key = resultKey(open.id, 1);
+  enter(event, open, 1);
+  const hidden = audienceEvent(event);
+  assert.deepEqual(hidden.hasResult, { [key]: true });
+  assert.equal(resultPlaceholder(hidden.hasResult?.[key]), '未公開');
+  assert.equal(resultPlaceholder(hidden.hasResult?.[resultKey(closed.id, 1)]), '待收分');
+  assert.deepEqual(hidden.results, {});
+  assert.doesNotMatch(JSON.stringify(hidden), /"nsScore"|"level"|"strain"|"declarer"|"tricks"|"lead"/);
+  event.boards[0].publishedContract = true;
+  const released = audienceEvent(event);
+  assert.deepEqual(released.results[key], event.results[key]);
+});
+
+test('a visible match VP releases both running margins, including comparisons still hidden from the VP calculation', () => {
+  const event = fixture('teams', 2);
+  const rows = event.assignments.filter(a => a.round === 1);
+  const first = rows.filter(a => a.matchId === rows[0].matchId);
+  for (const a of rows) enter(event, a, 1);
+  for (const a of first) enter(event, a, 2);
+  const held = publicSnapshot(event).projection.matches[0];
+  assert.deepEqual([held.vpA, held.vpB, held.marginA, held.marginB], [null, null, 0, 0]);
+  assert.equal(held.runningImps, undefined);
+
+  event.publicTiming = { ...manual, vp: 'board' };
+  const snapshot = publicSnapshot(event);
+  const match = snapshot.projection.matches[0];
+  assert.deepEqual([match.vpA, match.vpB], [vp(4, 2), vp(-4, 2)]);
+  assert.deepEqual(match.runningImps, [8, -8]);
+  assert.deepEqual(match.runningImps?.map(signed), ['+8', '−8']);
+  assert.deepEqual(snapshot.results, {});
+  assert.doesNotMatch(JSON.stringify(snapshot), /"nsScore"|"strain"|"tricks"|"lead"/);
+
+  event.publicTiming = { ...manual };
+  event.boards[0].publishedVp = true;
+  const estimated = publicSnapshot(event).projection.matches[0];
+  assert.ok(canEstimateVp(estimated));
+  assert.deepEqual(estimated.runningImps, [8, -8]);
+  event.boards[1].publishedVp = true;
+  const complete = publicSnapshot(event).projection.matches[0];
+  assert.deepEqual(complete.runningImps, [8, -8]);
+  event.boards.forEach(b => { b.publishedVp = false; b.publishedContract = true; });
+  assert.equal(publicSnapshot(event).projection.matches[0].runningImps, undefined);
+});
+
 for (const timing of ['round', 'board'] as const) for (const [item, flag] of [
   ['vp', 'publishedVp'], ['contract', 'publishedContract'], ['hands', 'published'],
 ] as const) {
@@ -174,6 +223,7 @@ test('manual VP publication controls imported provisional scores and standings',
   function check(shown: boolean) {
     const { matches, standings } = publicSnapshot(event).projection;
     const match = matches.find(row => row.id === first.matchId)!;
+    assert.equal(match.runningImps, undefined);
     assert.deepEqual([match.vpA, match.vpB, match.provisional],
       shown ? [14, 6, true] : [null, null, undefined]);
     for (const [id, score] of [[match.a, 14], [match.b, 6]] as const) {
@@ -400,7 +450,7 @@ test('stage timing and board-group commands publish once and invalidate the prev
     saved = await repo.mutateEvent(id, mutationSchema.parse({ ...payload, revision: saved.event.revision,
       requestId: randomUUID(), reason: '公開時機測試' }));
     const receipt = await progress();
-    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'receivedByParticipant', 'resultCounts', 'snapshotTag']);
+    assert.deepEqual(Object.keys(receipt).sort(), ['autoRefreshDisabled', 'collectionProgress', 'enteredBoards', 'hasResult', 'receivedByParticipant', 'resultCounts', 'snapshotTag']);
     const next = receipt.snapshotTag.slice(1, -1);
     assert.notEqual(next, tag);
     assert.equal(publishes, before + 1);
@@ -528,7 +578,13 @@ test('board timing rebuilds lazily by assignment version without projecting on t
         session.disconnect();
       }
     } else for (const row of assignments) await submitTablet(sql, id, play(row), false);
-    const immediate = (await progress()).snapshotTag;
+    const receipt = await progress();
+    const immediate = receipt.snapshotTag;
+    const snapshot = await (await readScoreboard(sql, id, null, false)).json();
+    const view = mergeEventProgress(snapshot, receipt);
+    assert.deepEqual(view.hasResult, Object.fromEntries(assignments.map(a => [resultKey(a.id, 1), true])));
+    assert.deepEqual(view.results, {});
+    assert.doesNotMatch(JSON.stringify(receipt), /"nsScore"|"strain"|"tricks"|"lead"/);
     assert.equal(publishes, before);
     await sql`UPDATE bridge_stages SET updated_at = now() - interval '31 seconds' WHERE id = ${id}`;
     let fresh = (await progress()).snapshotTag;

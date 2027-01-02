@@ -2,6 +2,7 @@ import { isPlayed } from './result-status';
 import type { PublicEvent } from './model';
 import { resultKey } from './model';
 import { directionalDatum } from './datum';
+import { resultPlaceholder } from './score-format';
 import { awardedResult, imps } from './scoring';
 
 export function boardButlerVolume(event: PublicEvent, board: number) {
@@ -33,7 +34,8 @@ export function pairScoreHistory(event: PublicEvent, person: string) {
     // matches sorting by board number alone.
     .sort((x, y) => x.a.round - y.a.round || x.board - y.board)
     .map(({ a, board }) => {
-      const score = event.projection.pairScores[resultKey(a.id, board)];
+      const key = resultKey(a.id, board);
+      const score = event.projection.pairScores[key];
       const value = score ? (a.ns === person ? score.ns : score.ew) : null;
       const valid = value != null && Number.isFinite(value) && !score.cancelled && (!mp || score.top > 0);
       const open = previous;
@@ -52,6 +54,7 @@ export function pairScoreHistory(event: PublicEvent, person: string) {
       }
       return {
         board, round: a.round, open,
+        placeholder: score ? '未有可計分成績' : resultPlaceholder(event.hasResult?.[key]),
         close: valid || score?.cancelled ? previous : null,
         low: valid || score?.cancelled ? field.length ? Math.min(...field) : previous : null,
         high: valid || score?.cancelled ? field.length ? Math.max(...field) : previous : null,

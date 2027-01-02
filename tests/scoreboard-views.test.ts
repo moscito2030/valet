@@ -2643,12 +2643,15 @@ function scoreViewFixture(kind: 'teams' | 'pairs', boardsPerRound: number, names
   return { change, play, player, get raw() { return event; } };
 }
 
-test('F7 contract-only double A+ shows both IMP margins from either team', () => {
+test('F7 double A+ shows both IMP margins from either team only with VP', () => {
   const scores = scoreViewFixture('teams', 2, ['A', 'B']);
   const [open, closed] = scores.raw.assignments;
   scores.change({ action: 'adjusted-score', assignmentId: open.id, board: 1, award: { ns: 'A+', ew: 'A+' } });
   scores.change({ action: 'board-publication', item: 'contract', board: 1, published: true });
   assert.equal(audienceEvent(scores.raw).projection.matches[0].vpA, null);
+  const hidden = scores.player(open.ns).querySelectorAll('.team-match-summary span.mono > span');
+  assert.deepEqual([...hidden].map(node => node.textContent), ['—', '—']);
+  scores.change({ action: 'board-publication', item: 'vp', board: 1, published: true });
   for (const id of [open.ns, open.ew]) {
     const summary = scores.player(id).querySelector('.team-match-summary')!;
     assert.deepEqual([...summary.querySelectorAll('span.mono > span')].map(s => s.textContent), ['+3', '+3']);
