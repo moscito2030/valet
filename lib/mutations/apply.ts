@@ -188,6 +188,7 @@ export function applyMutation(
       'stage-archive': '賽段封存設定',
       'team-roster': '隊伍賽員名單',
       'rosters-import': '匯入隊伍賽員名單',
+      'team-setup-import': '匯入賽前設定',
       'lineups-import': '匯入入座名單',
       'table-lineup': '桌次上場名單',
       'club-seats-setup': '設定位子數',

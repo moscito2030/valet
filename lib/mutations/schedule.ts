@@ -7,6 +7,8 @@ import { exportMovement, parseMovement } from '../imports';
 import { type BridgeEvent, type Mutation, type SwissConfig } from '../model';
 import { buildMovement } from '../movement-plans';
 import { participantNumber } from '../participant-number';
+import { applyRosterUpdates } from '../roster-mutations';
+import { planTeamSetup } from '../team-setup';
 import { parseRoundTimes } from '../round-times-import';
 import { playerBoardError } from '../schedule-limits';
 import { assertSwissTeams, publishSwiss, swissRoundComplete } from '../swiss';
@@ -36,6 +38,7 @@ export function applyScheduleCommand(
     {
       action:
         | 'round-control'
+        | 'team-setup-import'
         | 'round-times-import'
         | 'round-timing'
         | 'swiss-config'
@@ -93,16 +96,27 @@ export function applyScheduleCommand(
     }
     e.currentRound = command.round;
     e.roundPhase = command.phase;
-  } else if (command.action === 'round-times-import') {
+  } else if (command.action === 'round-times-import' || command.action === 'team-setup-import') {
     try {
-      const rows = parseRoundTimes(command.csv, e);
+      const setup = command.action === 'team-setup-import' ? planTeamSetup(e, command.csv) : undefined;
+      if (setup) {
+        if (setup.movement) {
+          setRoundCount(e, setup.movement.rounds);
+          Object.assign(e, setup.movement);
+        }
+        if (setup.byeVp !== undefined) e.byeVp = setup.byeVp;
+        e.participants = setup.participants;
+        applyRosterUpdates(e, setup.rosters);
+        e.roundTimes = {};
+      }
+      const rows = setup?.times ?? parseRoundTimes(command.csv, e);
       e.roundTimes ??= {};
       for (const row of rows) {
         if (row.startAt && row.endAt)
           e.roundTimes[row.round] = { startAt: row.startAt, endAt: row.endAt };
         else delete e.roundTimes[row.round];
       }
-      detail = rows
+      detail = setup ? `${setup.rosters.length} 隊，${e.rounds} 圈，每圈 ${e.boardsPerRound} 副` : rows
         .map((row) => `第 ${row.round} 圈：${row.startAt ?? '清除'} — ${row.endAt ?? '清除'}`)
         .join('；');
     } catch (error) {

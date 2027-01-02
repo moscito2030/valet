@@ -500,6 +500,15 @@ export const mutationSchema = z.discriminatedUnion('action', [
 
   z
     .object({
+      action: z.literal('team-setup-import'),
+      revision: z.number().int().min(1),
+      requestId: z.string().uuid(),
+      reason: z.string().trim().max(200).optional().transform(value => value || '匯入賽前設定'),
+      csv: z.string().min(1).max(200000),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('rosters-import'),
       revision: z.number().int().min(1),
       requestId: z.string().uuid(),

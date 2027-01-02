@@ -2,6 +2,7 @@ import { chicagoMovementCsv, directorResultsCsv, directorStageData, type JungleE
 import { hasCompleteDeal } from '@/lib/deal-sheet-boards';
 import { displayNumber } from '@/lib/score-format';
 import { supportsSheets } from '@/lib/sheets';
+import { exportTeamSetup, planTeamSetup, supportsTeamSetup } from '@/lib/team-setup';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { seatPairingProblem } from '@/lib/club-seats';
@@ -64,10 +65,11 @@ export function ImportPanel({
   const [additions, setAdditions] = useState<ReturnType<typeof lineupRosterAdditions>>([]);
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState('');
-  const { canImportMovement: canImport, canCorrect } = stageRules(event);
+  const { canImportMovement: canImport, canCorrect, canReplaceMovement } = stageRules(event);
   const registrationProblem = seatPairingProblem(event, deskCount);
   const canImportMovement = canImport && !registrationProblem;
-  const movementBlocked = importType === 'movement' && !canImportMovement;
+  const movementBlocked = (importType === 'movement' && !canImportMovement) ||
+    (importType === 'team-setup' && !canReplaceMovement);
   const sets = event.knockout ? dealSetOptions(event.knockout) : [];
   const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
   const pbnOpen = !event.knockout || importType === 'pbn';
@@ -88,7 +90,10 @@ export function ImportPanel({
     setError('');
     setPreview('');
     try {
-      if (importType === 'rosters') {
+      if (importType === 'team-setup') {
+        const { rosters, movement, times } = planTeamSetup(event as BridgeEvent, text);
+        setPreview(`${rosters.length} 隊，${times.length} 圈，每圈 ${movement?.boardsPerRound ?? event.boardsPerRound} 副，${movement ? '更新賽程' : '賽程不變'}`);
+      } else if (importType === 'rosters') {
         const rows = parseRosters(text, event);
         setPreview(
           '更新 ' +
@@ -143,8 +148,8 @@ export function ImportPanel({
     setConfirming(false);
     try {
       const payload =
-        importType === 'rosters'
-          ? { action: 'rosters-import', csv: text }
+        importType === 'rosters' || importType === 'team-setup'
+          ? { action: importType + '-import', csv: text }
           : importType === 'lineups'
             ? { action: 'lineups-import', csv: text, confirmAdditions: !!additions.length }
             : importType === 'pbn'
@@ -256,6 +261,7 @@ export function ImportPanel({
             <option value="pbn">牌型 PBN</option>
             <option value="round-times">各圈時間區間 CSV</option>
             {!event.swiss && event.teamFormat !== 'knockout' && <option value="movement" disabled={!canImportMovement}>賽程編排 CSV</option>}
+            {supportsTeamSetup(event) && <option value="team-setup" disabled={!canReplaceMovement}>賽前設定 CSV</option>}
             {event.kind === 'teams' && <option value="rosters">隊伍賽員名單 CSV</option>}
             {event.kind === 'teams' && <option value="lineups">入座名單 CSV</option>}
           </select>
@@ -304,7 +310,7 @@ export function ImportPanel({
             rows={importType === 'pbn' ? 5 : 8}
             value={text}
             onChange={(e) => changeText(e.target.value)}
-            placeholder={
+            placeholder={importType === 'team-setup' ? undefined :
               importType === 'rosters'
                 ? `teamId,teamName,captain,players\n${event.participants[0]?.id ?? 't1'},隊伍名稱,隊長姓名,賽員甲;賽員乙`
                 : importType === 'lineups'
@@ -352,9 +358,9 @@ export function ImportPanel({
           </Modal>
         )}
         {preview && <pre className="import-preview">{preview}</pre>}
-        {importType !== 'pbn' && <p className="footnote">
+        {importType !== 'pbn' && importType !== 'team-setup' && <p className="footnote">
           {importType === 'rosters'
-            ? '每隊一列，以 teamId 對應現有隊伍，teamName 僅供辨識。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
+            ? '每隊一列，以 teamId 對應現有隊伍。賽員以頓號或分號（;/；）分隔；取代所列隊伍的完整名單與隊長，留白表示清空。未列出的隊伍保持不變；仍在入座名單中的賽員不可移除。'
             : importType === 'lineups'
               ? '欄位：assignmentId,N,E,S,W。名單外的姓名經確認後加入所屬隊伍。空白座位表示清除，未列出的桌次保持不變。'
               : importType === 'round-times'
@@ -442,6 +448,7 @@ export function ExportPanel({ event, pbnOpen, dealSetId, jungle }: {
         {!event.chicago && csv('各圈時間區間', 'round-times', () => exportRoundTimes(event))}
         {csv('成績', 'results', () => special ? directorResultsCsv(event) : exportResultsCsv(event as BridgeEvent))}
         {csv('賽程編排', 'movement', () => event.chicago ? chicagoMovementCsv(event) : exportMovement(event as BridgeEvent))}
+        {supportsTeamSetup(event) && csv('賽前設定', 'team-setup', () => exportTeamSetup(event as BridgeEvent))}
         {hasDeals && (
           <>
             <button className="button subtle" disabled={disabled} onClick={downloadDeals}>
