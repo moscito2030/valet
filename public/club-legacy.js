@@ -119,6 +119,7 @@
     registrationVersion = '';
     clearWrite();
     view = seating = editor = null;
+    leaveWaiting();
     root.textContent = '';
     readError = message || '連結已失效或收分模式未開啟';
     showMessages();
@@ -1068,9 +1069,59 @@
     updateSave();
   }
 
+  function deviceQr(parent) {
+    if (lease && !retry && !busy) {
+      button(parent, '裝置 QR', function () { location.replace('/t-legacy.html#qr.' + lease); }, false, 'device-qr');
+    }
+  }
+
+  function leaveWaiting() {
+    if (!root.parentNode.classList.contains('club-waiting')) return;
+    root.parentNode.classList.remove('club-waiting');
+  }
+
+  function renderWaiting(waiting) {
+    root.parentNode.classList.add('club-waiting');
+    var fonts = add(root, 'link');
+    fonts.rel = 'stylesheet';
+    fonts.href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=DM+Sans:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap';
+    var header = add(root, 'header', 'club-page-heading');
+    add(header, 'h1', '', view.deviceLabel);
+    add(header, 'p', 'club-event-name', [view.name, waiting.roundLabel, waiting.status].filter(Boolean).join(' · '));
+    if (waiting.teams.length) {
+      var card = add(root, 'section', 'panel seating-panel waiting-card');
+      for (var i = 0; i < waiting.teams.length; i++) {
+        var team = waiting.teams[i];
+        var row = add(card, 'section', 'seating-row');
+        row.setAttribute('aria-label', directions[team.side]);
+        var title = add(row, 'h2', '', directions[team.side] + ' ');
+        add(title, 'b', '', team.number);
+        if (team.name) {
+          title.appendChild(document.createTextNode(' '));
+          add(title, 'b', 'seating-team-name', team.name);
+        }
+        if (team.players) add(row, 'p', 'waiting-roster', team.players);
+      }
+    }
+    deviceQr(add(root, 'div', 'club-footer-links'));
+    var nav = add(root, 'nav', 'club-footer-links');
+    nav.setAttribute('aria-label', '收分參考工具');
+    function reference(label, href) {
+      var link = add(nav, 'a', '', label);
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      add(link, 'span', '', '↗\uFE0E').setAttribute('aria-hidden', 'true');
+    }
+    reference('公開記分板', '/?event=' + encodeURIComponent(view.id) + '&view=standings');
+    reference('收分操作手冊', '/manual/players.html');
+  }
+
   function render() {
     root.textContent = '';
     showMessages();
+    if (view.waiting) return renderWaiting(view.waiting);
+    leaveWaiting();
     if (needsRegistration()) return;
     var table = view.deviceLabel || (view.assignment ? '第 ' + view.assignment.table + ' 桌' : view.pairName);
     var round = view.segmentLabel || (view.round ? '第 ' + (view.roundLabel || view.round) + ' 圈' : '尚未開始');
@@ -1094,9 +1145,7 @@
       renderEditor(panel);
       return;
     }
-    if (lease && !retry && !busy) {
-      button(root, '裝置 QR', function () { location.replace('/t-legacy.html#qr.' + lease); }, false, 'device-qr');
-    }
+    deviceQr(root);
     if (seating) {
       renderSeats(panel);
       return;
