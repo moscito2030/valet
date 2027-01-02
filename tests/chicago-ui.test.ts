@@ -671,7 +671,8 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
     assert.equal(new Set(boards().map((row) => row.className)).size, 1);
     await act(async () => boards()[3].click());
     assert.match(document.querySelector('dialog[open]')!.textContent!, /牌 4 · /);
-    await act(async () => button('取消')!.click());
+    await act(async () => button('取消輸入')!.click());
+    assert.equal(document.querySelector('dialog[open]'), null);
     await act(async () => boards()[0].click());
     assert.ok(document.querySelector('dialog[open] #club-score-editor'));
     assert.equal(document.querySelectorAll('#club-score-editor .contract-entry button:enabled').length, 8);
@@ -706,6 +707,7 @@ test('Chicago card opens empty rows for entry and saved rows for details and ver
       ['我方收益', '−3'], ['500 × (−3)', '−1,500'],
     ]);
     await act(async () => button('更正此副')!.click());
+    assert.ok(button('取消更正')?.closest('.modal-heading'));
     const { N, W, E, S } = chicagoHcpCross();
     assert.deepEqual([N.value, W.value, E.value, S.value], ['12', '9', '8', '11']);
     await setHcp(N, 14);

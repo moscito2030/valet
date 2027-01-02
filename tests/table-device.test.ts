@@ -876,6 +876,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   }
   assert.doesNotMatch(card.textContent!, /尚未輸入|未收分|待輸入完成|更正/);
   await click('輸入牌 3');
+  assert.ok(button('取消輸入牌 3'));
   assert.equal(button('儲存這副成績')?.disabled, true);
   assert.equal(container.querySelector('.club-score-preview'), null);
   assert.match(container.querySelector('.club-team-page > #club-score-editor h2')!.textContent!, /牌 3/);
@@ -909,6 +910,7 @@ test('team card accepts boards out of order and automatically reviews complete s
   assertReview();
   await click('有誤，返回更正');
   await click('更正牌 1，Pass，東西 0');
+  assert.ok(button('取消更正牌 1，Pass，東西 0'));
   for (const choice of ['3 階', '無將', '東', '剛好完成，9 墩']) await click(choice);
   assert.equal(button(saveScore)?.textContent, '儲存 3NT 東 = · +400');
   for (const choice of ['北', '首引黑桃', '首引 T']) await click(choice);
@@ -1155,6 +1157,24 @@ test('an unseated shared tablet skips seating after the first score and still al
   assert.ok(button('請點選負責輸入的人'));
 });
 
+test('牌列與編輯器標題都能取消輸入或更正，不送出草稿', async t => {
+  const { render, click, button, container, editor, posts } = scoreTablet(t);
+  await render();
+  const rows = container.querySelector('.club-board-list')!;
+  for (const action of ['輸入', '更正']) {
+    await click(action, rows);
+    const label = '取消' + action;
+    assert.equal(button(label, rows)?.title, label);
+    assert.equal(editor()!.querySelector('header button')?.textContent, label);
+    assert.equal(editor()!.querySelectorAll('.button-row button').length, 1);
+    await click('Pass');
+    await click(label, action === '輸入' ? rows : editor()!);
+    assert.equal(editor(), null);
+    assert.ok(button(action, rows));
+  }
+  assert.deepEqual(posts, []);
+});
+
 test('scorecard uses Chinese directions for vulnerability, raw scores and director rulings', async t => {
   const { card, render, click, editor, container, tick } = scoreTablet(t);
   card.boards[1].vulnerability = 'EW';
@@ -1162,7 +1182,7 @@ test('scorecard uses Chinese directions for vulnerability, raw scores and direct
   await click('輸入');
   assert.match(editor()!.querySelector('h2')!.textContent, /東西有身價/);
   assert.equal(editor()!.querySelector('.score-preview-value'), null);
-  await click('關閉');
+  await click('取消輸入', editor()!);
 
   const result = card.boards[0].result!;
   card.boards[0].result = { ...result, split: { ns: result, ew: { ...result, tricks: 8, nsScore: -50 } } };
@@ -1709,7 +1729,7 @@ test('S8 a reload during the GET after a deduplicated 200 checks the saved recei
   assert.equal(notice(), updatedScore);
   assert.equal(box().replays[0].expected, undefined);
   assert.ok(editor());
-  await click('關閉', editor()!);
+  await click('取消更正', editor()!);
   await click('知道了');
   await act(async () => { slow.resolve(Response.json(card)); });
   await reload();
@@ -1966,7 +1986,7 @@ for (const change of ['corrected', 'cleared', 'both corrected', 'delayed readbac
     assert.match(row(1).textContent!, change === 'both corrected' ? /8 墩/ : /Pass/);
     assert.equal(notice(), change === 'both corrected' ? updatedScore.replace('1', '1, 2') : updatedScore);
     assert.ok(editor());
-    await click('關閉', editor()!);
+    await click(change === 'cleared' ? '取消輸入' : '取消更正', editor()!);
     await tick();
     assert.doesNotMatch(container.textContent!, /成績已儲存。|交給.+核對|確認並鎖定/);
     await click('知道了');
@@ -2518,7 +2538,7 @@ test('S6 invalidating a draft announces its original round once, while closing i
   await render();
   await click('輸入');
   await click('Pass');
-  await click('關閉', editor()!);
+  await click('取消輸入', editor()!);
   card.round++;
   await tick();
   assert.equal(notice(), undefined);

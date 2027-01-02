@@ -1094,7 +1094,7 @@
     var header = add(panel, 'div', 'row heading');
     add(header, 'h2', '', '牌 ' + displayedBoardNumber(row.number) + ' · ' +
       (mini ? '迷你橋牌 · 無身價' : seats[row.dealer] + '發牌 · ' + vulnerabilities[row.vulnerability]));
-    button(header, '關閉', function () { editor = null; clearWrite(); render(); });
+    button(header, row.result ? '取消更正' : '取消輸入', function () { editor = null; clearWrite(); render(); });
     if (mini || view.gameMode === 'chicago') hcpFields(panel);
     contractFields(panel);
     trickFields(panel);

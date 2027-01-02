@@ -261,6 +261,8 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   }
   const base = { assignmentId: first.assignment.id, miniBridge: false, lead: '' };
   ui.row(1).click();
+  ui.click('取消輸入');
+  ui.row(1).click();
   ui.click('4 階', '紅心', '北', '賭倍（DBL）', '−1', '首引 T');
   assert.ok(ui.document.querySelector<HTMLButtonElement>('#save')!.disabled);
   ui.click('首引梅花');
@@ -276,6 +278,8 @@ test('ten unnamed teams through the actual GET, seatingSubmission, POST bodySche
   assert.match(ui.row(3).textContent!, /Pass已收分0/);
   assert.equal(ui.row(1).tagName, 'DIV');
   ui.click('有誤，返回更正');
+  ui.row(2).click();
+  ui.click('取消更正');
   ui.row(2).click();
   ui.click('再賭倍（RDBL）', '=');
   await storeResult({ ...base, board: 2, level: 3, strain: 'NT', declarer: 'E', doubled: 4, tricks: 9 });

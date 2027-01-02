@@ -782,6 +782,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
   // Keep the segment and board range visible even for a long custom round name.
   const partStart = data?.segmentLabel?.lastIndexOf(' · ') ?? -1;
   const board = data?.boards.find(b => b.number === draft?.board);
+  const cancelLabel = board?.result ? '取消更正' : '取消輸入';
   const { scored, savable } = scoreEntry(draft, chicago);
   const scoreSide = data ? collectionScoreSide(data) : 'NS';
   const entryHint = !data || reviewing ? null
@@ -797,20 +798,22 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
     : null;
   const scoreForm = data && draft && board && !data.assignment?.lockedBoards?.includes(draft.board) && editable && (
       <form ref={chicago ? undefined : scoreEditor} inert={busy} id="club-score-editor"
-        className={chicago ? 'chicago-editor club-section' : 'panel club-section'}
+        className={chicago ? 'chicago-editor club-section' : 'panel club-section club-editor'}
         onSubmit={e => { e.preventDefault(); void submit(false); }}>
         {editor.failure && <div className="alert" role="status">未確認送達</div>}
         {chicago ? <>
           {error && <div className="alert error" role="alert">{error.message}</div>}
           {notice && <div className="alert" role="status">{notice.message}</div>}
-        </> : <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>}
+        </> : <header>
+          <h2>牌 {displayBoardNumber(draft.board)} · {data.gameMode === 'minibridge' ? '迷你橋牌 · 無身價' : vulNames[board.vulnerability]}</h2>
+          <button type="button" className="button subtle" onClick={() => setDraft(null)}>{cancelLabel}</button>
+        </header>}
         <ScoreEntryFields key={draft.board} form={draft} onChange={setDraft} chicago={chicago}
           dealer={board.dealer} expectedHcp={board.hcp} disabled={busy || refreshBoards.includes(draft.board)} />
         {data.gameMode === 'minibridge' && scored && <DeclarerWarning value={scored} actualHcp={board.hcp} dealer={board.dealer} />}
         <div className="button-row">
           <ScoreSaveButton result={scored} vulnerability={board.vulnerability} side={teamScoreSide}
             disabled={busy || refreshBoards.includes(draft.board) || !savable} />
-          <button type="button" className="button subtle" onClick={() => setDraft(null)}>{chicago ? '取消' : '關閉'}</button>
         </div>
       </form>
   );
@@ -1046,6 +1049,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
             const entry = entries.find(e => e.submission.result.board === b.number);
             const pending = entry?.state === 'pending' ? entry.submission.result : null;
             const editing = draft?.board === b.number;
+            const action = editing ? cancelLabel : b.result ? '更正' : '輸入';
             const protectedBoard = data.assignment?.lockedBoards?.includes(b.number);
             const canEdit = editable && !protectedBoard && (!b.result || (isPlayed(b.result) && !b.result.split));
             const canScore = canEdit && !entry;
@@ -1072,7 +1076,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
                 {canScore
                   ? <button type="button" className={rowClass}
                     disabled={disabled} aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
-                    aria-label={`${editing ? '關閉' : result ? '更正' : '輸入'}牌 ${number}${result && score ? `，${describeContract(result)}，${collectionScoreLabel(score, teamScoreSide)}` : ''}`}
+                    aria-label={`${action}牌 ${number}${result && score ? `，${describeContract(result)}，${collectionScoreLabel(score, teamScoreSide)}` : ''}`}
                     onClick={toggle}>{row}</button>
                   : <div className={rowClass}>{row}</div>}
                 {pending && <small>待送</small>}
@@ -1089,10 +1093,10 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
                   disabled={disabled || !!entry.submission.result.miniBridge !== (data.gameMode === 'minibridge')}
                   onClick={() => edit(b.number, entry)}>重新輸入</button>
               </> : !card && !teamCard && (data.role === 'input' || data.role === 'shared') && <button className="button subtle"
-                disabled={disabled || !!pending} title={editing ? b.result ? '關閉更正介面' : '關閉輸入介面' : undefined}
+                disabled={disabled || !!pending} title={editing ? cancelLabel : undefined}
                 aria-expanded={editing} aria-controls={editing ? 'club-score-editor' : undefined}
                 onClick={toggle}>
-                {protectedBoard ? '已鎖定' : pending ? '更正' : editing ? '關閉' : b.result ? '更正' : '輸入'}
+                {protectedBoard ? '已鎖定' : pending ? '更正' : action}
               </button>}
             </div>;
           })}</div>
@@ -1114,7 +1118,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
       />}
       {chicago && scoreForm && board ? (
         <Modal title={`牌 ${displayBoardNumber(board.number)} · ${seatNames[board.dealer]}發牌 · ${vulNames[board.vulnerability]}`}
-          onClose={() => setDraft(null)}>
+          closeLabel={cancelLabel} onClose={() => setDraft(null)}>
           {scoreForm}
         </Modal>
       ) : scoreForm}
