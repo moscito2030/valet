@@ -36,9 +36,9 @@ test('manual sheets use no stage requests and collate the two-page rounds', asyn
   });
   await page.route('https://**/*', (route) => route.abort());
   await page.goto('/sheets');
-  const input = page.getByLabel('牌號', { exact: true });
+  const input = page.getByRole('textbox', { name: '牌號', exact: true });
   await input.fill('7-12\n2,2');
-  await expect(page.getByRole('alert')).toContainText('第 2 行');
+  await expect(page.locator('main').getByRole('alert')).toHaveText('第 2 行牌號 2 重複');
   await expect(page.getByRole('button', { name: /列印/ })).toBeDisabled();
   await input.fill('7-12\n1-20');
   await page.getByLabel('份數').fill('2');
