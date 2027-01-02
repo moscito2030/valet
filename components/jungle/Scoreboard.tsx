@@ -1,4 +1,5 @@
 import { displayNumber } from '@/lib/score-format';
+import { matchStatus } from '@/lib/match-status';
 import { useState } from 'react';
 import { resultKey, type Assignment, type PublicEvent, type Standing } from '@/lib/model';
 import { comparison } from '@/lib/read-models/jungle';
@@ -61,7 +62,7 @@ function Matches({
           const away = standings.find((s) => s.id === m.b)!;
           // Subtract published rounds from the count of boards received in both rooms.
           const received = (event.receivedByParticipant?.[m.a] ?? home.played) - home.played;
-          const progress = !m.bamBoards && received < m.total && `${received}/${m.total}`;
+          const progress = matchStatus(event, { ...m, completed: received });
           const score =
             m.bamBoards && m.vpA != null && m.vpB != null ? (
               <span className="jungle-match-score">
@@ -83,16 +84,14 @@ function Matches({
                 <span className="jungle-match-center jungle-number">
                   {score}
                   {first === second ? (
-                    <small>
-                      第 {first} 桌{progress && ` · ${progress}`}
-                    </small>
+                    <small>第 {first} 桌</small>
                   ) : (
                     <>
                       <small>開室第 {first} 桌</small>
                       <small>閉室第 {second} 桌</small>
-                      {progress && <small>{progress}</small>}
                     </>
                   )}
+                  <small>{progress}</small>
                 </span>
                 <span className="team-away">{away.name}</span>
               </button>

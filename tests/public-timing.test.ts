@@ -6,6 +6,10 @@ import { Session } from 'node:inspector/promises';
 import test from 'node:test';
 import { readyBoardGroups, reviewBoardGroups } from '../lib/board-publication-ready';
 import { competitionUpdateSchema, createCompetition } from '../lib/competition-record';
+import { clubReviewVersion } from '../lib/club-confirmation';
+import { bracketStatus, bracketTotals } from '../lib/knockout-display';
+import { matchStatus } from '../lib/match-status';
+import { apply, command, decide, fixture as knockout, play as playMatch } from './helpers/knockout';
 import { makeBoard } from '../lib/domain/board-factory';
 import { createEvent } from '../lib/domain/event-factory';
 import { mutationSchema, resultKey, type Assignment, type BridgeEvent, type InteractiveMutation, type Mutation, type StoredEvent } from '../lib/model';
@@ -94,6 +98,145 @@ for (const timing of timings) for (const item of items) {
     }
   });
 }
+
+test('match status follows the selected round and both current room approvals', () => {
+  let event = fixture('teams', 2);
+  event.currentRound = 0;
+  event.roundPhase = 'break';
+  const status = (index = 0) => {
+    const view = publicSnapshot(event);
+    return matchStatus(view, view.projection.matches[index]);
+  };
+  assert.equal(status(), '尚未開始');
+  event = apply(event, { action: 'round-control', round: 1, phase: 'playing' });
+  const [open, closed] = event.assignments;
+  open.seating = { recorderSeat: 'N' };
+  assert.equal(status(), '已比對 0 / 2 副');
+  assert.equal(status(2), '尚未開始');
+  for (const board of open.boards) {
+    event.boards[board - 1].publishedVp = true;
+    for (const room of [open, closed]) enter(event, room, board);
+    assert.equal(status(), `已比對 ${board} / 2 副`);
+  }
+  const tokenHash = 'a'.repeat(64);
+  event.club!.tokens[tableDeviceKey(event, open)] = tokenHash;
+  event = apply(event, { action: 'club-play', round: 1, tokenHash, confirm: true,
+    reviewVersion: clubReviewVersion(event, open) });
+  assert.equal(status(), '已比對 2 / 2 副');
+  event = apply(event, { action: 'club-complete-table', round: 1, assignmentId: closed.id });
+  assert.deepEqual(event.club!.finalized, []);
+  assert.equal(status(), '已確認');
+  assert.equal(status(1), '已比對 0 / 2 副');
+  assert.doesNotMatch(JSON.stringify(publicSnapshot(event)), /reviewVersion|confirmations|forced|recorderSeat|tokens/);
+  event = apply(event, { action: 'results', results: [{ ...play(open).result!, tricks: 8 }] });
+  assert.equal(status(), '已比對 2 / 2 副');
+});
+
+for (const mode of ['absent', 'disabled']) {
+  test(`director finalization confirms every match with club collection ${mode}`, () => {
+    const event = fixture();
+    if (mode === 'absent') delete event.club;
+    else event.club!.enabled = false;
+    for (const board of event.boards) board.publishedVp = true;
+    const scored = apply(event, {
+      action: 'results',
+      results: event.assignments.flatMap(row => row.boards.map(board => play(row, board).result!)),
+    });
+    const review = publicSnapshot(scored);
+    assert.equal(review.status, 'review');
+    assert.ok(review.projection.matches.every(match => matchStatus(review, match) === '已比對 2 / 2 副'));
+    const final = publicSnapshot(apply(scored, { action: 'settings', status: 'finished' }));
+    assert.ok(final.projection.matches.every(match => matchStatus(final, match) === '已確認'));
+  });
+}
+
+test('direct scoring starts just the affected round even before collection opens', () => {
+  const event = fixture('teams', 2);
+  event.currentRound = 0;
+  event.roundPhase = 'break';
+  const row = event.assignments.find(a => a.round === 2)!;
+  enter(event, row, row.boards[0]);
+  const view = publicSnapshot(event);
+  assert.deepEqual(view.results, {});
+  assert.equal(matchStatus(view, view.projection.matches[0]), '尚未開始');
+  assert.equal(matchStatus(view, view.projection.matches[2]), '已比對 0 / 2 副');
+});
+
+test('interleaved cards start by viewed round and require both rounds to settle', () => {
+  const stage = createEvent({ name: '交錯測試', kind: 'teams', names: ['A', 'B', 'C'],
+    date: '2027-01-02', venue: '', rounds: 3, boardsPerRound: 1 });
+  const event = apply(stage, { action: 'movement-plan', plan: 'team-interleaved-3', rounds: 4, boardsPerRound: 1 });
+  const first = event.assignments.find(a => a.round === 1)!;
+  const status = (round: number) => {
+    const view = publicSnapshot(event);
+    return matchStatus(view, view.projection.matches.find(m => m.id === first.matchId)!, round);
+  };
+  event.currentRound = 1;
+  event.club = { mode: 'table', enabled: true, tokens: {}, confirmations: {}, finalized: [1] };
+  assert.equal(status(1), '已比對 0 / 1 副');
+  assert.equal(status(2), '尚未開始');
+  event.currentRound = 2;
+  event.club.finalized.push(2);
+  assert.equal(status(1), '已確認');
+  assert.equal(status(2), '已確認');
+});
+
+test('knockout status follows the segment until the decision is released or the stage ends', () => {
+  let event = knockout(2, [[2]]);
+  const status = () => {
+    const view = publicSnapshot(event);
+    const match = view.knockout!.rounds[0].matches[0];
+    return bracketStatus(view, match, bracketTotals(match, view.projection, 1).current);
+  };
+  assert.equal(status(), '尚未開始');
+  event = apply(event, { action: 'round-control', round: 1, phase: 'playing' });
+  assert.equal(status(), '已比對 0 / 2 副');
+  event = playMatch(event, 'r1m1');
+  for (const board of event.boards) board.publishedVp = true;
+  assert.equal(status(), '已比對 2 / 2 副');
+  event.club = { mode: 'table', enabled: true, tokens: {}, confirmations: {}, finalized: [],
+    publishedAssignments: event.assignments.map(a => a.id) };
+  assert.equal(status(), '已確認');
+  event = decide(event, 'r1m1');
+  assert.equal(status(), '已確認');
+  event = apply(event, { action: 'knockout-release', matchId: 'r1m1', published: true });
+  assert.equal(status(), '已結束');
+  event = apply(event, { action: 'knockout-release', matchId: 'r1m1', published: false });
+  event.status = 'finished';
+  assert.equal(status(), '已結束');
+});
+
+test('tablet approvals and corrections refresh match status while scores stay private', async t => {
+  const db = await createTestDb();
+  t.after(db.close);
+  const repo = createNormalizedRepository(db.sql);
+  const event = fixture();
+  const [open, closed] = event.assignments;
+  for (const row of [open, closed]) for (const board of row.boards) enter(event, row, board);
+  await insertTestStage(repo, event);
+  let tag: string | null = null;
+  async function check(expected: string) {
+    const progress = await (await readProgress(db.sql, event.id, null, false)).json();
+    const response = await readScoreboard(db.sql, event.id, tag, false);
+    assert.equal(response.status, 200);
+    tag = response.headers.get('etag');
+    assert.equal(tag, progress.snapshotTag);
+    const view = await response.json();
+    assert.deepEqual(view.results, {});
+    assert.equal(matchStatus(view, view.projection.matches[0]), expected);
+  }
+  await check('已比對 0 / 2 副');
+  for (const row of [open, closed]) {
+    await submitTablet(db.sql, event.id, { ...play(row), result: undefined, confirm: true,
+      reviewVersion: clubReviewVersion(event, row) }, false);
+    await check(row === open ? '已比對 0 / 2 副' : '已確認');
+  }
+  const current = await repo.getEvent(event.id);
+  await repo.mutateEvent(event.id, command(current.event, {
+    action: 'results', results: [{ ...play(open).result!, tricks: 8 }],
+  }));
+  await check('已比對 0 / 2 副');
+});
 
 test('explicit timings act independently', () => {
   const event = fixture('teams', 2);

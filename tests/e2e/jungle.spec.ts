@@ -685,7 +685,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
   await publicPage.goto(origin + '/?event=' + id);
   const publicContent = publicPage.locator('.jungle');
   const match = publicContent.locator('.jungle-matches');
-  await expect(match.locator('.jungle-match-heading')).toContainText('第 1 桌 · 1/2');
+  await expect(match.locator('.jungle-match-heading')).toContainText('已比對 1 / 2 副');
   await pass(1);
   await expect(seating).toContainText('目前累積 BAM 0');
   await expect(unscored).toHaveCount(0);
@@ -704,7 +704,7 @@ test('Jungle Cup from stage dialog to phone scoring and public reveal', async ({
     expect(JSON.stringify(card)).not.toMatch(/"isSpy"|"spies"|"votes"|"reveal"|"face"/);
   }
   await checkBlackout(1);
-  await expect(match).not.toContainText(/\d\/2/, { timeout: 12000 });
+  await expect(match).toContainText('已比對 2 / 2 副', { timeout: 12000 });
   await expect(match).toContainText('未公開');
   await expect(match).not.toContainText(/1NT|120|隊伍名單|累計|BAM/);
   await expect(match.locator('th, svg, .jungle-spy')).toHaveCount(0);

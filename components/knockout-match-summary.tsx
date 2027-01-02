@@ -1,7 +1,7 @@
 import type { PublicEvent } from '@/lib/model';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import { matchOf } from '@/lib/knockout-status';
-import { teamName, matchProgress, knockoutSlots, type bracketTotals } from '@/lib/knockout-display';
+import { bracketStatus, teamName, matchProgress, knockoutSlots, type bracketTotals } from '@/lib/knockout-display';
 import { ScoreValue } from './score-value';
 
 const knockoutDecisionLabel = (method?: string) =>
@@ -44,9 +44,7 @@ export function KnockoutMatchSummary({
       (decision.method !== 'score' ? ' · ' + knockoutDecisionLabel(decision.method) : '')
     : !totals
       ? matchProgress(event, match).state
-      : score.complete
-        ? '已收齊'
-        : '';
+      : bracketStatus(event, match, totals.current);
   const row = (
     label: string,
     a: number | null,

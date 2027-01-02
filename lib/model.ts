@@ -939,6 +939,8 @@ export type MatchScore = {
   ruling?: { imps: [number, number]; awards: [number, number] };
   // Public snapshots only: VP appears as boards come in, without waiting for a release.
   vpLive?: true;
+  // Public match status, independent of score publication.
+  confirmed?: true;
   hasComparedScore?: true;
   completed: number;
   total: number;
@@ -966,6 +968,8 @@ export type PublicEvent = Omit<BridgeEvent, 'jungle' | 'audit' | 'clearedScoreRo
   jungleCup?: ReturnType<typeof import('./read-models/jungle').publicJungle>;
   chicagoTables?: import('./chicago-history').ChicagoTable[];
   hasStarted?: boolean;
+  // Rounds with activity beyond the current collection round.
+  additionalStartedRounds?: number[];
   penalties?: Record<string, (Pick<Penalty, 'round' | 'amount'> & { reason?: string })[]>;
   clubEnabled?: boolean;
   // Boards with a stored result, keyed by assignment. Includes unconfirmed club

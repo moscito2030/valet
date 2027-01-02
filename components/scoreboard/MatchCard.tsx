@@ -1,10 +1,6 @@
 import { ArrowRight, Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 
-export function comparedBoards(completed: number, total: number) {
-  return completed === total ? '已收齊' : `已比對 ${completed} / ${total} 副`;
-}
-
 export function MatchCard({
   title,
   progress,

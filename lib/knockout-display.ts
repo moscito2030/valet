@@ -1,7 +1,8 @@
 import { segments, sourceTeam } from './knockout';
 import type { Bracket, Match, Round } from './knockout-schema';
 import { matchOf } from './knockout-status';
-import { resultKey, type Assignment, type PublicEvent } from './model';
+import { matchStatus } from './match-status';
+import { resultKey, type Assignment, type MatchScore, type PublicEvent } from './model';
 import { boardRange } from './board-groups';
 
 const titles: Record<number, string> = {
@@ -192,6 +193,11 @@ export function knockoutBoardGroups(ko: Bracket, showOwners = false) {
     }
     return groups;
   });
+}
+
+export function bracketStatus(event: PublicEvent, match: Match, current?: MatchScore) {
+  if (match.decision?.published || event.status === 'finished') return '已結束';
+  return current ? matchStatus(event, current) : '待排桌';
 }
 
 // Use only the scoreboard projection. Receipt counts and visible contracts can

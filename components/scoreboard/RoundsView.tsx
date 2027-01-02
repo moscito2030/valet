@@ -1,6 +1,7 @@
 import { ChicagoMatches } from '../chicago-matches';
 import { EmptyCompetition } from '../competition-widgets';
 import { tableProgress } from '@/lib/knockout-display';
+import { matchStatus } from '@/lib/match-status';
 import { displayedBoardRange } from '@/lib/board-navigation';
 import type { PublicEvent } from '@/lib/model';
 import { participantNumber } from '@/lib/participant-number';
@@ -12,7 +13,7 @@ import {
   teamStandingsThroughRound,
 } from '@/lib/scoring';
 import { roundLabel } from '@/lib/team-movement';
-import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './MatchCard';
+import { MatchCard, MatchResultsLink, MatchTeam } from './MatchCard';
 import { MatchVpScale, matchVp } from '../match-vp-scale';
 import { ScoreValue } from '../score-value';
 import { InterleavedRound } from '../interleaved-round';
@@ -135,7 +136,7 @@ export function RoundsView({
                     ? `與 ${roundLabel(event, event.assignments.find((a) => a.matchId === m.id && a.round !== round)!.round)} 圈比較`
                     : `第 ${event.assignments.find((a) => a.matchId === m.id)?.table ?? '—'} 桌`
                 }
-                progress={comparedBoards(m.completed, m.total)}
+                progress={matchStatus(event, m, round)}
                 bottom={
                   <>
                     <MatchVpScale event={event} match={m} started={started} />
