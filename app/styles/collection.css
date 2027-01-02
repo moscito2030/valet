@@ -497,6 +497,10 @@
 }
 .contract-pager { width: 44px; min-width: 44px; padding: 0; color: var(--text-primary); font-size: 22px; }
 #club-score-editor.panel { overflow: visible; }
+/* Keep the editor above the appearance button when scrollIntoView opens it. */
+.club-editor { scroll-margin-bottom: calc(64px + env(safe-area-inset-bottom)); }
+.club-editor > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.club-editor h2 { margin: 0; }
 #club-score-editor.panel, .score-correction { container: club-editor / inline-size; }
 @container club-editor (min-width: 620px) {
   :is(#club-score-editor, .score-correction) .contract-entry {
@@ -509,7 +513,9 @@
   :is(#club-score-editor, .score-correction) .contract-lead { grid-column: 1 / -1; }
   :is(#club-score-editor, .score-correction) .contract-group { gap: 4px; justify-content: flex-end; }
 }
-#club-score-editor .button-row .button, .score-correction .score-actions .button.primary { min-height: 48px; padding: 12px 16px; font-size: 16px; }
+#club-score-editor :is(header, .button-row) .button,
+.modal:has(> .chicago-editor) .modal-heading .button,
+.score-correction .score-actions .button.primary { min-height: 48px; padding: 12px 16px; font-size: 16px; }
 #club-score-editor .button-row .button.primary { flex: 1; }
 :is(#club-score-editor, .score-correction) .button.primary:not(:disabled) {
   background: color-mix(in srgb, var(--action-primary) 14%, var(--surface-bg));

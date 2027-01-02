@@ -15,10 +15,12 @@ import { reportWriteError } from './admin/write-conflict';
 export function Modal({
   title,
   children,
+  closeLabel,
   onClose,
 }: {
   title: string;
   children: React.ReactNode;
+  closeLabel?: string;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -38,8 +40,12 @@ export function Modal({
     >
       <div className="modal-heading">
         <h2>{title}</h2>
-        <button className="icon-button" aria-label="關閉" onClick={onClose}>
-          <X size={20} />
+        <button
+          className={closeLabel ? 'button subtle' : 'icon-button'}
+          aria-label={closeLabel ?? '關閉'}
+          onClick={onClose}
+        >
+          {closeLabel ?? <X size={20} />}
         </button>
       </div>
       {children}
