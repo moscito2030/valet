@@ -533,6 +533,32 @@ test('readback distinguishes a lost receipt from a subsequent correction', t => 
   assert.match(ui.row(1).textContent!, /Pass/);
 });
 
+test('舊版在首次查詢報名前剛配成搭檔，立即用原連結讀收分卡', t => {
+  const ui = browser(t);
+  ui.take().respond({ code: 'club-link-invalid' }, 403);
+  const check = ui.take('GET', endpoint + '/registration');
+  assert.equal(check.headers.get('X-Valet-Club-Entry'), 'legacy');
+  check.respond({ status: 'pair', v: '3.p1' });
+  ui.take().respond(seated('pairs'));
+  assert.equal(ui.document.querySelector('#messages')!.textContent, '');
+  assert.ok(ui.row(1));
+});
+
+test('舊版只輪詢報名狀態，提示不重複，連結撤銷即停止', t => {
+  const ui = browser(t);
+  ui.take().respond({ code: 'club-link-invalid' }, 403);
+  ui.take('GET', endpoint + '/registration').respond({ status: 'desk', v: '2.m1' });
+  const hint = '請用手機掃碼報名，或請裁判代辦';
+  assert.equal(ui.text().trim(), hint);
+  ui.tick();
+  ui.take('GET', endpoint + '/registration?v=2.m1').respond({ unchanged: true });
+  assert.equal(ui.text().trim(), hint);
+  ui.tick();
+  ui.take('GET', endpoint + '/registration?v=2.m1').respond({ code: 'club-link-invalid' }, 403);
+  assert.ok(ui.stopped());
+  assert.doesNotMatch(ui.text(), /請用手機掃碼報名/);
+});
+
 for (const gameMode of ['bridge', 'minibridge', 'chicago'] as const)
   test(`舊版 ${gameMode} 未登錄位子只提示一次，同卡輪詢到已登錄後恢復等待畫面`, t => {
     const event = createEvent({

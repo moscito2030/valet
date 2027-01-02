@@ -3,11 +3,13 @@ import { amount } from '../chicago-result';
 import type { AdminEvent } from '../scoreboard-shared';
 
 export function ChicagoRounds({
+  deskCount,
   event,
   busy,
   save,
   collection,
 }: {
+  deskCount?: number;
   event: AdminEvent;
   busy: boolean;
   save: (input: Record<string, unknown>) => Promise<boolean | undefined>;
@@ -17,7 +19,7 @@ export function ChicagoRounds({
   const open = round > 0 && !event.club?.finalized.includes(round);
   const tables = event.assignments.filter((a) => a.round === round);
   const names = new Map(event.participants.map((p) => [p.id, p.name]));
-  const registrationProblem = seatPairingProblem(event);
+  const registrationProblem = seatPairingProblem(event, deskCount);
   const pairingDisabled = busy || open || names.size < 2 || !!registrationProblem;
   const seated = new Set(tables.flatMap((a) => [a.ns, a.ew]));
   const bye = round ? event.participants.find((p) => !seated.has(p.id)) : null;

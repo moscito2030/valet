@@ -15,10 +15,12 @@ function rosterRows(text: string) {
 }
 
 export function ParticipantsSetup({
+  startRegistration,
   event,
   busy,
   save,
 }: {
+  startRegistration?: React.ReactNode;
   event: Parameters<typeof stageRules>[0] & Pick<BridgeEvent, 'kind' | 'rankingMode' | 'chicago' | 'revision'>;
   busy: boolean;
   save: (p: Record<string, unknown>) => Promise<boolean | undefined>;
@@ -65,7 +67,10 @@ export function ParticipantsSetup({
     <section className="import-export-section">
       <h4>參賽名單</h4>
       {canSetupSeats(event) && (
-        <StartClubSeats event={{ ...event, rankingMode: mode }} busy={busy} save={save} />
+        <div className="button-row">
+          <StartClubSeats event={{ ...event, rankingMode: mode }} busy={busy} save={save} />
+          {startRegistration}
+        </div>
       )}
       <p className="mono">
         {event.participants.length

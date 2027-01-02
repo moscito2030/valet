@@ -1,4 +1,5 @@
 'use client';
+import { takeRegistrationLink, type RegistrationLink } from './admin/registration-link';
 import { directionLabels } from './admin/direction-labels';
 import { publicDirectionText } from '@/lib/board-labels';
 import { SuitSymbol } from './suit-symbol';
@@ -115,6 +116,7 @@ export default function Scoreboard() {
     [configured, setConfigured] = useState(false),
     [mode, setMode] = useState('demo');
   const [director, setDirector] = useState(false);
+  const [registrationLink, setRegistrationLink] = useState<RegistrationLink>();
   const [adminOpened, setAdminOpened] = useState(false);
   const [refreshCooldown, setRefreshCooldown] = useState(false);
   const manualRefreshUntil = useRef(0);
@@ -207,6 +209,12 @@ export default function Scoreboard() {
         requestedResults.current = params;
         setId(list.find((e) => e.id === requested)?.id ?? '');
         if (!list.some((e) => e.id === requested)) setError('找不到賽事或賽段，請返回賽事入口。');
+        const link = takeRegistrationLink(requested);
+        if (link && session.director) {
+          setRegistrationLink(link);
+          setAdminOpened(true);
+          setTab('admin');
+        }
         const view = params.get('view');
         if (['standings', 'rounds', 'boards', 'players', 'spies'].includes(view ?? '')) setTab(view as Tab);
         const b = Number(params.get('board'));
@@ -283,6 +291,7 @@ export default function Scoreboard() {
   }, [id, tab, board, person, playerRound, event?.id, event?.jungleCup, event?.currentRound, roundTab, selectedRound, selectedBoard?.number]);
   const leaveAdmin = useCallback((role?: 'staff') => {
     setAdmin(role === 'staff');
+    setRegistrationLink(undefined);
     setAdminOpened(false);
     setDirector(false);
     setEvents([]);
@@ -760,6 +769,7 @@ export default function Scoreboard() {
                     <AdminPanel
                       key={id}
                       eventId={id}
+                      initialRegistration={registrationLink}
                       active={tab === 'admin'}
                       progress={{ currentRound: progressRound, revision: progressRevision }}
                       jungle={jungle && director ? { event, refresh: refreshEvent, onAccessLost: leaveAdmin } : undefined}

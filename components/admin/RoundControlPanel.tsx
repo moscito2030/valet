@@ -1,3 +1,4 @@
+import { seatPairingProblem } from '@/lib/club-seats';
 import { ChicagoRounds } from './ChicagoRounds';
 import { ChicagoStandings } from '../chicago-standings';
 import { AdminEvent } from '../scoreboard-shared';
@@ -16,6 +17,7 @@ import { StartRoundButton } from './StartRoundButton';
 import { reviewPublicationLabel } from './use-review-publication';
 import { SkipBack, SkipForward, Play, Pause, ListChecks, SlidersHorizontal } from 'lucide-react';
 type Props = {
+  deskCount?: number;
   onOpenSettings?: () => void;
   onOpenReviewPublication?: () => void;
   collection?: {
@@ -30,7 +32,7 @@ type Props = {
   event: AdminEvent;
   save: (payload: Record<string, unknown>) => Promise<boolean | undefined>;
 };
-export function RoundControlPanel({ busy, event, save, collection, onOpenSettings, onOpenReviewPublication, entered, roundActive }: Props) {
+export function RoundControlPanel({ deskCount, busy, event, save, collection, onOpenSettings, onOpenReviewPublication, entered, roundActive }: Props) {
   const [finishRevision, setFinishRevision] = useState<number | null>(null);
   const round = event.club?.enabled ? (event.currentRound ?? 0) : roundProgress(event, entered).round;
   const progress = roundProgress({ ...event, currentRound: round }, entered);
@@ -50,6 +52,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
   const slots = event.knockout ? knockoutSlots(event.knockout) : [];
   const previous = previousScheduledRound(event, round);
   const nextProblem =
+    (next === 1 && deskCount ? seatPairingProblem(event, deskCount) : null) ??
     roundStartProblem(event, next) ??
     (unsettledRoundsBefore(event, next).length ? '請先處理前圈未完成桌次並結算。' : null);
   const locked = busy || !event.canDirect;
@@ -84,7 +87,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
           <span className="badge">{settled ? '成績已發布' : `已收 ${progress.received} / ${progress.expected} 副`}</span>
         ) : null}
       </div>
-      {showDescription && <p className="round-workflow-description">
+      {showDescription && !deskCount && <p className="round-workflow-description">
         {showChicagoRounds
           ? !round ? `第一圈依${event.club?.seats ? '位號' : '報名'}順序配對，開始後鎖定計分設定。` : receipts
           : event.knockout && !finished && !reviewing ? (round && !settled ? receipts : slots[next - 1] ? '下一節 · ' + slots[next - 1].label : '請確認各場勝負') : finished
@@ -102,7 +105,7 @@ export function RoundControlPanel({ busy, event, save, collection, onOpenSetting
                     : '收齊後自動結算，由裁判開始下一圈。'}
       </p>}
       {showChicagoRounds && collection &&
-        <ChicagoRounds event={event} busy={locked} collection={collection} save={save} />}
+        <ChicagoRounds deskCount={deskCount} event={event} busy={locked} collection={collection} save={save} />}
       {!event.chicago && collection && !reviewing && !finished && (
         <>
           <div className="round-console" role="group" aria-label="收分控制台">

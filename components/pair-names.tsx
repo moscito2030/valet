@@ -32,7 +32,7 @@ export function PairNames({ participants, seats, busy, save }: Props) {
   </section>;
 }
 
-function PairNameForm({ pair, busy, save }: Pick<Props, 'busy' | 'save'> & { pair: Participant }) {
+export function PairNameForm({ pair, busy, save }: Pick<Props, 'busy' | 'save'> & { pair: Participant }) {
   const { submit, dialog } = usePairNameWarning(busy, save);
   return <>
     <form onSubmit={e => {

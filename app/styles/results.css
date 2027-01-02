@@ -536,7 +536,8 @@ table a:focus-visible {
   align-items: stretch;
   gap: 14px;
 }
-.player-result-filters:not(.pairs-result-filters) .participant-picker { color: var(--muted); font-weight: 400; }
+.player-result-filters:not(.pairs-result-filters) .participant-picker,
+.participant-picker.registration-members { color: var(--muted); font-weight: 400; }
 .player-result-filters:not(.pairs-result-filters) .participant-picker-trigger {
   border-color: var(--border-default);
   border-radius: 8px;

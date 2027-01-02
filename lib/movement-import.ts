@@ -1,3 +1,4 @@
+import { seatPairingProblem } from './club-seats';
 import { exportMovement, parseByeVp, parseMovement } from './imports';
 import type { Assignment, BridgeEvent } from './model';
 import { stageRules, startedRounds } from './stage-lifecycle';
@@ -13,6 +14,8 @@ function sameTable(a: Assignment, b: Assignment, interleaved: boolean) {
 // Preview and commit validate the same complete schedule. A CSV replaces whole
 // rounds, so an unchanged started round must retain its original rows and IDs.
 export function planMovementImport(event: BridgeEvent, csv: string) {
+  const registrationProblem = seatPairingProblem(event);
+  if (registrationProblem) throw new Error(registrationProblem);
   const rules = stageRules(event);
   if (!rules.canImportMovement) throw new Error('目前不能匯入賽程編排。');
   const rows = parseMovement(csv, event);

@@ -72,7 +72,7 @@ export function queueStage(
   const settings = stageSettings(event);
   // These submissions carry their own version and were checked against this snapshot.
   const clientRevision = command?.action === 'club-seat' || command?.action === 'club-register' ||
-    command?.action === 'jungle-player' ? before?.revision : command?.revision;
+    command?.action === 'club-signup' || command?.action === 'jungle-player' ? before?.revision : command?.revision;
   let stageChanged = !prior;
   queueDataVersion(sql, event.id, director);
   if (!prior) {

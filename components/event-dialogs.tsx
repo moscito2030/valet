@@ -1,4 +1,6 @@
 'use client';
+import { useRouter } from 'next/navigation';
+import { rememberRegistrationLink, type RegistrationLink } from './admin/registration-link';
 import { directionLabels } from './admin/direction-labels';
 import { TeamScoringFields, teamScoringPayload } from './team-scoring-settings';
 import { ChicagoFields, readChicagoConfig } from './chicago-settings';
@@ -61,6 +63,15 @@ export function CreateCompetitionDialog({ onClose, onCreated }: { onClose: () =>
   </form></Modal>;
 }
 
+function OpenRegistrationAdmin({ link }: { link: RegistrationLink }) {
+  const router = useRouter();
+  useEffect(() => {
+    rememberRegistrationLink(link);
+    router.push('/?event=' + encodeURIComponent(link.id));
+  }, [link, router]);
+  return <p role="status">正在開啟公開報名 QR…</p>;
+}
+
 export function CreateStageDialog({
   onClose,
   onCreated,
@@ -78,7 +89,8 @@ export function CreateStageDialog({
   const [method, setMethod] = useState('mp');
   const [rankingMode, setRankingMode] = useState<'single' | 'double'>('single');
   const [gameMode, setGameMode] = useState<'bridge' | 'minibridge' | 'chicago'>('bridge');
-  const [seatCount, setSeatCount] = useState('');
+  const [registration, setRegistration] = useState<'manual' | 'seat' | 'open'>('manual');
+  const [issued, setIssued] = useState<RegistrationLink>();
   const pairs = gameMode === 'chicago' || kind === 'pairs';
   async function submit(ev: React.FormEvent<HTMLFormElement>) {
     ev.preventDefault();
@@ -88,7 +100,7 @@ export function CreateStageDialog({
     try {
       const chicago = gameMode === 'chicago' ? readChicagoConfig(form) : null;
       if (chicago && !chicago.success) return setError(chicago.error.issues[0].message);
-      const count = pairs && seatCount ? Number(seatCount) : undefined;
+      const count = pairs && registration === 'seat' ? Number(form.get('seatCount')) : undefined;
       if (count !== undefined) {
         const problem = seatCountProblem(count, !!chicago, !chicago && rankingMode === 'double');
         if (problem) return setError(problem);
@@ -96,6 +108,9 @@ export function CreateStageDialog({
       const stage = {
         gameMode,
         seatCount: count,
+        ...(pairs && registration === 'open' && {
+          clubOpenRegistrationMaxPairs: Number(form.get('maxPairs')),
+        }),
         ...(chicago ? { kind: 'pairs', chicago: chicago.data } : {
           kind: kind === 'jungle' ? 'teams' : kind,
           ...(kind === 'jungle' ? { teamFormat: 'jungle', jungle: readSettings(form) } : {}),
@@ -112,17 +127,20 @@ export function CreateStageDialog({
         ...(String(form.get('venueOverride') ?? '').trim() ? { venueOverride: String(form.get('venueOverride')).trim() } : {}),
         names: [],
       };
-      const res = await api<{ id: string }>(`/api/competitions/${competition.id}/stages`, {
+      const res = await api<{ id: string } & Partial<RegistrationLink>>(`/api/competitions/${competition.id}/stages`, {
         method: 'POST',
         body: JSON.stringify({ stage, revision: competition.revision }),
       });
-      await onCreated(res.id);
+      if (res.path && res.issueVersion) {
+        setIssued({ id: res.id, path: res.path, issueVersion: res.issueVersion });
+      } else await onCreated(res.id);
     } catch (e) {
       await reportWriteError(e, onRefresh, setError);
     } finally {
       setBusy(false);
     }
   }
+  if (issued) return <OpenRegistrationAdmin link={issued} />;
   return (
     <Modal title="新增賽段" onClose={onClose}>
       <form onSubmit={submit}>
@@ -269,19 +287,25 @@ export function CreateStageDialog({
           </select>
           <span className="footnote">建立後再至裁判「賽程與牌局管理 → 指定賽程編排」選擇具體編排、圈數與每圈牌數。</span>
         </label>}
-        {pairs && (
-          <label className="field">
-            俱樂部收分 · 位子數（選填）
-            <input
-              type="number"
-              min={gameMode === 'chicago' ? 2 : rankingMode === 'double' ? 6 : 4}
-              max={80}
-              value={seatCount}
-              onChange={e => setSeatCount(e.target.value)}
-            />
+        {pairs && <>
+          <label className="field">俱樂部收分 · 登錄方式
+            <select value={registration} onChange={e => setRegistration(e.target.value as typeof registration)}>
+              <option value="manual">裁判輸入名單</option>
+              <option value="seat">位子 QR</option>
+              <option value="open">自由報名＋配對區</option>
+            </select>
           </label>
-        )}
-        {(!pairs || !seatCount) && <p className="footnote">
+          {registration === 'seat' && <label className="field">
+            位子數
+            <input name="seatCount" type="number" required
+              min={gameMode === 'chicago' ? 2 : rankingMode === 'double' ? 6 : 4} max={80} />
+          </label>}
+          {registration === 'open' && <label className="field">
+            最大搭檔數
+            <input name="maxPairs" type="number" required min={1} max={80} defaultValue={20} />
+          </label>}
+        </>}
+        {(!pairs || registration === 'manual') && <p className="footnote">
           {gameMode === 'chicago' ? '建立後至裁判後台設定參賽名單，再產生第一圈配對。'
             : kind === 'jungle' ? '建立後至裁判後台輸入名單、分隊並簽發個人收分連結。'
             : '先建立空賽段，不需填名單或人數，也不產生牌號或桌次；進入賽段後至裁判「賽程與牌局管理」，先設定名單，再一起設定圈數、每圈牌數與編排，預覽並套用後才能開始收分。'}

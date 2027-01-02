@@ -2,6 +2,7 @@ import { displayNumber } from '@/lib/score-format';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
 import { seatPairingProblem } from '@/lib/club-seats';
+import { stageExport } from '@/lib/read-models/club-registration';
 import { ParticipantsSetup } from '../participants-setup';
 
 import { dealSetOptions, displayRange, knockoutSlots } from '@/lib/knockout-display';
@@ -28,6 +29,8 @@ import { SwissPanel } from '../swiss-panel';
 import { DirectorDealSheetDownload } from './DirectorDealSheetDownload';
 
 type Props = {
+  deskCount?: number;
+  startRegistration?: React.ReactNode;
   target?: string;
   setTarget?: (value: string) => void;
   busy: boolean;
@@ -42,6 +45,7 @@ type Props = {
   text: string;
 };
 export function ImportPanel({
+  deskCount, startRegistration,
   target = '', setTarget,
   busy,
   event,
@@ -58,7 +62,8 @@ export function ImportPanel({
   const [confirming, setConfirming] = useState(false);
   const [preview, setPreview] = useState('');
   const { canImportMovement: canImport, canCorrect } = stageRules(event);
-  const canImportMovement = canImport && !seatPairingProblem(event);
+  const registrationProblem = seatPairingProblem(event, deskCount);
+  const canImportMovement = canImport && !registrationProblem;
   const movementBlocked = importType === 'movement' && !canImportMovement;
   const sets = event.knockout ? dealSetOptions(event.knockout) : [];
   const dealSetId = sets.find(s => s.id === target)?.id ?? sets[0]?.id;
@@ -190,7 +195,7 @@ export function ImportPanel({
   if (event.teamFormat === 'knockout' && !event.knockout) return event.canDirect ? <ParticipantsSetup key={event.revision} event={event as BridgeEvent} busy={busy} save={save} /> : null;
   const schedule = (
     <>
-      {event.canDirect && !event.club?.seats && <ParticipantsSetup key={event.revision} event={event} busy={busy} save={save} />}
+      {event.canDirect && deskCount === undefined && !event.club?.seats && <ParticipantsSetup startRegistration={startRegistration} key={event.revision} event={event} busy={busy} save={save} />}
       {event.kind === 'teams' && event.teamFormat !== 'knockout' && !event.swiss && !event.assignments.length && event.participants.length > 0 && (
         <p className="footnote">請選擇瑞士制或循環賽。排好賽程後，若要換賽制，請另建賽段。</p>
       )}
@@ -204,6 +209,7 @@ export function ImportPanel({
       )}
       {!event.swiss && !event.knockout && event.teamFormat !== 'knockout' && (
         <MovementPanel
+          deskCount={deskCount}
           key={`movement-${event.id}-${event.revision}`}
           event={event as BridgeEvent}
           busy={busy}
@@ -252,6 +258,7 @@ export function ImportPanel({
           </select>
         </label>
         </>}
+        {!!deskCount && <p role="status" className="footnote">無法匯入賽程編排，{registrationProblem}</p>}
         {importType === 'pbn' && (
           <p className="footnote">
             {dealSetId ? 'Board 請填所選牌組的顯示牌號。' : '可逐圈或整場匯入，Board 請填流水牌號。'}
@@ -455,9 +462,7 @@ export function ImportPanel({
             onClick={() =>
               download(
                 `${event.id}-backup.json`,
-                JSON.stringify(event.club?.seats ? {
-                  ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined },
-                } : event, (key, value) => key === 'recorderName' ? undefined : value, 2),
+                JSON.stringify(stageExport(event), (key, value) => key === 'recorderName' ? undefined : value, 2),
                 'application/json',
               )
             }

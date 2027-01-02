@@ -122,6 +122,19 @@ export function StartClubSeats(props: Props) {
   );
 }
 
+export function RegistrationControl({ event, busy, save }: Props) {
+  const closed = !!event.club?.registrationClosed;
+  const label = closed ? '重新開放報名' : '截止報名';
+  if (event.club?.firstRoundPaired) return <strong role="status">已截止報名</strong>;
+  return (
+    <button type="button" className="button subtle" disabled={busy} onClick={() => {
+      void save({ action: 'club-registration', registrationClosed: !closed, reason: label });
+    }}>
+      {label}
+    </button>
+  );
+}
+
 export function ClubSeats({ event, busy, save, error }: Props & { error?: string }) {
   const [editing, setEditing] = useState<ClubSeat | null>(null);
   const seats = event.club?.seats ?? [];
@@ -141,7 +154,10 @@ export function ClubSeats({ event, busy, save, error }: Props & { error?: string
 
   return (
     <section className="import-export-section">
-      <h4>參賽名單</h4>
+      <div className="registration-row">
+        <h4>參賽名單</h4>
+        <RegistrationControl event={event} busy={busy} save={save} />
+      </div>
       <SeatCountForm key={seats.length} event={event} busy={busy} save={save} />
       {groups.map(({ label, rows }) => (
         <div key={label}>
