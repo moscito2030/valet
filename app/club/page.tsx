@@ -19,7 +19,7 @@ import { ChicagoStandings } from '@/components/chicago-standings';
 import { DeclarerWarning, HcpSummary } from '@/components/hcp-fields';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { guideCardNote, type ClubView } from '@/lib/club-view';
-import { Seating } from './seating';
+import { Seating, selectedRecorder } from './seating';
 import { directions, sides } from '@/lib/table-names';
 import { seatSide } from '@/lib/table-seating';
 import type { Result, ResultInput, SeatingSubmission } from '@/lib/model';
@@ -487,7 +487,7 @@ function ActiveScorecard({ onDenied }: { onDenied: (denial: Denial) => void }) {
         reviewVersion: data.reviewVersion, localRevision: data.localRevision });
     } else if (result && editor) {
       void send(editor.failure?.retry ?? { confirm: false, requestId: crypto.randomUUID(), round: editor.round, result,
-        baseVersion: editor.baseVersion });
+        baseVersion: editor.baseVersion, recorder: selectedRecorder(data, pendingSeats) });
     }
   }
   async function send(submission: Submission) {

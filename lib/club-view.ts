@@ -10,6 +10,7 @@ import { dealHcp } from './recorded-hcp';
 import { clubAccepted, clubAssignmentFinalized, clubCorrectedBoards, clubReviewVersion, tabletReviewPrefix } from './club-confirmation';
 import type { Assignment, BridgeEvent } from './model';
 import { resultKey } from './model';
+import { withoutRecorder } from './public-event';
 import { deviceAssignment, tableDeviceLabel, tableDevices } from './table-device';
 import { roundLabel } from './team-movement';
 export { audienceEvent } from './read-models/public-event';
@@ -230,16 +231,20 @@ export function clubView(event: BridgeEvent, pair: string, device?: {
       ? event.boards
           .filter((b) => assignment.boards.includes(b.number))
           .sort((a,b) => event.knockout ? assignment.boards.indexOf(a.number) - assignment.boards.indexOf(b.number) : 0)
-          .map((b) => ({
-            number: b.number,
-            ...(corrected?.has(b.number) && { corrected: true }),
-            scoreVersion: scoreVersions[resultKey(assignment.id, b.number)] ?? 0,
-            ...(b.displayNumber && {displayNumber:b.displayNumber}),
-            dealer: b.dealer,
-            vulnerability: b.vulnerability,
-            ...(event.gameMode === 'minibridge' ? { hcp: dealHcp(b.deal) } : {}),
-            result: event.results[resultKey(assignment.id, b.number)] ?? null,
-          }))
+          .map((b) => {
+            const key = resultKey(assignment.id, b.number);
+            const result = event.results[key];
+            return {
+              number: b.number,
+              ...(corrected?.has(b.number) && { corrected: true }),
+              scoreVersion: scoreVersions[key] ?? 0,
+              ...(b.displayNumber && {displayNumber:b.displayNumber}),
+              dealer: b.dealer,
+              vulnerability: b.vulnerability,
+              ...(event.gameMode === 'minibridge' ? { hcp: dealHcp(b.deal) } : {}),
+              result: result ? withoutRecorder(result) : null,
+            };
+          })
       : [],
   };
 }

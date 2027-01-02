@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { clubReviewVersion } from '../lib/club-confirmation';
+import { previewMutation } from '../lib/agent/api';
 import { emptyOutbox, queueSeating, reconcileOutbox, rememberRecorder } from '../lib/club-outbox';
 import { audienceEvent, clubView, type ClubView } from '../lib/club-view';
 import { createEvent } from '../lib/domain/event-factory';
@@ -17,10 +18,10 @@ import { tableDeviceKey } from '../lib/table-device';
 import { recorderName, seatTable, updateLineup } from '../lib/table-seating';
 import { createLocalRepository } from '../lib/storage/local';
 import { adminResponse, createNormalizedRepository, readScoreboard } from '../lib/storage/normalized';
-import { loadRoute } from './helpers/club-route';
+import { loadClubRoutes } from './helpers/club-route';
 import { insertTestStage } from './helpers/insert-stage';
-import { apply, fixture as knockout, result } from './helpers/knockout';
-import { exportMovement } from '../lib/imports';
+import { apply, command, fixture as knockout, result } from './helpers/knockout';
+import { exportMovement, exportResultsCsv } from '../lib/imports';
 import { createTestDb } from './helpers/sql';
 
 function fixture(kind: Kind) {
@@ -102,13 +103,14 @@ for (const mode of ['table', 'pair'] as const) test(mode + ' board viewer and Re
   const { e, a } = fixture('pairs');
   e.club!.mode = mode;
   e.boards[0].published = true;
-  e.results[resultKey(a.id, 1)] = { ...result(a.id, 1), nsScore: 0, status: 'played', updatedAt: '' };
+  e.results[resultKey(a.id, 1)] = { ...result(a.id, 1), nsScore: 0, status: 'played', updatedAt: '', recorderName: '原輸入者' };
   if (mode === 'table') seatTable(e, a, seat(a, pairs));
   else seatTable(e, a, phoneSeat(a, true), 'ns');
   e.club!.finalized.push(1);
   async function check(expected: Record<string, string>) {
     const publicEvent = audienceEvent(e);
-    assert.doesNotMatch(JSON.stringify(publicEvent), /recorderSeat|swapped|seating/);
+    assert.ok(publicEvent.results[resultKey(a.id, 1)]);
+    assert.doesNotMatch(JSON.stringify(publicEvent), /recorderSeat|swapped|seating|recorderName|原輸入者/);
     for (const event of [e, publicEvent]) {
       assert.deepEqual(tableNames(event.kind, event.participants, event.assignments[0]), expected);
       const board = event.boards[0];
@@ -117,7 +119,7 @@ for (const mode of ['table', 'pair'] as const) test(mode + ' board viewer and Re
       const data = await new Response(new Blob([Buffer.from(url.hash.slice(10), 'base64url')])
         .stream().pipeThrough(new DecompressionStream('gzip'))).json();
       assert.deepEqual(data.results[0].playerNames, expected);
-      assert.doesNotMatch(JSON.stringify(data), /recorderSeat|swapped|seating/);
+      assert.doesNotMatch(JSON.stringify(data), /recorderSeat|swapped|seating|recorderName|原輸入者/);
     }
   }
   await check({ N: '炸蝦喵', S: '躺平蝦', E: '省電狐', W: '放空鴨' });
@@ -288,7 +290,7 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
   const dir = await mkdtemp(join(tmpdir(), 'valet-seat-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const repo = db ? createNormalizedRepository(db.sql) : createLocalRepository(dir);
-  const { GET, POST } = loadRoute(t, repo, db?.sql ?? null);
+  const { club: { GET, POST }, events } = loadClubRoutes(t, repo, db?.sql ?? null);
 
   async function advance(id: string, round: number) {
     const settled = await repo.mutateEvent(id, { action: 'club-finalize', requestId: randomUUID(), reason: '測試結算',
@@ -297,8 +299,8 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
       round: round + 1, phase: 'playing', revision: settled.event.revision });
   }
 
-  async function setup(kind: Kind, phones = false) {
-    const { e, a, other, tokens } = fixture(kind);
+  async function setup(source: Kind | ReturnType<typeof fixture>, phones = false) {
+    const { e, a, other, tokens } = typeof source === 'string' ? fixture(source) : source;
     if (phones) {
       tokens.push(randomBytes(32).toString('hex'));
       e.club!.mode = 'pair';
@@ -319,6 +321,62 @@ for (const storage of ['local', 'PGlite']) test(storage + ' seating API', async 
     const post = async (body: unknown, device = 0) => (await POST(request(device, body), ctx)).status;
     return { e, a, other, read, post };
   }
+
+  await t.test('old queued scores use the seated recorder and new submissions replace it per board', async () => {
+    const { e, a, post, read } = await setup('pairs');
+    const first = resultKey(a.id, 1), second = resultKey(a.id, 2);
+    const play = (board: number, baseVersion = 0) => ({
+      requestId: randomUUID(), round: 1, baseVersion, confirm: false, result: result(a.id, board),
+    });
+    assert.equal(await post(seat(a, pairs)), 200);
+    assert.equal(await post(play(1)), 200);
+    assert.equal(await post({ ...play(2), recorder: { seat: 'N', sortedIndex: 0 } }), 200);
+    const stored = await repo.getEvent(e.id);
+    assert.equal(stored.event.results[first].recorderName, '躺平蝦');
+    assert.equal(stored.event.results[second].recorderName, '炸蝦喵');
+    const card = await read();
+    assert.ok(card.boards.every(b => b.result));
+    assert.doesNotMatch(JSON.stringify(card), /recorderName/);
+    assert.equal(await post({ ...seat(a, pairs, card.seating!.revision), recorderSeat: 'W' }), 200);
+    assert.equal(await post(play(1, card.boards[0].scoreVersion)), 200);
+    const updated = await repo.getEvent(e.id);
+    const director = await adminResponse(updated, true, null).json();
+    assert.equal(director.results[first].recorderName, '放空鴨');
+    assert.equal(director.results[second].recorderName, '炸蝦喵');
+    assert.doesNotMatch(await adminResponse(updated, false, null).text(), /recorderName/);
+    const correction = command(updated.event, { action: 'results', results: [result(a.id, 1, true)] });
+    assert.doesNotMatch(JSON.stringify(previewMutation(updated, correction)), /recorderName/);
+  });
+
+  await t.test('a team score can arrive before seating and a new entry after clearing uses the new recorder', async () => {
+    const { e, a, post, read } = await setup('teams');
+    const play = { round: 1, confirm: false, result: result(a.id, 1) };
+    const key = resultKey(a.id, 1);
+    assert.equal(await post({ ...play, requestId: randomUUID(), baseVersion: 0, recorder: { seat: 'S', sortedIndex: 0 } }), 200);
+    const stored = await repo.getEvent(e.id);
+    assert.equal(stored.event.results[key].recorderName, '咖啡續命');
+    await repo.mutateEvent(e.id, command(stored.event, { action: 'clear-result', assignmentId: a.id, board: 1 }));
+    assert.equal(await post(seat(a, teams, (await read()).seating!.revision)), 200);
+    assert.equal(await post({ ...play, requestId: randomUUID(), baseVersion: (await read()).boards[0].scoreVersion }), 200);
+    assert.equal((await repo.getEvent(e.id)).event.results[key].recorderName, '炸蝦喵');
+  });
+
+  await t.test('released scores exclude the recorder from public APIs and phone cards', async () => {
+    const source = fixture('pairs');
+    const { e, a } = source;
+    const key = resultKey(a.id, 1);
+    e.results[key] = { ...result(a.id, 1), nsScore: 0, updatedAt: '', recorderName: '原輸入者' };
+    e.boards[0].published = true;
+    e.club!.finalized = [1];
+    const { read } = await setup(source, true);
+    const response = await events.GET(new Request('http://localhost/api/events/' + e.id), { params: Promise.resolve({ id: e.id }) });
+    const snapshot = await response.json();
+    assert.ok(snapshot.results[key]);
+    const phones = [await read(), await read(1)];
+    assert.ok(phones.every(card => card.boards[0].result));
+    for (const data of [snapshot, ...phones, exportResultsCsv(e)])
+      assert.doesNotMatch(JSON.stringify(data), /recorderName|原輸入者/);
+  });
 
   await t.test('phones submit concurrently, cannot claim a side or table, and follow the pair across rounds', async () => {
     const { e, a, post, read } = await setup('pairs', true);

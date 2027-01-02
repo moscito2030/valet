@@ -457,7 +457,7 @@ export function ImportPanel({
                 `${event.id}-backup.json`,
                 JSON.stringify(event.club?.seats ? {
                   ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined },
-                } : event, null, 2),
+                } : event, (key, value) => key === 'recorderName' ? undefined : value, 2),
                 'application/json',
               )
             }

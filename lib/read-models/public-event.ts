@@ -6,7 +6,7 @@ import { teamBoardPublication } from '../board-publication';
 import { boardsStillInPlay } from '../board-in-play';
 import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-status';
 import { resultKey, type BridgeEvent, type Projection } from '../model';
-import { presentBoards, publicBoards, staffBoards } from '../public-event';
+import { presentBoards, publicBoards, resultsWithoutRecorder, staffBoards } from '../public-event';
 import { eventProgress } from '../round-progress';
 import { stagePhase } from '../stage-lifecycle';
 import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
@@ -24,7 +24,7 @@ export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const publishedBoards = new Set(
     event.boards.filter((b) => b.published === true).map((b) => b.number),
   );
-  const results = Object.fromEntries(
+  const results = resultsWithoutRecorder(
     Object.entries(event.results).filter(
       ([, r]) =>
         publishedBoards.has(r.board) &&
@@ -111,7 +111,7 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
     projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
   }
   return {
-    results: contracts,
+    results: resultsWithoutRecorder(Object.entries(contracts)),
     boards: publicBoards(event, publication),
     projection,
   };

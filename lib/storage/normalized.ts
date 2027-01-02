@@ -2,7 +2,7 @@ import { publicPlayerNames } from '../table-names';
 import { chicagoSnapshotVersion, publicVersion } from '../public-version';
 import { publicHead, publicationState, rebuiltSnapshots } from './progress';
 import { publicSnapshot } from '../read-models/public-event';
-import { staffBoards } from '../public-event';
+import { resultsWithoutRecorder, staffBoards } from '../public-event';
 import { missingStorage } from './switch';
 import type { z } from 'zod';
 import { deletionTargets, type CompetitionDeletion } from '../competition-deletion';
@@ -426,10 +426,13 @@ export function adminResponse(stored: StoredEvent & { stageRevision?: number }, 
     const issued = Object.fromEntries(Object.keys(tokens).map(id => [id, 'issued']));
     event.club = director ? { ...club, seats, firstRoundPaired, tokens: issued } : { ...club, tokens: {} };
   }
-  if (!director) event.assignments = event.assignments.map(a => {
-    const { seating, ...table } = a;
-    return { ...table, playerNames: publicPlayerNames(event, a) };
-  });
+  if (!director) {
+    event.results = resultsWithoutRecorder(Object.entries(event.results));
+    event.assignments = event.assignments.map(a => {
+      const { seating, ...table } = a;
+      return { ...table, playerNames: publicPlayerNames(event, a) };
+    });
+  }
   const boards = director ? event.boards : staffBoards(stored.event);
   const projection = event.chicago ? project(event, director) : stored.projection;
   return Response.json({ ...event, boards, stageRevision: stored.stageRevision ?? event.revision, projection, canDirect: director }, { headers });

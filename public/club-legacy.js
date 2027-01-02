@@ -363,6 +363,15 @@
     };
   }
 
+  function selectedRecorder() {
+    if (!view.seating || !view.seating.completed) return;
+    var recorder = initialSeats().recorder;
+    if (!recorder) return;
+    var names = view.seating[sideOf(recorder.seat)].map(function (p) { return p.name; });
+    var name = names[recorder.index];
+    return { seat: recorder.seat, sortedIndex: name ? names.sort().indexOf(name) : null };
+  }
+
   // null means no player is available. undefined still requires a roster choice.
   function fillUnregistered(picks) {
     if (view.seating.swapped) return;
@@ -1027,7 +1036,8 @@
     button(panel, '', function () {
       post({
         requestId: uuid(), round: view.round, confirm: false,
-        baseVersion: row.scoreVersion, result: resultInput()
+        baseVersion: row.scoreVersion, result: resultInput(),
+        recorder: selectedRecorder()
       });
     }, true, 'primary full').id = 'save';
     updateSave();
