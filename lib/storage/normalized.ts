@@ -349,6 +349,9 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
       s.settings->>'gameMode' AS game_mode, s.settings->>'kind' AS kind, s.settings->'publicTiming' AS timing,
       CASE WHEN s.settings->>'kind' = 'teams' OR s.settings->>'gameMode' = 'chicago' THEN
         (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) END AS version,
+      CASE WHEN s.settings->>'kind' = 'teams' THEN
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id AND version > s.public_version
+          AND (confirmation IS NOT NULL OR round > s.current_round)) END AS match_version,
       c.document AS competition, c.revision, o.document->>'name' AS organizer
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_projection_cache p ON p.event_id = s.id AND p.audience = 'public'
@@ -360,10 +363,10 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
   const { publicVersion: storedVersion, chicagoVersion, manualScores, ...stored } = row.projection as PublicEvent & {
     publicVersion?: string; chicagoVersion?: string; manualScores?: boolean;
   };
-  const { publication: tag, live } = publicationState({ ...row, format: storedVersion, manualScores });
+  const { publication: tag, liveVersion } = publicationState({ ...row, format: storedVersion, manualScores });
   let snapshot: PublicEvent = stored;
   const oldChicago = row.game_mode === 'chicago' && chicagoVersion !== chicagoSnapshotVersion;
-  if (live || storedVersion !== publicVersion || oldChicago) {
+  if (liveVersion || storedVersion !== publicVersion || oldChicago) {
     // Older snapshots could include preloaded, unassigned hands. Re-evaluate
     // from the original schedule, switches and scores without writing on read.
     const key = JSON.stringify([id, tag]);
@@ -376,7 +379,7 @@ export async function readScoreboard(sql: Sql, id: string, validator: string | n
           (row.version != null && Math.max(0, ...Object.values(stage.assignmentVersions)) !== Number(row.version)))
         return readScoreboard(sql, id, validator, director, urlTag);
       snapshot = { ...publicSnapshot(stage.stored.event),
-        revision: Number(live ? row.version : row.public_version) };
+        revision: liveVersion || Number(row.public_version) };
       rebuiltSnapshots(sql, key, snapshot);
     }
   }

@@ -5,6 +5,7 @@ import type { PublicEvent } from '@/lib/model';
 import { knockoutScore, matches, sourceTeam } from '@/lib/knockout';
 import type { Match, Round } from '@/lib/knockout-schema';
 import {
+  bracketStatus,
   bracketTotals,
   displayRange,
   knockoutSlots,
@@ -17,7 +18,7 @@ import {
 } from '@/lib/knockout-display';
 import { displayNumber, formatImp } from '@/lib/score-format';
 import { participantNumber } from '@/lib/participant-number';
-import { comparedBoards, MatchCard, MatchResultsLink, MatchTeam } from './scoreboard/MatchCard';
+import { MatchCard, MatchResultsLink, MatchTeam } from './scoreboard/MatchCard';
 import { publicBracket } from '@/lib/read-models/public-bracket';
 import { scoreboardRound } from '@/lib/scoreboard-round';
 import { Modal } from './event-dialogs';
@@ -60,11 +61,7 @@ function BracketCard({
     ? decision.method === 'bye'
       ? '輪空'
       : '免賽'
-    : ended
-      ? '已結束'
-      : score.current
-        ? comparedBoards(score.current.completed, score.current.total)
-        : '待排桌';
+    : bracketStatus(event, match, score.current);
   const extra = round.overtime.filter((s) => s.matchId === match.id).length;
   const notes = [
     extra && `加賽 ${extra}`,
@@ -382,7 +379,9 @@ export function KnockoutView({
           <KnockoutMatchSummary
             event={event}
             matchId={detailMatch.id}
-            totals={director ? undefined : bracketTotals(detailMatch, event.projection, live)}
+            totals={director ? undefined : bracketTotals(
+              detailMatch, event.projection, currentSlot(detailRound, detailMatch).slot,
+            )}
           />
         </Modal>
       )}

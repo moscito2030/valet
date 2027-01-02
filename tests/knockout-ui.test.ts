@@ -142,7 +142,7 @@ test('each published placement match ranks its own teams without revealing the o
   const final = '[data-place="1"]';
   const bronze = '[data-place="3"]';
   const pending = standings(e);
-  assert.deepEqual(texts(pending, '[data-place] .match-meta span'), ['已收齊', '已收齊']);
+  assert.deepEqual(texts(pending, '[data-place] .match-meta span'), ['已比對 1 / 1 副', '已比對 1 / 1 副']);
   assert.deepEqual(texts(pending, '[data-place] .tree-name'), [
     'Team 1',
     'Team 2',
@@ -297,7 +297,7 @@ test('segment breaks, partial publication and a released final use one public sc
   e.roundPhase = 'break';
   for (const b of e.boards) b.publishedVp = b.number <= 8;
   const first = standings(e);
-  assert.deepEqual(texts(first, '.match-meta'), ['冠軍賽 已收齊']);
+  assert.deepEqual(texts(first, '.match-meta'), ['冠軍賽 已比對 8 / 8 副']);
   assert.deepEqual(texts(first, '.match-team b'), ['6.00', '30.00']);
   assert.deepEqual(texts(first, '.match-team b .compact-imp-fraction'), ['00', '00']);
   assert.deepEqual(texts(first, '.match-team-link small'), ['T1', 'T2']);
@@ -597,12 +597,12 @@ test('standings cover empty stages and 20 teams with 19 scheduled rounds and pri
     '10.00',
   );
   const card = rounds(e, 1).querySelector('.match-card')!;
-  assert.equal(card.querySelector('.match-meta')?.textContent, '第 1 桌 已收齊');
+  assert.equal(card.querySelector('.match-meta')?.textContent, '第 1 桌 已比對 2 / 2 副');
   assert.equal(card.querySelector('.match-team-link strong')?.textContent, longName);
   assert.equal(card.querySelector('.match-team-link small')?.textContent, 'T1 / −2.50 VP / #20');
   assert.deepEqual([...card.querySelectorAll('.match-team b')].map(b => b.textContent), ['10.00', '10.00']);
   assert.match(card.querySelector('.match-bottom')!.textContent!, /IMP 0 : 0.*本場成績/);
-  assert.equal(rounds(e, 2).querySelector('.match-meta span')?.textContent, '已比對 0 / 2 副');
+  assert.equal(rounds(e, 2).querySelector('.match-meta span')?.textContent, '尚未開始');
   const view = audienceEvent(e);
   const row = view.projection.standings.find((s) => s.id === 't1')!;
   assert.deepEqual(view.penalties?.t1, [{ round: 1, amount: 12.5 }]);

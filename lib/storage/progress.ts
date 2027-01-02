@@ -12,7 +12,10 @@ export async function publicHead(sql: Sql, id: string, director: boolean): Promi
   const [head] = await sql`SELECT sw.mode, sw.per_table_at, s.id, s.current_round, s.public_version, c.revision, s.archived OR c.archived AS archived,
       c.document->>'disableAutoRefresh' AS disable_auto_refresh,
       s.settings->>'gameMode' AS game_mode, s.settings->>'kind' AS kind, s.settings->>'teamFormat' AS team_format, s.settings->'knockout' AS knockout, s.settings->'publicTiming' AS timing,
-      (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) AS version
+      (SELECT coalesce(max(version),0) FROM bridge_assignments WHERE event_id = s.id) AS version,
+      CASE WHEN s.settings->>'kind' = 'teams' THEN
+        (SELECT max(version) FROM bridge_assignments WHERE event_id = s.id AND version > s.public_version
+          AND (confirmation IS NOT NULL OR round > s.current_round)) END AS match_version
     FROM bridge_storage_switch sw LEFT JOIN bridge_stages s ON s.id = ${id}
     LEFT JOIN bridge_competitions c ON c.id = s.competition_id WHERE sw.id = 1`.catch(missingStorage);
   checkStage(head, director);
@@ -36,12 +39,15 @@ export function publicationState(head: Record<string, unknown>) {
   const changed = Number(head.version) > Number(head.public_version);
   if (head.game_mode === 'chicago') {
     const version = changed ? head.version : head.public_version;
-    return { publication: publicTag(head.public_version, head.revision, version), live: changed };
+    return { publication: publicTag(head.public_version, head.revision, version), liveVersion: changed ? Number(version) : 0 };
   }
   const base = publicTag(head.public_version, head.revision);
-  const live = changed && head.kind === 'teams' &&
+  const liveScores = changed && head.kind === 'teams' &&
     (Object.values(head.timing ?? {}).includes('board') || head.manualScores === true || head.format !== publicVersion);
-  return { publication: live ? `${base}.${head.version}` : base, live };
+  // Confirmations, corrections to reviewed tables and play outside the current
+  // round affect match status even while every score is withheld.
+  const liveVersion = Number(liveScores ? head.version : head.match_version ?? 0);
+  return { publication: liveVersion ? `${base}.${liveVersion}` : base, liveVersion };
 }
 
 export async function readProgress(sql: Sql, id: string, validator: string | null, director: boolean): Promise<Response> {

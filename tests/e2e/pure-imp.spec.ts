@@ -352,13 +352,13 @@ test('completed matches keep home first until each result is published', async (
   const { id, names, release } = await playFinals(page);
   await page.goto(`/?event=${id}&view=standings`);
   const finals = page.locator('.knockout-card[data-place]');
-  await expect(finals.locator('.match-meta span')).toHaveText(['已收齊', '已收齊']);
+  await expect(finals.locator('.match-meta span')).toHaveText(['已比對 12 / 12 副', '已比對 12 / 12 副']);
   await expect(finals.locator('.tree-name')).toHaveText([names[0], names[1], names[3], names[2]]);
   await expect(finals.locator('.won, .winner-tick, .lucide-trophy')).toHaveCount(0);
   await release('r2m1');
   await page.reload();
   await expect(finals.locator('.tree-name')).toHaveText([names[1], names[0], names[3], names[2]]);
-  await expect(finals.locator('.match-meta span')).toHaveText(['已結束', '已收齊']);
+  await expect(finals.locator('.match-meta span')).toHaveText(['已結束', '已比對 12 / 12 副']);
   await expect(finals.locator('.lucide-trophy')).toHaveCount(2);
   await expect(page.locator('[data-place="3"] .lucide-trophy')).toHaveCount(0);
   await expect(page.locator('.public-bracket :is(table, .tree-podium)')).toHaveCount(0);

@@ -2,6 +2,7 @@ import { TeamImpColumns, TeamImpHeader, teamImpSides } from './team-imp-columns'
 import { TeamRoomResult } from './team-room-result';
 import { displayedBoardNumber, displayedBoardRange } from '@/lib/board-navigation';
 import { roundLabel } from '@/lib/team-movement';
+import { matchStatus } from '@/lib/match-status';
 import type { PublicEvent } from '@/lib/model';
 import { resultKey } from '@/lib/model';
 import { displayedTeamBoardPoints } from '@/lib/scoring';
@@ -79,7 +80,7 @@ export function InterleavedRound({
                 {imps && (m.split
                   ? ` · IMP 淨差 ${signed(imps[0])} : ${signed(imps[1])}`
                   : ` · IMP 合計 ${imps[0]} : ${imps[1]}`)}
-                {' '}· 已比對 {m.completed} / {m.total} 副
+                {' '}· {matchStatus(event, m, round)}
               </p>
               <div className="table-scroll">
                 <table>

@@ -1,5 +1,6 @@
 import { publicJungle, publicJungleSchedule, publishJungleCancellations } from './jungle';
 import { chicagoTables } from '../chicago';
+import { clubAccepted, clubAssignmentFinalized } from '../club-confirmation';
 import { publicPlayerNames } from '../table-names';
 import { publicBracket } from './public-bracket';
 import { teamBoardPublication } from '../board-publication';
@@ -8,7 +9,7 @@ import { isImpKnockout, knockoutExemptAssignments, matchOf } from '../knockout-s
 import { resultKey, type BridgeEvent, type Projection } from '../model';
 import { presentBoards, publicBoards, resultsWithoutRecorder, staffBoards } from '../public-event';
 import { eventProgress } from '../round-progress';
-import { stagePhase } from '../stage-lifecycle';
+import { stagePhase, startedRounds } from '../stage-lifecycle';
 import { displayedTeamScore, project, rankStandings, teamMatchScores } from '../scoring';
 export function audienceScoring(event: BridgeEvent, projection?: Projection) {
   const { club } = event;
@@ -108,12 +109,24 @@ function timedTeamSnapshot(event: BridgeEvent, original: BridgeEvent) {
   });
   if (event.jungle) publishJungleCancellations(assignments, scores, contracts, projected);
   const projection = publicTeamTotals(event, projected);
+  // Matches in the projection always have both rooms, possibly in different rounds.
+  if (event.club) {
+    const pending = new Set(event.assignments.filter(a =>
+      !clubAssignmentFinalized(event, a) && !clubAccepted(event, a),
+    ).map(a => a.matchId));
+    for (const match of projection.matches)
+      if (!pending.has(match.id)) match.confirmed = true;
+  }
+  const started = startedRounds(event);
+  const additionalStartedRounds = [...new Set(event.assignments.map(a => a.round))]
+    .filter(round => round > (event.currentRound ?? 0) && started.has(round));
   if (!event.knockout && publication.timing.vp !== 'round') {
     const held = new Set(event.boards.filter(b => requiresFlag(b.number, 'vp') && !b.publishedVp).map(b => b.number));
     const waiting = new Set(event.assignments.filter(a => a.boards.some(n => held.has(n))).map(a => a.matchId));
     projection.matches = projection.matches.map(m => waiting.has(m.id) ? m : { ...m, vpLive: true });
   }
   return {
+    ...(additionalStartedRounds.length && { additionalStartedRounds }),
     results: resultsWithoutRecorder(Object.entries(contracts)),
     boards: publicBoards(event, publication),
     projection,

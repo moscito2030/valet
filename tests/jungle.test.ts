@@ -1255,13 +1255,14 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
     for (const n of skip) delete partial.results[resultKey(a.id, n)];
   }
   // Only boards 1, 2 and 6 have results in both rooms.
-  assert.match(render(partial, 'rounds'), /第 1 桌 · 3\/6/);
+  assert.match(render(partial, 'rounds'), /已比對 3 \/ 6 副/);
   const rounds = render(e, 'rounds');
   assert.match(rounds, /未公開/);
   assert.match(rounds, /class="round-picker round-picker-flat"/);
   assert.match(rounds, /第 1 桌/);
   assert.doesNotMatch(rounds, /<thead>|累計|關閉|jungle-spy|winner/);
-  assert.doesNotMatch(rounds, /\d\/6|jungle-home|jungle-away/);
+  assert.match(rounds, /已比對 6 \/ 6 副/);
+  assert.doesNotMatch(rounds, /已確認|jungle-home|jungle-away/);
   const pairs = [...rounds.matchAll(/class="jungle-pair"[^>]*>([^<]+)</g)].map((m) => m[1]);
   const { tables } = publicSnapshot(e).jungleCup!;
   const open = tables[e.assignments.find((a) => a.room === 'open')!.id];
@@ -1286,7 +1287,8 @@ test('public SSR separates matches, boards and voting progress until reveal', ()
   split.assignments[1].table = 2;
   split.assignments.reverse();
   assert.match(render(split, 'rounds'), /開室第 1 桌.*閉室第 2 桌/);
-  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|6\/6/);
+  assert.match(render(e, 'rounds'), /已確認/);
+  assert.doesNotMatch(render(e, 'rounds'), /淨差|1NT|已比對/);
   const shown = render(e, 'boards');
   assert.match(shown, /1NT/);
   assert.match(shown, /北 −1/);
