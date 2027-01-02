@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Valet · 裝置收分</title>
+    <link rel="stylesheet" href="/theme-colors.css">
+    <link rel="stylesheet" href="/club-legacy.css">
+    <style>
+      /* Forest fallbacks for browsers without custom properties. */
+      body {
+        background: #f6f5f1;
+        background: var(--page-bg);
+        color: #25332f;
+        color: var(--text-primary);
+        font-family: "IBM Plex Sans", "DM Sans", "Noto Sans TC", system-ui, sans-serif;
+      }
+      main { max-width: 544px; padding: 32px 16px; }
+      h1, .lineup {
+        border-bottom: 1px solid #e8eae4;
+        border-bottom-color: var(--border-default);
+        line-height: 1.3;
+      }
+      h1 { margin: 0 0 8px; padding: 12px 0; font-size: 28px; font-weight: 600; letter-spacing: -1px; }
+      dl { margin: 0 0 24px; }
+      .lineup { display: flex; align-items: center; padding: 20px 0 22px; font-size: 48px; }
+      .home { color: #315e86; color: var(--team-home); }
+      .away { color: #984850; color: var(--team-away); }
+      dt { flex: none; font-size: .55em; font-weight: 600; }
+      dd { margin: 0 0 0 .75em; font-weight: 700; }
+      button.full {
+        margin: 0;
+        min-height: 50px;
+        border-radius: 5px;
+        padding: 11px 16px;
+        font-size: 17px;
+        font-weight: 600;
+        line-height: normal;
+      }
+      button.primary {
+        background: #963f43;
+        background: var(--action-primary);
+        border-color: transparent;
+        color: #fff;
+        color: var(--text-on-action);
+      }
+      button.subtle {
+        background: #fff;
+        background: var(--surface-bg);
+        border-color: #dfe4dc;
+        border-color: var(--border-control);
+        color: #596b60;
+        color: var(--theme-text, #596b60);
+      }
+      @media (max-width: 599px) {
+        main { padding: 14px 12px; }
+        dl { margin-bottom: 18px; }
+        .lineup { padding: 14px 0 16px; font-size: 8vw; }
+      }
+      @media (max-width: 375px) {
+        main { padding: 14px 8px; }
+        .lineup { font-size: 30px; }
+      }
+      @media (max-height: 700px) {
+        dl { margin-bottom: 12px; }
+        .lineup { padding: 10px 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>第 1 桌 · 開室</h1>
+      <div class="seating">
+        <dl>
+          <div class="lineup home"><dt>南北</dt><dd>山嵐聯隊</dd></div>
+          <div class="lineup away"><dt>東西</dt><dd>海風俱樂部</dd></div>
+        </dl>
+        <button type="button" class="primary full" id="seating-action">入座完成</button>
+      </div>
+    </main>
+    <valet-theme-picker></valet-theme-picker>
+    <script>
+      (function () {
+        var action = document.getElementById('seating-action');
+        var seated = false;
+        action.onclick = function () {
+          seated = !seated;
+          action.className = seated ? 'subtle full' : 'primary full';
+          action.textContent = seated ? '更改入座' : '入座完成';
+        };
+
+        if (typeof HTMLElement.prototype.showPopover === 'function') {
+          var picker = document.createElement('script');
+          picker.src = '/theme.js';
+          document.head.appendChild(picker);
+        } else {
+          try {
+            var theme = localStorage.getItem('valet-theme');
+            if (theme === 'system') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'nord' : 'forest';
+            document.documentElement.setAttribute('data-theme', theme || 'forest');
+          } catch (error) {}
+        }
+      }());
+    </script>
+  </body>
+</html>
