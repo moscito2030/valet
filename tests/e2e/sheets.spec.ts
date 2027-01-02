@@ -18,14 +18,27 @@ async function checkPrint(page: Page, count: number) {
   await page.emulateMedia({ media: 'print' });
   await expect(page.locator('.sheet-controls:visible')).toHaveCount(0);
   await expect(page.locator('.score-sheet')).toHaveCount(count);
-  const pdf = await PDFDocument.load(
-    await page.pdf({ preferCSSPageSize: true, printBackground: true }),
-  );
-  expect(pdf.getPageCount()).toBe(count);
-  for (const sheet of pdf.getPages()) {
-    expect(Math.abs(sheet.getWidth() - 595.28)).toBeLessThan(1);
-    expect(Math.abs(sheet.getHeight() - 841.89)).toBeLessThan(1);
+  expect(
+    await page.locator('.sheet-pages').evaluate((pages) => pages.scrollWidth <= pages.clientWidth),
+  ).toBe(true);
+  const options = { format: 'A4', preferCSSPageSize: true, printBackground: true };
+  for (const scale of [1, 1.1, 1.75]) {
+    const pdf = await PDFDocument.load(await page.pdf({ ...options, scale }));
+    expect(pdf.getPageCount(), `print scale ${scale}`).toBe(count);
+    for (const sheet of pdf.getPages()) {
+      expect(Math.abs(sheet.getWidth() - 595.28)).toBeLessThan(1);
+      expect(Math.abs(sheet.getHeight() - 841.89)).toBeLessThan(1);
+    }
   }
+  // A small shift in Safari's print origin can spill a full-height sheet onto another page.
+  const offset = await page.addStyleTag({
+    content: '@media print { .sheet-pages { padding-top: 1mm; } }',
+  });
+  const shifted = await PDFDocument.load(await page.pdf(options));
+  expect(shifted.getPageCount(), '100% with a 1 mm offset').toBe(count);
+  await offset.evaluate((style) => {
+    style.parentNode?.removeChild(style);
+  });
   await page.emulateMedia({ media: 'screen' });
 }
 
