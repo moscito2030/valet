@@ -144,6 +144,15 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
   }
   const { input, hashes } = command;
   switch (input.type) {
+    case 'roster':
+      if (cup.players.length) throw new DomainError('已完成分隊，名單已鎖定。');
+      cup.roster = input.names;
+      context.detail = `共 ${input.names.length} 人`;
+      return;
+    case 'scoring':
+      if (cup.players.length) throw new DomainError('已完成分隊，計分已鎖定。');
+      setJungleScoring(event, input.settings);
+      return;
     case 'schedule':
       if (cup.players.length) throw new DomainError('已完成分隊，賽程已鎖定。');
       setJungleSchedule(event, input);
@@ -157,7 +166,7 @@ export function applyJungle(context: MutationContext, command: JungleCommand) {
         const missing = event.boards.filter(b => !imported.has(b.number)).map(b => b.number);
         throw new DomainError(`請先補齊牌型（牌號 ${boardRange(missing)}）再分隊。`);
       }
-      setJungleScoring(event, input.settings);
+      delete cup.roster;
       cup.players = shuffle([...input.names]).map((name, i) => ({
         id: 'p' + (i + 1),
         name,

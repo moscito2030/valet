@@ -1,3 +1,5 @@
+import { chicagoMovementCsv, directorResultsCsv, directorStageData, type JungleExport } from '@/lib/director-exports';
+import { hasCompleteDeal } from '@/lib/deal-sheet-boards';
 import { displayNumber } from '@/lib/score-format';
 import { planMovementImport } from '@/lib/movement-import';
 import { stageRules } from '@/lib/stage-lifecycle';
@@ -233,7 +235,7 @@ export function ImportPanel({
   );
   const upload = (
       <section className="import-export-section">
-        {event.teamFormat !== 'jungle' && <>
+        {event.teamFormat === 'jungle' ? <h4>牌型 PBN</h4> : <>
         <h4>匯入資料</h4>
         <label className="field">
           匯入類型
@@ -353,7 +355,7 @@ export function ImportPanel({
         </p>}
       </section>
   );
-  // Jungle draws its own schedule and uses only the PBN upload in the deal dialog.
+  // Jungle draws its own schedule and uses only the PBN upload here.
   if (event.teamFormat === 'jungle') return upload;
   return (
     <>
@@ -385,89 +387,73 @@ export function ImportPanel({
           save={save}
         />
       )}
-      <section className="import-export-section">
-        <h4>匯出資料</h4>
-        <p>下載目前賽事的成績、賽程或牌型。</p>
-        <div className="button-row export-row">
-          {event.kind === 'teams' && (
-            <button
-              className="button subtle"
-              onClick={() => download(event.id + '-rosters.csv', exportRosters(event), 'text/csv')}
-            >
-              <ArrowDownToLine size={16} />
-              隊伍賽員名單 CSV
-            </button>
-          )}
-          {event.kind === 'teams' && (
-            <button
-              className="button subtle"
-              onClick={() => download(`${event.id}-lineups.csv`, exportLineups(event), 'text/csv')}
-            >
-              <ArrowDownToLine size={16} />
-              入座名單 CSV
-            </button>
-          )}
-          <button
-            className="button subtle"
-            onClick={() =>
-              download(`${event.id}-round-times.csv`, exportRoundTimes(event), 'text/csv')
-            }
-          >
-            <ArrowDownToLine size={16} />
-            各圈時間區間 CSV
-          </button>
-          <button
-            className="button subtle"
-            onClick={() =>
-              download(
-                `${event.id}-results.csv`,
-                exportResultsCsv(event as BridgeEvent),
-                'text/csv',
-              )
-            }
-          >
-            <ArrowDownToLine size={16} />
-            成績 CSV
-          </button>
-          <button
-            className="button subtle"
-            onClick={() =>
-              download(`${event.id}-movement.csv`, exportMovement(event as BridgeEvent), 'text/csv')
-            }
-          >
-            <ArrowDownToLine size={16} />
-            賽程編排 CSV
-          </button>
-          <button
-            className="button subtle"
-            onClick={() => {
-              const selected = event.knockout && pbnOpen && dealSetId ? event.knockout.dealSets[dealSetId] : undefined;
-              const boards = selected ? selected.map(id => event.boards.find(b => b.number === id)!) : event.boards;
-              download(event.id + (selected ? '-' + dealSetId : '') + '.pbn', exportPbn({ boards: boards as BridgeEvent['boards'] }));
-            }}
-          >
-            <ArrowDownToLine size={16} />
-            {event.knockout && pbnOpen ? '所選牌組 PBN' : '牌型 PBN'}
-          </button>
-          <DirectorDealSheetDownload key={event.id} event={event} />
-          <button
-            className="button subtle"
-            onClick={() =>
-              download(
-                `${event.id}-backup.json`,
-                JSON.stringify(event.club?.seats ? {
-                  ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined },
-                } : event, (key, value) => key === 'recorderName' ? undefined : value, 2),
-                'application/json',
-              )
-            }
-          >
-            <ArrowDownToLine size={16} />
-            賽段資料匯出
-          </button>
-        </div>
-      </section>
+      <ExportPanel event={event} pbnOpen={pbnOpen} dealSetId={dealSetId} />
     </>
+  );
+}
+
+export function ExportPanel({ event, pbnOpen, dealSetId, jungle }: {
+  event: AdminEvent;
+  pbnOpen?: boolean;
+  dealSetId?: string;
+  jungle?: JungleExport;
+}) {
+  const special = !!event.chicago || event.teamFormat === 'jungle';
+  if (special && !event.canDirect) return null;
+  const hasDeals = !event.chicago && (event.teamFormat !== 'jungle' || event.boards.some(hasCompleteDeal));
+
+  function csv(label: string, name: string, contents: () => string) {
+    return (
+      <button className="button subtle" onClick={() => download(`${event.id}-${name}.csv`, contents(), 'text/csv')}>
+        <ArrowDownToLine size={16} />
+        {label} CSV
+      </button>
+    );
+  }
+  function downloadDeals() {
+    const selected = event.knockout && pbnOpen && dealSetId ? event.knockout.dealSets[dealSetId] : undefined;
+    const boards = selected ? selected.map(id => event.boards.find(b => b.number === id)!) : event.boards;
+    download(event.id + (selected ? '-' + dealSetId : '') + '.pbn', exportPbn({ boards: boards as BridgeEvent['boards'] }));
+  }
+  function stageData() {
+    if (special) return directorStageData(event, jungle);
+    if (!event.club?.seats) return event;
+    return { ...event, club: { ...event.club, tokens: {}, seats: undefined, firstRoundPaired: undefined } };
+  }
+  return (
+    <section className="import-export-section">
+      <h4>匯出資料</h4>
+      {!special && <p>下載目前賽事的成績、賽程或牌型。</p>}
+      <div className="button-row export-row">
+        {event.kind === 'teams' && csv('隊伍賽員名單', 'rosters', () => exportRosters(event))}
+        {event.kind === 'teams' && csv('入座名單', 'lineups', () => exportLineups(event))}
+        {!event.chicago && csv('各圈時間區間', 'round-times', () => exportRoundTimes(event))}
+        {csv('成績', 'results', () => special ? directorResultsCsv(event) : exportResultsCsv(event as BridgeEvent))}
+        {csv('賽程編排', 'movement', () => event.chicago ? chicagoMovementCsv(event) : exportMovement(event as BridgeEvent))}
+        {hasDeals && (
+          <>
+            <button className="button subtle" onClick={downloadDeals}>
+              <ArrowDownToLine size={16} />
+              {event.knockout && pbnOpen ? '所選牌組 PBN' : '牌型 PBN'}
+            </button>
+            <DirectorDealSheetDownload key={event.id} event={event} />
+          </>
+        )}
+        <button
+          className="button subtle"
+          onClick={() =>
+            download(
+              `${event.id}-backup.json`,
+              JSON.stringify(stageData(), (key, value) => key === 'recorderName' ? undefined : value, 2),
+              'application/json',
+            )
+          }
+        >
+          <ArrowDownToLine size={16} />
+          賽段資料匯出
+        </button>
+      </div>
+    </section>
   );
 }
 
